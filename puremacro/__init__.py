@@ -5,8 +5,13 @@ supported target) and the module-by-module overview. Public API is
 curated in submodules; top-level entry points expose core panel builders
 and the package version string.
 """
-from .climate_panel import build_climate_panel
-from .financial_panel import build_financial_panel
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .climate_panel import build_climate_panel as build_climate_panel
+    from .financial_panel import build_financial_panel as build_financial_panel
 
 __version__ = "6.6.0"
 __all__ = [
@@ -14,3 +19,26 @@ __all__ = [
     "build_climate_panel",
     "build_financial_panel",
 ]
+
+_LAZY_SUBMODULES: dict[str, str] = {
+    "build_climate_panel": ".climate_panel",
+    "build_financial_panel": ".financial_panel",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily load top-level panel builders on first attribute access."""
+    mod_name = _LAZY_SUBMODULES.get(name)
+    if mod_name is not None:
+        import importlib
+
+        mod = importlib.import_module(mod_name, __name__)
+        value = getattr(mod, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """Include lazy top-level exports in ``dir(puremacro)``."""
+    return sorted(set(globals()) | set(__all__))
