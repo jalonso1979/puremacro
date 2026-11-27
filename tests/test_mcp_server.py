@@ -134,7 +134,7 @@ def test_top_level_imports_are_stdlib_only_and_lazy() -> None:
         check=True,
     )
     data = json.loads(proc.stdout)
-    assert len(data["tools"]) == 12
+    assert len(data["tools"]) == 14
     loaded = set(data["loaded"])
     lazy_submodules = {
         "statsmodels",
@@ -144,6 +144,7 @@ def test_top_level_imports_are_stdlib_only_and_lazy() -> None:
         "ssl",
         "puremacro.data",
         "puremacro.lp",
+        "puremacro.var",
         "puremacro.reports",
         "puremacro.dsge",
         "puremacro.trade",
@@ -170,6 +171,8 @@ def test_tool_registry_schema_and_deepcopy() -> None:
         "cce_mg_panel_lp",
         "identification_robust_set",
         "run_workbench_dossier",
+        "var_conditional_forecast",
+        "proxy_svar_ar_set",
     }
     assert set(PUREMACRO_MCP_TOOLS) == expected
     tools = list_tools()
@@ -285,7 +288,7 @@ def test_stdio_ndjson_handshake_notifications_and_errors() -> None:
     assert init_resp["result"]["capabilities"]["tools"]["listChanged"] is False
 
     assert ping_resp == {"jsonrpc": "2.0", "id": 0, "result": {}}
-    assert len(list_resp["result"]["tools"]) == 12
+    assert len(list_resp["result"]["tools"]) == 14
 
     assert call_resp["id"] == 3
     assert call_resp["result"]["isError"] is False
@@ -786,7 +789,7 @@ def test_subprocess_cli_smoke_list_and_stdio(tmp_path: Path) -> None:
         check=True,
     )
     listed = json.loads(list_proc.stdout)
-    assert len(listed["tools"]) == 12
+    assert len(listed["tools"]) == 14
 
     csv_path = tmp_path / "panel.csv"
     pd.DataFrame(_sample_panel_rows()).to_csv(csv_path, index=False)
@@ -828,7 +831,7 @@ def test_subprocess_cli_smoke_list_and_stdio(tmp_path: Path) -> None:
     responses = [json.loads(line) for line in stdio_proc.stdout.splitlines() if line.strip()]
     assert [r["id"] for r in responses] == [1, 2, 3]
     assert responses[0]["result"]["serverInfo"]["name"] == "puremacro"
-    assert len(responses[1]["result"]["tools"]) == 12
+    assert len(responses[1]["result"]["tools"]) == 14
     assert responses[2]["result"]["structuredContent"]["panel_shape"][0] == 8
 
 
@@ -1036,5 +1039,138 @@ def test_mcp_run_workbench_dossier_and_allowed_root(tmp_path: Path) -> None:
         call_tool(
             "run_workbench_dossier",
             {"data_path": "../escape.csv", "y": "y", "x": "x"},
+            allowed_root=tmp_path,
+        )
+
+
+def test_mcp_var_conditional_forecast_and_bounds(tmp_path: Path) -> None:
+    rng = np.random.default_rng(101)
+    T = 80
+    dates = pd.date_range("2000-01-01", periods=T, freq="QS")
+    y1 = np.zeros(T, dtype=float)
+    y2 = np.zeros(T, dtype=float)
+    for t in range(1, T):
+        e1 = rng.normal(scale=0.5)
+        e2 = rng.normal(scale=0.5)
+        y1[t] = 0.6 * y1[t - 1] + 0.15 * y2[t - 1] + e1
+        y2[t] = 0.1 * y1[t - 1] + 0.55 * y2[t - 1] + 0.3 * e1 + e2
+    df = pd.DataFrame({"date": dates.strftime("%Y-%m-%d"), "r": y1, "y": y2})
+    csv_path = tmp_path / "var_data.csv"
+    df.to_csv(csv_path, index=False)
+
+    res = call_tool(
+        "var_conditional_forecast",
+        {
+            "data_path": "var_data.csv",
+            "time_col": "date",
+            "variables": ["r", "y"],
+            "lags": 1,
+            "horizon": 4,
+            "conditions": [{"variable": "r", "h": 1, "value": 1.25}, {"variable": "r", "h": 2, "value": 1.0}],
+            "free_shocks": ["r"],
+            "include_markdown": True,
+        },
+        allowed_root=tmp_path,
+    )
+    assert res["status"] == "exact"
+    assert res["condition_residual"] < 1e-10
+    assert len(res["conditional"]) == 4
+    assert abs(res["conditional"][0]["r"] - 1.25) < 1e-10
+    assert abs(res["conditional"][1]["r"] - 1.0) < 1e-10
+    assert res["modesty"]["kl_divergence"] >= 0.0
+    assert 0.5 <= res["modesty"]["q"] <= 1.0
+    assert "Conditional" in res["summary"]
+    assert "r" in res["markdown"]
+    json.dumps(res, allow_nan=False)
+
+    # Bound violations fail closed
+    with pytest.raises(ValueError, match="120"):
+        call_tool(
+            "var_conditional_forecast",
+            {"rows": _sample_ts_rows(40), "variables": ["y", "x"], "horizon": 121, "conditions": []},
+        )
+    with pytest.raises(ValueError, match="24"):
+        call_tool(
+            "var_conditional_forecast",
+            {"rows": _sample_ts_rows(40), "variables": ["y", "x"], "lags": 25, "horizon": 2, "conditions": []},
+        )
+    too_many = [{"variable": "y", "h": 1, "value": 0.0}] * 201
+    with pytest.raises(ValueError, match="200"):
+        call_tool(
+            "var_conditional_forecast",
+            {"rows": _sample_ts_rows(40), "variables": ["y", "x"], "horizon": 2, "conditions": too_many},
+        )
+
+
+def test_mcp_proxy_svar_ar_set_and_bounds(tmp_path: Path) -> None:
+    rng = np.random.default_rng(202)
+    T = 160
+    dates = pd.date_range("1985-01-01", periods=T, freq="QS")
+    A = np.array([[0.7, 0.1], [-0.1, 0.7]])
+    B = np.array([[1.0, 1.5], [0.8, -1.5]])
+    eps = rng.standard_normal((T, 2))
+    u = eps @ B.T
+    Y = np.zeros((T, 2))
+    for t in range(1, T):
+        Y[t] = A @ Y[t - 1] + u[t]
+    z_strong = 1.5 * eps[:, 0] + rng.standard_normal(T)
+    z_weak = 0.05 * eps[:, 0] + rng.standard_normal(T)
+    df = pd.DataFrame(
+        {
+            "date": dates.strftime("%Y-%m-%d"),
+            "rate": Y[:, 0],
+            "gdp": Y[:, 1],
+            "z_strong": z_strong,
+            "z_weak": z_weak,
+        }
+    )
+
+    res_strong = call_tool(
+        "proxy_svar_ar_set",
+        {
+            "rows": df.to_dict(orient="records"),
+            "time_col": "date",
+            "variables": ["rate", "gdp"],
+            "instrument": "z_strong",
+            "lags": 1,
+            "horizon": 4,
+            "level": 0.95,
+            "include_markdown": True,
+        },
+    )
+    assert res_strong["first_stage_F"] > 10.0
+    assert len(res_strong["sets"]) == 2 * 5
+    assert all(row["set_type"] in {"bounded", "union_of_rays", "real_line", "empty"} for row in res_strong["sets"])
+    assert any(row["target_var"] == "gdp" and row["set_type"] == "bounded" for row in res_strong["sets"])
+    assert "Target: gdp" in res_strong["markdown"]
+    json.dumps(res_strong, allow_nan=False)
+
+    # Weak IV exercises unbounded/non-finite endpoints converted to JSON-safe None
+    res_weak = call_tool(
+        "proxy_svar_ar_set",
+        {
+            "rows": df.to_dict(orient="records"),
+            "variables": ["rate", "gdp"],
+            "instrument": "z_weak",
+            "target_vars": ["gdp"],
+            "normalize_var": "rate",
+            "lags": 1,
+            "horizon": 3,
+        },
+    )
+    assert res_weak["first_stage_F"] < 10.0
+    assert len(res_weak["sets"]) == 4
+    json.dumps(res_weak, allow_nan=False)
+
+    # Bound and path violations fail closed
+    with pytest.raises(ValueError, match="120"):
+        call_tool(
+            "proxy_svar_ar_set",
+            {"rows": df.to_dict(orient="records"), "variables": ["rate", "gdp"], "instrument": "z_strong", "horizon": 121},
+        )
+    with pytest.raises(PermissionError):
+        call_tool(
+            "proxy_svar_ar_set",
+            {"data_path": "../escape.csv", "variables": ["rate", "gdp"], "instrument": "z_strong"},
             allowed_root=tmp_path,
         )

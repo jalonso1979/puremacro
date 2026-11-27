@@ -110,6 +110,8 @@ Agrega `.cursor/mcp.json` en tu espacio de trabajo (o en la configuración globa
 | `cce_mg_panel_lp` | `puremacro.lp.cce.cce_panel_lp` | Estima proyecciones locales de panel con Efectos Correlacionados Comunes (CCE Mean Group o Pooled) controlando factores no observados | `rows` / `columns` / `data_path`, `y`, `x`, `unit_col`, `time_col`, `controls`, `estimator` (`mean_group` / `pooled`), `horizons` / `horizon`, `n_lags` / `lags`, `min_obs`, `ci` / `alpha`, `include_markdown` |
 | `identification_robust_set` | `puremacro.structural.robust` | Evalúa pruebas puntuales de restricción de momentos, inversión exacta 1D para curvas cuadráticas o mallas muestreadas de momentos | `targets` (`values`, `covariance`, `labels`, `units`), `model_moments`, `covariance`, `curve`, `domain`, `grid`, `grid_moments`, `alpha`, `calibration`, `include_markdown` |
 | `run_workbench_dossier` | `puremacro.workbench.run_empirical_structural_workbench` | Ejecuta el flujo unificado de preflight, LP/sensibilidad, comparación IRF, scorecard e inferencia robusta devolviendo el expediente | `rows` / `columns` / `data_path`, `y`, `x`, `unit_col`, `time_col`, `controls`, `horizons`, `lags`, `ci`, `estimator`, `model_irf`, `targets`, `moment_test_targets`, `model_moments`, `moment_curve`, `moment_domain`, `moment_grid`, `lang`, `include_markdown` |
+| `var_conditional_forecast` | `puremacro.var.scenario.conditional_forecast` | Calcula pronósticos condicionales VAR de Waggoner–Zha (1999) y escenarios estructurales APR (2021) con diagnósticos de modestia | `rows` / `columns` / `data_path`, `time_col`, `variables` (máx. 16), `lags` (1–24), `horizon` (1–120), `conditions` (máx. 200), `free_shocks`, `non_driving`, `bands`, `include_markdown` |
+| `proxy_svar_ar_set` | `puremacro.var.identify.proxy_robust.proxy_svar_ar_set` | Calcula conjuntos de confianza de Anderson–Rubin de Montiel Olea–Stock–Watson (2021) robustos a instrumentos débiles y $F$ de primera etapa para Proxy-SVAR | `rows` / `columns` / `data_path`, `time_col`, `variables` (máx. 16), `instrument`, `lags` (1–24), `horizon` (0–120), `target_vars`, `normalize_var`, `level`, `hac`, `bandwidth`, `include_markdown` |
 
 ### Límites operativos
 
@@ -117,6 +119,7 @@ Para garantizar respuestas rápidas y acotadas en sesiones interactivas:
 
 - **Tablas de entrada**: máximo 50,000 filas × 200 columnas; lectura de archivos limitada a 16 MiB.
 - **Proyecciones locales y CCE**: horizontes en `[0, 120]`, rezagos en `[0, 40]` y hasta 64 combinaciones por rejilla de sensibilidad.
+- **Escenarios VAR y Proxy-SVAR**: hasta 16 variables, rezagos en `[1, 24]`, horizontes acotados a `120` y hasta 200 condiciones duras de escenario.
 - **Transiciones fiscales HANK**: horizonte acotado a `120` (`[1, 120]`) y tamaño de malla de activos `n_a` acotado a `150` (`[20, 150]`).
 - **Momentos robustos a la identificación**: dimensión máxima del vector de momentos igual a `64` y mallas muestreadas limitadas a `250` nodos.
 - **Lotes arancelarios**: hasta 16 escenarios por llamada (profundidad máxima de composición igual a 5).

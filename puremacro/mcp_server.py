@@ -41,6 +41,9 @@ _MAX_GRID_SPECS = 64
 _MAX_TARIFF_SCENARIOS = 16
 _MAX_COMPOSITE_DEPTH = 5
 _MAX_TARIFF_RATE_PREVIEW = 500
+_MAX_VAR_VARS = 16
+_MAX_VAR_LAGS = 24
+_MAX_SCENARIO_CONDITIONS = 200
 
 _DATA_EXTENSIONS = frozenset({".csv", ".json"})
 _DB_EXTENSIONS = frozenset({".db", ".sqlite", ".sqlite3"})
@@ -1635,6 +1638,282 @@ def _handle_run_workbench_dossier(args: Mapping[str, Any], allowed_root: Path | 
     return out
 
 
+def _resolve_var_columns(
+    df: Any,
+    variables: Any,
+    *,
+    context: str,
+) -> list[str]:
+    if not isinstance(variables, list) or not variables:
+        raise ValueError(f"{context}: 'variables' must be a non-empty list of column names")
+    if len(variables) > _MAX_VAR_VARS:
+        raise ValueError(f"{context}: 'variables' exceeds maximum of {_MAX_VAR_VARS} variables")
+    seen: set[str] = set()
+    cols: list[str] = []
+    for raw in variables:
+        if not isinstance(raw, str) or not raw:
+            raise ValueError(f"{context}: variable names must be non-empty strings")
+        if raw in seen:
+            raise ValueError(f"{context}: duplicate variable {raw!r} in 'variables'")
+        if raw not in df.columns:
+            raise ValueError(f"{context}: variable {raw!r} not found in columns {list(df.columns)}")
+        seen.add(raw)
+        cols.append(raw)
+    return cols
+
+
+def _resolve_var_selector(
+    selector: str | int,
+    var_names: Sequence[str],
+    *,
+    context: str,
+) -> int:
+    if isinstance(selector, bool):
+        raise ValueError(f"{context}: variable selector must be a name or integer index, got bool")
+    if isinstance(selector, int):
+        if selector < 0 or selector >= len(var_names):
+            raise ValueError(
+                f"{context}: variable index {selector} out of range 0..{len(var_names) - 1}"
+            )
+        return int(selector)
+    if isinstance(selector, str):
+        if selector not in var_names:
+            raise ValueError(
+                f"{context}: variable {selector!r} not in VAR variables {list(var_names)}"
+            )
+        return int(var_names.index(selector))
+    raise ValueError(f"{context}: invalid variable selector {selector!r}")
+
+
+def _handle_var_conditional_forecast(args: Mapping[str, Any], allowed_root: Path | None) -> dict[str, Any]:
+    from puremacro.lp._common import check_regular_index
+    from puremacro.reports import df_to_markdown
+    from puremacro.var import conditional_forecast, fit_var
+
+    df = _load_dataframe_from_args(args, allowed_root=allowed_root)
+    df = _apply_time_index(df, args.get("time_col"))
+    check_regular_index(df.index, "var_conditional_forecast", cumulative=False, allow_gaps=True)
+
+    var_cols = _resolve_var_columns(df, args.get("variables"), context="var_conditional_forecast")
+    lags = int(args.get("lags", 1))
+    if lags < 1 or lags > _MAX_VAR_LAGS:
+        raise ValueError(f"lags must lie in [1, {_MAX_VAR_LAGS}], got {lags}")
+    horizon = int(args["horizon"])
+    if horizon < 1 or horizon > _MAX_HORIZON:
+        raise ValueError(f"horizon must lie in [1, {_MAX_HORIZON}], got {horizon}")
+
+    raw_conditions = args.get("conditions", ())
+    if len(raw_conditions) > _MAX_SCENARIO_CONDITIONS:
+        raise ValueError(
+            f"conditions exceeds maximum of {_MAX_SCENARIO_CONDITIONS} entries"
+        )
+    cond_map: dict[tuple[str | int, int], float] = {}
+    for idx, entry in enumerate(raw_conditions):
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"conditions[{idx}] must be an object")
+        v_sel = entry["variable"]
+        v_idx = _resolve_var_selector(v_sel, var_cols, context=f"conditions[{idx}].variable")
+        h_val = int(entry["h"])
+        if h_val < 1 or h_val > horizon:
+            raise ValueError(
+                f"conditions[{idx}].h={h_val} must lie in [1, {horizon}]"
+            )
+        key = (var_cols[v_idx], h_val)
+        if key in cond_map:
+            raise ValueError(
+                f"Duplicate condition for variable {key[0]!r} at horizon {key[1]}"
+            )
+        cond_map[key] = float(entry["value"])
+
+    free_shocks_arg = args.get("free_shocks")
+    free_shocks: list[int] | None = None
+    if free_shocks_arg is not None:
+        if len(free_shocks_arg) > len(var_cols):
+            raise ValueError("free_shocks cannot exceed number of VAR variables")
+        free_shocks = [
+            _resolve_var_selector(s, var_cols, context="free_shocks")
+            for s in free_shocks_arg
+        ]
+
+    bands_arg = args.get("bands", 0.68)
+    non_driving = str(args.get("non_driving", "unconditional"))
+    digits = int(args.get("digits", 4))
+
+    var_df = df[var_cols]
+    var_res = fit_var(var_df, p=lags)
+    cf_res = conditional_forecast(
+        var_res,
+        var_df,
+        horizon,
+        cond_map,
+        free_shocks=free_shocks,
+        bands=float(bands_arg) if bands_arg is not None else None,
+        non_driving=non_driving,
+    )
+
+    out: dict[str, Any] = {
+        "variables": var_cols,
+        "lags": lags,
+        "horizon": horizon,
+        "status": cf_res.status,
+        "condition_residual": float(cf_res.condition_residual),
+        "rank": int(cf_res.rank),
+        "n_conditions": int(cf_res.n_conditions),
+        "non_driving": cf_res.non_driving,
+        "free_shocks": [var_cols[i] for i in cf_res.free_shocks],
+        "conditional": _to_json_safe(cf_res.conditional),
+        "unconditional": _to_json_safe(cf_res.unconditional),
+        "implied_shocks": _to_json_safe(cf_res.implied_shocks),
+        "conditional_sd": _to_json_safe(cf_res.conditional_sd),
+        "bands": _to_json_safe(cf_res.bands) if cf_res.bands is not None else None,
+        "modesty": _to_json_safe(cf_res.modesty),
+        "table": _to_json_safe(cf_res.to_frame()),
+        "summary": cf_res.summary(),
+    }
+    if args.get("include_markdown"):
+        out["markdown"] = df_to_markdown(cf_res.to_frame(), index=False, digits=digits)
+    return out
+
+
+def _handle_proxy_svar_ar_set(args: Mapping[str, Any], allowed_root: Path | None) -> dict[str, Any]:
+    from puremacro.lp._common import check_regular_index
+    from puremacro.reports import df_to_markdown
+    from puremacro.var.identify import proxy_svar_ar_set
+
+    df = _load_dataframe_from_args(args, allowed_root=allowed_root)
+    df = _apply_time_index(df, args.get("time_col"))
+    check_regular_index(df.index, "proxy_svar_ar_set", cumulative=False, allow_gaps=True)
+
+    var_cols = _resolve_var_columns(df, args.get("variables"), context="proxy_svar_ar_set")
+    inst_col = str(args["instrument"])
+    if inst_col not in df.columns:
+        raise ValueError(
+            f"proxy_svar_ar_set: instrument {inst_col!r} not found in columns {list(df.columns)}"
+        )
+
+    lags = int(args.get("lags", 1))
+    if lags < 1 or lags > _MAX_VAR_LAGS:
+        raise ValueError(f"lags must lie in [1, {_MAX_VAR_LAGS}], got {lags}")
+    horizon = int(args.get("horizon", 12))
+    if horizon < 0 or horizon > _MAX_HORIZON:
+        raise ValueError(f"horizon must lie in [0, {_MAX_HORIZON}], got {horizon}")
+    level = float(args.get("level", 0.95))
+    hac = str(args.get("hac", "newey_west"))
+    bandwidth_arg = args.get("bandwidth")
+    bandwidth = int(bandwidth_arg) if bandwidth_arg is not None else None
+    digits = int(args.get("digits", 4))
+
+    norm_sel = args.get("normalize_var", 0)
+    norm_idx = _resolve_var_selector(
+        norm_sel if norm_sel is not None else 0,
+        var_cols,
+        context="normalize_var",
+    )
+
+    raw_targets = args.get("target_vars")
+    if raw_targets is None:
+        target_indices = list(range(len(var_cols)))
+    else:
+        target_indices = []
+        seen_t: set[int] = set()
+        for sel in raw_targets:
+            t_idx = _resolve_var_selector(sel, var_cols, context="target_vars")
+            if t_idx in seen_t:
+                raise ValueError(f"Duplicate target variable {var_cols[t_idx]!r} in target_vars")
+            seen_t.add(t_idx)
+            target_indices.append(t_idx)
+
+    var_df = df[var_cols]
+    z_arr = df[inst_col].to_numpy(dtype=float)
+
+    sets: list[dict[str, Any]] = []
+    by_target: list[dict[str, Any]] = []
+    summaries: list[str] = []
+    md_parts: list[str] = []
+    first_stage_f = 0.0
+    bw_used = 0
+    n_obs = 0
+    n_proxy_obs = 0
+
+    for k in target_indices:
+        ar_res = proxy_svar_ar_set(
+            var_df,
+            z_arr,
+            p=lags,
+            horizon=horizon,
+            target_var=k,
+            normalize_var=norm_idx,
+            level=level,
+            hac=hac,
+            bandwidth=bandwidth,
+        )
+        first_stage_f = float(ar_res.first_stage_F)
+        bw_used = int(ar_res.bandwidth)
+        n_obs = int(ar_res.n_obs)
+        n_proxy_obs = int(ar_res.n_proxy_obs)
+        t_name = var_cols[k]
+        summaries.append(ar_res.summary())
+        by_target.append(
+            {
+                "target_var": t_name,
+                "target_idx": int(k),
+                "status": ar_res.status,
+                "set_type": list(ar_res.set_type),
+                "endpoints": _to_json_safe(ar_res.endpoints),
+                "intervals": _to_json_safe(ar_res.intervals),
+                "table": _to_json_safe(ar_res.to_frame()),
+                "summary": ar_res.summary(),
+            }
+        )
+        for h_val in range(horizon + 1):
+            sets.append(
+                {
+                    "target_var": t_name,
+                    "target_idx": int(k),
+                    "h": int(h_val),
+                    "point": _to_json_safe(float(ar_res.point[h_val])),
+                    "se": _to_json_safe(float(ar_res.se[h_val])),
+                    "dm_lower": _to_json_safe(float(ar_res.dm_lower[h_val])),
+                    "dm_upper": _to_json_safe(float(ar_res.dm_upper[h_val])),
+                    "ar_lower": _to_json_safe(float(ar_res.ar_lower[h_val])),
+                    "ar_upper": _to_json_safe(float(ar_res.ar_upper[h_val])),
+                    "endpoints": _to_json_safe(ar_res.endpoints[h_val]),
+                    "intervals": _to_json_safe(ar_res.intervals[h_val]),
+                    "set_type": ar_res.set_type[h_val],
+                    "a": _to_json_safe(float(ar_res.a[h_val])),
+                    "b": _to_json_safe(float(ar_res.b[h_val])),
+                    "c": _to_json_safe(float(ar_res.c[h_val])),
+                }
+            )
+        if args.get("include_markdown"):
+            md_parts.append(
+                f"### Target: {t_name}\n\n"
+                + df_to_markdown(ar_res.to_frame(digits=digits), index=False, digits=digits)
+            )
+
+    out: dict[str, Any] = {
+        "variables": var_cols,
+        "instrument": inst_col,
+        "normalize_var": var_cols[norm_idx],
+        "normalize_idx": int(norm_idx),
+        "target_vars": [var_cols[k] for k in target_indices],
+        "lags": lags,
+        "horizon": horizon,
+        "level": level,
+        "hac": hac,
+        "bandwidth": bw_used,
+        "first_stage_F": first_stage_f,
+        "n_obs": n_obs,
+        "n_proxy_obs": n_proxy_obs,
+        "sets": sets,
+        "by_target": by_target,
+        "summary": "\n\n".join(summaries),
+    }
+    if args.get("include_markdown"):
+        out["markdown"] = "\n\n".join(md_parts)
+    return out
+
+
 _READONLY_ANNOTATIONS: dict[str, Any] = {
     "readOnlyHint": True,
     "destructiveHint": False,
@@ -2089,6 +2368,107 @@ _RAW_TOOLS: tuple[dict[str, Any], ...] = (
         },
         "annotations": dict(_READONLY_ANNOTATIONS),
     },
+    {
+        "name": "var_conditional_forecast",
+        "description": (
+            "Compute Waggoner-Zha (1999) Gaussian conditional VAR forecasts and "
+            "Antolin-Diaz-Petrella-Rubio-Ramirez (2021) structural scenarios with "
+            "driving vs. non-driving shocks and KL/q modesty diagnostics."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["variables", "horizon", "conditions"],
+            "properties": {
+                "rows": {"type": "array", "items": {"type": "object"}},
+                "columns": {"type": "object"},
+                "data_path": {"type": "string"},
+                "time_col": {"type": ["string", "null"]},
+                "variables": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": _MAX_VAR_VARS,
+                    "items": {"type": "string"},
+                },
+                "lags": {"type": "integer", "minimum": 1, "maximum": _MAX_VAR_LAGS},
+                "horizon": {"type": "integer", "minimum": 1, "maximum": _MAX_HORIZON},
+                "conditions": {
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": _MAX_SCENARIO_CONDITIONS,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["variable", "h", "value"],
+                        "properties": {
+                            "variable": {"type": ["string", "integer"]},
+                            "h": {"type": "integer", "minimum": 1, "maximum": _MAX_HORIZON},
+                            "value": {"type": "number"},
+                        },
+                    },
+                },
+                "free_shocks": {
+                    "type": ["array", "null"],
+                    "maxItems": _MAX_VAR_VARS,
+                    "items": {"type": ["string", "integer"]},
+                },
+                "non_driving": {"type": "string", "enum": ["unconditional", "zero"]},
+                "bands": {
+                    "type": ["number", "null"],
+                    "exclusiveMinimum": 0.0,
+                    "exclusiveMaximum": 1.0,
+                },
+                "digits": {"type": "integer", "minimum": 0, "maximum": 12},
+                "include_markdown": {"type": "boolean"},
+            },
+        },
+        "annotations": dict(_READONLY_ANNOTATIONS),
+    },
+    {
+        "name": "proxy_svar_ar_set",
+        "description": (
+            "Compute weak-IV-robust Montiel Olea-Stock-Watson (2021) Anderson-Rubin "
+            "confidence sets, exact quadratic endpoints/classifications, and "
+            "Olea-Pflueger first-stage F for Proxy-SVAR impulse responses."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["variables", "instrument"],
+            "properties": {
+                "rows": {"type": "array", "items": {"type": "object"}},
+                "columns": {"type": "object"},
+                "data_path": {"type": "string"},
+                "time_col": {"type": ["string", "null"]},
+                "variables": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": _MAX_VAR_VARS,
+                    "items": {"type": "string"},
+                },
+                "instrument": {"type": "string"},
+                "lags": {"type": "integer", "minimum": 1, "maximum": _MAX_VAR_LAGS},
+                "horizon": {"type": "integer", "minimum": 0, "maximum": _MAX_HORIZON},
+                "target_vars": {
+                    "type": ["array", "null"],
+                    "minItems": 1,
+                    "maxItems": _MAX_VAR_VARS,
+                    "items": {"type": ["string", "integer"]},
+                },
+                "normalize_var": {"type": ["string", "integer", "null"]},
+                "level": {
+                    "type": "number",
+                    "exclusiveMinimum": 0.0,
+                    "exclusiveMaximum": 1.0,
+                },
+                "hac": {"type": "string", "enum": ["newey_west", "ehw"]},
+                "bandwidth": {"type": ["integer", "null"], "minimum": 0, "maximum": _MAX_HORIZON},
+                "digits": {"type": "integer", "minimum": 0, "maximum": 12},
+                "include_markdown": {"type": "boolean"},
+            },
+        },
+        "annotations": dict(_READONLY_ANNOTATIONS),
+    },
 )
 
 PUREMACRO_MCP_TOOLS: Mapping[str, dict[str, Any]] = MappingProxyType(
@@ -2108,6 +2488,8 @@ _TOOL_HANDLERS: dict[str, Callable[[Mapping[str, Any], Path | None], dict[str, A
     "cce_mg_panel_lp": _handle_cce_mg_panel_lp,
     "identification_robust_set": _handle_identification_robust_set,
     "run_workbench_dossier": _handle_run_workbench_dossier,
+    "var_conditional_forecast": _handle_var_conditional_forecast,
+    "proxy_svar_ar_set": _handle_proxy_svar_ar_set,
 }
 
 
