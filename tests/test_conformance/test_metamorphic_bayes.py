@@ -260,15 +260,6 @@ class TestMinnesotaScaleEquivariance:
                 atol=1e-11,
             )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "puremacro.var.bvar._minnesota_log_marginal_likelihood adds unscaled "
-            "1e-8 * I / 1e-12 * I ridges and _inv_wishart adds unscaled 1e-12 * I, "
-            "breaking scale equivariance of log_ml, optimal lambda selection, and "
-            "Sigma_draws when data scale is ~1e-5."
-        ),
-    )
     def test_minnesota_niw_small_scale_equivariance_unscaled_ridge(self) -> None:
         df = _make_var_panel(T=80, n=3, seed=42)
         c = 1e-5
@@ -394,15 +385,6 @@ class TestSMCPriorSupportConformance:
             p_dict = {nm: float(row[j]) for j, nm in enumerate(res.param_names)}
             assert math.isfinite(log_prior(p_dict, priors))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "puremacro.dsge.smc._draw_prior_particles ignores [lb, ub] truncation on "
-            "invgamma/beta/gamma priors and clips extreme-tail truncated normal draws "
-            "onto the boundary atom, leaving out-of-support particles with -inf log_prior "
-            "even in smc_estimate outputs."
-        ),
-    )
     def test_dsge_smc_draw_prior_particles_respects_bounded_support(self) -> None:
         priors = {
             "sig": InvGammaPrior(mean=0.1, std=2.0, lb=0.05, ub=0.5),
@@ -418,9 +400,10 @@ class TestSMCPriorSupportConformance:
             assert np.all((col > pr.lb) & (col < pr.ub))
             assert np.all(np.isfinite(pr.logpdf(col)))
 
+        sub_priors = {"sig": priors["sig"], "rho": priors["rho"]}
         res = smc_estimate(
             lambda _p: 0.0,
-            {"sig": priors["sig"], "rho": priors["rho"]},
+            sub_priors,
             n_particles=200,
             n_stages=2,
             adaptive_tempering=False,
@@ -428,17 +411,9 @@ class TestSMCPriorSupportConformance:
         )
         for row in res.particles:
             assert math.isfinite(
-                log_prior({"sig": float(row[0]), "rho": float(row[1])}, priors)
+                log_prior({"sig": float(row[0]), "rho": float(row[1])}, sub_priors)
             )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "puremacro.dsge.smc._draw_prior_particles ignores (mean, std) on dict "
-            "invgamma specs (defaulting to s=0.1, nu=2.0) and has no weibull branch "
-            "(falling back to Normal and drawing non-positive values)."
-        ),
-    )
     def test_dsge_smc_draw_prior_particles_respects_invgamma_moments_and_weibull_support(
         self,
     ) -> None:
