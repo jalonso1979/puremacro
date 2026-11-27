@@ -31,6 +31,14 @@ from .technical import technical_indicators, momentum_weights, StrategyCompariso
 from .fundamentals import (fundamentals_asof, fundamental_ratios, ValuationResult,
                            discounted_cash_flow, dividend_discount, valuation_sensitivity)
 from .beliefs import BeliefSimulationResult, simulate_brock_hommes
+from .yield_curve import (
+    DNSForecastResult,
+    DNSResult,
+    fit_dns,
+    forecast_dns,
+    nelson_siegel_loadings,
+    svensson_loadings,
+)
 from ._results import (
     CCAPMResult,
     FamaMacBethResult,
@@ -75,4 +83,6 @@ __all__ = [
     "fundamentals_asof", "fundamental_ratios", "ValuationResult", "discounted_cash_flow",
     "dividend_discount", "valuation_sensitivity",
     "BeliefSimulationResult", "simulate_brock_hommes",
+    "DNSResult", "DNSForecastResult",
+    "nelson_siegel_loadings", "svensson_loadings", "fit_dns", "forecast_dns",
 ]

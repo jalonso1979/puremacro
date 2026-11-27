@@ -142,6 +142,19 @@ PAGES = [
     # The sovereign fiscal block (English and Spanish, identical code).
     "docs/sovereign_fiscal_rules.md",
     "docs/es/sovereign_fiscal_rules.md",
+    # 6.7.0 guides (English and Spanish).
+    "docs/local_ci.md",
+    "docs/es/local_ci.md",
+    "docs/var_scenarios.md",
+    "docs/es/var_scenarios.md",
+    "docs/var_arrw.md",
+    "docs/es/var_arrw.md",
+    "docs/proxy_svar_robust.md",
+    "docs/es/proxy_svar_robust.md",
+    "docs/bayesian_lp.md",
+    "docs/es/bayesian_lp.md",
+    "docs/yield_curve.md",
+    "docs/es/yield_curve.md",
 ]
 
 _FENCE = re.compile(r"```python\n(.*?)```", re.S)

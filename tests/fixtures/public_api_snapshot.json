@@ -66,6 +66,8 @@
       "BeliefSimulationResult",
       "CCAPMResult",
       "CovarianceResult",
+      "DNSForecastResult",
+      "DNSResult",
       "FamaMacBethResult",
       "HJDistanceResult",
       "PortfolioAllocationResult",
@@ -89,17 +91,21 @@
       "excess_returns",
       "expected_shortfall",
       "fama_macbeth",
+      "fit_dns",
+      "forecast_dns",
       "fred_consumption_growth",
       "fred_risk_free",
       "fundamental_ratios",
       "fundamentals_asof",
       "hj_distance",
       "momentum_weights",
+      "nelson_siegel_loadings",
       "optimize_portfolio",
       "replay_backtest",
       "risk_summary",
       "sdf_gmm",
       "simulate_brock_hommes",
+      "svensson_loadings",
       "technical_indicators",
       "time_series_test",
       "to_returns",
@@ -170,6 +176,14 @@
       "compare_strategies",
       "momentum_weights",
       "technical_indicators"
+    ],
+    "puremacro.asset_pricing.yield_curve": [
+      "DNSForecastResult",
+      "DNSResult",
+      "fit_dns",
+      "forecast_dns",
+      "nelson_siegel_loadings",
+      "svensson_loadings"
     ],
     "puremacro.bartik": [
       "ShiftShareIVResult",
@@ -2203,6 +2217,7 @@
       "chunked"
     ],
     "puremacro.lp": [
+      "BayesianLPResult",
       "DistributionalBridgeResult",
       "DistributionalLPResult",
       "LPDiDResult",
@@ -2211,6 +2226,7 @@
       "PolicyCounterfactualResult",
       "SmoothLPResult",
       "barnichon_mesters_opp",
+      "bayesian_lp",
       "bridge_hank_distributional_irf",
       "cce_panel_lp",
       "estimate_distributional_lp",
@@ -2247,6 +2263,10 @@
     ],
     "puremacro.lp.asymmetric": [
       "lp_asymmetric"
+    ],
+    "puremacro.lp.bayesian": [
+      "BayesianLPResult",
+      "bayesian_lp"
     ],
     "puremacro.lp.cce": [
       "cce_panel_lp"
@@ -4610,6 +4630,7 @@
     "puremacro.var": [
       "BVAR_SVForecast",
       "BVAR_SVResult",
+      "ConditionalForecastResult",
       "CountryVARX",
       "FAVARResult",
       "FunctionalVARResult",
@@ -4625,6 +4646,7 @@
       "bootstrap_bands",
       "bvar_sv",
       "companion",
+      "conditional_forecast",
       "estimate_functional_var",
       "favar",
       "fevd",
@@ -4642,10 +4664,12 @@
       "peak_summary",
       "solve_gvar",
       "star_variables",
+      "structural_scenario",
       "svar_heteroskedastic",
       "svar_non_gaussian",
       "svar_proxy",
-      "svar_sign_narrative"
+      "svar_sign_narrative",
+      "var_forecast"
     ],
     "puremacro.var.bvar": [
       "minnesota_gibbs",
@@ -4680,6 +4704,7 @@
       "star_variables"
     ],
     "puremacro.var.identify": [
+      "ARRWResult",
       "BQSVARResult",
       "CholeskySVARResult",
       "GKRobustBandsResult",
@@ -4691,9 +4716,11 @@
       "NarrativeSignSVARResult",
       "NonGaussianSVARResult",
       "PanelSVARResult",
+      "ProxyARSetResult",
       "ProxySVARResult",
       "SignRestrictionResult",
       "SignZeroResult",
+      "arrw_volume_element",
       "bq",
       "bq_svar",
       "cholesky",
@@ -4704,6 +4731,7 @@
       "hetero",
       "identify_maxshare",
       "identify_narrative_sign",
+      "log_arrw_volume_element",
       "magmav_svar",
       "maxshare",
       "mean_group_svar",
@@ -4711,8 +4739,16 @@
       "news_maxshare",
       "non_gaussian_svar",
       "proxy",
+      "proxy_svar_ar_set",
       "sign_restrictions",
-      "sign_zero"
+      "sign_zero",
+      "sign_zero_arrw"
+    ],
+    "puremacro.var.identify.arrw": [
+      "ARRWResult",
+      "arrw_volume_element",
+      "log_arrw_volume_element",
+      "sign_zero_arrw"
     ],
     "puremacro.var.identify.magmav": [
       "magmav_svar"
@@ -4736,6 +4772,10 @@
     ],
     "puremacro.var.identify.panel": [
       "mean_group_svar"
+    ],
+    "puremacro.var.identify.proxy_robust": [
+      "ProxyARSetResult",
+      "proxy_svar_ar_set"
     ],
     "puremacro.var.identify.sign_robust": [
       "gk_robust_bands",
@@ -4766,6 +4806,12 @@
     "puremacro.var.regime.tvecm": [
       "TVECMResult",
       "tvecm_fit"
+    ],
+    "puremacro.var.scenario": [
+      "ConditionalForecastResult",
+      "conditional_forecast",
+      "structural_scenario",
+      "var_forecast"
     ],
     "puremacro.var.svar": [
       "SVARResult",
@@ -5324,6 +5370,53 @@
       "n_obs",
       "names",
       "seed"
+    ],
+    "puremacro.asset_pricing.yield_curve.DNSForecastResult": [
+      "factor_cov",
+      "factor_dynamics",
+      "factors",
+      "horizon",
+      "lam",
+      "lam2",
+      "maturities",
+      "method",
+      "status",
+      "yield_std",
+      "yields"
+    ],
+    "puremacro.asset_pricing.yield_curve.DNSResult": [
+      "A",
+      "H",
+      "P0",
+      "P_last",
+      "Q",
+      "a0",
+      "c",
+      "converged",
+      "estimate_lambda",
+      "factor_dynamics",
+      "factor_names",
+      "factors",
+      "filtered_factors",
+      "fitted_yields",
+      "lam",
+      "lam2",
+      "loadings",
+      "loglik",
+      "maturities",
+      "maturity_names",
+      "method",
+      "mu",
+      "n_maturities",
+      "n_obs",
+      "residuals",
+      "rmse",
+      "rmse_by_maturity",
+      "spectral_radius",
+      "ssm",
+      "status",
+      "var_result",
+      "yields"
     ],
     "puremacro.bartik.akm.ShiftShareIVResult": [
       "akm_shocks",
@@ -11449,6 +11542,28 @@
       "n_draws_used",
       "success"
     ],
+    "puremacro.var.identify.arrw.ARRWResult": [
+      "acceptance_rate",
+      "accepted_A",
+      "accepted_B0",
+      "accepted_Q",
+      "accepted_Sigma",
+      "accepted_count",
+      "accepted_intercept",
+      "ci",
+      "irf_lower",
+      "irf_median",
+      "irf_quantiles",
+      "irf_upper",
+      "n_attempts",
+      "names",
+      "prior",
+      "status",
+      "volume_elements",
+      "weight_ess",
+      "weights",
+      "weights_status"
+    ],
     "puremacro.var.identify.hetero.HeteroResult": [
       "B",
       "fevd",
@@ -11468,6 +11583,35 @@
       "sign",
       "variable",
       "window"
+    ],
+    "puremacro.var.identify.proxy_robust.ProxyARSetResult": [
+      "A_list",
+      "Gamma",
+      "a",
+      "ar_lower",
+      "ar_upper",
+      "b",
+      "bandwidth",
+      "c",
+      "dm_lower",
+      "dm_upper",
+      "endpoints",
+      "first_stage_F",
+      "hac",
+      "horizon",
+      "intervals",
+      "level",
+      "n_obs",
+      "n_proxy_obs",
+      "normalize_var",
+      "p",
+      "point",
+      "se",
+      "set_type",
+      "status",
+      "target_var",
+      "var_names",
+      "vcov"
     ],
     "puremacro.var.panel.PanelSVARResult": [
       "ci",
@@ -11542,6 +11686,25 @@
       "n_low",
       "rss_total",
       "threshold"
+    ],
+    "puremacro.var.scenario.ConditionalForecastResult": [
+      "B0",
+      "bands",
+      "condition_residual",
+      "conditional",
+      "conditional_cov",
+      "conditional_sd",
+      "conditions",
+      "free_shocks",
+      "horizon",
+      "implied_shocks",
+      "modesty",
+      "n_conditions",
+      "non_driving",
+      "rank",
+      "status",
+      "unconditional",
+      "var_names"
     ],
     "puremacro.var.svar.SVARResult": [
       "A_list",

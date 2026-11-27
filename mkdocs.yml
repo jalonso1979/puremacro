@@ -79,12 +79,16 @@ nav:
           - Automated LatAm & Macro Freshness Monitor: macro_monitor.md
       - Econometric Engines:
           - VAR & FAVAR: var.md
+          - VAR Conditional Forecasts & Structural Scenarios: var_scenarios.md
           - Narrative Sign Restrictions SVAR: narrative_sign_svar.md
+          - Uniform Sign-and-Zero SVAR (ARRW 2018): var_arrw.md
+          - Weak-IV-Robust Proxy-SVAR: proxy_svar_robust.md
           - SVAR Identification, Policy Counterfactuals & Bridges: svar_and_policy_counterfactuals.md
           - Portfolio Analysis & Macro Allocation: portfolio_and_macro_allocation.md
           - BVAR with Stochastic Volatility: bvar_sv.md
           - Local Projections: lp.md
           - Smooth Local Projections: smooth_lp.md
+          - Bayesian Local Projections: bayesian_lp.md
           - Distributional & Quantile Local Projections: distributional_lp.md
           - Modern Difference-in-Differences: did.md
           - Honest DiD Sensitivity: honest_did.md
@@ -103,6 +107,7 @@ nav:
           - Returns, risk and asset-pricing tests: asset_pricing.md
           - Portfolio and investment research: investment_research.md
           - Investment research validation: investment_research_validation.md
+          - Dynamic Nelson-Siegel yield curves: yield_curve.md
       - Publication & Reporting:
           - Manuscript Tables & Exports: reporting.md
       - Structural Models:
@@ -194,6 +199,7 @@ nav:
           - Examples gallery: examples_gallery.md
           - Lexicon review: lexicon_review.md
           - Roadmap and API policy: 1.0_path.md
+          - Local qualification & CI harness: local_ci.md
   - Documentación en Español:
       - Inicio: es/index.md
       - Inicio rápido: es/quickstart.md
@@ -226,12 +232,16 @@ nav:
           - Monitor automatizado de actualidad macro y LatAm: es/macro_monitor.md
       - Motores econométricos:
           - VAR y FAVAR: es/var.md
+          - Pronósticos condicionales VAR y escenarios estructurales: es/var_scenarios.md
           - SVAR con restricciones narrativas de signo: es/narrative_sign_svar.md
+          - SVAR uniforme con restricciones de signo y cero (ARRW 2018): es/var_arrw.md
+          - Proxy-SVAR robusto a instrumentos débiles: es/proxy_svar_robust.md
           - Identificación SVAR, contrafactuales de política y puentes: es/svar_and_policy_counterfactuals.md
           - Análisis de portafolios y asignación macro: es/portfolio_and_macro_allocation.md
           - BVAR con volatilidad estocástica: es/bvar_sv.md
           - Proyecciones locales: es/lp.md
           - Proyecciones locales suavizadas: es/smooth_lp.md
+          - Proyecciones locales bayesianas: es/bayesian_lp.md
           - Proyecciones locales distribucionales y cuantílicas: es/distributional_lp.md
           - Diferencias en diferencias modernas: es/did.md
           - Sensibilidad en DiD honesto: es/honest_did.md
@@ -250,6 +260,7 @@ nav:
           - Rendimientos, riesgo y pruebas de valoración de activos: es/asset_pricing.md
           - Investigación de carteras e inversiones: es/investment_research.md
           - Validación de investigación de inversiones: es/investment_research_validation.md
+          - Curvas de rendimientos Nelson-Siegel dinámicas: es/yield_curve.md
       - Publicación e informes:
           - Tablas y exportación de manuscritos: es/reporting.md
       - Modelos estructurales:
@@ -341,3 +352,4 @@ nav:
           - Galería de ejemplos: es/examples_gallery.md
           - Revisión de léxico: es/lexicon_review.md
           - Hoja de ruta y API: es/1.0_path.md
+          - Calificación local y CI: es/local_ci.md

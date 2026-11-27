@@ -11,6 +11,13 @@ from .sign_robust import gk_robust_bands, gk_robust_bands_from_gibbs
 from .non_gaussian import non_gaussian_svar
 from .magmav import magmav_svar
 from .panel import mean_group_svar
+from .arrw import (
+    ARRWResult,
+    arrw_volume_element,
+    log_arrw_volume_element,
+    sign_zero_arrw,
+)
+from .proxy_robust import ProxyARSetResult, proxy_svar_ar_set
 from ._results import (
     ProxySVARResult,
     CholeskySVARResult,
@@ -37,4 +44,6 @@ __all__ = [
     "SignRestrictionResult", "GKRobustBandsResult",
     "NonGaussianSVARResult", "SignZeroResult", "HeteroResult", "PanelSVARResult",
     "MaxShareResult", "MagMavSVARResult",
+    "ARRWResult", "arrw_volume_element", "log_arrw_volume_element", "sign_zero_arrw",
+    "ProxyARSetResult", "proxy_svar_ar_set",
 ]

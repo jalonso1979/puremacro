@@ -89,7 +89,7 @@ print(res_weak.to_frame(digits=3)[["h", "point", "dm_lower", "dm_upper", "set_ty
 
 ## 3. API & `ProxyARSetResult` Reference
 
-```python
+```text
 proxy_svar_ar_set(
     Y,
     z,

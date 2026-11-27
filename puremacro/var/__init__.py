@@ -34,6 +34,12 @@ from .functional import (
     FunctionalVARResult,
     estimate_functional_var,
 )
+from .scenario import (
+    ConditionalForecastResult,
+    conditional_forecast,
+    structural_scenario,
+    var_forecast,
+)
 from puremacro.lp.counterfactual import (
     OptimalPolicyPerturbationResult,
     PolicyCounterfactualResult,
@@ -59,6 +65,10 @@ __all__ = [
     "svar_sign_narrative",
     "FunctionalVARResult",
     "estimate_functional_var",
+    "ConditionalForecastResult",
+    "var_forecast",
+    "conditional_forecast",
+    "structural_scenario",
     "PolicyCounterfactualResult",
     "OptimalPolicyPerturbationResult",
     "mckay_wolf_counterfactual",

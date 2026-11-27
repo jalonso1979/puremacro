@@ -134,6 +134,12 @@ _USER_DOCS = [
     "macro_monitor.md",
     "hank_distributional_bridge.md",
     "trade_reallocation_incidence.md",
+    "local_ci.md",
+    "var_scenarios.md",
+    "var_arrw.md",
+    "proxy_svar_robust.md",
+    "bayesian_lp.md",
+    "yield_curve.md",
 ]
 
 

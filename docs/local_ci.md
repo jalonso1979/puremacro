@@ -82,10 +82,19 @@ annotations and `__dir__`) to load `build_climate_panel` and
 `numpy`, `pandas`, and `pyarrow` eagerly at `import puremacro`.
 
 ```python
+import os
+import subprocess
 import sys
+from pathlib import Path
 import puremacro
 
-assert "pandas" not in sys.modules
+repo_root = str(Path(puremacro.__file__).resolve().parents[1])
+env = dict(os.environ, PYTHONPATH=repo_root)
+subprocess.run(
+    [sys.executable, "-c", "import sys, puremacro; assert 'pandas' not in sys.modules"],
+    env=env,
+    check=True,
+)
 assert "build_climate_panel" in dir(puremacro)
 assert puremacro.__version__
 ```

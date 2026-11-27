@@ -33,6 +33,7 @@ from .counterfactual import (
     mckay_wolf_counterfactual,
 )
 from .sensitivity import lp_sensitivity_grid
+from .bayesian import BayesianLPResult, bayesian_lp
 
 __all__ = [
     "lp_hac", "LPResult", "panel_lp", "panel_lp_dk", "lp_iv", "lp_iv_lewbel", "panel_lp_iv",
@@ -51,4 +52,6 @@ __all__ = [
     "mckay_wolf_counterfactual",
     "barnichon_mesters_opp",
     "lp_sensitivity_grid",
+    "BayesianLPResult",
+    "bayesian_lp",
 ]
