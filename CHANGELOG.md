@@ -9,6 +9,137 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## 6.7.0 (2026-11-26)
+
+**Waggoner–Zha / Antolín-Díaz–Petrella–Rubio-Ramírez VAR conditional forecasts
+and structural scenarios, ARRW (2018) uniform sign-and-zero SVAR sampler with
+importance weights, Montiel Olea–Stock–Watson (2021) weak-IV-robust proxy-SVAR
+AR confidence sets, Bayesian local projections, Dynamic Nelson–Siegel / Svensson
+yield curves, local CI qualification tooling with lazy top-level imports, new
+MCP tools, metamorphic conformance suites, and targeted DSGE-SMC / BVAR / LP
+correctness fixes.**
+
+### Added
+
+- `puremacro.var.scenario` (`ConditionalForecastResult`, `var_forecast`,
+  `conditional_forecast`, `structural_scenario`, re-exported from `puremacro.var`)
+  implements Waggoner & Zha (1999) Gaussian conditional VAR forecasting and
+  Antolín-Díaz, Petrella & Rubio-Ramírez (2021, *JME*) structural scenario
+  analysis over `VarEstimateResult` fits, supporting driving vs. non-driving
+  shock subsets (`free_shocks`, `non_driving="unconditional"` / `"zero"`),
+  explicit `shock_paths` pins, SVD-based rank and feasibility gates
+  (`status` in `{"exact", "rank_deficient", "infeasible"}`), KL-divergence and
+  APR binomial `q` modesty diagnostics, `.to_frame()`, `.summary()`, `.plot()`,
+  and bilingual guides (`docs/var_scenarios.md`, `docs/es/var_scenarios.md`).
+- `puremacro.var.identify.arrw` (`sign_zero_arrw`, `ARRWResult`,
+  `arrw_volume_element`, `log_arrw_volume_element`, re-exported from
+  `puremacro.var.identify`) implements Arias, Rubio-Ramírez, and Waggoner
+  (2018, *Econometrica*) Bayesian SVAR inference under sign and zero
+  restrictions with Uniform-Normal-Inverse-Wishart posteriors (`prior="flat_niw"`
+  and `prior="minnesota"`), Algorithm 2 sequential null-space orthogonal
+  sampling, Section 4 / Theorem 3 scale-normalized manifold volume-element
+  importance weights (`weights="importance"` or `"unweighted"`), Kish ESS and
+  acceptance diagnostics, and bilingual guides (`docs/var_arrw.md`,
+  `docs/es/var_arrw.md`).
+- `puremacro.var.identify.proxy_robust` (`proxy_svar_ar_set`, `ProxyARSetResult`,
+  re-exported from `puremacro.var.identify`) adds weak-IV-robust
+  Anderson–Rubin confidence sets for Proxy-SVAR unit-effect impulse responses
+  following Montiel Olea, Stock & Watson (2021, *Journal of Econometrics*),
+  computing joint Newey–West / Eicker–Huber–White HAC covariances, exact
+  per-horizon quadratic inequality classifications (`"bounded"`,
+  `"union_of_rays"`, `"real_line"`, `"empty"`) with boundary endpoints,
+  Olea–Pflueger first-stage effective $F$ diagnostics, plug-in delta-method CIs,
+  and bilingual guides (`docs/proxy_svar_robust.md`,
+  `docs/es/proxy_svar_robust.md`).
+- `puremacro.lp.bayesian` (`bayesian_lp`, `BayesianLPResult`, re-exported from
+  `puremacro.lp`) implements Ferreira, Miranda-Agrippino & Ricco (2023/2025,
+  *REStat*) Bayesian Local Projections with per-horizon conjugate
+  Normal–Inverse-Gamma priors centered on auxiliary VAR-iterated projection
+  coefficients, empirical-Bayes marginal likelihood selection of $\lambda_h$
+  (`prior_lambda="ml"`), analytical Student-$t$ credible bands, optional IID
+  posterior draws, chronological index regularity enforcement, and bilingual
+  guides (`docs/bayesian_lp.md`, `docs/es/bayesian_lp.md`).
+- `puremacro.asset_pricing.yield_curve` (`nelson_siegel_loadings`,
+  `svensson_loadings`, `fit_dns`, `forecast_dns`, `DNSResult`,
+  `DNSForecastResult`, re-exported from `puremacro.asset_pricing`) implements
+  Nelson–Siegel (1987) and Svensson (1994) yield-curve loadings, Diebold & Li
+  (2006) two-step OLS + `VAR(1)`/`AR(1)` estimation, Diebold, Rudebusch & Aruoba
+  (2006) Gaussian state-space maximum likelihood estimation over
+  `puremacro.state_space`, multi-horizon yield curve forecasts, and bilingual
+  guides (`docs/yield_curve.md`, `docs/es/yield_curve.md`).
+- `puremacro.mcp_server` adds two bounded, read-only tools
+  (`var_conditional_forecast` and `proxy_svar_ar_set`) with schema caps,
+  JSON-safe serialization, and updated bilingual docs (`docs/mcp_server.md`,
+  `docs/es/mcp_server.md`).
+- `tools/local_ci.py` (`quick`, `track --paths ...`, and `full` local CI
+  profiles writing `report.json`, `report.md`, and per-step `.log` files under
+  `reviews/local-ci/`) and `tools/affected_tests.py` (AST import graph and
+  reverse-dependency closure test selection), documented in `docs/local_ci.md`
+  and `docs/es/local_ci.md`.
+
+### Fixed
+
+- `puremacro.dsge.smc` (`_draw_prior_particles`, `smc_estimate`, `SMCSampler`):
+  delegated prior-particle draws to `puremacro.dsge.priors._sample_prior` and
+  normalized `Mapping` prior specs via `ensure_prior` (with uniform
+  `mean`/`std` interval inference), replacing boundary-clipped normal rejection
+  and untruncated `beta`/`gamma`/`invgamma` draws with exact truncated
+  sampling, Dynare `(mean, std) -> (s, nu)` inverse-gamma parameterization,
+  real `weibull` support, fail-closed `ValueError` on unknown distributions, and
+  guaranteed finite `log_prior` on every initial particle.
+- `puremacro.var.bvar` (`_minnesota_log_marginal_likelihood`,
+  `minnesota_optimal_lambda`, `minnesota_gibbs`, `_inv_wishart`): removed
+  hardcoded unscaled ridges (`1e-8 * I` on `XtX_dummy`, `1e-12 * I` on
+  `S_post`/`S_pri`/`S`, and unconditional `jitter_sig * I`) in favor of direct
+  Cholesky factorization on positive-definite matrices, falling back to
+  escalating relative per-diagonal jitter (`_JITTER_REL_LEVELS`, recorded in
+  `_JITTER_DIAGNOSTICS` with a `RuntimeWarning`) only when Cholesky fails. On
+  ordinary-scale panels, `minnesota_posterior` (`0.0`), `minnesota_gibbs`
+  posterior means (`0.0`), `minnesota_optimal_lambda` selected
+  `(lambda1, lambda2, lambda3)` (identical across checked fixtures),
+  `_inv_wishart` draws (`<= 2.72e-11` relative), and `minnesota_gibbs` draws
+  (`<= 6.87e-12` relative) remain unchanged within floating-point precision;
+  `_minnesota_log_marginal_likelihood` and `minnesota_optimal_lambda["log_ml"]`
+  shift by `-0.5 * n * log(1 + 1e-8 * intercept_prior_std**2)` (e.g.,
+  `-0.009950` for `n=2`, `-0.014926` for `n=3`, `~2.8e-5` to `~8.4e-5`
+  relative) because removing `1e-8 * I` eliminates a 1% ridge bias on
+  `XtX_dummy[0, 0] = 1e-6`, restoring scale-Jacobian equivariance (`4.55e-13`
+  residual error at `c = 1e-5`).
+- `puremacro.lp` (`la_lp`, `la_lp_iv`, `lp_state_dep`, `lp_state_dep_iv`,
+  `lp_asymmetric`, `smooth_lp`, `lp_smooth`, `lp_quantile`): validated
+  `DatetimeIndex` and `PeriodIndex` inputs at every public entry point via
+  `check_regular_index(..., cumulative=False, allow_gaps=True)` before any
+  `.shift(...)`, `.reset_index(drop=True)`, or slicing, failing closed with
+  `ValueError` on unsorted, reversed, duplicate, or `NaT` dated indexes while
+  preserving existing `allow_gaps=True` behavior for strictly increasing gapped
+  series; passed `cumulative=False` in `lp_state_dep(..., state_lag > 0)` so
+  irregular-gap error messages no longer misreport `cumulative=True`.
+
+### Internal
+
+- `puremacro/__init__.py`: replaced eager top-level imports of
+  `build_climate_panel` and `build_financial_panel` with a PEP 562 `__getattr__`
+  lazy loader (preserving `__all__`, `__dir__()`, and `TYPE_CHECKING` stubs),
+  cutting `import puremacro` cumulative `-X importtime` from 330–396 ms to
+  6.5–7.7 ms while deferring `numpy`, `pandas`, and `pyarrow` loading until
+  first attribute access.
+- Added metamorphic and accounting conformance suites across LP, VAR/SVAR,
+  Bayesian/SMC, state-space, and trade engines in
+  `tests/test_conformance/test_metamorphic_{lp,var,bayes,statespace,trade}.py`.
+
+**Known limitations** (guarded by `@pytest.mark.xfail(strict=True)`):
+- `puremacro.var.identify.sign_zero`: sequential single-entry zero projection
+  can perturb previously satisfied zeros on multi-row zero patterns; use
+  `puremacro.var.identify.sign_zero_arrw` for exact multi-row zero
+  restrictions.
+- `puremacro.trade.optimal_tariffs.evaluate_national_welfare(..., metric="geary_khamis")`
+  with `base_equilibrium=None`: remains unanchored to baseline international
+  prices and scales linearly with nominal prices (use explicit
+  `base_equilibrium=...` or Hicksian EV welfare metrics).
+- `puremacro.asset_pricing.yield_curve`: Diebold & Li's conventional
+  `lam = 0.0609` maximizes curvature at 30 months on the discrete 3–120m
+  maturity grid while the exact continuous maximum lies at `~29.4463` months.
+
 ## 6.6.0 (2026-11-15)
 
 **Empirical distributional LP–HANK household incidence bridge, dynamic trade
