@@ -46,6 +46,7 @@ import pandas as pd
 from scipy.interpolate import BSpline
 from scipy.stats import norm
 
+from ._common import check_regular_index
 from ._results import LPResult
 
 _SELECTION_CRITERIA = ("aic", "bic", "gcv", "cv")
@@ -713,6 +714,51 @@ def _compute_bootstrap_ci(
 # ---------------------------------------------------------------------------
 # Public estimator
 # ---------------------------------------------------------------------------
+def _validate_smooth_lp_indexes(df: Any, y: Any, x: Any, controls: Any) -> None:
+    """Validate dated indexes on DataFrame/Series inputs before positional coercion."""
+    for arg in (df, y, x, controls):
+        if isinstance(arg, (pd.DataFrame, pd.Series)):
+            check_regular_index(arg.index, "smooth_lp", cumulative=False, allow_gaps=True)
+
+    dated = (pd.DatetimeIndex, pd.PeriodIndex)
+    if isinstance(df, pd.DataFrame):
+        if isinstance(df.index, dated):
+            for arg in (y, x, controls):
+                if (
+                    isinstance(arg, (pd.DataFrame, pd.Series))
+                    and isinstance(arg.index, dated)
+                    and not arg.index.equals(df.index)
+                ):
+                    raise ValueError(
+                        "smooth_lp: input Series/DataFrame index does not match df index; "
+                        "align them explicitly before estimation."
+                    )
+        return
+
+    if (y is not None) != (x is not None):
+        shock = y if y is not None else x
+        if isinstance(df, pd.Series) and isinstance(shock, pd.Series):
+            if len(df) != len(shock) or not df.index.equals(shock.index):
+                raise ValueError(
+                    "smooth_lp: Series inputs y and x have mismatched lengths or indexes; "
+                    "align them explicitly before estimation."
+                )
+        series_index: pd.Index | None = None
+        if isinstance(df, pd.Series):
+            series_index = df.index
+        elif isinstance(shock, pd.Series):
+            series_index = shock.index
+        if (
+            series_index is not None
+            and isinstance(controls, (pd.DataFrame, pd.Series))
+            and not controls.index.equals(series_index)
+        ):
+            raise ValueError(
+                "smooth_lp: controls index does not match y/x Series index; "
+                "align them explicitly before estimation."
+            )
+
+
 def _normalise_lambda(lam: float | str | None) -> float | None:
     """Return None for automatic selection, else a validated non-negative float."""
     if lam is None:
@@ -896,6 +942,7 @@ def smooth_lp(
     h_arr = np.array(horizons_list, dtype=float)
 
     # 1. Coerce inputs, prepare data and partial out controls via FWL
+    _validate_smooth_lp_indexes(df, y, x, controls)
     work, y_col, x_col, ctl_cols, y_name, x_name = _coerce_inputs(df, y, x, controls)
     data = _prepare_lp_data(
         work, y_col, x_col, horizons_list, n_lags, ctl_cols, balanced=bool(gls),

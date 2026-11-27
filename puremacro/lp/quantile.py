@@ -20,7 +20,7 @@ import pandas as pd
 from scipy.optimize import linprog
 
 from ._results import LPResult
-from ._common import resolve_lp_kwargs
+from ._common import check_regular_index, resolve_lp_kwargs
 
 
 def _qreg(y: np.ndarray, X: np.ndarray, tau: float) -> np.ndarray:
@@ -70,6 +70,8 @@ def lp_quantile(
     """
     horizons, n_lags, alpha = resolve_lp_kwargs(
         horizons, n_lags, alpha, lags=lags, horizon=horizon, ci=ci, name="lp_quantile")
+    if isinstance(df, (pd.DataFrame, pd.Series)):
+        check_regular_index(df.index, "lp_quantile", cumulative=False, allow_gaps=True)
     horizons = list(horizons)
     ctl = list(controls or [])
     rng = np.random.default_rng(seed)

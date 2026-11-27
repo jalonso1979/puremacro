@@ -90,7 +90,7 @@ from scipy.stats import chi2, norm
 
 from .._linalg import inv_xtx
 from ..inference._ols_helpers import tsls_hac
-from ._common import resolve_lp_kwargs
+from ._common import check_regular_index, resolve_lp_kwargs
 from ._results import LPResult
 from .iv import _compute_anderson_rubin_multi, mop_critical_values
 
@@ -310,6 +310,22 @@ def la_lp(
     extra_lags = _nonneg_int(extra_lags, "extra_lags")
     p_aug = n_lags + extra_lags
     control_lags = p_aug if control_lags is None else _nonneg_int(control_lags, "control_lags")
+
+    if z is None:
+        has_iv = False
+        z_names: list[str] = []
+    else:
+        has_iv = True
+        z_names = [z] if isinstance(z, str) else list(z)
+
+    if isinstance(df, (pd.DataFrame, pd.Series)):
+        check_regular_index(
+            df.index,
+            "la_lp_iv" if has_iv else "la_lp",
+            cumulative=False,
+            allow_gaps=True,
+        )
+
     if extra_lags == 0:
         warnings.warn(
             "la_lp: extra_lags=0 switches off the Montiel Olea-Plagborg-Møller "
@@ -326,12 +342,6 @@ def la_lp(
     do_ar = anderson_rubin or weak_iv_robust
     own = y == x  # response of a series to its own innovation: lags enter once
 
-    if z is None:
-        has_iv = False
-        z_names: list[str] = []
-    else:
-        has_iv = True
-        z_names = [z] if isinstance(z, str) else list(z)
     k_z = len(z_names)
     cv_10, cv_20 = mop_critical_values(k_z) if has_iv else (np.nan, np.nan)
 
