@@ -33,8 +33,98 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy.special import gammaln
 
 from .._linalg import inv_xtx, safe_cholesky
+
+
+_JITTER_REL_LEVELS: tuple[float, ...] = (1e-12, 1e-10, 1e-8, 1e-6, 1e-4)
+_JITTER_DIAGNOSTICS: list[dict[str, Any]] = []
+
+
+def _record_jitter(name: str, eps: float) -> None:
+    """Record and warn whenever relative per-diagonal Cholesky jitter is needed."""
+    _JITTER_DIAGNOSTICS.append({"matrix": name, "rel_eps": float(eps)})
+    warnings.warn(
+        f"{name}: Cholesky factorization failed; applied escalating relative "
+        f"per-diagonal jitter eps={eps:.1e}.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+def _cholesky_with_relative_jitter(
+    matrix: np.ndarray,
+    *,
+    name: str,
+) -> tuple[np.ndarray, float | None]:
+    """Compute lower Cholesky factor directly; apply relative per-diagonal jitter only on failure."""
+    A = np.asarray(matrix, dtype=float)
+    if A.ndim != 2 or A.shape[0] != A.shape[1] or A.shape[0] == 0:
+        raise ValueError(f"{name}: expected non-empty square matrix, got shape {A.shape}")
+    if not np.all(np.isfinite(A)):
+        raise ValueError(f"{name}: matrix contains non-finite entries")
+    A_sym = 0.5 * (A + A.T)
+    try:
+        L = np.linalg.cholesky(A_sym)
+        if np.all(np.isfinite(L)):
+            return L, None
+    except np.linalg.LinAlgError:
+        pass
+
+    diag = np.diag(A_sym)
+    pos = diag[diag > 0.0]
+    fallback = (
+        float(np.mean(pos))
+        if pos.size
+        else float(np.linalg.norm(A_sym, ord="fro")) / max(A_sym.shape[0], 1)
+    )
+    if not np.isfinite(fallback) or fallback <= 0.0:
+        raise np.linalg.LinAlgError(
+            f"{name}: matrix is not positive definite and has no positive diagonal scale "
+            f"(shape {A_sym.shape})."
+        )
+    diag_scale = np.where(diag > 0.0, diag, fallback)
+    for eps in _JITTER_REL_LEVELS:
+        try:
+            L = np.linalg.cholesky(A_sym + np.diag(eps * diag_scale))
+            if np.all(np.isfinite(L)):
+                _record_jitter(name, eps)
+                return L, eps
+        except np.linalg.LinAlgError:
+            continue
+
+    raise np.linalg.LinAlgError(
+        f"{name}: matrix is not positive definite even after escalating relative "
+        f"per-diagonal jitter (shape {A_sym.shape})."
+    )
+
+
+def _validate_bvar_inputs(
+    Y_arr: np.ndarray,
+    p: int,
+    lambda1: float,
+    intercept_prior_std: float,
+    *,
+    caller: str,
+) -> None:
+    """Validate common BVAR panel and hyperparameter inputs (fail-closed)."""
+    if p < 1:
+        raise ValueError(f"{caller}: lag order p must be >= 1, got {p!r}")
+    if Y_arr.ndim != 2 or Y_arr.shape[1] < 1:
+        raise ValueError(f"{caller}: Y must be a 2D array with >= 1 column, got shape {Y_arr.shape}")
+    if Y_arr.shape[0] <= p:
+        raise ValueError(
+            f"{caller}: Y must have more rows than lags (T={Y_arr.shape[0]} <= p={p})"
+        )
+    if not np.all(np.isfinite(Y_arr)):
+        raise ValueError(f"{caller}: Y contains non-finite entries")
+    if not np.isfinite(lambda1) or lambda1 <= 0.0:
+        raise ValueError(f"{caller}: lambda1 must be finite and > 0, got {lambda1!r}")
+    if not np.isfinite(intercept_prior_std) or intercept_prior_std <= 0.0:
+        raise ValueError(
+            f"{caller}: intercept_prior_std must be finite and > 0, got {intercept_prior_std!r}"
+        )
 
 
 def _niw_lambda2(lambda2: float, caller: str, stacklevel: int = 3) -> float:
@@ -125,6 +215,11 @@ def minnesota_posterior(
         raise ValueError("Must specify lag order via positional `p` or keyword `lags=...`")
 
     Y_arr = np.asarray(Y, dtype=float)
+    _validate_bvar_inputs(
+        Y_arr, p, float(lambda1), float(intercept_prior_std), caller="minnesota_posterior",
+    )
+    if not np.isfinite(lambda2) or lambda2 <= 0.0:
+        raise ValueError(f"minnesota_posterior: lambda2 must be finite and > 0, got {lambda2!r}")
     T, n = Y_arr.shape
 
     # Estimate per-variable sigma_i from univariate AR(p)
@@ -371,10 +466,18 @@ def minnesota_gibbs(
     if p is None:
         raise ValueError("Must specify lag order via positional `p` or keyword `lags=...`")
 
+    if n_draws < 1:
+        raise ValueError(f"minnesota_gibbs: n_draws must be >= 1, got {n_draws!r}")
+    if burn < 0:
+        raise ValueError(f"minnesota_gibbs: burn must be >= 0, got {burn!r}")
+
     lambda2 = _niw_lambda2(lambda2, "minnesota_gibbs")
     if rng is None:
         rng = np.random.default_rng()
     Y_arr = np.asarray(Y, dtype=float)
+    _validate_bvar_inputs(
+        Y_arr, p, float(lambda1), float(intercept_prior_std), caller="minnesota_gibbs",
+    )
     T, n = Y_arr.shape
     sigmas = np.array([_univariate_sigma(Y_arr[:, i], p) for i in range(n)])
     Y_dep, X, Yd, Xd = _build_minnesota_dummies(
@@ -391,10 +494,11 @@ def minnesota_gibbs(
     # 4.4.0 the "+ 2" was missing (docs/ADVISORY.md).
     nu_post = Y_aug.shape[0] + 2 - X_aug.shape[1]
 
-    # Pre-Cholesky once with scale-invariant relative jitter; redraw each iter
-    diag_kron = np.diag(XtX_inv)
-    jitter_kron = 1e-12 * float(np.max(diag_kron)) if diag_kron.size else 0.0
-    L_kron = safe_cholesky(XtX_inv, name="bvar_XtX_inv", jitter=jitter_kron)
+    # Direct Cholesky on PD posterior factor; relative per-diagonal jitter only if Cholesky fails.
+    try:
+        L_kron = safe_cholesky(XtX_inv, name="bvar_XtX_inv")
+    except np.linalg.LinAlgError:
+        L_kron, _ = _cholesky_with_relative_jitter(XtX_inv, name="bvar_XtX_inv")
 
     A_draws = np.empty((n_draws, p, n, n))
     Sigma_draws = np.empty((n_draws, n, n))
@@ -403,9 +507,13 @@ def minnesota_gibbs(
     total = n_draws + burn
     # Batched vectorized sampling from NIW conjugate posterior
     Sigma_all = _inv_wishart(S_post, nu_post, rng, size=total)
-    mean_diag = np.mean(np.diagonal(Sigma_all, axis1=1, axis2=2))
-    jitter_sig = 1e-12 * float(mean_diag) if mean_diag > 0 else 1e-12
-    L_sig_all = np.linalg.cholesky(Sigma_all + jitter_sig * np.eye(n))
+    try:
+        L_sig_all = np.linalg.cholesky(Sigma_all)
+    except np.linalg.LinAlgError:
+        L_sig_all = np.stack([
+            _cholesky_with_relative_jitter(Sigma_all[m], name="bvar_Sigma_draw")[0]
+            for m in range(total)
+        ])
     Z_all = rng.standard_normal((total, B_post.shape[0], n))
     B_all = B_post[None, :, :] + L_kron @ Z_all @ L_sig_all.transpose(0, 2, 1)
 
@@ -437,17 +545,33 @@ def _inv_wishart(
     size: int | None = None,
 ) -> np.ndarray:
     """Draw Sigma ~ IW(S, df) via Bartlett decomposition of W = inv(Sigma) ~ W(inv(S), df)."""
-    n = S.shape[0]
-    S_inv = np.linalg.inv(S + 1e-12 * np.eye(n))
-    L = np.linalg.cholesky(S_inv)
+    S_arr = np.asarray(S, dtype=float)
+    if S_arr.ndim != 2 or S_arr.shape[0] != S_arr.shape[1] or S_arr.shape[0] == 0:
+        raise ValueError(f"_inv_wishart: S must be a non-empty square matrix, got shape {S_arr.shape}")
+    n = S_arr.shape[0]
+    if df <= n - 1:
+        raise ValueError(
+            f"_inv_wishart: degrees of freedom df={df!r} must exceed matrix dimension - 1 ({n - 1})"
+        )
+    if size is not None and size < 1:
+        raise ValueError(f"_inv_wishart: size must be >= 1 when specified, got {size!r}")
+
+    L_S, _ = _cholesky_with_relative_jitter(S_arr, name="bvar_inv_wishart_S")
+    eye_n = np.eye(n)
+    L_S_inv = np.linalg.solve(L_S, eye_n)
+    S_inv = L_S_inv.T @ L_S_inv
+    L, _ = _cholesky_with_relative_jitter(S_inv, name="bvar_inv_wishart_S_inv")
+
     if size is None:
         A = np.zeros((n, n))
         for i in range(n):
             A[i, i] = np.sqrt(rng.chisquare(df - i))
             for j in range(i):
                 A[i, j] = rng.standard_normal()
-        W = L @ A @ A.T @ L.T
-        return np.linalg.inv(W)
+        LA = L @ A
+        LA_inv = np.linalg.solve(LA, eye_n)
+        Sigma = LA_inv.T @ LA_inv
+        return 0.5 * (Sigma + Sigma.T)
     else:
         A_batch = np.zeros((size, n, n))
         for i in range(n):
@@ -455,8 +579,10 @@ def _inv_wishart(
             for j in range(i):
                 A_batch[:, i, j] = rng.standard_normal(size=size)
         LA = L @ A_batch
-        W_batch = LA @ LA.transpose(0, 2, 1)
-        return np.linalg.inv(W_batch)
+        eye_batch = np.broadcast_to(eye_n, (size, n, n))
+        LA_inv = np.linalg.solve(LA, eye_batch)
+        Sigma_batch = LA_inv.transpose(0, 2, 1) @ LA_inv
+        return 0.5 * (Sigma_batch + Sigma_batch.transpose(0, 2, 1))
 
 
 def _minnesota_log_marginal_likelihood(
@@ -484,6 +610,11 @@ def _minnesota_log_marginal_likelihood(
     cannot encode another value; a ``UserWarning`` is raised and 1 used).
     """
     _niw_lambda2(lambda2, "_minnesota_log_marginal_likelihood")
+    Y_arr = np.asarray(Y_arr, dtype=float)
+    _validate_bvar_inputs(
+        Y_arr, p, float(lambda1), float(intercept_prior_std),
+        caller="_minnesota_log_marginal_likelihood",
+    )
     T, n = Y_arr.shape
     sigmas = np.array([_univariate_sigma(Y_arr[:, i], p) for i in range(n)])
     Y_dep, X, Yd, Xd = _build_minnesota_dummies(
@@ -495,16 +626,21 @@ def _minnesota_log_marginal_likelihood(
     k = X.shape[1]
     T_eff = X.shape[0]
     T_aug = X_aug.shape[0]
-    # OLS on augmented system.
+    # OLS on augmented and dummy systems via direct Cholesky (no unscaled ridges).
     XtX_dummy = Xd.T @ Xd
+    XtX_aug = X_aug.T @ X_aug
     try:
         XtX_aug_inv = inv_xtx(X_aug, name="bvar_marginal_likelihood")
-        XtX_dummy_inv = np.linalg.inv(XtX_dummy + 1e-8 * np.eye(k))
+        L_xd, _ = _cholesky_with_relative_jitter(XtX_dummy, name="bvar_XtX_dummy")
+        L_xa, _ = _cholesky_with_relative_jitter(XtX_aug, name="bvar_XtX_aug")
     except np.linalg.LinAlgError:
         # Marginal-likelihood loop must keep iterating on bad
         # hyperparameters; return -inf so the optimiser rejects them.
         return -np.inf
-    XtX_aug = X_aug.T @ X_aug
+
+    L_xd_inv = np.linalg.solve(L_xd, np.eye(k))
+    XtX_dummy_inv = L_xd_inv.T @ L_xd_inv
+
     B_aug = XtX_aug_inv @ X_aug.T @ Y_aug
     resid_aug = Y_aug - X_aug @ B_aug
     S_post = resid_aug.T @ resid_aug
@@ -512,16 +648,26 @@ def _minnesota_log_marginal_likelihood(
     B_pri = XtX_dummy_inv @ Xd.T @ Yd
     resid_pri = Yd - Xd @ B_pri
     S_pri = resid_pri.T @ resid_pri
-    sign_post, logdet_post = np.linalg.slogdet(S_post + 1e-12 * np.eye(n))
-    sign_pri, logdet_pri = np.linalg.slogdet(S_pri + 1e-12 * np.eye(n))
-    sign_xa, logdet_xa = np.linalg.slogdet(XtX_aug)
-    sign_xd, logdet_xd = np.linalg.slogdet(XtX_dummy + 1e-8 * np.eye(k))
-    if sign_post <= 0 or sign_pri <= 0 or sign_xa <= 0 or sign_xd <= 0:
+    try:
+        L_post, _ = _cholesky_with_relative_jitter(S_post, name="bvar_S_post")
+        L_pri, _ = _cholesky_with_relative_jitter(S_pri, name="bvar_S_pri")
+    except np.linalg.LinAlgError:
+        return -np.inf
+
+    logdet_post = 2.0 * float(np.sum(np.log(np.diag(L_post))))
+    logdet_pri = 2.0 * float(np.sum(np.log(np.diag(L_pri))))
+    logdet_xa = 2.0 * float(np.sum(np.log(np.diag(L_xa))))
+    logdet_xd = 2.0 * float(np.sum(np.log(np.diag(L_xd))))
+    if not (
+        np.isfinite(logdet_post)
+        and np.isfinite(logdet_pri)
+        and np.isfinite(logdet_xa)
+        and np.isfinite(logdet_xd)
+    ):
         return -np.inf
     # Up to an additive constant
     nu_post = T_aug - k
     nu_pri = Xd.shape[0] - k
-    from scipy.special import gammaln
     log_mvgamma = lambda v, p_: (p_ * (p_ - 1) / 4) * np.log(np.pi) + sum(
         gammaln(v / 2 + (1 - i) / 2) for i in range(1, p_ + 1)
     )
@@ -581,6 +727,9 @@ def minnesota_optimal_lambda(
     lambda2_grid = (1.0,)
 
     Y_arr = np.asarray(Y, dtype=float)
+    _validate_bvar_inputs(
+        Y_arr, p, 1.0, float(intercept_prior_std), caller="minnesota_optimal_lambda",
+    )
     best: tuple[float, Any] = (-np.inf, None)
     grid = []
     for l1 in lambda1_grid:
