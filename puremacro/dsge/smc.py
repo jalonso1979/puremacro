@@ -54,7 +54,16 @@ import scipy.linalg
 import scipy.optimize
 import scipy.stats
 
-from puremacro.dsge.priors import log_prior, Prior, NormalPrior, BetaPrior, GammaPrior, UniformPrior
+from puremacro.dsge.priors import (
+    BetaPrior,
+    GammaPrior,
+    NormalPrior,
+    Prior,
+    UniformPrior,
+    _sample_prior,
+    ensure_prior,
+    log_prior,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -220,69 +229,48 @@ def solve_adaptive_phi(
 # Prior Sampling and Helper Routines
 # ---------------------------------------------------------------------------
 
+def _coerce_prior_spec(spec: Any) -> Prior:
+    """Convert a Prior instance or Mapping prior spec into a normalized Prior."""
+    if isinstance(spec, Prior):
+        return spec
+    if isinstance(spec, Mapping):
+        if "dist" not in spec or not isinstance(spec["dist"], str):
+            raise ValueError(
+                f"prior spec must declare string 'dist', got {spec!r}"
+            )
+        dist_raw = spec["dist"].strip().lower()
+        if dist_raw == "uniform":
+            lb_raw = float(spec.get("lb", -math.inf))
+            ub_raw = float(spec.get("ub", math.inf))
+            if not (math.isfinite(lb_raw) and math.isfinite(ub_raw)):
+                mean_raw = float(spec.get("mean", math.nan))
+                std_raw = float(spec.get("std", math.nan))
+                if math.isfinite(mean_raw) and math.isfinite(std_raw) and std_raw > 0.0:
+                    half = math.sqrt(3.0) * std_raw
+                    spec = {**spec, "lb": mean_raw - half, "ub": mean_raw + half}
+                else:
+                    raise ValueError(
+                        f"uniform prior requires finite lb < ub, got lb={lb_raw!r}, ub={ub_raw!r}"
+                    )
+        return ensure_prior(dict(spec))
+    raise TypeError(f"expected Prior or Mapping, got {type(spec).__name__}")
+
+
 def _draw_prior_particles(
     priors: Mapping[str, Any],
     n_particles: int,
     rng: np.random.Generator,
 ) -> tuple[np.ndarray, tuple[str, ...]]:
-    """Draw initial particles from declared prior distributions."""
+    """Draw initial particles exactly from declared prior distributions."""
+    if n_particles < 0:
+        raise ValueError(
+            f"_draw_prior_particles: n_particles must be >= 0, got {n_particles!r}"
+        )
     names = tuple(priors.keys())
     d = len(names)
     particles = np.empty((n_particles, d), dtype=float)
-
     for j, name in enumerate(names):
-        spec = priors[name]
-        dist = spec.get("dist") if isinstance(spec, dict) else getattr(spec, "dist", "normal")
-        mean_val = (spec.get("mean") if isinstance(spec, dict) else getattr(spec, "mean", 0.0))
-        mean = float(mean_val) if mean_val is not None else 0.0
-        std_val = (spec.get("std") if isinstance(spec, dict) else getattr(spec, "std", 1.0))
-        std = float(std_val) if std_val is not None else 1.0
-        lb = float(spec.get("lb", -math.inf) if isinstance(spec, dict) else getattr(spec, "lb", -math.inf))
-        ub = float(spec.get("ub", math.inf) if isinstance(spec, dict) else getattr(spec, "ub", math.inf))
-
-        if dist == "uniform":
-            particles[:, j] = rng.uniform(lb, ub, size=n_particles)
-        elif dist == "beta":
-            shift = float(spec.get("shift", 0.0) if isinstance(spec, dict) else getattr(spec, "_extra", {}).get("shift", 0.0))
-            scale = float(spec.get("scale", 1.0) if isinstance(spec, dict) else getattr(spec, "_extra", {}).get("scale", 1.0))
-            m0 = (mean - shift) / scale
-            s0 = std / scale
-            m0 = np.clip(m0, 1e-5, 1.0 - 1e-5)
-            max_s2 = m0 * (1.0 - m0)
-            s0 = min(s0, math.sqrt(max_s2) * 0.95)
-            s2 = s0 ** 2
-            a = m0 * (m0 * (1.0 - m0) / s2 - 1.0)
-            b = (1.0 - m0) * (m0 * (1.0 - m0) / s2 - 1.0)
-            a, b = max(a, 1e-4), max(b, 1e-4)
-            particles[:, j] = shift + scale * rng.beta(a, b, size=n_particles)
-        elif dist == "gamma":
-            shift = float(spec.get("shift", 0.0) if isinstance(spec, dict) else getattr(spec, "_extra", {}).get("shift", 0.0))
-            eff_mean = max(mean - shift, 1e-5)
-            k = (eff_mean / std) ** 2
-            theta = (std ** 2) / eff_mean
-            particles[:, j] = shift + rng.gamma(k, theta, size=n_particles)
-        elif dist == "invgamma":
-            s_val = float(spec.get("s", 0.1) if isinstance(spec, dict) else getattr(spec, "_extra", {}).get("s", 0.1))
-            nu_val = float(spec.get("nu", 2.0) if isinstance(spec, dict) else getattr(spec, "_extra", {}).get("nu", 2.0))
-            kind = spec.get("kind", "type1") if isinstance(spec, dict) else getattr(spec, "_extra", {}).get("kind", "type1")
-            gamma_draws = rng.gamma(nu_val / 2.0, 2.0 / max(s_val, 1e-8), size=n_particles)
-            v = 1.0 / np.maximum(gamma_draws, 1e-12)
-            particles[:, j] = np.sqrt(v) if kind == "type1" else v
-        else:
-            # Normal default with truncation check
-            draws = rng.normal(mean, std, size=n_particles)
-            if math.isfinite(lb) or math.isfinite(ub):
-                mask = (draws < lb) | (draws > ub)
-                for _ in range(50):
-                    if not np.any(mask):
-                        break
-                    draws[mask] = rng.normal(mean, std, size=int(np.sum(mask)))
-                    mask = (draws < lb) | (draws > ub)
-                if np.any(mask):
-                    draws[mask] = np.clip(draws[mask], lb if math.isfinite(lb) else mean - 3 * std,
-                                          ub if math.isfinite(ub) else mean + 3 * std)
-            particles[:, j] = draws
-
+        particles[:, j] = _sample_prior(priors[name], n_particles, rng)
     return particles, names
 
 
@@ -613,11 +601,14 @@ def smc_estimate(
         raise ValueError(f"n_particles must be > 1, got {n_particles}")
     if n_stages < 1:
         raise ValueError(f"n_stages must be >= 1, got {n_stages}")
+    if not priors:
+        raise ValueError("smc_estimate: priors must be non-empty")
 
     rng = np.random.default_rng(seed)
 
-    # 1. Initialize particle cloud from priors
-    particles, param_names = _draw_prior_particles(priors, n_particles, rng)
+    # 1. Initialize particle cloud from normalized priors
+    parsed_priors = {name: _coerce_prior_spec(spec) for name, spec in priors.items()}
+    particles, param_names = _draw_prior_particles(parsed_priors, n_particles, rng)
     n_params = len(param_names)
 
     # Check if log_lik accepts array or dict
@@ -635,7 +626,7 @@ def smc_estimate(
 
     def eval_lp(theta_vec: np.ndarray) -> float:
         par_dict = {name: float(theta_vec[j]) for j, name in enumerate(param_names)}
-        lp = float(log_prior(par_dict, dict(priors)))
+        lp = float(log_prior(par_dict, parsed_priors))
         return lp if np.isfinite(lp) else -np.inf
 
     ll_particles = np.empty(n_particles, dtype=float)
