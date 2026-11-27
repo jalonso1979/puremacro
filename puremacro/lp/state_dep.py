@@ -368,8 +368,13 @@ def lp_state_dep(
             f"lp_state_dep: unknown transition {transition!r}; use 'logistic' or 'threshold'")
     interact = _check_interact(interact, "lp_state_dep")
     state_lag = _check_state_lag(state_lag, "lp_state_dep")
-    if state_lag > 0:
-        check_regular_index(df.index, "lp_state_dep")
+    if isinstance(df, (pd.DataFrame, pd.Series)):
+        check_regular_index(
+            df.index,
+            "lp_state_dep",
+            cumulative=False,
+            allow_gaps=(state_lag == 0),
+        )
     ctl = list(controls or [])
     z_crit = norm.ppf(1 - alpha / 2)
     state_series = df[state].shift(state_lag) if state_lag > 0 else df[state]
@@ -765,8 +770,16 @@ def lp_state_dep_iv(
     ctl = list(controls or [])
     z_crit = norm.ppf(1 - alpha / 2)
     extra = ("first_stage_f_H", "first_stage_f_L", "cond_f_H", "cond_f_L") + _DIFF_COLS
-    if cumulative or state_lag > 0:
-        check_regular_index(df.index, "lp_state_dep_iv")
+    if isinstance(df, (pd.DataFrame, pd.Series)):
+        if cumulative or state_lag > 0:
+            check_regular_index(df.index, "lp_state_dep_iv")
+        else:
+            check_regular_index(
+                df.index,
+                "lp_state_dep_iv",
+                cumulative=False,
+                allow_gaps=True,
+            )
     state_series = df[state].shift(state_lag) if state_lag > 0 else df[state]
     s_mean, s_sd = _state_scale(state_series, func="lp_state_dep_iv", state_name=state)
     cutoff = s_mean if threshold is None else float(threshold)

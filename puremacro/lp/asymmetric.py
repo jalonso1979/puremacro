@@ -19,7 +19,7 @@ from scipy.stats import norm
 
 from ..inference._ols_helpers import ols_hac
 from ._results import LPResult
-from ._common import resolve_lp_kwargs
+from ._common import check_regular_index, resolve_lp_kwargs
 
 
 def lp_asymmetric(
@@ -48,6 +48,8 @@ def lp_asymmetric(
     """
     horizons, n_lags, alpha = resolve_lp_kwargs(
         horizons, n_lags, alpha, lags=lags, horizon=horizon, ci=ci, name="lp_asymmetric")
+    if isinstance(df, (pd.DataFrame, pd.Series)):
+        check_regular_index(df.index, "lp_asymmetric", cumulative=False, allow_gaps=True)
     horizons = list(horizons)
     ctl = list(controls or [])
     z_crit = norm.ppf(1 - alpha / 2)

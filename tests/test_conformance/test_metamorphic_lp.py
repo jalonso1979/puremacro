@@ -1017,15 +1017,6 @@ class TestLPShuffledDatetimeIndexContract:
         r1 = lp_did(did_shuf, y="y", treat="treat", unit="unit", time="time", horizon=3, pre_window=2)
         pd.testing.assert_frame_equal(pd.DataFrame(r1.estimates), pd.DataFrame(r0.estimates))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Time-series LP estimators (la_lp, la_lp_iv, lp_state_dep[state_lag=0], "
-            "lp_state_dep_iv[state_lag=0], lp_asymmetric, smooth_lp, lp_quantile) "
-            "shift rows positionally without calling check_regular_index or sort_index, "
-            "silently producing corrupted estimates on a shuffled DatetimeIndex."
-        ),
-    )
     @pytest.mark.parametrize(
         "name,fn",
         [
