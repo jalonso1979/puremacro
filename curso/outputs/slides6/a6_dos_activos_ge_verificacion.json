@@ -1,0 +1,128 @@
+{
+  "nodos": [
+    105,
+    55,
+    7
+  ],
+  "huellas_sha256": {
+    "a6_dos_activos_equilibrio_general.csv": "7ee3617a151310b28c36420b7ace5aa440e34a5529075da6d9adf246a6e7dcc2",
+    "a6_dos_activos_equilibrio_general_resumen.json": "cf9452603343d2ba096b1223c9c97bdf2f37258cc7387056c98e4308d16f9fbf"
+  },
+  "tolerancia": 2e-06,
+  "max_error": 1.1059642091026944e-08,
+  "verificado": true,
+  "estacionario": {
+    "Bellman": 2.4089175099106797e-10,
+    "masa": 2.472479611169841e-12,
+    "salario": 1.7242252070559516e-10,
+    "retorno": 2.3887072875261595e-11,
+    "masa_elegible": 2.7755575615628914e-17
+  },
+  "hogares": {
+    "dual_value": 2.1316282072803006e-14,
+    "household_budget": 2.842170943040401e-14,
+    "hours_optimality": 1.2212453270876722e-15,
+    "dual_states": 410424
+  },
+  "programas": {
+    "Q1 completa": {
+      "periodos": 115,
+      "errores": {
+        "salario": 1.987498610134253e-09,
+        "tasa": 2.747650440504401e-10,
+        "bienes": 1.0422930962761257e-08,
+        "ahorro": 1.7763568394002505e-15,
+        "masa": 2.2042367930907858e-12,
+        "log_K_L": 4.2311656311270346e-09,
+        "fisco": 1.0422930252391993e-08,
+        "presupuesto_comun": 0.0,
+        "ruta_publicada": 1.7141843500212417e-13,
+        "aportes_consumo": 1.5113778284447932e-16,
+        "bienestar_pb": 6.35131947035461e-11
+      },
+      "capital_terminal_pct": 1.0199905875474258e-05,
+      "distancia_L1_terminal": 3.866652405557349e-07,
+      "costo_intermediacion_impacto": 0.019186012580034422,
+      "bienestar_pb": {
+        "Todos": 2.6000317510703566,
+        "Q1": 15.705563232600948,
+        "Q2-Q5": -1.572514930199334
+      },
+      "aportes_al_consumo_agregado_por_peso": {
+        "Q1": 0.7862535252259111,
+        "Q2-Q5": -0.45823837868312967
+      }
+    },
+    "Q1 libre": {
+      "periodos": 115,
+      "errores": {
+        "salario": 1.8837702508989196e-09,
+        "tasa": 2.609328170199987e-10,
+        "bienes": 3.956731831067373e-09,
+        "ahorro": 1.7763568394002505e-15,
+        "masa": 2.2042367930907858e-12,
+        "log_K_L": 4.013152913036915e-09,
+        "fisco": 3.956730258540542e-09,
+        "presupuesto_comun": 8.673617379884035e-19,
+        "ruta_publicada": 1.8118839761882555e-13,
+        "aportes_consumo": 4.92227786308419e-17,
+        "bienestar_pb": 6.24220675149445e-11
+      },
+      "capital_terminal_pct": 2.954449573877582e-07,
+      "distancia_L1_terminal": 1.5015084954944165e-07,
+      "costo_intermediacion_impacto": 0.019186012580034422,
+      "bienestar_pb": {
+        "Todos": 2.8413442092419143,
+        "Q1": 16.763879669251075,
+        "Q2-Q5": -1.5908442142170527
+      },
+      "aportes_al_consumo_agregado_por_peso": {
+        "Q1": 0.2769861384757692,
+        "Q2-Q5": -0.4723068265998734
+      }
+    },
+    "Universal": {
+      "periodos": 115,
+      "errores": {
+        "salario": 1.7070993507672938e-09,
+        "tasa": 2.364111545416492e-10,
+        "bienes": 1.1059642091026944e-08,
+        "ahorro": 1.7763568394002505e-15,
+        "masa": 2.2042367930907858e-12,
+        "log_K_L": 3.63650044072419e-09,
+        "fisco": 1.105963944383892e-08,
+        "presupuesto_comun": 1.1456113835350834e-14,
+        "ruta_publicada": 1.8474111129762605e-13,
+        "aportes_consumo": 1.0278236595162582e-16,
+        "bienestar_pb": 6.244404993083208e-11,
+        "grupos_liquidez": 1.0321604682062002e-16
+      },
+      "capital_terminal_pct": -6.650297534882554e-06,
+      "distancia_L1_terminal": 2.5831131791304593e-07,
+      "costo_intermediacion_impacto": 0.019186012580034422,
+      "bienestar_pb": {
+        "Todos": 0.6009191818273715,
+        "Q1": 2.103713322269466,
+        "Q2-Q5": 0.12172687191884704
+      },
+      "aportes_al_consumo_agregado_por_peso": {
+        "Q1": -0.006621959903886079,
+        "Q2-Q5": -0.38022410669002216
+      },
+      "impacto_por_liquidez_inicial": {
+        "poca_liquidez_poco_iliquido": {
+          "fraccion": 0.08805679591250518,
+          "cambio_consumo_por_miembro_por_peso": 0.21556920169334123
+        },
+        "poca_liquidez_alto_iliquido": {
+          "fraccion": 0.13110948294771219,
+          "cambio_consumo_por_miembro_por_peso": -0.268183179883884
+        },
+        "colchon_liquido": {
+          "fraccion": 0.7808337211375808,
+          "cambio_consumo_por_miembro_por_peso": -0.4747067547269525
+        }
+      }
+    }
+  }
+}

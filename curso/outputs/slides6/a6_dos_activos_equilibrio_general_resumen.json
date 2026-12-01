@@ -1,0 +1,211 @@
+{
+  "malla": [
+    105,
+    55,
+    7
+  ],
+  "horizonte": 115,
+  "unidades": "Flujos y activos en bienes por hogar. Tasas en fracciones anuales. En la trayectoria breve, diferencias respecto al estacionario divididas por el gasto fiscal por hogar en t=0. CEV en puntos base de consumo permanente.",
+  "parametros": {
+    "beta": 0.96,
+    "psi": 1.8,
+    "alpha": 0.36,
+    "delta": 0.08,
+    "spread": 0.02051,
+    "acceso": 0.25
+  },
+  "estacionario": {
+    "r": 0.021602917046240615,
+    "w": 1.3038132978913939,
+    "kl": 7.218247284476417,
+    "C": 1.2223982754084513,
+    "H": 0.743438669385709,
+    "L": 0.8505467154275593,
+    "Y": 1.7327408096858696,
+    "K": 6.1394565212106915,
+    "b": 0.9354467372030435,
+    "k": 5.204009784007648,
+    "bordes": [
+      6.62522401212216e-09,
+      5.044388671939719e-09
+    ]
+  },
+  "grupos_iniciales": {
+    "ricos_al_dia": {
+      "fraccion": 0.13110948294771219,
+      "pmc_bruta": 0.2699890156496777
+    },
+    "pobres_al_dia": {
+      "fraccion": 0.08805679591250518,
+      "pmc_bruta": 0.5013546730285212
+    },
+    "con_liquidez": {
+      "fraccion": 0.7808337211375808,
+      "pmc_bruta": 0.07884603313669308
+    }
+  },
+  "programas": {
+    "Universal": {
+      "gasto": 0.005202745481366703,
+      "pago": 0.0052027454813781595,
+      "cobran": 0.9999999999977981,
+      "grupos": {
+        "Todos": {
+          "fraccion": 0.9999999999977981,
+          "consumo_impacto_por_B": -0.3868460665944898,
+          "ingreso_laboral_impacto_por_B": -0.04000162793762278,
+          "cev_pb": 0.60091918188977
+        },
+        "Q1": {
+          "fraccion": 0.19999999999999998,
+          "consumo_impacto_por_B": -0.03310979951788318,
+          "ingreso_laboral_impacto_por_B": -0.12333345469605062,
+          "cev_pb": 2.1037133223310014
+        },
+        "Q2-Q5": {
+          "fraccion": 0.799999999997798,
+          "consumo_impacto_por_B": -0.47528013336388486,
+          "ingreso_laboral_impacto_por_B": -0.019168671247958485,
+          "cev_pb": 0.12172687198129109
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.13110948294771219,
+          "consumo_impacto_por_B": -0.26818317988515267,
+          "ingreso_laboral_impacto_por_B": -0.11562929452004356,
+          "cev_pb": 0.8563307435167018
+        }
+      },
+      "residuo_precios": 1.7070882485370475e-09,
+      "residuo_gobierno": 1.1059639455981984e-08,
+      "max_recurso": 1.1059632171878109e-08,
+      "terminal_L1": 2.583122178287492e-07,
+      "residuo_max": 9.062413823196745e-09,
+      "impacto": {
+        "r": 0.021583848887260698,
+        "w": 1.3039509567619623,
+        "tau": 0.004263207040663433,
+        "K": 6.1394565212106915,
+        "Y": 1.7324156232638768,
+        "C": 1.2203856137834945,
+        "consumo_por_B": -0.3868460665940592,
+        "producto_por_B": -0.06250285030422813,
+        "ahorro_total_por_B": 0.3243410906615011
+      },
+      "terminal_desviacion": {
+        "K": -4.1462701094729937e-07,
+        "b": -4.419513810471898e-08,
+        "r": 4.282274666811414e-09,
+        "w": -3.091051659076527e-08,
+        "C": -1.5198762470802762e-08
+      }
+    },
+    "Q1 libre": {
+      "gasto": 0.0052027454813781595,
+      "pago": 0.0260137274068908,
+      "cobran": 0.19999999999999998,
+      "grupos": {
+        "Todos": {
+          "fraccion": 0.9999999999977981,
+          "consumo_impacto_por_B": -0.1953206881249693,
+          "ingreso_laboral_impacto_por_B": -0.09967549510613312,
+          "cev_pb": 2.8413442093043364
+        },
+        "Q1": {
+          "fraccion": 0.19999999999999998,
+          "consumo_impacto_por_B": 1.3849306923762899,
+          "ingreso_laboral_impacto_por_B": -1.0086829893765772,
+          "cev_pb": 16.76387966930942
+        },
+        "Q2-Q5": {
+          "fraccion": 0.799999999997798,
+          "consumo_impacto_por_B": -0.5903835332513715,
+          "ingreso_laboral_impacto_por_B": 0.1275763784621034,
+          "cev_pb": -1.59084421415546
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.13110948294771219,
+          "consumo_impacto_por_B": -0.22469135435259302,
+          "ingreso_laboral_impacto_por_B": -0.09006972194972535,
+          "cev_pb": 2.180728618675241
+        }
+      },
+      "residuo_precios": 1.883774469746413e-09,
+      "residuo_gobierno": 3.956730216907178e-09,
+      "max_recurso": 3.956731237791944e-09,
+      "terminal_L1": 1.5015132971017138e-07,
+      "residuo_max": 4.0131620168656804e-09,
+      "impacto": {
+        "r": 0.02155540413622556,
+        "w": 1.3041563831716363,
+        "tau": 0.004259723111355534,
+        "K": 6.1394565212106915,
+        "Y": 1.731930520008872,
+        "C": 1.2213820715808805,
+        "consumo_por_B": -0.1953206881266743,
+        "producto_por_B": -0.1557427092864557,
+        "ahorro_total_por_B": 0.039577218433570066
+      },
+      "terminal_desviacion": {
+        "K": 7.060463325103683e-09,
+        "b": -1.5541873343849488e-08,
+        "r": 2.687935637957217e-10,
+        "w": -1.940218430362961e-09,
+        "C": -4.3704024843549405e-09
+      }
+    },
+    "Q1 completa": {
+      "gasto": 0.0052027454813781595,
+      "pago": 0.04,
+      "cobran": 0.13006863703445398,
+      "grupos": {
+        "Todos": {
+          "fraccion": 0.9999999999977981,
+          "consumo_impacto_por_B": 0.32801514654389935,
+          "ingreso_laboral_impacto_por_B": 0.8734282781115857,
+          "cev_pb": 2.6000317511338698
+        },
+        "Q1": {
+          "fraccion": 0.19999999999999998,
+          "consumo_impacto_por_B": 3.9312676261304507,
+          "ingreso_laboral_impacto_por_B": 7.3680016015754815,
+          "cev_pb": 15.705563232663625
+        },
+        "Q2-Q5": {
+          "fraccion": 0.799999999997798,
+          "consumo_impacto_por_B": -0.572797973355218,
+          "ingreso_laboral_impacto_por_B": -0.7502150527588574,
+          "cev_pb": -1.572514930137554
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.13110948294771219,
+          "consumo_impacto_por_B": 0.4813695826722601,
+          "ingreso_laboral_impacto_por_B": 1.0286760126659922,
+          "cev_pb": 1.3609071303961113
+        }
+      },
+      "residuo_precios": 1.9874968337774135e-09,
+      "residuo_gobierno": 1.0422930160451649e-08,
+      "max_recurso": 1.0422942137849889e-08,
+      "terminal_L1": 3.8666497165372995e-07,
+      "residuo_max": 8.51473639711303e-09,
+      "impacto": {
+        "r": 0.022019261188491332,
+        "w": 1.3008176103714075,
+        "tau": 0.004250253468242479,
+        "K": 6.1394565212106915,
+        "Y": 1.7398411614723173,
+        "C": 1.224104854729925,
+        "consumo_por_B": 0.3280151465379025,
+        "producto_por_B": 1.3647317194088102,
+        "ahorro_total_por_B": 1.0367145696184428
+      },
+      "terminal_desviacion": {
+        "K": 6.200913036380484e-07,
+        "b": 4.4487173722629336e-08,
+        "r": -5.939788084996511e-09,
+        "w": 4.2874860994857045e-08,
+        "C": 1.6287673210158005e-08
+      }
+    }
+  }
+}

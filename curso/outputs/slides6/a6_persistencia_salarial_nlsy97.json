@@ -1,0 +1,170 @@
+{
+  "fuente": {
+    "encuesta": "Bureau of Labor Statistics. National Longitudinal Survey of Youth 1997.",
+    "documentacion": "https://nlsinfo.org/content/cohorts/nlsy97/topical-guide/employment/wages",
+    "extraccion": "Extracto bruto de NLS Investigator conservado por Steven VanOmmeren (2025).",
+    "csv": "https://raw.githubusercontent.com/svanomm/labor-economics-final/91c5c33f45839851d65a8213fb488a9097c3ea81/data/nlsy97-raw.csv",
+    "sha256": "bc49492cbfe8395df6012dd093152596b49dea96d887de8d31fe60cfd082ae00",
+    "codigo_variables": "https://github.com/svanomm/labor-economics-final/blob/91c5c33f45839851d65a8213fb488a9097c3ea81/data/nlsy97-raw.sdf",
+    "referencias_por_ronda": {
+      "2010": "T5208500",
+      "2011": "T6658700",
+      "2013": "T8130800",
+      "2015": "U0010700",
+      "2017": "U1847600",
+      "2019": "U3445700",
+      "2021": "U4951300"
+    }
+  },
+  "muestra": {
+    "base_transversal": 6748,
+    "salarios_positivos_siete_rondas": 2390,
+    "personas": 2245,
+    "observaciones": 15715,
+    "mujeres": 1093,
+    "edad_nominal": [
+      26,
+      41
+    ],
+    "rondas": [
+      2010,
+      2011,
+      2013,
+      2015,
+      2017,
+      2019,
+      2021
+    ],
+    "seleccion": "Ambos sexos de la muestra transversal original. Salario horario positivo del empleo 01 en las siete rondas. Se excluye cada historia con algún salario fuera de P1–P99 de esa ronda. Sin ponderadores longitudinales.",
+    "empleo": "Primer empleo de la lista en cada ronda. Puede cambiar el empleador y el empleo puede haber terminado. Se mide en entrevista, al cierre o al inicio en empleos cortos. No se exige continuidad ni horas mínimas. El extracto carece de horas por empleo y del indicador de empleo principal.",
+    "cortes_dolares_nominales": [
+      [
+        2.13,
+        2.4,
+        2.2444,
+        2.3376,
+        2.8047999999999997,
+        3.3272,
+        4.0
+      ],
+      [
+        75.60679999999937,
+        79.26959999999991,
+        82.92960000000036,
+        99.45279999999984,
+        122.5130000000003,
+        133.33,
+        144.23
+      ]
+    ]
+  },
+  "especificacion": {
+    "tiempo": "Diferencias entre años nominales de las rondas, de uno a once años. Faltan fechas individuales de entrevista y de medición del salario en este extracto.",
+    "controles": "Efectos de persona y sexo por ronda, y edad al cuadrado. El nivel común de precios se absorbe por ronda.",
+    "modelo": "Log salario residual = componente AR(1) + componente iid. Innovaciones ortogonales y varianzas estables. El componente iid incluye error de medición.",
+    "momentos": "Media de los cambios al cuadrado para cada lapso nominal. Se promedian pares con el mismo lapso y se da igual peso a los once lapsos.",
+    "lags": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "numero_de_pares_por_lapso": [
+      2245,
+      11225,
+      2245,
+      8980,
+      2245,
+      6735,
+      2245,
+      4490,
+      2245,
+      2245,
+      2245
+    ],
+    "momentos_observados": [
+      0.10432569365924863,
+      0.10644724007335052,
+      0.1464823961555313,
+      0.14292786847898306,
+      0.17346504616605593,
+      0.16634541590269125,
+      0.20128231065928004,
+      0.18992249791063648,
+      0.20851338246726003,
+      0.2146607452856953,
+      0.22785577863218795
+    ],
+    "momentos_ajustados": [
+      0.10022128205762398,
+      0.11847771701479745,
+      0.13512235975428902,
+      0.15029750937003872,
+      0.1641329019023161,
+      0.17674681948264315,
+      0.18824710155646826,
+      0.19873206682878092,
+      0.20829135381460323,
+      0.2170066871804291,
+      0.22495257642824978
+    ]
+  },
+  "estimaciones": {
+    "rho_anual": 0.9117137479763779,
+    "sigma_innovacion_anual": 0.13834872754954985,
+    "sigma_transitoria": 0.2002460688573415
+  },
+  "bootstrap": {
+    "remuestras": 999,
+    "semilla": 20261124,
+    "unidad": "Historia individual completa, condicionada al recorte previo; se reestiman controles y parámetros.",
+    "intervalos_percentiles_95": {
+      "rho_anual": [
+        0.8460305588900117,
+        0.9794985931613513
+      ],
+      "sigma_innovacion_anual": [
+        0.11748799546710724,
+        0.16070428831805236
+      ],
+      "sigma_transitoria": [
+        0.17714691995956153,
+        0.21795544652417181
+      ]
+    },
+    "replicas_con_rho_mayor_a_09999": 8
+  },
+  "sensibilidad": {
+    "hombres": {
+      "personas": 1152,
+      "estimaciones": {
+        "rho_anual": 0.9375847956852018,
+        "sigma_innovacion_anual": 0.1313029312259636,
+        "sigma_transitoria": 0.20639748858372056
+      }
+    },
+    "mujeres": {
+      "personas": 1093,
+      "estimaciones": {
+        "rho_anual": 0.8866140501350328,
+        "sigma_innovacion_anual": 0.1453252656047461,
+        "sigma_transitoria": 0.19375515844898575
+      }
+    },
+    "sin_recorte": {
+      "personas": 2390,
+      "estimaciones": {
+        "rho_anual": 0.915886052446123,
+        "sigma_innovacion_anual": 0.16409607250943492,
+        "sigma_transitoria": 0.31272241979629595
+      }
+    }
+  }
+}

@@ -1,0 +1,264 @@
+{
+  "descripcion": "Transferencias permanentes e impuesto al consumo en cuatro equilibrios invariantes. La referencia usa 105 × 55 × 7 y diferencial 0.00063. Para cada malla se recalculan todos los equilibrios. Tasas anuales en fracción y CEV en porcentaje de consumo permanente. La sensibilidad de acceso mantiene el diferencial en 0.00063 y sólo cambia el estacionario base, con 75 × 39 × 7 nodos.",
+  "mallas": [
+    {
+      "malla": [
+        65,
+        35,
+        7
+      ],
+      "spread": 0.00068,
+      "fraccion_liquida": 0.21521498418615892,
+      "ricos_al_dia": 0.014037929839335586,
+      "max_error_verificado": 9.903009528429886e-10,
+      "politicas": {
+        "Libre": {
+          "cambio_consumo_agregado_pct": -0.17445780157233637,
+          "horas_semanales": 33.698528395469914,
+          "cev_mu_base_pct": 0.3196501858432718,
+          "cev_mu_propia_pct": 0.1251285668988114,
+          "cobertura": 0.2000000000003037
+        },
+        "20 horas": {
+          "cambio_consumo_agregado_pct": -0.1714347916139003,
+          "horas_semanales": 33.70452967669728,
+          "cev_mu_base_pct": 0.318076165819953,
+          "cev_mu_propia_pct": 0.1384023463349237,
+          "cobertura": 0.1996942887626793
+        },
+        "40 horas": {
+          "cambio_consumo_agregado_pct": 0.025096587677508886,
+          "horas_semanales": 33.86749014212348,
+          "cev_mu_base_pct": 0.3838717758856921,
+          "cev_mu_propia_pct": -0.1115187606523984,
+          "cobertura": 0.12772154830233282
+        }
+      }
+    },
+    {
+      "malla": [
+        75,
+        39,
+        7
+      ],
+      "spread": 0.00063,
+      "fraccion_liquida": 0.21645527241536103,
+      "ricos_al_dia": 0.014613850230138847,
+      "max_error_verificado": 1.1414278404822622e-09,
+      "politicas": {
+        "Libre": {
+          "cambio_consumo_agregado_pct": -0.1735960642574752,
+          "horas_semanales": 33.69960938350809,
+          "cev_mu_base_pct": 0.3219345059432411,
+          "cev_mu_propia_pct": 0.14161063739808846,
+          "cobertura": 0.20000000000039853
+        },
+        "20 horas": {
+          "cambio_consumo_agregado_pct": -0.168951750913382,
+          "horas_semanales": 33.70572647125806,
+          "cev_mu_base_pct": 0.32085915661550507,
+          "cev_mu_propia_pct": 0.15507580530825632,
+          "cobertura": 0.1996889476198022
+        },
+        "40 horas": {
+          "cambio_consumo_agregado_pct": 0.02621623587042432,
+          "horas_semanales": 33.86857243947813,
+          "cev_mu_base_pct": 0.3873158445175923,
+          "cev_mu_propia_pct": -0.11064374769032788,
+          "cobertura": 0.1276899292433073
+        }
+      }
+    },
+    {
+      "malla": [
+        75,
+        39,
+        7
+      ],
+      "spread": 0.00065,
+      "fraccion_liquida": 0.2147383545037621,
+      "ricos_al_dia": 0.014993959492595797,
+      "max_error_verificado": 9.893421632591755e-10,
+      "politicas": {
+        "Libre": {
+          "cambio_consumo_agregado_pct": -0.17274781217244684,
+          "horas_semanales": 33.6998639276942,
+          "cev_mu_base_pct": 0.32196815471559914,
+          "cev_mu_propia_pct": 0.13904018845542457,
+          "cobertura": 0.20000000000041415
+        },
+        "20 horas": {
+          "cambio_consumo_agregado_pct": -0.16871016477186807,
+          "horas_semanales": 33.70598304775023,
+          "cev_mu_base_pct": 0.3206828695013154,
+          "cev_mu_propia_pct": 0.15219301343217692,
+          "cobertura": 0.1996897459030324
+        },
+        "40 horas": {
+          "cambio_consumo_agregado_pct": 0.026700403726453992,
+          "horas_semanales": 33.868426743051685,
+          "cev_mu_base_pct": 0.3875363655927594,
+          "cev_mu_propia_pct": -0.1100013026159965,
+          "cobertura": 0.12768522889565354
+        }
+      }
+    },
+    {
+      "malla": [
+        85,
+        45,
+        7
+      ],
+      "spread": 0.00063,
+      "fraccion_liquida": 0.21457407767777234,
+      "ricos_al_dia": 0.013088318918709263,
+      "max_error_verificado": 1.5421619536937214e-10,
+      "politicas": {
+        "Libre": {
+          "cambio_consumo_agregado_pct": -0.17032728262327268,
+          "horas_semanales": 33.70163024119329,
+          "cev_mu_base_pct": 0.32332265840399627,
+          "cev_mu_propia_pct": 0.1428689678372377,
+          "cobertura": 0.20000000000046916
+        },
+        "20 horas": {
+          "cambio_consumo_agregado_pct": -0.16564324170433853,
+          "horas_semanales": 33.70765451155843,
+          "cev_mu_base_pct": 0.3223516890606185,
+          "cev_mu_propia_pct": 0.1573761013132045,
+          "cobertura": 0.19968799655853237
+        },
+        "40 horas": {
+          "cambio_consumo_agregado_pct": 0.02524282941291922,
+          "horas_semanales": 33.86920819924759,
+          "cev_mu_base_pct": 0.3888722471345389,
+          "cev_mu_propia_pct": -0.10301252743353317,
+          "cobertura": 0.1277408707519117
+        }
+      }
+    },
+    {
+      "malla": [
+        105,
+        55,
+        7
+      ],
+      "spread": 0.00063,
+      "fraccion_liquida": 0.21442458709706227,
+      "ricos_al_dia": 0.012324746317012253,
+      "max_error_verificado": 1.0943888323344808e-08,
+      "politicas": {
+        "Libre": {
+          "cambio_consumo_agregado_pct": -0.17321043753613097,
+          "horas_semanales": 33.70191017393966,
+          "cev_mu_base_pct": 0.3231551628168002,
+          "cev_mu_propia_pct": 0.15203795786646285,
+          "cobertura": 0.20000000000041598
+        },
+        "20 horas": {
+          "cambio_consumo_agregado_pct": -0.1693089593052144,
+          "horas_semanales": 33.70804152838997,
+          "cev_mu_base_pct": 0.32178868732196286,
+          "cev_mu_propia_pct": 0.1649848745030799,
+          "cobertura": 0.19969008932534502
+        },
+        "40 horas": {
+          "cambio_consumo_agregado_pct": 0.02538671026468542,
+          "horas_semanales": 33.86871711206628,
+          "cev_mu_base_pct": 0.3915670824535614,
+          "cev_mu_propia_pct": -0.08736332541548851,
+          "cobertura": 0.1277177088428204
+        }
+      }
+    }
+  ],
+  "acceso_anual": [
+    {
+      "acceso": 0.1,
+      "spread": 0.00063,
+      "fraccion_liquida": 0.3622799063872545,
+      "ricos_al_dia": 0.022341718394510678,
+      "residuo_K_L": -3.2684799316852397e-10
+    },
+    {
+      "acceso": 0.25,
+      "spread": 0.00063,
+      "fraccion_liquida": 0.21645527241536103,
+      "ricos_al_dia": 0.014613850230138847,
+      "residuo_K_L": 1.1414276184376575e-09
+    },
+    {
+      "acceso": 0.5,
+      "spread": 0.00063,
+      "fraccion_liquida": 0.1261730825205535,
+      "ricos_al_dia": 0.01926458487107155,
+      "residuo_K_L": -7.279209460071898e-10
+    },
+    {
+      "acceso": 0.75,
+      "spread": 0.00063,
+      "fraccion_liquida": 0.08861611931596138,
+      "ricos_al_dia": 0.041830405361519774,
+      "residuo_K_L": -9.683597262081364e-10
+    }
+  ],
+  "costo_liquidez_acceso_025_75x39": [
+    {
+      "spread": 0.00063,
+      "fraccion_liquida": 0.21645527241536103,
+      "ricos_al_dia": 0.014613850230138847,
+      "residuo_K_L": 1.1414276184376575e-09
+    },
+    {
+      "spread": 0.002,
+      "fraccion_liquida": 0.14896129108461206,
+      "ricos_al_dia": 0.04077459905276169,
+      "residuo_K_L": 1.3571992409593853e-09
+    },
+    {
+      "spread": 0.01,
+      "fraccion_liquida": 0.07015342116103374,
+      "ricos_al_dia": 0.18832933656162257,
+      "residuo_K_L": -2.785821573813591e-10
+    },
+    {
+      "spread": 0.014,
+      "fraccion_liquida": 0.05496279228206307,
+      "ricos_al_dia": 0.272955839611379,
+      "residuo_K_L": -9.49240686059014e-12
+    },
+    {
+      "spread": 0.016,
+      "fraccion_liquida": 0.04956741960800034,
+      "ricos_al_dia": 0.3183978675769966,
+      "residuo_K_L": -5.301439288969144e-10
+    },
+    {
+      "spread": 0.018,
+      "fraccion_liquida": 0.045799767826838866,
+      "ricos_al_dia": 0.3500951944934965,
+      "residuo_K_L": 7.101643715011412e-10
+    },
+    {
+      "spread": 0.04,
+      "fraccion_liquida": 0.024194396590059248,
+      "ricos_al_dia": 0.5744320831270102,
+      "residuo_K_L": -3.152444971782083e-11
+    }
+  ],
+  "replica_costo_alto": "python -m scripts.portafolio_estacionario_usa_a6 --solo-base --nb 75 --nk 39 --spread 0.016 --intervalo-r .078 .083 --salida caso.json",
+  "mallas_con_mercado_sin_convergencia": [
+    {
+      "caso": "90x48-s0.00063",
+      "razon": "RuntimeError: No converge piso=0.0: [0.08241731 0.00378661 0.01597006] [ 1.24752297e-04  2.17600304e-05 -3.45407948e-10]"
+    },
+    {
+      "caso": "95-fijo",
+      "razon": "RuntimeError: Mercado de capital: [5.73537243e-05] a r=0.08211950758564147"
+    },
+    {
+      "caso": "110-fijo",
+      "razon": "RuntimeError: Mercado de capital: [-7.79328751e-06] a r=0.0821196225928908"
+    }
+  ]
+}

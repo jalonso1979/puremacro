@@ -1,0 +1,113 @@
+{
+  "encuesta": "SCF 2022, cinco imputaciones con WGT. Importes del extracto en dólares de 2025, según la edición del extracto consultada.",
+  "archivo_sha256": "5f73e38bc9260cb0a4aa132fb62db460644c357a4f2a4ea3a6ba81e89c0115f4",
+  "muestra": "Familias con persona de referencia de 25 a 64 años e ingresos salariales positivos en 2021.",
+  "liquido": "LIQ + NMMF + STOCKS + BOND − CCBAL: cuentas transaccionales, fondos de inversión distintos a los monetarios y títulos directos, menos deuda de tarjetas.",
+  "iliquido": "NETWORTH menos el saldo líquido. Incluye vivienda, jubilación, negocios y otros activos y deudas.",
+  "definiciones": "Las participaciones agregadas usan los cocientes entre sumas ponderadas. Para compararlas con b,k≥0 en el modelo, la medida principal trunca cada saldo negativo en cero. Los grupos usan poca liquidez si b≤salario medio anual/24 y patrimonio ilíquido significativo si k≥salario medio anual/12. Las cifras ingreso_propio aplican los mismos factores al salario de cada familia. Medidas de clase, diferentes de la definición de Kaplan, Violante y Weidner.",
+  "estimaciones": {
+    "familias": 2581.0,
+    "salario_medio": 139725.52300264343,
+    "fraccion_liquida_no_negativa": 0.21491968975833595,
+    "fraccion_liquida_patrimonio_neto": 0.2148204500921979,
+    "ricos_al_dia": 0.3279974979661998,
+    "pobres_al_dia": 0.1392867951644379,
+    "con_liquidez": 0.5327157068693622,
+    "saldo_liquido_negativo": 0.1754928615011258,
+    "otro_patrimonio_negativo": 0.08079889340687307,
+    "liquidez_baja_ingreso_propio": 0.376287599114215,
+    "ricos_al_dia_ingreso_propio": 0.29623710683918525
+  },
+  "por_imputacion": [
+    {
+      "familias": 2581,
+      "salario_medio": 137131.81786814934,
+      "fraccion_liquida_no_negativa": 0.2128927855000047,
+      "fraccion_liquida_patrimonio_neto": 0.21272925557536537,
+      "ricos_al_dia": 0.33183676133668244,
+      "pobres_al_dia": 0.1390559787064716,
+      "con_liquidez": 0.529107259956846,
+      "saldo_liquido_negativo": 0.17701123770275326,
+      "otro_patrimonio_negativo": 0.07999161468963888,
+      "liquidez_baja_ingreso_propio": 0.38047366570815033,
+      "ricos_al_dia_ingreso_propio": 0.29681129233796555
+    },
+    {
+      "familias": 2581,
+      "salario_medio": 142589.117313374,
+      "fraccion_liquida_no_negativa": 0.21537122979749782,
+      "fraccion_liquida_patrimonio_neto": 0.2153170843373293,
+      "ricos_al_dia": 0.31935013497962217,
+      "pobres_al_dia": 0.1415591050523131,
+      "con_liquidez": 0.5390907599680645,
+      "saldo_liquido_negativo": 0.1711624807781455,
+      "otro_patrimonio_negativo": 0.08053442645365694,
+      "liquidez_baja_ingreso_propio": 0.3699324814799768,
+      "ricos_al_dia_ingreso_propio": 0.29145338303892704
+    },
+    {
+      "familias": 2581,
+      "salario_medio": 139469.464241569,
+      "fraccion_liquida_no_negativa": 0.21482293952199671,
+      "fraccion_liquida_patrimonio_neto": 0.21472157078519902,
+      "ricos_al_dia": 0.3305653249006368,
+      "pobres_al_dia": 0.14119449470728393,
+      "con_liquidez": 0.5282401803920792,
+      "saldo_liquido_negativo": 0.17931488130323361,
+      "otro_patrimonio_negativo": 0.08184344757677203,
+      "liquidez_baja_ingreso_propio": 0.3794525088731387,
+      "ricos_al_dia_ingreso_propio": 0.2967033985054885
+    },
+    {
+      "familias": 2581,
+      "salario_medio": 139780.7394609745,
+      "fraccion_liquida_no_negativa": 0.2114795148104382,
+      "fraccion_liquida_patrimonio_neto": 0.21132325438223148,
+      "ricos_al_dia": 0.33429102160832835,
+      "pobres_al_dia": 0.13483602522876886,
+      "con_liquidez": 0.5308729531629028,
+      "saldo_liquido_negativo": 0.1745937980265161,
+      "otro_patrimonio_negativo": 0.07831891414948947,
+      "liquidez_baja_ingreso_propio": 0.38149972735878046,
+      "ricos_al_dia_ingreso_propio": 0.30385371623521384
+    },
+    {
+      "familias": 2581,
+      "salario_medio": 139656.47612915022,
+      "fraccion_liquida_no_negativa": 0.2200319791617423,
+      "fraccion_liquida_patrimonio_neto": 0.22001108538086434,
+      "ricos_al_dia": 0.3239442470057295,
+      "pobres_al_dia": 0.13978837212735196,
+      "con_liquidez": 0.5362673808669185,
+      "saldo_liquido_negativo": 0.17538190969498052,
+      "otro_patrimonio_negativo": 0.08330606416480801,
+      "liquidez_baja_ingreso_propio": 0.3700796121510286,
+      "ricos_al_dia_ingreso_propio": 0.2923637440783314
+    }
+  ],
+  "incertidumbre": {
+    "metodo": "999 réplicas públicas SCF de la primera imputación; se recalculan el salario medio y los umbrales por réplica. Se suma 6/5 veces la varianza entre los cinco estimadores imputados. Intervalos normales del 95%.",
+    "ic95": {
+      "fraccion_liquida_no_negativa": [
+        0.1938722635060789,
+        0.235967116010593
+      ],
+      "ricos_al_dia": [
+        0.30412832567303366,
+        0.35186667025936597
+      ],
+      "pobres_al_dia": [
+        0.12715167062349464,
+        0.15142191970538116
+      ],
+      "con_liquidez": [
+        0.510851742557093,
+        0.5545796711816314
+      ],
+      "ricos_al_dia_ingreso_propio": [
+        0.2730855036610087,
+        0.3193887100173618
+      ]
+    }
+  }
+}

@@ -454,10 +454,11 @@ def mercado_laboral() -> pd.DataFrame:
     **Las horas vienen ya sobre la base temporal correcta.** La OCDE declara
     ``hours`` como millones de horas trabajadas *en el trimestre*, y Chile y
     Costa Rica no lo cumplen: presentan una cifra semanal y una anual
-    respectivamente, lo que las deja en 3,2 y 166 horas por semana. T01_B §5.1
-    lo arregla con ``puremacro.fetch.qna_repair_hours`` antes de congelar el
-    bloque —el factor lo identifica exigir una jornada plausible, no lo elige
-    nadie— y ``hours_factor`` viaja en el archivo diciendo qué se aplicó a cada
+    respectivamente, lo que las deja en 3,2 y 166 horas por semana.
+    ``puremacro.fetch.qna_panel(labor=True)`` lo arregla en la descarga, antes
+    de congelar el bloque —el factor lo identifica exigir una jornada
+    plausible, no lo elige nadie; ``qna_meta(...)["hours_scale"]`` lo
+    registra— y ``hours_factor`` viaja en el archivo diciendo qué se aplicó a cada
     país (1,0 para los 31 que ya estaban bien).
 
     Esto importa aguas abajo: un Chile sin reparar mete un producto por hora
@@ -478,7 +479,7 @@ def mercado_laboral() -> pd.DataFrame:
                 f"imposible en {', '.join(f'{c} ({v:.1f} h/semana)' for c, v in malos.items())}. "
                 f"Lo espera dentro de {_BANDA_HORAS[0]:.0f}-{_BANDA_HORAS[1]:.0f} h. "
                 f"El archivo lo escribió una versión de T01_B anterior al arreglo "
-                f"de la base temporal (§5.1, qna_repair_hours): vuelve a correr "
+                f"de la base temporal (§5.1, qna_panel(labor=True)): vuelve a correr "
                 f"su sección 6, o copia un data_curso/ actualizado.")
     return df
 

@@ -1,0 +1,11 @@
+modelo,deterministas,r,traza,cv05
+Galí,constante,0,11.067588,15.494300
+Galí,constante,1,0.036880,3.841500
+Galí,tendencia lineal,0,16.355426,18.398500
+Galí,tendencia lineal,1,2.854804,3.841500
+Fisher,constante,0,32.624205,29.796100
+Fisher,constante,1,13.785598,15.494300
+Fisher,constante,2,2.909397,3.841500
+Fisher,tendencia lineal,0,20.270611,35.011600
+Fisher,tendencia lineal,1,5.114240,18.398500
+Fisher,tendencia lineal,2,0.601548,3.841500

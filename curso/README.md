@@ -1,90 +1,72 @@
 # Macroeconomía Avanzada (MAV) · ITAM
 
-Materiales públicos del curso *Macroeconomía Avanzada* de Jorge Alonso-Ortiz (ITAM, otoño 2026), construidos sobre [puremacro](https://jorgealonsoortiz.work/puremacro/).
-
-**Edición del curso:** Python 3.12 o posterior y `puremacro==5.5.0`, con auxiliares, datos, modelos y caché
-fijados por el tag `course-2026A-5.5.0`. Las secciones `puremacro.dp` y
-`puremacro.text` son obligatorias. Los 72 cuadernos se ejecutan con datos
-congelados y respuestas del modelo de referencia en caché; los modelos vivos y
-las actualizaciones de datos son opcionales. Consulte las
-[notas de instalación](notebooks/README.md). Los laboratorios HTML/JavaScript
-siguen siendo implementaciones separadas para la enseñanza.
+Materiales oficiales del curso *Macroeconomía Avanzada* de Jorge Alonso-Ortiz (ITAM, otoño 2026), construidos íntegramente con [puremacro](https://jorgealonsoortiz.work/puremacro/).
 
 | | |
 |---|---|
 | **Página del curso** | <https://jorgealonsoortiz.work/macro-avanzada/> |
-| **Laboratorios interactivos** | <https://jalonso1979.github.io/puremacro/curso/> |
-| **Diapositivas (PDF)** | <https://jalonso1979.github.io/puremacro/curso/diapositivas/> |
-| **Cuadernos (Colab)** | [`notebooks/`](notebooks/) |
+| **Portal de diapositivas (Slides 1–8)** | <https://jalonso1979.github.io/puremacro/curso/diapositivas/> |
+| **Código, modelos y salidas** | <https://github.com/jalonso1979/puremacro/tree/main/curso> |
 
-**Actualización de diapositivas del 3 de noviembre de 2026.** Los ocho PDF de [diapositivas](https://jalonso1979.github.io/puremacro/curso/diapositivas/) se publican en su versión actual, con las correcciones de las revisiones del 25 y 28 de octubre. Las [diapositivas 5](https://jalonso1979.github.io/puremacro/curso/diapositivas/MAV_05_identificacion_empirica.pdf) (93 láminas) añaden un bloque sobre multiplicadores fiscales dependientes del régimen —una réplica de Ramey–Zubairy con todo interactuado y diagnósticos de instrumento por régimen— y un cierre sobre qué choques mueven el ciclo. Los cuadernos no cambian: siguen en la edición `course-2026A-5.5.0` (T02_A–D en `v5.7.1`), y el código del laboratorio nuevo corre con `puremacro==5.5.0`.
+## Slides 1–8 y materiales respectivos
 
-**Actualización DSGE del 23 de octubre de 2026.** Los ocho cuadernos T02_A–D en español e inglés fijan su código, auxiliares y modelos a `v5.7.1`. Comparten ecuaciones entre aproximaciones locales, previsión perfecta y políticas globales; incluyen ejecución ordenada de `.mod`, continuación, anuncios y auditorías independientes. Use la [instalación para T02_A–D](notebooks/README.md) y la [guía de métodos](../docs/es/dsge_workflows.md). La edición completa original de 5.5.0 conserva su tag y su evidencia.
+| Mazo | Tema | PDF | Scripts (`scripts/`) | Modelos `.mod` | Salidas y notas |
+|---|---|---|---|---|---|
+| **Slides 1** (A1, sem. 1–2) | Contabilidad nacional y hechos estilizados de largo y corto plazo (46 pág.) | [`Slides1.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides1.pdf) | `hechos_estilizados_a1.py`, `construir_t01_series.py` | — | [`outputs/slides1/`](outputs/slides1/) |
+| **Slides 2** (A2, sem. 3–4) | El modelo neoclásico de crecimiento (59 pág.) | [`Slides2.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides2.pdf) | `modelos_crecimiento_a2.py` | [`modelos/`](modelos/) (1) | [`outputs/slides2/`](outputs/slides2/) |
+| **Slides 3** (A3, sem. 5) | Riesgo, incertidumbre y mercados contingentes (39 pág.) | [`Slides3.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides3.pdf) | `riesgo_incertidumbre_a3.py`, `construir_corpus_bancos_centrales.py` | — | [`outputs/slides3/`](outputs/slides3/) |
+| **Slides 4** (A4, sem. 7–8) | Fluctuaciones económicas y el modelo RBC (91 pág.) | [`Slides4.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides4.pdf) | `bellman_rbc_a4.py`, `ciclo_monetario_a4.py`, `ciclos_rbc_a4.py` (+5) | [`modelos/`](modelos/) (8) | [`outputs/slides4/`](outputs/slides4/) |
+| **Slides 5** (A5, sem. 9–10) | Identificación empírica de choques estructurales (54 pág.) | [`Slides5.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides5.pdf) | `identificacion_a5.py`, `nubes_margenes_a5.py`, `riesgo_reversible_a5.py` (+2) | — | [`outputs/slides5/`](outputs/slides5/) |
+| **Slides 6** (A6, sem. 11) | Mercados incompletos, heterogeneidad y riesgo agregado (60 pág.) | [`Slides6.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides6.pdf) | `aiyagari_usa_a6.py`, `ciclos_ks_participacion_a6.py`, `colas_distribucion_a6.py` (+34) | — | [`outputs/slides6/`](outputs/slides6/) |
+| **Slides 7** (B1, sem. 13–14) | Mecanismos: trabajo, capital y economía pequeña y abierta (74 pág.) | [`Slides7.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides7.pdf) | `empresas_heterogeneas_b1.py`, `momentos_capital_b1.py`, `momentos_soe_b1.py` (+4) | [`modelos/`](modelos/) (12) | [`outputs/slides7/`](outputs/slides7/) |
+| **Slides 8** (B2, sem. 15–16) | Mercados no competitivos: precios rígidos y fricciones laborales (76 pág.) | [`Slides8.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides8.pdf) | `ciclos_dmp_b2.py`, `hank_puente_b2.py`, `margenes_nk_b2.py` (+1) | [`modelos/`](modelos/) (4) | [`outputs/slides8/`](outputs/slides8/) |
 
-**Antecedente: 22 de octubre de 2026.** [T02_D](notebooks/T02_D_occbin_zlb_regimes_es.ipynb) añade un RBC con inversión irreversible: §8 aplica OccBin a un choque de productividad realizado y §9 resuelve un choque de volatilidad estocástica con `puremacro.vfi.Case2Problem`. [Las diapositivas 4](https://jalonso1979.github.io/puremacro/curso/diapositivas/MAV_04_ciclos_economicos_reales_y_contabilidad_del_ciclo.pdf#page=43) desarrollan el álgebra, el método y las respuestas. Esa ejecución histórica usó puremacro 5.5.0 y auxiliares congelados; la revisión actual usa 5.7.1; el tag `course-2026A-5.5.0` conserva su contenido original. Véase la [validación adicional](validation/README.md).
+## Estructura del paquete
 
-## Qué hay aquí
+- `site/diapositivas/Slides1.pdf` … `Slides8.pdf`: los ocho mazos limpios del curso en PDF.
+- `scripts/` más `figuras_curso.py` y `mav_plot_style.py`: scripts en Python que reproducen las estimaciones, simulaciones, calibraciones y gráficas de cada mazo sobre datos congelados.
+- `modelos/`: archivos `.mod` de equilibrio general estocástico (RBC, extensiones monetarias/fiscales, utilización variable, costos de ajuste, economía pequeña y abierta, Nuevo Keynesiano, ZLB/OccBin y búsqueda laboral).
+- `outputs/slides1/` … `outputs/slides8/`: cuadros verificados en CSV/JSON, matrices de sistemas lineales y notas técnicas de reproducción (`REVISION.md`) de cada mazo.
+- `data_curso/`: instantáneas congeladas de datos públicos (FRED, OCDE, INEGI, PWT, EU-KLEMS, BIS, SCF, etc.). Consulte [`data_curso/FUENTES.md`](data_curso/FUENTES.md) para atribuciones y citas.
 
-- `site/`: el sitio estático de laboratorios que publica GitHub Pages en `/puremacro/curso/`. HTML, CSS y JavaScript sin paso de compilación. Los cálculos corren en el navegador; son implementaciones y datos del curso.
-- `site/diapositivas/`: los mazos del curso en PDF.
-- `notebooks/`: los cuadernos T00–T09 en español (`*_es.ipynb`) y en inglés, con sus salidas. Cada uno abre en Google Colab y descarga solo esta carpeta.
-- `notebooks/data_curso/`: instantáneas congeladas de datos públicos. Las fuentes y cómo citarlas están en [`FUENTES.md`](notebooks/data_curso/FUENTES.md).
-- `tools/`: scripts que generan los datos de los laboratorios (`datos_*.py`) y arman el sitio (`construir_sitio.py`).
+*(Los cuadernos históricos `T00`–`T09` y laboratorios preliminares se conservan archivados en el tag `legacy-course-2026-pre-slides-cleanup`.)*
 
-Los cuadernos conservan sus esquemas de solución para el trabajo autónomo; no incluyen exámenes ni claves internas de calificación.
+## Reproducción local
+
+Requiere Python 3.12+ y `puremacro >= 6.7.0`:
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/jalonso1979/puremacro.git
+cd puremacro
+git sparse-checkout set curso
+python -m pip install "puremacro[io]>=6.7.0" statsmodels arch scipy matplotlib pandas
+cd curso
+MPLCONFIGDIR=/tmp/mpl XDG_CACHE_HOME=/tmp/cache python figuras_curso.py --verificar-datos
+MPLCONFIGDIR=/tmp/mpl XDG_CACHE_HOME=/tmp/cache python -m scripts.hechos_estilizados_a1
+```
 
 ## Licencia
 
-El código es MIT, como puremacro. Las diapositivas y el texto de los cuadernos están bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.es): puedes reutilizarlos y adaptarlos citando «Jorge Alonso-Ortiz, *Macroeconomía Avanzada*, ITAM». Los datos pertenecen a sus publicadores originales: cita la fuente original, no este repositorio.
+El código es MIT. Las diapositivas están bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.es) citando «Jorge Alonso-Ortiz, *Macroeconomía Avanzada*, ITAM». Los datos pertenecen a sus publicadores originales ([`data_curso/FUENTES.md`](data_curso/FUENTES.md)).
 
 ---
 
 # Advanced Macroeconomics (MAV) · ITAM
 
-Public materials for Jorge Alonso-Ortiz's *Advanced Macroeconomics* course (ITAM, fall 2026), built on [puremacro](https://jorgealonsoortiz.work/puremacro/). The course is taught in Spanish; the labs and notebooks also come in English.
+Official materials for Jorge Alonso-Ortiz's *Advanced Macroeconomics* course (ITAM, fall 2026), built on [puremacro](https://jorgealonsoortiz.work/puremacro/).
 
-**3 November 2026 slides update.** The eight [slide PDFs](https://jalonso1979.github.io/puremacro/curso/diapositivas/) are published in their current version, with the corrections from the 25 and 28 October reviews. [Slides 5](https://jalonso1979.github.io/puremacro/curso/diapositivas/MAV_05_identificacion_empirica.pdf) (93 slides) add a block on regime-dependent fiscal multipliers — a fully interacted Ramey–Zubairy replication with regime-specific instrument diagnostics — and a closing section on which shocks drive the business cycle. The notebooks are unchanged: they remain the `course-2026A-5.5.0` edition (T02_A–D on `v5.7.1`), and the new lab code runs with `puremacro==5.5.0`.
+| Deck | Topic (slides in Spanish) | PDF | Scripts (`scripts/`) | `.mod` Models | Verified Outputs |
+|---|---|---|---|---|---|
+| **Slides 1** (A1, wk. 1–2) | National accounts and long- and short-run stylized facts (46 pp.) | [`Slides1.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides1.pdf) | `hechos_estilizados_a1.py`, `construir_t01_series.py` | — | [`outputs/slides1/`](outputs/slides1/) |
+| **Slides 2** (A2, wk. 3–4) | The neoclassical growth model (59 pp.) | [`Slides2.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides2.pdf) | `modelos_crecimiento_a2.py` | [`modelos/`](modelos/) (1) | [`outputs/slides2/`](outputs/slides2/) |
+| **Slides 3** (A3, wk. 5) | Risk, uncertainty and contingent markets (39 pp.) | [`Slides3.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides3.pdf) | `riesgo_incertidumbre_a3.py`, `construir_corpus_bancos_centrales.py` | — | [`outputs/slides3/`](outputs/slides3/) |
+| **Slides 4** (A4, wk. 7–8) | Economic fluctuations and the RBC model (91 pp.) | [`Slides4.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides4.pdf) | `bellman_rbc_a4.py`, `ciclo_monetario_a4.py`, `ciclos_rbc_a4.py` (+5) | [`modelos/`](modelos/) (8) | [`outputs/slides4/`](outputs/slides4/) |
+| **Slides 5** (A5, wk. 9–10) | Empirical identification of structural shocks (54 pp.) | [`Slides5.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides5.pdf) | `identificacion_a5.py`, `nubes_margenes_a5.py`, `riesgo_reversible_a5.py` (+2) | — | [`outputs/slides5/`](outputs/slides5/) |
+| **Slides 6** (A6, wk. 11) | Incomplete markets, heterogeneity and aggregate risk (60 pp.) | [`Slides6.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides6.pdf) | `aiyagari_usa_a6.py`, `ciclos_ks_participacion_a6.py`, `colas_distribucion_a6.py` (+34) | — | [`outputs/slides6/`](outputs/slides6/) |
+| **Slides 7** (B1, wk. 13–14) | Mechanisms: labour, capital and the small open economy (74 pp.) | [`Slides7.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides7.pdf) | `empresas_heterogeneas_b1.py`, `momentos_capital_b1.py`, `momentos_soe_b1.py` (+4) | [`modelos/`](modelos/) (12) | [`outputs/slides7/`](outputs/slides7/) |
+| **Slides 8** (B2, wk. 15–16) | Non-competitive markets: sticky prices and labour-market frictions (76 pp.) | [`Slides8.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides8.pdf) | `ciclos_dmp_b2.py`, `hank_puente_b2.py`, `margenes_nk_b2.py` (+1) | [`modelos/`](modelos/) (4) | [`outputs/slides8/`](outputs/slides8/) |
 
-**23 October 2026 DSGE update.** The eight English/Spanish T02_A–D notebooks pin code, helpers and models to `v5.7.1`. They share equations across local approximations, perfect foresight and global policies, with ordered `.mod` execution, continuation, announcements and independent audits. Use the [T02_A–D setup](notebooks/README.md) and [method guide](../docs/dsge_workflows.md). The complete original 5.5.0 edition retains its tag and evidence.
-
-**Earlier update: 22 October 2026.** [T02_D](notebooks/T02_D_occbin_zlb_regimes.ipynb) adds an RBC model with irreversible investment: §8 applies OccBin to a realized productivity shock and §9 solves a stochastic-volatility shock with `puremacro.vfi.Case2Problem`. [Slides 4](https://jalonso1979.github.io/puremacro/curso/diapositivas/MAV_04_ciclos_economicos_reales_y_contabilidad_del_ciclo.pdf#page=43) develop the algebra, method and responses. That historical execution used puremacro 5.5.0 and frozen helpers; the current revision uses 5.7.1; tag `course-2026A-5.5.0` retains its original contents. See the [additional validation](validation/README.md).
-
-**Course edition:** Python 3.12 or later and `puremacro==5.5.0`, with helpers, data, models and cache pinned
-by tag `course-2026A-5.5.0`. The `puremacro.dp` and `puremacro.text` sections are
-required. All 72 notebooks execute with frozen data and cached reference-model
-responses; live models and data refreshes are optional. See the
-[setup notes](notebooks/README.md). The HTML/JavaScript labs remain separate
-teaching implementations.
-
-- `site/`: the interactive labs published at <https://jalonso1979.github.io/puremacro/curso/> (static HTML/JS with course implementations and data), plus the slide PDFs.
-- `notebooks/`: notebooks T00–T09 in Spanish and English, runnable in Google Colab, with frozen public data in `data_curso/`. See `FUENTES.md` for sources and citation.
-- `tools/`: lab data builders and the site assembler.
-
-The notebooks retain their solution outlines for independent study; exams and internal grading keys are not included. The code is MIT-licensed; the slides and notebook text are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); data belong to their original publishers.
-
-
-## Reproduce the execution audit
-
-Install the exact wheel and notebook tools in a dedicated Python 3.12+ environment,
-then run from that environment with `PYTHONPATH` unset:
-
-```bash
-python -m pip install /path/puremacro-5.5.0-py3-none-any.whl
-python -m pip install nbclient nbformat ipykernel statsmodels arch scikit-learn openpyxl pyarrow
-python curso/scripts/ejecutar_edicion.py --wheel /path/puremacro-5.5.0-py3-none-any.whl --work-dir /tmp/course-5.5-audit --jobs 2
-```
-
-The work directory must be new and outside the repository. The runner copies
-all course inputs there, records the wheel hash, checks installed files against
-the wheel byte for byte, and verifies the import location. It
-executes all 72 notebooks with the environment's kernel, and records per-cell
-execution plus required DP/text coverage in `summary.json` and `evidence/`.
-`inputs.json` records package versions and hashes of all copied inputs;
-`snapshot_integrity.json` checks frozen inputs afterwards. Network access is
-blocked and missing cached reference responses fail the audit. Add `--write-back`
-to retain successful executed outputs in the source notebooks. `--notebook NAME`
-can repeat a particular notebook in a new directory after a correction.
-The historical T01_B lessons export reconstructed national accounts to
-`generated/qna/` and check their round trip there, keeping the frozen data intact.
-The [edition execution manifest](validation/README.md) records the exact candidate
-wheel, dependency versions, input and output hashes, and all 72 notebook outcomes.
+- **Course webpage:** <https://jorgealonsoortiz.work/macro-avanzada/en/>
+- **Slides 1–8 portal:** <https://jalonso1979.github.io/puremacro/curso/diapositivas/?lang=en>
+- **Historical archive tag:** `legacy-course-2026-pre-slides-cleanup`
+- **Licence:** Code is MIT; slides are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); data retain their original publishers' terms ([`data_curso/FUENTES.md`](data_curso/FUENTES.md)).

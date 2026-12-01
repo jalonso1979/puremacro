@@ -1,0 +1,65 @@
+{
+  "4": {
+    "paginas": 91,
+    "sha256": "a04d22ba4bd53b0a58701f40c2f3dfcf94f04d4194a8bc0fd318d3e13b09bcdc",
+    "lugares_de_destino_comprobados": {
+      "dosMetodos": 13
+    },
+    "enlaces": {
+      "externos": 33
+    },
+    "adjuntos": [
+      "coeficientes_completos.csv",
+      "indice_sistemas.csv"
+    ],
+    "paginas_renderizadas": 91
+  },
+  "6": {
+    "paginas": 60,
+    "sha256": "80a6f5d09582d1d7681d02d64f3289bcc493d8f8092055e7d0177bf8acb4a2c4",
+    "lugares_de_destino_comprobados": {
+      "comparaGE": 35,
+      "reglasDosCuentas": 40
+    },
+    "enlaces": {
+      "internos": 15,
+      "externos": 35
+    },
+    "adjuntos": [],
+    "paginas_renderizadas": 60,
+    "paginas_con_anotaciones_en_original": [
+      45,
+      57,
+      58
+    ],
+    "sha256_original_anotado": "c4e7464839faabfdeacec628342805bbfdf78d2f0b1d58486396b36e99abb452"
+  },
+  "7": {
+    "paginas": 74,
+    "sha256": "edfc5be5641af52cd32d9bbf7e0c64f55caae9e6657df85076b264f1b8d8016a",
+    "lugares_de_destino_comprobados": {
+      "dosMetodos": 9,
+      "jacobianosCurso": 70
+    },
+    "enlaces": {
+      "externos": 17,
+      "internos": 1
+    },
+    "adjuntos": [
+      "coeficientes_completos.csv",
+      "indice_sistemas.csv"
+    ],
+    "paginas_renderizadas": 74,
+    "paginas_con_anotaciones_en_original": [
+      6,
+      12,
+      17,
+      23,
+      30,
+      31
+    ],
+    "sha256_original_anotado": "be156ee71dac6602627b2d925fd89fadd3bccf127af0eb071375f2d63ad06e9f"
+  },
+  "especificaciones_adjuntas": 22,
+  "maximo_residuo_reconstruido_desde_csv": 1.0658141036401503e-13
+}

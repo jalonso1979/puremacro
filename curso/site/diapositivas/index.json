@@ -3,75 +3,226 @@
   "mazos": [
     {
       "numero": 1,
-      "archivo": "MAV_01_medicion_del_ciclo.pdf",
-      "titulo_es": "Medición del ciclo: contabilidad nacional, filtros y hechos estilizados",
-      "titulo_en": "Measuring the cycle: national accounts, filters and stylized facts",
+      "unidad": "A1",
+      "archivo": "Slides1.pdf",
+      "titulo_es": "Contabilidad nacional y hechos estilizados de largo y corto plazo",
+      "titulo_en": "National accounts and long- and short-run stylized facts",
+      "resumen_es": "Cuentas nacionales, hechos de Kaldor, convergencia condicional, capital y participación laboral, filtros HP y Hamilton, revisiones en tiempo real y momentos cíclicos.",
+      "resumen_en": "National accounts, Kaldor facts, conditional convergence, capital and labor share, HP and Hamilton filters, real-time revisions, and cyclical moments.",
       "semanas": "1–2",
-      "bytes": 919735,
-      "paginas": 54
+      "paginas": 46,
+      "bytes": 1092160,
+      "sha256": "6ee78cc72ed0abe78423a3585b949d2dc9b3efb71f56241924f5767ab2c34f90",
+      "scripts": [
+        "hechos_estilizados_a1.py",
+        "construir_t01_series.py"
+      ],
+      "modelos": []
     },
     {
       "numero": 2,
-      "archivo": "MAV_02_modelo_neoclasico_de_crecimiento.pdf",
+      "unidad": "A2",
+      "archivo": "Slides2.pdf",
       "titulo_es": "El modelo neoclásico de crecimiento",
       "titulo_en": "The neoclassical growth model",
+      "resumen_es": "Planificador y equilibrio competitivo, diagrama de fases con trabajo endógeno, SCB con uno y dos capitales (estructuras y equipo), Klein/Uhlig, KORV en EU-KLEMS, VFI y malla endógena (EGM).",
+      "resumen_en": "Planner and competitive equilibrium, phase diagram with endogenous labor, one- and two-capital BGP (structures and equipment), Klein/Uhlig, KORV on EU-KLEMS, VFI, and EGM.",
       "semanas": "3–4",
-      "bytes": 959186,
-      "paginas": 70
+      "paginas": 59,
+      "bytes": 979935,
+      "sha256": "b3439b819c720436aef8b8f04aacb9c1407bdf514e66e128a6c9a0e7528e07f7",
+      "scripts": [
+        "modelos_crecimiento_a2.py"
+      ],
+      "modelos": [
+        "neoclasico_prevision_perfecta.mod"
+      ]
     },
     {
       "numero": 3,
-      "archivo": "MAV_03_riesgo_e_incertidumbre.pdf",
-      "titulo_es": "Riesgo e incertidumbre",
-      "titulo_en": "Risk and uncertainty",
+      "unidad": "A3",
+      "archivo": "Slides3.pdf",
+      "titulo_es": "Riesgo, incertidumbre y mercados contingentes",
+      "titulo_en": "Risk, uncertainty and contingent markets",
+      "resumen_es": "Índices empíricos y textuales de incertidumbre, VAR/GARCH/DCC conjunto de PTF y precio del equipo, Tauchen, Rouwenhorst y Farmer–Toda, Arrow–Debreu, prudencia de Kimball, BKK/Mace y RBC global bajo riesgo.",
+      "resumen_en": "Empirical and text uncertainty indices, joint TFP and equipment-price VAR/GARCH/DCC, Tauchen, Rouwenhorst and Farmer–Toda, Arrow–Debreu, Kimball prudence, BKK/Mace, and global stochastic RBC.",
       "semanas": "5",
-      "bytes": 707147,
-      "paginas": 47
+      "paginas": 39,
+      "bytes": 997593,
+      "sha256": "527e73bf606421d2a5af04f4acfa85a5abe745d5efdafa3b787c42f112a8d826",
+      "scripts": [
+        "riesgo_incertidumbre_a3.py",
+        "construir_corpus_bancos_centrales.py"
+      ],
+      "modelos": []
     },
     {
       "numero": 4,
-      "archivo": "MAV_04_ciclos_economicos_reales_y_contabilidad_del_ciclo.pdf",
-      "titulo_es": "Ciclos económicos reales y contabilidad del ciclo",
-      "titulo_en": "Real business cycles and business-cycle accounting",
+      "unidad": "A4",
+      "archivo": "Slides4.pdf",
+      "titulo_es": "Fluctuaciones económicas y el modelo RBC",
+      "titulo_en": "Economic fluctuations and the RBC model",
+      "resumen_es": "Sistemas lineales estocásticos (Klein y coeficientes indeterminados), momentos del RBC, trabajo indivisible, impuestos distorsionadores, dinero (MIU/CIA), inversión irreversible con OccBin y contabilidad de cuñas.",
+      "resumen_en": "Linear stochastic systems (Klein and undetermined coefficients), RBC moments, indivisible labor, distortionary taxes, money (MIU/CIA), irreversible investment with OccBin, and business-cycle accounting.",
       "semanas": "7–8",
-      "bytes": 798160,
-      "paginas": 77
+      "paginas": 91,
+      "bytes": 1059467,
+      "sha256": "a04d22ba4bd53b0a58701f40c2f3dfcf94f04d4194a8bc0fd318d3e13b09bcdc",
+      "scripts": [
+        "bellman_rbc_a4.py",
+        "ciclo_monetario_a4.py",
+        "ciclos_rbc_a4.py",
+        "cunas_latentes_a4.py",
+        "epu_internacional.py",
+        "evidencia_rbc_a4.py",
+        "experimentos_rbc_a4.py",
+        "revision_rbc_a4.py"
+      ],
+      "modelos": [
+        "rbc_canonico.mod",
+        "a4_capital_intangible.mod",
+        "a4_estimacion_tecnologias.mod",
+        "a4_home_prod_ces.mod",
+        "a4_inversion_occbin.mod",
+        "a4_rbc_cia.mod",
+        "a4_rbc_miu.mod",
+        "rbc_mexico_dual.mod"
+      ]
     },
     {
       "numero": 5,
-      "archivo": "MAV_05_identificacion_empirica.pdf",
-      "titulo_es": "Identificación empírica: SVAR, evidencia narrativa y proyecciones locales",
-      "titulo_en": "Empirical identification: SVARs, narrative evidence and local projections",
+      "unidad": "A5",
+      "archivo": "Slides5.pdf",
+      "titulo_es": "Identificación empírica de choques estructurales",
+      "titulo_en": "Empirical identification of structural shocks",
+      "resumen_es": "Del RBC al VAR reducido, restricciones de corto y largo plazo (Galí y Fisher), cointegración y márgenes laborales, métodos narrativos fiscales, STVAR/LP dependientes del estado y proxy-SVAR monetario.",
+      "resumen_en": "From RBC to reduced-form VARs, short- and long-run restrictions (Galí and Fisher), cointegration and labor margins, narrative fiscal shocks, state-dependent STVAR/LP, and monetary proxy-SVAR.",
       "semanas": "9–10",
-      "bytes": 1409428,
-      "paginas": 93
+      "paginas": 54,
+      "bytes": 619807,
+      "sha256": "d11e896e0eda802ddb8c64faf857fc450a76f4d017f467cf522aabd8b3700ab7",
+      "scripts": [
+        "identificacion_a5.py",
+        "nubes_margenes_a5.py",
+        "riesgo_reversible_a5.py",
+        "stvar_fiscal_a5.py",
+        "tecnologia_comparada_a5.py"
+      ],
+      "modelos": []
     },
     {
       "numero": 6,
-      "archivo": "MAV_06_mercados_incompletos_heterogeneidad_y_hank.pdf",
-      "titulo_es": "Mercados incompletos, heterogeneidad y HANK",
-      "titulo_en": "Incomplete markets, heterogeneity and HANK",
+      "unidad": "A6",
+      "archivo": "Slides6.pdf",
+      "titulo_es": "Mercados incompletos, heterogeneidad y riesgo agregado",
+      "titulo_en": "Incomplete markets, heterogeneity and aggregate risk",
+      "resumen_es": "Riqueza y liquidez en SCF y ENIGH, persistencia salarial (NLSY97 y ENOE), Huggett y Aiyagari, programas fiscales y bienestar, dos activos y PMC, Krusell–Smith y jacobianos en el espacio de sucesiones.",
+      "resumen_en": "Wealth and liquidity in SCF and ENIGH, wage persistence (NLSY97 and ENOE), Huggett and Aiyagari, fiscal programs and welfare, two-asset portfolios and MPCs, Krusell–Smith, and sequence-space Jacobians.",
       "semanas": "11",
-      "bytes": 550830,
-      "paginas": 40
+      "paginas": 60,
+      "bytes": 654346,
+      "sha256": "80a6f5d09582d1d7681d02d64f3289bcc493d8f8092055e7d0177bf8acb4a2c4",
+      "scripts": [
+        "aiyagari_usa_a6.py",
+        "ciclos_ks_participacion_a6.py",
+        "colas_distribucion_a6.py",
+        "colas_enigh_a6.py",
+        "comprobar_equilibrio_a6.py",
+        "contraste_ahorro_adyacente_a6.py",
+        "diagnostico_jornada_ks_a6.py",
+        "empleo_horas_enoe_a6.py",
+        "fisco_federal_usa_a6.py",
+        "frisch_horas_usa_a6.py",
+        "irf_ks_participacion_a6.py",
+        "jacobianos_horas_a6.py",
+        "liquidez_scf_a6.py",
+        "momentos_edad_enoe_a6.py",
+        "participacion_programas_usa_a6.py",
+        "persistencia_enoe_a6.py",
+        "persistencia_salarial_a6.py",
+        "persistencia_salarial_nlsy97_a6.py",
+        "portafolio_estacionario_usa_a6.py",
+        "portafolio_ge_a6.py",
+        "portafolio_labor_a6.py",
+        "programas_cinco_pib_a6.py",
+        "programas_permanentes_usa_a6.py",
+        "reglas_empleo_cartera_a6.py",
+        "riesgo_enoe_2005_2019_a6.py",
+        "tablas_scf_a6.py",
+        "transferencias_bienestar_a6.py",
+        "transferencias_pmc_usa_a6.py",
+        "verificar_estacionario_usa_a6.py",
+        "verificar_portafolio_ge_a6.py",
+        "verificar_programas_usa_a6.py",
+        "aiyagari_empleo.py",
+        "aiyagari_horas.py",
+        "aiyagari_riesgo_agregado.py",
+        "aiyagari_transicion.py",
+        "enigh_distribucion_gasto.py",
+        "transferencias_aiyagari.py"
+      ],
+      "modelos": []
     },
     {
       "numero": 7,
-      "archivo": "MAV_07_mecanismos.pdf",
+      "unidad": "B1",
+      "archivo": "Slides7.pdf",
       "titulo_es": "Mecanismos: trabajo, capital y economía pequeña y abierta",
       "titulo_en": "Mechanisms: labour, capital and the small open economy",
+      "resumen_es": "Márgenes extensivo e intensivo (Cho–Cooley), retención laboral, producción doméstica, utilización variable del capital, costos de ajuste y q de Tobin (CEE), y economía pequeña y abierta (SGU y Aguiar–Gopinath).",
+      "resumen_en": "Extensive and intensive labor margins (Cho–Cooley), labor hoarding, home production, variable capital utilization, investment adjustment costs and Tobin's q (CEE), and small open economies (SGU and Aguiar–Gopinath).",
       "semanas": "13–14",
-      "bytes": 915518,
-      "paginas": 83
+      "paginas": 74,
+      "bytes": 1389402,
+      "sha256": "edfc5be5641af52cd32d9bbf7e0c64f55caae9e6657df85076b264f1b8d8016a",
+      "scripts": [
+        "empresas_heterogeneas_b1.py",
+        "momentos_capital_b1.py",
+        "momentos_soe_b1.py",
+        "momentos_tendencia_b1.py",
+        "momentos_trabajo_b1.py",
+        "soe_hogares_b1.py",
+        "tabla_resumen_b1.py"
+      ],
+      "modelos": [
+        "b1_cap_adj.mod",
+        "b1_cho_cooley.mod",
+        "b1_home_prod_ces.mod",
+        "b1_inv_adj.mod",
+        "b1_inv_adj_unc.mod",
+        "b1_labor_hoarding.mod",
+        "b1_soe_ag.mod",
+        "b1_soe_completo.mod",
+        "b1_soe_gov.mod",
+        "b1_soe_sgu.mod",
+        "b1_soe_wkcap.mod",
+        "b1_var_util.mod"
+      ]
     },
     {
       "numero": 8,
-      "archivo": "MAV_08_mercados_no_competitivos.pdf",
+      "unidad": "B2",
+      "archivo": "Slides8.pdf",
       "titulo_es": "Mercados no competitivos: precios rígidos y fricciones laborales",
       "titulo_en": "Non-competitive markets: sticky prices and labour-market frictions",
+      "resumen_es": "Competencia monopolística y márgenes empíricos, Rotemberg y Calvo, modelo Nuevo Keynesiano de 3 ecuaciones, ZLB con OccBin, puente HANK, búsqueda y emparejamiento (DMP/Shimer/Hosios) y dualidad laboral en ENOE.",
+      "resumen_en": "Monopolistic competition and empirical markups, Rotemberg and Calvo, 3-equation New Keynesian model, ZLB with OccBin, HANK bridge, search and matching (DMP/Shimer/Hosios), and Mexican labor duality in ENOE.",
       "semanas": "15–16",
-      "bytes": 777190,
-      "paginas": 70
+      "paginas": 76,
+      "bytes": 1482757,
+      "sha256": "fd2caf9a8096d08b1bba95c74b185e09a662553b077e6fa00911816f1ced6d21",
+      "scripts": [
+        "ciclos_dmp_b2.py",
+        "hank_puente_b2.py",
+        "margenes_nk_b2.py",
+        "sistemas_lineales_b2.py"
+      ],
+      "modelos": [
+        "new_keynesian_3eq.mod",
+        "nk_zlb_cons.mod",
+        "nk_zlb_ref.mod",
+        "merz_andolfatto.mod"
+      ]
     }
   ]
 }

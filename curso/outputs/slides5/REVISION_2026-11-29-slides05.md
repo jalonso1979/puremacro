@@ -1,0 +1,43 @@
+# Slides 5 · comentarios del 29 de noviembre de 2026
+
+La presentación tiene 47 láminas de clase y seis de apéndice. Abre con una fábrica cuya producción por hora sube mientras caen las horas trabajadas. Los estudiantes comparan dos explicaciones, buscan datos que las distingan y vuelven al ejemplo después de medir qué proporción de las fluctuaciones explica cada choque. [Presentación](../../Slides5.pdf) · [Fuente editable](../../Slides05mav.tex) · [Original del iPad](../../Hand%20edited%20slides/Slides5_notas_2026-11-29_1255.pdf)
+
+## Correspondencia con las anotaciones
+
+Las páginas de la primera columna pertenecen al PDF de 51 páginas guardado a las 12:55. Había escritura visible en 20 páginas. La nota situada encima del borde de la página 2 también está incluida.
+
+| Páginas del iPad | Láminas revisadas | Cómo se incorporó el comentario |
+|---|---|---|
+| 1, 2 | 2–3, 47 | Se combinaron las dos versiones de la introducción. La adopción de una máquina y el cambio de composición del empleo explican el mismo dato. La lámina siguiente recupera los experimentos tecnológicos, fiscales y de riesgo del Mazo 4. El cierre responde por separado qué ocurrió y cuánto importa para el ciclo. |
+| 3, 4 | 4, 7, 43–44 | La presentación del VAR y de su compañera se unificó para cualquier número de rezagos. Se explica la estimación por mínimos cuadrados y se introducen Wold, la respuesta al impulso y la descomposición de varianza antes de aplicarlas. |
+| 5, 7 | 5–6, 13–14 | Las hipótesis de ADF y KPSS preceden a la cointegración. El ejemplo consumo–ingreso explica qué corrige el VECM. Se aplican las pruebas a las series de Galí y Fisher y se muestra cómo elegir el rango con el contraste de traza. |
+| 8, 9 | 8–12 | Se escribe el sistema de cada autor, se identifican las restricciones de largo plazo y se deja libre el impacto en las horas. Al ejemplo bidimensional estimado le sigue la figura tridimensional con los planos estimados en los mismos trimestres. |
+| 10 | 15, 18–20, 50 | Una comparación breve reúne ceros de impacto, signos, máxima participación e instrumentos externos. La lámina de máxima participación del apéndice contiene el cálculo y las curvas por método. |
+| 13 | 9–14 | Los modelos bivariado y trivariado aparecen lado a lado. Se especifica qué tecnología puede alterar cada nivel en el largo plazo y qué interpretación admite el choque residual. Las pruebas de integración y rango documentan el desacuerdo sobre la especificación. |
+| 14, 15 | 16–17, 49 | Se estiman ambos sistemas y ambas transformaciones de las horas en las mismas fechas para EE. UU. y para cada economía del panel. Se añaden intervalos y la sensibilidad al quiebre del precio estadounidense. |
+| 16, 17, 18 | 9–12, 16 | Las ecuaciones de producción, acumulación y precio del equipo usan la notación del Mazo 4. Se definen producto por hora y horas por persona, se explica por qué las horas observadas son de equilibrio y se contrastan las predicciones del modelo con los datos. |
+| 20, 21 | 17, 48 | Se retiraron las dos láminas tachadas sobre el dólar. La estimación principal de Fisher en las doce economías fuera de EE. UU. ya usa el precio ajustado por depreciación. La receta de reproducción está en el apéndice. |
+| 22, 23 | 18–20, 23–26 | El método narrativo parte de lo que sabían los agentes, del motivo y de la fecha del anuncio. El bloque fiscal explica qué intervención se busca, cómo se identifica y en qué unidades se mide antes de comparar las respuestas a los impuestos. |
+| 26 | 28–34 | La evidencia sobre holgura conduce a la Gran Recesión y la pandemia. El bloque de consolidación define el contrafactual, contrasta planes de gasto e impuestos y compara los estudios publicados con la estimación del curso. |
+
+## Evidencia utilizada en clase
+
+- **Tecnología.** Los dos sistemas estadounidenses usan 1955T1–2007T4, 212 trimestres y cuatro rezagos. En diferencias, el impacto en las horas es −0.28 % en Galí, −0.33 % para el choque neutral de Fisher y +0.02 % para el equipo. Con horas en niveles el impacto de Galí es +0.16 %, con intervalo puntual del 68 % de −0.15 % a +0.28 %. La muestra completa y las dos submuestras están en la misma tabla de resultados. [Respuestas de EE. UU.](horas_eeuu.csv) · [Galí](https://doi.org/10.1257/aer.89.1.249) · [Fisher](https://doi.org/10.1086/505048)
+- **Tendencias.** Para las horas en niveles, el valor *p* de ADF es 0.093 y KPSS supera su crítico al 5 %. En el sistema trivariado, la traza selecciona rango uno con constante y cero al incluir tendencia lineal. KPSS también rechaza estacionariedad en el crecimiento del precio del equipo para la muestra agrupada. [Integración](integracion_eeuu.csv) · [Cointegración](cointegracion_eeuu.csv) · [Discusión de Christiano, Eichenbaum y Vigfusson](https://www.federalreserve.gov/pubs/ifdp/2003/768/ifdp768.pdf)
+- **Comparación internacional.** Las ventanas nacionales comprenden entre 59 y 100 trimestres. El ajuste del precio conserva el crecimiento medio y descuenta su comovimiento con la depreciación contemporánea y la rezagada. El choque es de una desviación estándar en cada modelo. Hay 75 impactos estimables de 78. En México los radios espectrales de los dos VAR con horas en niveles son 1.008 y 1.012. Los intervalos usan los percentiles 16 y 84 de un bootstrap residual de 499 sorteos, condicionados a estabilidad y al precio ajustado. [Fechas, raíces, impactos y bandas por país](horas_paises.csv)
+- **Compras públicas en dos crisis.** La lámina 32 usa la asignación de fondos de carreteras de ARRA en 2009 y los contratos de defensa en áreas metropolitanas estadounidenses en abril de 2020. El primer artículo estima la respuesta del PIB estatal relativo. El segundo mide puestos de trabajo durante el mes según la intensidad del confinamiento. [Leduc y Wilson, cuadro 3](https://doi.org/10.1086/669173) · [Auerbach, Gorodnichenko, McCrory y Murphy, cuadro 5](https://www.nber.org/system/files/working_papers/w29531/w29531.pdf)
+- **Austeridad.** Guajardo, Leigh y Pescatori estiman una caída del PIB del 0.62 % a dos años tras una consolidación equivalente al 1 % del PIB. Alesina, Favero y Giavazzi encuentran menores pérdidas en los planes basados en gasto. El ejercicio del curso con datos hasta 2019 y proyecciones locales de panel estima −1.42 %, con intervalo puntual del 90 % de −2.10 % a −0.74 %. [Estimaciones de Guajardo y coautores, cuadro 1](https://www.imf.org/external/pubs/ft/2011/wp11158.pdf) · [Planes de Alesina y coautores](https://www.nber.org/books-and-chapters/nber-international-seminar-macroeconomics-2014/output-effect-fiscal-consolidation-plans) · [Datos de consolidaciones](https://www.imf.org/en/publications/wp/issues/2024/09/27/an-updated-action-based-dataset-of-fiscal-consolidation-554986)
+- **Dinero e incertidumbre.** La lectura de tasas y crédito se contrasta con el experimento de crecimiento monetario del Mazo 4. La estimación con el VIX se contrasta con la simulación que mantiene constantes la PTF de hoy y su media de mañana. La derivación de las seis respuestas nacionales al EPU pasó a la lámina 39, dentro de la sección de incertidumbre. [Datos de las seis proyecciones](../2026-11-29-slides04/epu_respuestas.csv) · [Respuestas al VIX](../2026-11-28-slides05/incertidumbre_vix.csv) · [Respuestas monetarias](../2026-11-28-slides05/gk_respuestas.csv)
+
+## Reproducción y comprobaciones
+
+Desde la raíz de MAV, con el entorno del curso, estos comandos regeneran las cuatro tablas y las dos figuras comparativas, y compilan la presentación a partir de su fuente LaTeX. [Cálculo de las comparaciones](../../scripts/tecnologia_comparada_a5.py) · [Entorno del curso](../../requirements-course.txt)
+
+~~~sh
+python -m scripts.tecnologia_comparada_a5
+python3 scripts/compilar_mazo.py Slides05mav.tex
+~~~
+
+Una estimación independiente a partir de las series originales reprodujo los 213 puntos numéricos de las tablas de horas de EE. UU. y del panel. Se usaron mínimos cuadrados y una factorización QR para verificar los ceros de largo plazo. La diferencia máxima fue inferior a 0.00000005 puntos, el redondeo de los CSV. También se reconstruyeron los extremos de las bandas para el choque específico en México al impacto y para Galí con horas en niveles en EE. UU. del impacto al cuarto trimestre. Se comprobaron los seis pares de pruebas ADF y KPSS, las diez estadísticas de traza, los valores dibujados en dos y tres dimensiones y las cuotas de varianza a ocho trimestres.
+
+La presentación se compiló en dos pasadas y se revisaron las 53 páginas renderizadas. El SHA-256 del original manuscrito es 609c3990cbbd536e2cdd11e19395e368ec764f185aeeb38c393df2c027e72d76.

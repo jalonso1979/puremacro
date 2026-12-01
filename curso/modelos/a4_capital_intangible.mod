@@ -1,0 +1,38 @@
+// Dos capitales productivos. El índice j identifica equipo/material e intangible.
+// Un impulso de IA eleva las unidades instaladas por unidad gastada en un sector.
+var y c l kt ks it isoft qt qs pt ps rt rs;
+varexo e_t e_s;
+parameters alpha beta dt ds phi share_s lbar rho at asoft ky_t ky_s cy ybar mu;
+alpha=.33; beta=.99; dt=.025; ds=.05; phi=4; share_s=.41; lbar=1/3; rho=.90;
+asoft=alpha*share_s*(dt/(1/beta-1+dt))/(share_s*(dt/(1/beta-1+dt))+(1-share_s)*(ds/(1/beta-1+ds)));
+at=alpha-asoft;
+ky_t=at/(1/beta-1+dt); ky_s=asoft/(1/beta-1+ds);
+cy=1-dt*ky_t-ds*ky_s;
+ybar=lbar*(ky_t^at*ky_s^asoft)^(1/(1-alpha));
+mu=(1-alpha)*(1-lbar)/(lbar*cy);
+model;
+    y = kt(-1)^at*ks(-1)^asoft*l^(1-alpha);
+    mu*c/(1-l) = (1-alpha)*y/l;
+    kt = (1-dt)*kt(-1)+exp(qt)*it;
+    ks = (1-ds)*ks(-1)+exp(qs)*isoft;
+    y = c+it+isoft+phi/2*(kt(-1)*(it/kt(-1)-dt)^2+ks(-1)*(isoft/ks(-1)-ds)^2);
+    pt=(1+phi*(it/kt(-1)-dt))/exp(qt);
+    ps=(1+phi*(isoft/ks(-1)-ds))/exp(qs);
+    rt=at*y/kt(-1);
+    rs=asoft*y/ks(-1);
+    pt/c=beta/c(+1)*(rt(+1)+(1-dt)*pt(+1)+phi/2*((it(+1)/kt)^2-dt^2));
+    ps/c=beta/c(+1)*(rs(+1)+(1-ds)*ps(+1)+phi/2*((isoft(+1)/ks)^2-ds^2));
+    qt=rho*qt(-1)+e_t;
+    qs=rho*qs(-1)+e_s;
+end;
+steady_state_model;
+    y=ybar; c=cy*y; l=lbar; kt=ky_t*y; ks=ky_s*y; it=dt*kt; isoft=ds*ks;
+    pt=1; ps=1; rt=at/ky_t; rs=asoft/ky_s; qt=0; qs=0;
+end;
+shocks;
+    var e_t; stderr .01;
+    var e_s; stderr .01;
+end;
+steady;
+check;
+stoch_simul(order=1,irf=20);
