@@ -966,7 +966,11 @@ def _solve_scenario(
         cov_y = cov_y + A_N @ A_N.T
     cov_y = 0.5 * (cov_y + cov_y.T)
 
-    sd_arr = np.sqrt(np.maximum(0.0, np.diag(cov_y))).reshape(H, n)
+    diag_cov = np.diag(cov_y).copy()
+    uncond_var_scale = np.sum(M * M, axis=1)
+    noise_floor = 64.0 * np.finfo(float).eps * np.maximum(uncond_var_scale, 1.0)
+    diag_cov = np.where(diag_cov <= noise_floor, 0.0, diag_cov)
+    sd_arr = np.sqrt(diag_cov).reshape(H, n)
     cond_df = pd.DataFrame(y_cond, index=h_index, columns=list(var_names))
     shocks_df = pd.DataFrame(eps_flat.reshape(H, n), index=h_index, columns=list(var_names))
     sd_df = pd.DataFrame(sd_arr, index=h_index, columns=list(var_names))

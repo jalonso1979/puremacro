@@ -161,7 +161,12 @@ def test_dense_schur_complement_oracle_matches_mean_and_covariance():
     assert np.max(np.abs(out.conditional_cov - cov_oracle)) < 1e-10
 
     # Verify band widths against oracle diagonal standard deviations
-    sd_oracle = np.sqrt(np.maximum(0.0, np.diag(cov_oracle))).reshape(H, 3)
+    # (clamp O(eps_mach) subtraction noise in Sigma_y - K S Sigma_y before sqrt,
+    # since sqrt(1.11e-16) = 1.05e-8 on exact-zero conditioned coordinates).
+    diag_oracle = np.diag(cov_oracle).copy()
+    oracle_floor = 64.0 * np.finfo(float).eps * np.maximum(np.sum(cov_oracle**2, axis=1) ** 0.5, 1.0)
+    diag_oracle = np.where(diag_oracle <= oracle_floor, 0.0, diag_oracle)
+    sd_oracle = np.sqrt(diag_oracle).reshape(H, 3)
     assert out.bands is not None
     z68 = float(norm.ppf(0.5 * (1.0 + 0.68)))
     z90 = float(norm.ppf(0.5 * (1.0 + 0.90)))
