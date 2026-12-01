@@ -77,8 +77,9 @@ python tools/build_notebooks.py --validate-only --suite showcase
 ```
 
 `--suite showcase` selecciona las demostraciones principales y `notebooks/course/`;
-`--suite curso` selecciona `curso/notebooks/`. Sin nombre ni suite, la herramienta
-procesa ambas colecciones.
+`--suite curso` revisa `curso/notebooks/` (sin archivos `.ipynb` en `HEAD`,
+donde `curso/` publica `Slides 1–8` y scripts autónomos en `curso/scripts/`).
+Sin nombre ni suite, la herramienta procesa ambas colecciones.
 Empiece por ejemplos individuales: simulación, bootstrap y estimación bayesiana
 tienen costos distintos. La ejecución en navegador tiene soporte limitado; consulte la
 [guía de tabletas y Pyodide](tablet.md). La inferencia con LLM local requiere un

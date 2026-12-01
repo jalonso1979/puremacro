@@ -1,4 +1,4 @@
-"""Every course model under ``curso/notebooks/modelos`` solves as its header says.
+"""Every course model under ``curso/modelos`` solves as its header says.
 
 The MAV course ships seven Dynare ``.mod`` files whose headers invite the reader
 to run them directly with :func:`puremacro.dsge.load_mod`. Until this module

@@ -76,8 +76,9 @@ python tools/build_notebooks.py --validate-only --suite showcase
 ```
 
 `--suite showcase` selects the top-level showcases and `notebooks/course/`;
-`--suite curso` selects `curso/notebooks/`. Without a name or suite, the tool
-processes both suites.
+`--suite curso` checks `curso/notebooks/` (which contains no `.ipynb` files on
+`HEAD` since `curso/` moved to `Slides 1–8` and standalone scripts in
+`curso/scripts/`). Without a name or suite, the tool processes both suites.
 Build individual examples first: simulation, bootstrap and Bayesian examples
 have different computation costs. Browser execution is best-effort; consult the
 [tablet and Pyodide guide](tablet.md). Local LLM inference requires a desktop

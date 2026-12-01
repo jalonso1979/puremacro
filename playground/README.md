@@ -32,11 +32,13 @@ It also builds the documentation into `dist/docs/`.
 - `01_workbench_demo.py` — End-to-end preflight, LP sensitivity grid, IRF comparison, composite tariff batch, and solver diagnostic scorecard.
 - `02_fiscal_tariff_hank_lab.py` — Composite tariff overrides (`CompositeTariffScenario`), structural fiscal HANK closure audits (`solve_hank_fiscal` / `compare_fiscal_closures`), and CCE Mean Group workbench evaluation.
 
-These companion lessons are distinct from the MAV notebooks in
-[`curso/notebooks/`](../curso/notebooks/README.md), whose course edition retains
-`puremacro>=4.8.1,<5`. The Pages workflow separately copies the static
-HTML/JavaScript course labs into `dist/curso/`; it does not run them against
-the wheel built for the playground.
+These companion lessons in `notebooks/course/` are distinct from the *Advanced
+Macroeconomics* course materials in [`curso/`](../curso/README.md) (`Slides 1–8`
+under `curso/site/diapositivas/` and reproducible Python scripts in
+`curso/scripts/`). The Pages workflow copies the static course site
+(`curso/site/`) into `dist/curso/`. Earlier MAV notebook and static JavaScript
+lab editions remain archived under git tags
+`legacy-course-2026-pre-slides-cleanup`, `v5.7.1`, and `course-2026A-5.5.0`.
 
 ## Deploy
 

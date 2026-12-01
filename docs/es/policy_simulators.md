@@ -7,10 +7,9 @@
 1. **API de Equilibrio General en Python (`puremacro.models`)**:
    - **`TradePolicySimulator`**: Modelo de equilibrio general cuantitativo ricardiano multisectorial y multipaís basado en **Caliendo y Parro (2015, *Review of Economic Studies*)**. Resuelve contrafactuales mediante álgebra exacta de sombreros (*exact hat algebra*) para perturbaciones arancelarias bilaterales, términos de intercambio y cascadas de costos intermedios insumo-producto, con verificación del vaciado de mercados ($\max_i |X_i - (Y_i + R_i + D_i)| < 10^{-6}$). Su `welfare_decomposition` es una separación descriptiva con un componente residual, detallada abajo.
    - **`MonetaryTransmissionSimulator`**: Comparación lado a lado entre modelos **Neokeynesianos de Agentes Heterogéneos (HANK)** y de **Agente Representativo (RANK)**, implementando la descomposición de canales directo e indirecto de **Kaplan, Moll y Violante (2018, *American Economic Review*)** a través de la escalera empírica de Propensión Marginal a Consumir (PMC) por deciles de riqueza.
-2. **Laboratorios Interactivos en Navegador sin Compilación (`curso/site/labs/`)**:
-   - **`comercio-aranceles.html` / `.js`**: Laboratorio interactivo en tiempo real de guerra arancelaria (MEX-EE. UU.-CHN) con controles deslizantes bilaterales, solucionador de equilibrio general en JavaScript puro (< 2 ms por iteración), variaciones en términos de intercambio y visualizadores de desvío de comercio y *nearshoring*.
-   - **`politica-monetaria-hank.html` / `.js`**: Laboratorio interactivo de transmisión monetaria HANK vs. RANK con distribución de PMC por deciles y descomposición dinámica de canales KMV.
-   - Diseñados para funcionamiento 100% fuera de línea, sin dependencias de Node.js ni pasos de construcción (*zero-build*), y con soporte táctil nativo en iPad y JupyterLite/Pyodide.
+2. **Laboratorios Interactivos en JupyterLite y Edición JS Archivada**:
+   - **JupyterLite / Pyodide (`playground/`)**: Demostraciones ejecutables en navegador (`playground/01_workbench_demo.py`, `playground/02_fiscal_tariff_hank_lab.py`) y cuadernos guía (`60`, `62`, `63`) que ejecutan el wheel de Python `puremacro` en WebAssembly, junto con los scripts del curso *Advanced Macroeconomics* (`Slides 1–8`) en `curso/scripts/`.
+   - **Laboratorios JavaScript Independientes Archivados ([`legacy-course-2026-pre-slides-cleanup`](https://github.com/jalonso1979/puremacro/tree/legacy-course-2026-pre-slides-cleanup/curso/site/labs))**: Laboratorios HTML/JS sin compilación (`comercio-aranceles.html` y `politica-monetaria-hank.html`) preservados en el tag `legacy-course-2026-pre-slides-cleanup`.
 
 Ambos simuladores utilizan contenedores inmutables (*frozen dataclasses*) y disponen de suites de exportación multiformato (`.summary()`, `.plot()`, `.to_markdown()`, `.to_latex()`, `.to_typst()`).
 
@@ -39,7 +38,7 @@ flowchart TD
 
     subgraph Delivery["4. Reportes Académicos y Laboratorios Web"]
         EXPORT["Suites de Presentación\n- .summary() / .sector_summary()\n- .to_markdown() / .to_latex() / .to_typst()\n- Gráficas de Publicación en Matplotlib (.plot())"]
-        LABS["Laboratorios WebAssembly / Canvas para Navegador\n- curso/site/labs/comercio-aranceles.html\n- curso/site/labs/politica-monetaria-hank.html"]
+        LABS["JupyterLite Interactivo y Labs JS Archivados\n- playground/02_fiscal_tariff_hank_lab.py\n- Labs JS archivados: legacy-course-2026-pre-slides-cleanup"]
     end
 
     Inputs --> Solvers
@@ -310,13 +309,15 @@ print(f"Multiplicador inicial de consumo en RANK: {res_tf.irf_consumption_rank[0
 
 ---
 
-## 4. Laboratorios Interactivos en Navegador (`curso/site/labs/`)
+## 4. Entorno Interactivo JupyterLite y Laboratorios Archivados
 
-Además de la librería de Python, `puremacro` integra dos laboratorios totalmente interactivos ejecutados en el navegador dentro de `curso/site/labs/`. Desarrollados en HTML5, CSS3, KaTeX y Canvas sin herramientas externas, funcionan **100% fuera de línea**.
+En `HEAD`, la ejecución interactiva en navegador se publica mediante el entorno JupyterLite / Pyodide (`playground/01_workbench_demo.py`, `playground/02_fiscal_tariff_hank_lab.py` y los cuadernos guía `60`, `62`, `63` en <https://jalonso1979.github.io/puremacro/lab/index.html>), junto con los scripts del curso *Advanced Macroeconomics* (`Slides 1–8`) en `curso/scripts/`.
 
-### 4.1 `comercio-aranceles.html` & `.js` (Guerra Arancelaria y Nearshoring)
+Los dos laboratorios independientes previos en JavaScript permanecen archivados bajo la etiqueta git [`legacy-course-2026-pre-slides-cleanup`](https://github.com/jalonso1979/puremacro/tree/legacy-course-2026-pre-slides-cleanup/curso/site/labs):
 
-- **Ubicación**: `curso/site/labs/comercio-aranceles.html` y `curso/site/labs/comercio-aranceles.js`.
+### 4.1 `comercio-aranceles.html` & `.js` archivado (`legacy-course-2026-pre-slides-cleanup`)
+
+- **Ubicación archivada**: `curso/site/labs/comercio-aranceles.html` y `curso/site/labs/comercio-aranceles.js` (en el tag `legacy-course-2026-pre-slides-cleanup`).
 - **Características**:
   * Solucionador de equilibrio general en tiempo real en JavaScript que converge en $<2$ ms por movimiento de control deslizante.
   * Controles de aranceles bilaterales: EE. UU. a China, EE. UU. a México, represalias mexicanas y chinas.
@@ -324,23 +325,22 @@ Además de la librería de Python, `puremacro` integra dos laboratorios totalmen
   * Visualizador de desvío de comercio y auge de *nearshoring* en las manufacturas mexicanas.
   * Preajustes de política: *Línea Base*, *Guerra EE. UU.–China*, *Boom de Nearshoring*, *Guerra Total*.
 
-### 4.2 `politica-monetaria-hank.html` & `.js` (Transmisión Monetaria HANK vs. RANK)
+### 4.2 `politica-monetaria-hank.html` & `.js` archivado (`legacy-course-2026-pre-slides-cleanup`)
 
-- **Ubicación**: `curso/site/labs/politica-monetaria-hank.html` y `curso/site/labs/politica-monetaria-hank.js`.
+- **Ubicación archivada**: `curso/site/labs/politica-monetaria-hank.html` y `curso/site/labs/politica-monetaria-hank.js` (en el tag `legacy-course-2026-pre-slides-cleanup`).
 - **Características**:
   * Curvas de impulso-respuesta comparativas para producto, inflación y consumo.
   * Controles deslizantes para magnitud del choque, persistencia ($\rho$) y proporción de hogares *hand-to-mouth*.
   * Gráficos de barras que contrastan la escalera empírica de PMC por deciles frente a la línea plana del agente representativo.
   * Visualizador dinámico de las participaciones de los canales directo e indirecto de Kaplan-Moll-Violante.
 
-### 4.3 Ejecución Local
+### 4.3 Ejecución Local de los Laboratorios JS Archivados
 
-Para servir los laboratorios de forma local sin requerir conexión a internet:
+Para servir los laboratorios JavaScript archivados desde una copia separada:
 
 ```bash
-# Desde la raíz del repositorio puremacro
-cd curso/site
-python3 -m http.server 8000
+git clone --branch legacy-course-2026-pre-slides-cleanup --depth 1 https://github.com/jalonso1979/puremacro.git puremacro-labs
+python3 -m http.server -d puremacro-labs/curso/site 8000
 ```
 Abra su navegador en `http://localhost:8000/labs/comercio-aranceles.html` o `http://localhost:8000/labs/politica-monetaria-hank.html`.
 

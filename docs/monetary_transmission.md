@@ -128,13 +128,15 @@ print(f"Initial Consumption Multiplier in RANK: {res_tf.irf_consumption_rank[0]:
 
 ---
 
-## 3. Interactive Browser Lab in JavaScript (`curso/site/labs/`)
+## 3. Interactive JupyterLite & Archived Browser Labs
 
-The course site in `curso/site/labs/` includes a client-side browser lab for this simulator: static HTML and JavaScript, with no build step.
+On `HEAD`, interactive browser exploration ships through the JupyterLite playground (`playground/02_fiscal_tariff_hank_lab.py` and `notebooks/60_monetary_transmission_hank_vs_rank.ipynb` at <https://jalonso1979.github.io/puremacro/lab/index.html>), alongside the *Advanced Macroeconomics* (`Slides 1–8`) scripts in `curso/scripts/`.
 
-### 3.1 `politica-monetaria-hank.html` & `.js` (HANK vs. RANK Transmission Lab)
+The earlier standalone JavaScript lab (`curso/site/labs/politica-monetaria-hank.html` and `curso/site/labs/politica-monetaria-hank.js`) remains archived at the git tag [`legacy-course-2026-pre-slides-cleanup`](https://github.com/jalonso1979/puremacro/tree/legacy-course-2026-pre-slides-cleanup/curso/site/labs):
 
-- **Path**: `curso/site/labs/politica-monetaria-hank.html` and `curso/site/labs/politica-monetaria-hank.js`.
+### 3.1 Archived `politica-monetaria-hank.html` & `.js` (`legacy-course-2026-pre-slides-cleanup`)
+
+- **Archived Path**: `curso/site/labs/politica-monetaria-hank.html` and `curso/site/labs/politica-monetaria-hank.js` (on tag `legacy-course-2026-pre-slides-cleanup`).
 - **Core Features**:
   * A policy-scenario preset (hike of 100 bp, cut of 100 bp, persistent shock with $\rho = 0.85$, liquidity transfer) and six sliders: the interest rate shock (−200 to +200 bp, annualized), its persistence $\rho$, the transfer to constrained households (% of GDP), the Taylor rule response $\phi_\pi$, the Phillips curve slope $\kappa$ and risk aversion $\gamma$.
   * Line charts of the output and inflation impulse responses, HANK against RANK.
@@ -142,14 +144,13 @@ The course site in `curso/site/labs/` includes a client-side browser lab for thi
   * The Kaplan-Moll-Violante decomposition of HANK consumption into its direct and indirect channels, and tiles for the aggregate MPC, the impact output contraction, the indirect channel share and the transfer multiplier.
   * The HANK household Jacobians and MPC deciles ($T = 40$) are fixed arrays in the script; moving a control re-solves the linear general-equilibrium system in the browser.
 
-### 3.2 Running Locally
+### 3.2 Serving the Archived JS Lab Locally
 
-To serve the labs locally (each page loads d3 7.9.0 and KaTeX 0.16.11, with its auto-render extension, from the jsDelivr CDN, and the Manrope font from Google Fonts, so the charts need network access):
+To serve the archived JavaScript labs from a separate checkout (each page loads d3 7.9.0 and KaTeX 0.16.11 from jsDelivr CDN and Manrope from Google Fonts):
 
 ```bash
-# From the puremacro repository root
-cd curso/site
-python3 -m http.server 8000
+git clone --branch legacy-course-2026-pre-slides-cleanup --depth 1 https://github.com/jalonso1979/puremacro.git puremacro-labs
+python3 -m http.server -d puremacro-labs/curso/site 8000
 ```
 Open your browser to `http://localhost:8000/labs/comercio-aranceles.html` or `http://localhost:8000/labs/politica-monetaria-hank.html`.
 

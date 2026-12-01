@@ -820,7 +820,7 @@ class TestTier4RealWorldScenarios:
     def test_acceptance_repository_wide_zero_error_tracebacks(self) -> None:
         """Traverse all notebooks repository-wide and assert zero runtime exception tracebacks."""
         all_nbs = get_all_repository_notebooks()
-        assert len(all_nbs) >= 210, f"Discovered only {len(all_nbs)} notebooks (expected >= 210)"
+        assert len(all_nbs) >= 175, f"Discovered only {len(all_nbs)} notebooks (expected >= 175)"
 
         tracebacks: list[str] = []
         for p in all_nbs:

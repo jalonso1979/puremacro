@@ -7,10 +7,9 @@
 1. **Python General Equilibrium API (`puremacro.models`)**:
    - **`TradePolicySimulator`**: Multi-country, multi-sector Ricardian general equilibrium model based on **Caliendo and Parro (2015, *Review of Economic Studies*)**. Solves exact hat algebra counterfactuals for bilateral tariff shocks, terms of trade and input-output intermediate cost cascades, with machine-checked goods market clearing ($\max_i |X_i - (Y_i + R_i + D_i)| < 10^{-6}$). Its `welfare_decomposition` is a descriptive split with a residual component, as detailed below.
    - **`MonetaryTransmissionSimulator`**: Side-by-side comparative simulation of **Heterogeneous-Agent New Keynesian (HANK)** and **Representative-Agent New Keynesian (RANK)** economies, featuring the **Kaplan, Moll, and Violante (2018, *American Economic Review*)** direct versus indirect transmission decomposition across empirical Marginal Propensity to Consume (MPC) wealth deciles.
-2. **Zero-Build Browser-Native Laboratories (`curso/site/labs/`)**:
-   - **`comercio-aranceles.html` / `.js`**: Real-time trade war counterfactual laboratory (MEX-USA-CHN) with live bilateral tariff sliders, client-side general equilibrium solver in vanilla JavaScript (< 2 ms solve time), terms-of-trade shifts, and trade diversion visualizers.
-   - **`politica-monetaria-hank.html` / `.js`**: Interactive HANK versus RANK monetary laboratory with live MPC wealth decile ladders and Kaplan-Moll-Violante direct/indirect channel curves.
-   - Designed for offline operation, zero-build deployment, and native execution on tablets, iPads, and JupyterLite/Pyodide environments.
+2. **Interactive JupyterLite & Archived Browser Laboratories**:
+   - **JupyterLite / Pyodide (`playground/`)**: Browser-executable demos (`playground/01_workbench_demo.py`, `playground/02_fiscal_tariff_hank_lab.py`) and showcase notebooks (`60`, `62`, `63`) running the exact Python `puremacro` wheel in WebAssembly, alongside the *Advanced Macroeconomics* (`Slides 1–8`) scripts in `curso/scripts/`.
+   - **Archived Standalone JavaScript Labs ([`legacy-course-2026-pre-slides-cleanup`](https://github.com/jalonso1979/puremacro/tree/legacy-course-2026-pre-slides-cleanup/curso/site/labs))**: Zero-build HTML/JS laboratories (`comercio-aranceles.html` and `politica-monetaria-hank.html`) preserved at tag `legacy-course-2026-pre-slides-cleanup`.
 
 Both simulators use frozen dataclass containers and provide multi-format presentation suites (`.summary()`, `.plot()`, `.to_markdown()`, `.to_latex()`, `.to_typst()`).
 
@@ -39,7 +38,7 @@ flowchart TD
 
     subgraph Delivery["4. Dual-Delivery Reporting & Labs"]
         EXPORT["Academic Reporting Suites\n- .summary() / .sector_summary()\n- .to_markdown() / .to_latex() / .to_typst()\n- Matplotlib Publication Figures (.plot())"]
-        LABS["Browser-Native WebAssembly / Canvas Labs\n- curso/site/labs/comercio-aranceles.html\n- curso/site/labs/politica-monetaria-hank.html"]
+        LABS["Interactive JupyterLite & Archived JS Labs\n- playground/02_fiscal_tariff_hank_lab.py\n- Archived JS labs: legacy-course-2026-pre-slides-cleanup"]
     end
 
     Inputs --> Solvers
@@ -310,13 +309,15 @@ print(f"Initial Consumption Multiplier in RANK: {res_tf.irf_consumption_rank[0]:
 
 ---
 
-## 4. Interactive WebAssembly / Browser Labs (`curso/site/labs/`)
+## 4. Interactive JupyterLite & Archived Browser Labs
 
-In addition to the Python library, `puremacro` bundles two fully interactive, client-side browser laboratories located in `curso/site/labs/`. Built using vanilla HTML5, CSS3, KaTeX, and HTML Canvas, they require **zero compilation**, **zero node_modules**, and operate 100% offline.
+On `HEAD`, interactive browser execution ships through the JupyterLite / Pyodide playground (`playground/01_workbench_demo.py`, `playground/02_fiscal_tariff_hank_lab.py`, and showcase notebooks `60`, `62`, `63` at <https://jalonso1979.github.io/puremacro/lab/index.html>), alongside the *Advanced Macroeconomics* (`Slides 1–8`) scripts in `curso/scripts/`.
 
-### 4.1 `comercio-aranceles.html` & `.js` (Trade War & Nearshoring Lab)
+The two earlier standalone JavaScript laboratories remain archived at the git tag [`legacy-course-2026-pre-slides-cleanup`](https://github.com/jalonso1979/puremacro/tree/legacy-course-2026-pre-slides-cleanup/curso/site/labs):
 
-- **Path**: `curso/site/labs/comercio-aranceles.html` and `curso/site/labs/comercio-aranceles.js`.
+### 4.1 Archived `comercio-aranceles.html` & `.js` (`legacy-course-2026-pre-slides-cleanup`)
+
+- **Archived Path**: `curso/site/labs/comercio-aranceles.html` and `curso/site/labs/comercio-aranceles.js` (on tag `legacy-course-2026-pre-slides-cleanup`).
 - **Core Features**:
   * Real-time general equilibrium solver in client-side JavaScript executing in $<2$ ms per slider adjustment.
   * Interactive bilateral tariff controls: US on China, US on Mexico, Mexican retaliation, Chinese retaliation.
@@ -324,23 +325,22 @@ In addition to the Python library, `puremacro` bundles two fully interactive, cl
   * Visualizer for trade diversion and nearshoring effects toward Mexican manufacturing.
   * Pre-configured policy presets: *Baseline*, *US–China Trade War*, *Nearshoring Boom*, *All-Out Trade War*.
 
-### 4.2 `politica-monetaria-hank.html` & `.js` (HANK vs. RANK Transmission Lab)
+### 4.2 Archived `politica-monetaria-hank.html` & `.js` (`legacy-course-2026-pre-slides-cleanup`)
 
-- **Path**: `curso/site/labs/politica-monetaria-hank.html` and `curso/site/labs/politica-monetaria-hank.js`.
+- **Archived Path**: `curso/site/labs/politica-monetaria-hank.html` and `curso/site/labs/politica-monetaria-hank.js` (on tag `legacy-course-2026-pre-slides-cleanup`).
 - **Core Features**:
   * Comparative impulse response curves for output, inflation, and consumption.
   * Interactive parameter sliders for shock size, persistence ($\rho$), and the share of hand-to-mouth households.
   * Live bar charts contrasting the steep empirical MPC decile ladder against the flat representative-agent benchmark.
   * Dynamic visualizer for the Kaplan-Moll-Violante direct versus indirect transmission shares.
 
-### 4.3 Running Locally
+### 4.3 Serving the Archived JS Labs Locally
 
-To run the interactive laboratories locally without any external dependencies:
+To serve the archived standalone JavaScript laboratories from a separate checkout:
 
 ```bash
-# From the puremacro repository root
-cd curso/site
-python3 -m http.server 8000
+git clone --branch legacy-course-2026-pre-slides-cleanup --depth 1 https://github.com/jalonso1979/puremacro.git puremacro-labs
+python3 -m http.server -d puremacro-labs/curso/site 8000
 ```
 Open your browser to `http://localhost:8000/labs/comercio-aranceles.html` or `http://localhost:8000/labs/politica-monetaria-hank.html`.
 

@@ -127,7 +127,7 @@ def test_target_15_code_cells_execution_counts_and_outputs(rel_name: str):
 def test_zero_error_tracebacks_repository_wide():
     """Assert 0 cell error tracebacks across all notebooks in repository."""
     nbs = _get_all_notebooks()
-    assert len(nbs) >= 210, f"Expected >= 210 notebooks, found {len(nbs)}"
+    assert len(nbs) >= 175, f"Expected >= 175 notebooks, found {len(nbs)}"
 
     tracebacks: list[str] = []
     for p in nbs:
