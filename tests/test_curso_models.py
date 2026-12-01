@@ -40,7 +40,7 @@ import pytest
 
 from puremacro.dsge import BlanchardKahnError, LinearModel, load_mod, parse_mod
 
-MODELOS = Path(__file__).resolve().parents[1] / "curso" / "notebooks" / "modelos"
+MODELOS = Path(__file__).resolve().parents[1] / "curso" / "modelos"
 
 #: Files whose header advertises a clean first-order solve.
 DETERMINATE = (
@@ -110,7 +110,9 @@ def _initval(text: str) -> dict[str, float]:
 
 def test_seven_mod_files_are_discovered():
     found = sorted(p.name for p in MODELOS.glob("*.mod"))
-    assert found == sorted(DETERMINATE + (INDETERMINATE,))
+    expected_core = set(DETERMINATE + (INDETERMINATE,))
+    assert expected_core.issubset(found), f"Missing core .mod files: {expected_core - set(found)}"
+    assert len(found) >= 25, f"Expected >= 25 course .mod files in curso/modelos, found {len(found)}"
 
 
 @pytest.mark.parametrize("name", DETERMINATE)

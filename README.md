@@ -2,7 +2,7 @@
 
 # puremacro
 
-**Workflow highlights:** [one model, several solution methods](docs/dsge_workflows.md): ordered `.mod` programs, nonlinear transitions, local/global policy comparisons, and eight revised MAV notebooks. This version also includes [DP models in `.mod` files](docs/dp_modfiles.md), [reproducible studies](docs/studies.md) and [editable HANK equations](docs/hank_model_closure.md) developed for 5.6.0.
+**Workflow highlights:** [one model, several solution methods](docs/dsge_workflows.md): ordered `.mod` programs, nonlinear transitions, local/global policy comparisons, and eight MAV slide decks (`Slides 1`–`Slides 8`) with reproducible Python scripts. This version also includes [DP models in `.mod` files](docs/dp_modfiles.md), [reproducible studies](docs/studies.md) and [editable HANK equations](docs/hank_model_closure.md) developed for 5.6.0.
 
 **Macroeconometrics and structural modeling on the core scientific-Python stack.**
 
@@ -22,7 +22,7 @@ python -m pip install puremacro
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](docs/first_brief_fiscal.md), or a shock response with the [quickstart](docs/quickstart.md); then explore [data sources](docs/micro_data.md) and [research workflows](docs/research_workflows.md). |
 | **Simulate policy** | Declare a household model with [dynamic programming](docs/dp.md), study [monetary transmission](docs/monetary_transmission.md), build a [trade counterfactual](docs/trade_accounting.md), or read the [sovereign-risk policy brief](docs/brief_sovereign_risk.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
-| **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [bilingual course and interactive labs](curso/README.md). Use the pinned course edition below. |
+| **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
 **Version guide:** this source and its documentation target **6.7.0**. See [PyPI](https://pypi.org/project/puremacro/) for published versions and match the documentation to your installed version.
 See the [recommended tests and next milestones](docs/research_reliability.md).
@@ -36,8 +36,8 @@ Since 6.3.0, the [research APIs](docs/research_api.md) add equilibrium derivativ
 
 New DSGE workflows share [nonlinear model equations](docs/dsge_nonlinear.md)
 across [robust transitions and announcements](docs/dsge_transitions.md) and
-[local/global policy comparisons](docs/dsge_global.md). The amended bilingual
-[T02_A–D notebooks](curso/notebooks/README.md) pin the code, helpers and models to `v5.7.1`. Their execution evidence covers local Python.
+[local/global policy comparisons](docs/dsge_global.md). The archived bilingual
+[T02_A–D notebooks](https://github.com/jalonso1979/puremacro/blob/v5.7.1/curso/notebooks/README.md) pin the code, helpers and models to `v5.7.1`. Their execution evidence covers local Python.
 
 Since 5.5.0: [read-only `.mod` inspection and opt-in ordered execution](docs/dsge_mod_inspection.md),
 and [audits of supported solved results](docs/result_audits.md). Inspection
@@ -541,10 +541,9 @@ entries that could not be confirmed against the live API are marked `VERIFY_ONLI
 - **Extensions** — the flexible CGE (`trade.solve_flexible_trade_equilibrium`: nested CES, Stone-Geary, Armington, Atkeson-Burstein markups), the exact nested-CES block Newton (`trade.ces_newton`), household demand and distributional incidence (`trade.household`, `trade.distributional`), audited continuation (`trade.continuation`), a local-stability diagnostic (`trade.stability`), native MRIO tables (`trade.mrio`), the condensed Leontief tariff model (`trade.condensed`), a perfect-foresight dynamic MRIO (`trade.dynamic`) and optional torch/MLX solvers (`trade.gpu`).
 - **Data** — `trade.data.load_icio_data()` reads the bundled OECD ICIO 2019 table (19 G20 countries plus a rest of the world, 20 ISIC Rev.4 sections), rebuilt from the OECD file by `tools/build_icio_isic.py`; `trade.data.synthetic_icio_table(nc, ns, seed=...)` builds a synthetic table of any size. See "Bundled data and attribution" below.
 
-**Monetary Policy Simulator & Browser Laboratory**
+**Monetary Policy Transmission Simulator**
 
 - **Monetary & Macroprudential Transmission Simulator** (`models.monetary_transmission.MonetaryTransmissionSimulator`) — Side-by-side HANK vs. RANK transmission engine with the Kaplan-Moll-Violante (2018) direct vs. indirect decomposition across 10 wealth deciles of a stylised calibration (a steep HANK MPC gradient against RANK's flat MPC of $1-\beta$). See `docs/monetary_transmission.md`.
-- **Interactive Browser Laboratory** (`curso/site/labs/politica-monetaria-hank.html`) — A static client-side lab in plain JavaScript (d3 and KaTeX from a CDN, no build step): the HANK Jacobians and MPC deciles are fixed arrays and moving a control re-solves the linear general equilibrium in the browser. Described in `docs/monetary_transmission.md`.
 
 **Causal ML, continuous-time HJB, multi-constraint OccBin & regional real time**
 

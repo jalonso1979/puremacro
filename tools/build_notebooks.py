@@ -3,7 +3,8 @@
 Source of truth:
 - Showcase suite: ``notebooks/NN_topic.py`` (percent format). Converted + executed
   to ``notebooks/NN_topic.ipynb`` (committed, WITH outputs).
-- Course suite: ``curso/notebooks/TNN_*.ipynb`` (executed against ``data_curso/``).
+- Course suite: optional ``curso/notebooks/*.ipynb`` if present (the active MAV
+  course ships ``Slides1.pdf``..``Slides8.pdf`` and Python scripts in ``curso/scripts/``).
 
 Usage:
     python tools/build_notebooks.py                      # build all suites

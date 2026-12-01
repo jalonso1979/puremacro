@@ -50,7 +50,7 @@ def _get_all_committed_notebooks() -> list[Path]:
 def test_notebook_json_structure():
     """Verify that all committed notebooks are valid Jupyter nbformat v4 JSON."""
     nbs = _get_all_committed_notebooks()
-    assert len(nbs) >= 190, f"Expected >= 190 notebooks across suites, found {len(nbs)}"
+    assert len(nbs) >= 150, f"Expected >= 150 notebooks across suites, found {len(nbs)}"
 
     malformed: list[str] = []
     for path in nbs:
@@ -133,7 +133,7 @@ def test_notebooks_png_image_opacity():
                         f"{path.name} (cell {cell_idx}, output {out_idx}): decode error: {ex}"
                     )
 
-    assert total_images > 400, f"Expected >400 committed PNG images, found {total_images}"
+    assert total_images >= 300, f"Expected >=300 committed PNG images, found {total_images}"
     assert not transparent_images, (
         f"Found {len(transparent_images)} transparent PNG images:\n"
         + "\n".join(transparent_images)
@@ -200,7 +200,7 @@ def test_build_tooling_multi_suite_discovery():
 
     curso_srcs = bn.discover_sources("curso")
     assert all(p.suffix == ".ipynb" for p in curso_srcs)
-    assert len(curso_srcs) == 72
+    assert len(curso_srcs) == 0
 
     all_srcs = bn.discover_sources("all")
     assert len(all_srcs) == len(showcase_srcs) + len(curso_srcs)

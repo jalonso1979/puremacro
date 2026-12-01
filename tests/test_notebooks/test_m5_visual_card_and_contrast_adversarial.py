@@ -84,14 +84,14 @@ def test_notebook_inventory_and_counts():
         p.stem for p in NB_DIR.glob("*.py") if not p.name.startswith("_")
     }
     assert len(course_sub) == 22, f"Expected 22 course subfolder notebooks, found {len(course_sub)}"
-    assert len(curso) >= 68, f"Expected >= 68 curso notebooks, found {len(curso)}"
-    assert len(showcase) + len(course_sub) + len(curso) >= 214
+    assert len(curso) == 0, f"Expected 0 legacy curso notebooks after Slides 1-8 migration, found {len(curso)}"
+    assert len(showcase) + len(course_sub) >= 180
 
 
 def test_universal_png_canvas_opacity_repository_wide():
-    """Universal PNG Canvas Opacity Challenge: assert min_alpha == 255 across every pixel of all 647 images."""
+    """Universal PNG Canvas Opacity Challenge: assert min_alpha == 255 across every pixel of all embedded images."""
     nbs, images = _extract_all_embedded_pngs()
-    assert len(images) >= 647, f"Original figure corpus was lost: {len(images)} PNGs"
+    assert len(images) >= 380, f"Original figure corpus was lost: {len(images)} PNGs"
 
     transparent_violations = []
 

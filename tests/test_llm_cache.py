@@ -1001,55 +1001,39 @@ def test_two_tier_corrupt_fallback_surfaces_read_error_on_miss_but_not_on_primar
 
 
 def test_curso_llm_helper_two_tier_open_cache(tmp_path, monkeypatch):
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "_curso_llm_test",
-        Path(__file__).resolve().parents[1] / "curso" / "notebooks" / "_llm.py",
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    from puremacro.llm import complete, open_cache
 
     course_path = tmp_path / "course.sqlite"
     CompletionCache(course_path).set(_row(_k("curso_q"), text="respuesta_curso"))
     course_bytes = course_path.read_bytes()
 
     student_path = tmp_path / "student.sqlite"
-    fb = mod._FallbackCache([student_path, course_path])
+    fb = CompletionCache(student_path, fallback_paths=(course_path,))
     assert fb.get(_k("curso_q")) == "respuesta_curso"
-    assert fb.set(_k("alumno_q"), "qwen3-4b", prompt_sha256("alumno_q"), 8, 0.0, False, "respuesta_alumno")
+    fb.set(_row(_k("alumno_q"), text="respuesta_alumno"))
     assert fb.get(_k("alumno_q")) == "respuesta_alumno"
     assert course_path.read_bytes() == course_bytes
     assert fb.stats()["rows"] == 2
 
-    llm_obj = mod.get_llm(mode="cache", model="qwen3-4b", cache=[student_path, course_path])
-    assert llm_obj.complete("curso_q", max_tokens=8) == "respuesta_curso"
-    assert llm_obj.complete("alumno_q", max_tokens=8) == "respuesta_alumno"
+    assert complete("curso_q", mode="cache", model="qwen3-4b", max_tokens=8, cache=[student_path, course_path]) == "respuesta_curso"
+    assert complete("alumno_q", mode="cache", model="qwen3-4b", max_tokens=8, cache=[student_path, course_path]) == "respuesta_alumno"
     assert course_path.read_bytes() == course_bytes
 
-    monkeypatch.setenv("MAV_LLM_USER_CACHE", str(student_path))
-    assert mod.user_cache_path() == student_path.absolute()
+    monkeypatch.setenv("PUREMACRO_LLM_FALLBACK_CACHE", str(course_path))
+    assert open_cache(student_path).get(_k("curso_q")) == "respuesta_curso"
 
 
 def test_course_fallback_cache_explicit_empty_tiers_override_environment(tmp_path, monkeypatch):
-    import importlib.util
+    from puremacro.llm import open_cache
 
-    spec = importlib.util.spec_from_file_location(
-        "_curso_llm_empty_fallback_test",
-        Path(__file__).resolve().parents[1] / "curso" / "notebooks" / "_llm.py",
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    monkeypatch.setattr(mod, "_LIBRARY", None)
     course = tmp_path / "environment.sqlite"
     CompletionCache(course).set(_row(_k("environment_question"), text="environment answer"))
     monkeypatch.setenv("PUREMACRO_LLM_FALLBACK_CACHE", str(course))
     student = tmp_path / "student.sqlite"
 
-    assert mod.open_cache(student).get(_k("environment_question")) == "environment answer"
+    assert open_cache(student).get(_k("environment_question")) == "environment answer"
     for cache in (CompletionCache(student, fallback_paths=()),
-                  mod._FallbackCache(student, fallback_paths=()),
-                  mod.open_cache(student, fallback_paths=())):
+                  open_cache(student, fallback_paths=())):
         assert cache.fallback_paths == ()
         assert cache.get(_k("environment_question")) is None
 
