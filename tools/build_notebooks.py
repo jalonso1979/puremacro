@@ -200,17 +200,17 @@ def build_one(src: Path, *, check: bool = False, theme: str | None = None) -> in
         base = ["--to", "ipynb", "--execute", "--set-kernel", KERNEL_NAME,
                 "--run-path", str(run_path)]
         if check:
-            out = Path(tempfile.gettempdir()) / f"{src.stem}.check.ipynb"
-            rc = _jupytext([*base, "--output", str(out), rel], cwd=run_path, env=env)
-            if rc == 0:
-                errors = validate_notebook_node(out)
-                if errors:
-                    print(f"Validation failed for {src.name}:", file=sys.stderr)
-                    for err in errors:
-                        print(f"  {err}", file=sys.stderr)
-                    rc = 1
-            out.unlink(missing_ok=True)
-            return rc
+            with tempfile.TemporaryDirectory(prefix=f"pm_nbcheck_{src.stem}_") as tmp_dir:
+                out = Path(tmp_dir) / f"{src.stem}.check.ipynb"
+                rc = _jupytext([*base, "--output", str(out), rel], cwd=run_path, env=env)
+                if rc == 0:
+                    errors = validate_notebook_node(out)
+                    if errors:
+                        print(f"Validation failed for {src.name}:", file=sys.stderr)
+                        for err in errors:
+                            print(f"  {err}", file=sys.stderr)
+                        rc = 1
+                return rc
         rc = _jupytext([*base, rel], cwd=run_path, env=env)
         if rc == 0:
             out_file = src.parent / f"{src.stem}.ipynb"
@@ -228,17 +228,17 @@ def build_one(src: Path, *, check: bool = False, theme: str | None = None) -> in
         base = ["--execute", "--set-kernel", KERNEL_NAME,
                 "--run-path", str(run_path)]
         if check:
-            out = Path(tempfile.gettempdir()) / f"{src.stem}.check.ipynb"
-            rc = _jupytext([*base, "--output", str(out), rel], cwd=run_path, env=env)
-            if rc == 0:
-                errors = validate_notebook_node(out)
-                if errors:
-                    print(f"Validation failed for {src.name}:", file=sys.stderr)
-                    for err in errors:
-                        print(f"  {err}", file=sys.stderr)
-                    rc = 1
-            out.unlink(missing_ok=True)
-            return rc
+            with tempfile.TemporaryDirectory(prefix=f"pm_nbcheck_{src.stem}_") as tmp_dir:
+                out = Path(tmp_dir) / f"{src.stem}.check.ipynb"
+                rc = _jupytext([*base, "--output", str(out), rel], cwd=run_path, env=env)
+                if rc == 0:
+                    errors = validate_notebook_node(out)
+                    if errors:
+                        print(f"Validation failed for {src.name}:", file=sys.stderr)
+                        for err in errors:
+                            print(f"  {err}", file=sys.stderr)
+                        rc = 1
+                return rc
         rc = _jupytext([*base, rel], cwd=run_path, env=env)
         if rc == 0:
             errors = validate_notebook_node(src)
