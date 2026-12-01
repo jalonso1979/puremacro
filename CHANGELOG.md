@@ -9,7 +9,7 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## 6.7.0 (2026-11-26)
+## 6.7.0 (2026-12-01)
 
 **Waggoner–Zha / Antolín-Díaz–Petrella–Rubio-Ramírez VAR conditional forecasts
 and structural scenarios, ARRW (2018) uniform sign-and-zero SVAR sampler with

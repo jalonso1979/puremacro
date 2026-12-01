@@ -1,4 +1,4 @@
-"""Regression tests verifying 6.6.0 status and validation meta-docs stay in sync."""
+"""Regression tests verifying 6.7.0 status and validation meta-docs stay in sync."""
 
 from __future__ import annotations
 
@@ -57,6 +57,26 @@ def test_roadmap_docs_sync_to_6_6_0() -> None:
             "cce_mg_panel_lp",
             "run_scenario_batch",
             "puremacro.sovereign.smm",
+            "puremacro.var.scenario",
+            "conditional_forecast",
+            "structural_scenario",
+            "var_scenarios.md",
+            "puremacro.var.identify.arrw",
+            "sign_zero_arrw",
+            "var_arrw.md",
+            "puremacro.var.identify.proxy_robust",
+            "proxy_svar_ar_set",
+            "proxy_svar_robust.md",
+            "puremacro.lp.bayesian",
+            "bayesian_lp",
+            "bayesian_lp.md",
+            "puremacro.asset_pricing.yield_curve",
+            "fit_dns",
+            "forecast_dns",
+            "yield_curve.md",
+            "tools/local_ci.py",
+            "local_ci.md",
+            "6.7.0",
             "RELEASING.md",
         ):
             assert marker in text
@@ -165,6 +185,28 @@ def test_structural_validation_status_new_6_6_0_rows() -> None:
         "excluded_entities_by_horizon",
         "_MIN_MG_ENTITIES",
         "allow_index_gaps",
+        "6.7.0",
+        "puremacro.var.scenario",
+        "conditional_forecast",
+        "structural_scenario",
+        "ConditionalForecastResult",
+        "puremacro.var.identify.arrw",
+        "sign_zero_arrw",
+        "ARRWResult",
+        "puremacro.var.identify.proxy_robust",
+        "proxy_svar_ar_set",
+        "ProxyARSetResult",
+        "puremacro.lp.bayesian",
+        "bayesian_lp",
+        "BayesianLPResult",
+        "puremacro.asset_pricing.yield_curve",
+        "fit_dns",
+        "forecast_dns",
+        "DNSResult",
+        "puremacro.dsge.smc",
+        "puremacro.var.bvar",
+        "_JITTER_DIAGNOSTICS",
+        "check_regular_index",
     )
 
     for text in (en, es):

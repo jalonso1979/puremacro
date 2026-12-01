@@ -26,21 +26,22 @@ bibliography: paper.bib
 
 <!-- Evidence snapshot. The validation-gallery counts (checks, subsystems, kinds
      of reference) and `scorecard.png` match release 6.4.0 (2026-11-12, commit
-     49975437) and were re-verified on 2026-11-15 at fea5d71a (post-6.5.0 integration
-     HEAD, prior to the 6.6.0 release-bump commit): 116 checks, 16 subsystems,
+     49975437) and were re-verified on 2026-12-01 at c08363fd (6.7.0 integration
+     HEAD): 116 checks, 16 subsystems,
      22 external (15 package + 5 SciPy + 2 published) / 31 analytical / 63
      internal, all passing (`passed.all() == True`; 5.4.0 had 113: 20 / 31 / 62;
      4.6.0 had 114 with four trade cases; 4.4.0 had 110: 20 / 31 / 59; 3.4.0
      had 107: 19 / 29 / 59). Scale and commit counts below were recomputed on
-     2026-11-15 at fea5d71a (prior to the 6.6.0 release-bump commit and push)
-     per RELEASING.md §6.5: 992 package Python modules, 384,677 lines of Python,
-     768 shippable library modules swept by the import invariant, 24,386 default /
-     24,646 total (-m "") collected tests in `tests/`, 77 bilingual showcase
+     2026-12-01 at c08363fd (6.7.0 integration HEAD, 43 commits ahead of
+     origin/main at 73030cf7)
+     per RELEASING.md §6.5: 997 package Python modules, 391,233 lines of Python,
+     773 shippable library modules swept by the import invariant, 24,894 default /
+     25,156 total (-m "") collected tests in `tests/`, 77 bilingual showcase
      notebook pairs (plus 2 non-numbered research pairs), 22 course lesson
      notebooks (20 importing puremacro), 513 of 963 commits on `origin/main` after
-     the post-PyPI 6.6.0 docs alignment (vs 513 of 959 commits at fea5d71a and 513
-     of 948 at 0d199411) carrying a Claude co-author trailer, and 28 commits by
-     google-labs-jules[bot] (same across 0d199411, fea5d71a, and 6.6.0). Dated full-gallery browser evidence remains the
+     the post-PyPI 6.6.0 docs alignment (513 of 1,006 commits on local 6.7.0 HEAD
+     at c08363fd) carrying a Claude co-author trailer, and 28 commits by
+     google-labs-jules[bot]. Dated full-gallery browser evidence remains the
      2026-11-12 release-6.4.0 run where Pyodide 0.28.3 passed all 116 gallery
      checks in Node.js (plus 121 smoke tests); Pyodide 0.28.3 also passed 123
      smoke tests (`tools/pyodide_smoke.py`) on 2026-11-15 at fea5d71a, and
@@ -156,7 +157,7 @@ The overall modular architecture is illustrated in \autoref{fig:architecture}.
 Matplotlib (plus requests, in the data layer) at module scope; anything else is
 imported only when available. Two tests enforce the rule against the packages most
 likely to leak in.
-The first imports each of the 768 shippable library modules (examples, teaching helpers,
+The first imports each of the 773 shippable library modules (examples, teaching helpers,
 text-scraping sources and optional Numba kernels are excluded) and fails if
 statsmodels, linearmodels, arch or the scraping packages bs4, pdfplumber and pypdf
 have entered `sys.modules`. The second repeats the sweep with those packages
@@ -188,9 +189,9 @@ engines that not every Pyodide distribution provides. On
 12 November 2026 (release 6.4.0), a headless Node.js harness ran the full validation
 gallery inside Pyodide 0.28.3: all 116 checks passed (as did 121 smoke tests).
 
-**Scale.** As of November 2026, `puremacro` contains 992 package Python modules and approximately
-385,000 lines of Python, including 768 shippable library modules checked by the
-import sweep. More than 24,300 automated tests (over 24,600 total) cover the package. CI runs the
+**Scale.** As of December 2026, `puremacro` contains 997 package Python modules and approximately
+391,000 lines of Python, including 773 shippable library modules checked by the
+import sweep. More than 24,800 automated tests (over 25,100 total) cover the package. CI runs the
 default selection on Linux, macOS and Windows under Python 3.11–3.13; slow,
 reference and replication tests run weekly and on release tags, where they gate publication.
 Before each release tag, a script checks the suite against a recorded baseline,
@@ -198,8 +199,8 @@ the import invariant and a snapshot of the public API.
 
 ## Verification
 
-The gallery counts below match release 6.4.0 and were re-verified on 2026-11-15
-on the post-6.5.0 tree; the scale measurements above were recomputed on 2026-11-15.
+The gallery counts below match release 6.4.0 and were re-verified on 2026-12-01
+on the 6.7.0 tree; the scale measurements above were recomputed on 2026-12-01.
 
 The validation gallery, `puremacro.validation.scorecard()`, runs 116 checks across
 16 subsystems in under a minute, with none of the oracle packages installed; all
@@ -287,11 +288,11 @@ and CI.
          AI-assisted output before it was merged" is literally true, including
          for multi-agent workflow commits; if not, soften it to what is true.
      (5) COUNTS, DATE & BIBLIOGRAPHY: counts ("513 of the 963 commits" on
-         origin/main after post-PyPI 6.6.0 docs alignment; 513 of 959 at
-         fea5d71a; 513 of 948 at 0d199411; "28 commits" by Jules) and scale counts (992 modules, 384,677 lines, 768
-         shippable modules, 24,386 default / 24,646 total tests in `tests/`,
+         origin/main after post-PyPI 6.6.0 docs alignment; 513 of 1,006 at
+         c08363fd on 6.7.0 integration; "28 commits" by Jules) and scale counts (997 modules, 391,233 lines, 773
+         shippable modules, 24,894 default / 25,156 total tests in `tests/`,
          116 gallery checks across 16 subsystems, 77 showcase pairs, 22 course
-         notebooks) were recomputed on 2026-11-15 at fea5d71a per RELEASING.md
+         notebooks) were recomputed on 2026-12-01 at c08363fd per RELEASING.md
          §6.5. Re-run `RELEASING.md §6.5` once again
          on the final 2027 submission commit (earliest eligibility 2027-01-21
          per §6.3), update frontmatter `date` to the submission date, and verify
