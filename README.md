@@ -24,7 +24,7 @@ python -m pip install puremacro
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Version guide:** this source and its documentation target **6.7.0**. See [PyPI](https://pypi.org/project/puremacro/) for published versions and match the documentation to your installed version.
+**Status checked 2026-12-01:** **6.7.0** is published on [PyPI](https://pypi.org/project/puremacro/6.7.0/). Install with `python -m pip install puremacro==6.7.0` and match the documentation to your installed version.
 See the [recommended tests and next milestones](docs/research_reliability.md).
 
 In 6.7.0, [VAR scenarios](docs/var_scenarios.md) (`conditional_forecast`, `structural_scenario`) add conditional and structural counterfactual paths; the [ARRW sign/zero sampler](docs/var_arrw.md) (`sign_zero_arrw`) adds importance-weighted sign/zero identification; [weak-IV-robust proxy-SVAR AR sets](docs/proxy_svar_robust.md) (`proxy_svar_ar_set`) add Anderson–Rubin confidence sets; [Bayesian local projections](docs/bayesian_lp.md) (`bayesian_lp`) add hierarchical BLP shrinkage; [dynamic Nelson–Siegel/Svensson yield curves](docs/yield_curve.md) (`fit_dns`, `forecast_dns`) add yield-curve estimation and forecasting; the [offline local CI harness](docs/local_ci.md) (`tools/local_ci.py`) speeds up local qualification; the [MCP server](docs/mcp_server.md) adds `var_conditional_forecast` and `proxy_svar_ar_set`; and DSGE SMC prior sampling and BVAR log marginal likelihood scaling are fixed.
