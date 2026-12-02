@@ -33,12 +33,12 @@ bibliography: paper.bib
      4.6.0 had 114 with four trade cases; 4.4.0 had 110: 20 / 31 / 59; 3.4.0
      had 107: 19 / 29 / 59). Scale and commit counts below were recomputed on
      2026-12-01 on the 6.7.0 release tree (after `Slides 1–8` course migration)
-     per RELEASING.md §6.5: 997 package Python modules, 391,237 lines of Python,
-     773 shippable library modules swept by the import invariant, 24,862 default /
-     25,121 total (-m "") collected tests in `tests/`, 77 bilingual showcase
+     per RELEASING.md §6.5: 997 package Python modules, 391,251 lines of Python,
+     773 shippable library modules swept by the import invariant, 24,865 default /
+     25,124 total (-m "") collected tests in `tests/`, 77 bilingual showcase
      notebook pairs (plus 2 non-numbered research pairs), 22 course lesson
      notebooks in `notebooks/course` (20 importing puremacro, alongside `Slides 1–8`
-     in `curso/`), 513 of 1,012 commits on `origin/main` at the 6.7.0 release commit
+     in `curso/`), 513 of 1,013 commits on `origin/main` at the 6.7.0 release commit
      carrying a Claude co-author trailer, and 28 commits by
      google-labs-jules[bot]. Dated full-gallery browser evidence remains the
      2026-11-12 release-6.4.0 run where Pyodide 0.28.3 passed all 116 gallery
@@ -246,7 +246,7 @@ guidelines, and CI on three operating systems.
 Generative AI was used extensively in writing `puremacro`, its documentation and
 this paper. Anthropic's Claude models, used through the Claude Code agent (Claude
 Opus 5, Claude Opus 5.5, Claude Fable 5, Claude Fable 5.1 and Claude Sonnet 5.5), generated or
-co-wrote much of the code, tests, documentation and notebooks: 513 of the 1,012
+co-wrote much of the code, tests, documentation and notebooks: 513 of the 1,013
 commits on `origin/main` carry a Claude co-author trailer. Google's Jules coding agent
 contributed 28 commits (refactoring, performance and test improvements),
 each reviewed and merged by the author. Claude also drafted and revised this
@@ -286,9 +286,9 @@ and CI.
      (4) REVIEW ASSERTION: confirm that "reviewed, edited and validated all
          AI-assisted output before it was merged" is literally true, including
          for multi-agent workflow commits; if not, soften it to what is true.
-     (5) COUNTS, DATE & BIBLIOGRAPHY: counts ("513 of the 1,012 commits" on
-         origin/main at the 6.7.0 release commit; "28 commits" by Jules) and scale counts (997 modules, 391,237 lines, 773
-         shippable modules, 24,862 default / 25,121 total tests in `tests/`,
+     (5) COUNTS, DATE & BIBLIOGRAPHY: counts ("513 of the 1,013 commits" on
+         origin/main at the 6.7.0 release commit; "28 commits" by Jules) and scale counts (997 modules, 391,251 lines, 773
+         shippable modules, 24,865 default / 25,124 total tests in `tests/`,
          116 gallery checks across 16 subsystems, 77 showcase pairs, 22 course
          notebooks) were recomputed on 2026-12-01 on the 6.7.0 release tree per RELEASING.md
          §6.5. Re-run `RELEASING.md §6.5` once again

@@ -268,8 +268,9 @@ def test_kalman_loglik_matches_dense_gaussian_on_small_t(factor_dynamics):
 # ---------------------------------------------------------------------------
 
 
-def test_two_step_and_kalman_agree_at_high_snr():
-    df, taus, f_true, _, _, _ = _simulate_dns(T=220, sigma_eps=1e-5, seed=42)
+@pytest.mark.parametrize("seed", [5, 13, 42])
+def test_two_step_and_kalman_agree_at_high_snr(seed):
+    df, taus, f_true, _, _, _ = _simulate_dns(T=220, sigma_eps=1e-5, seed=seed)
     res_ts = fit_dns(df, taus, lam=0.0609, method="two_step")
     res_kf = fit_dns(df, taus, lam=0.0609, method="kalman")
 
@@ -284,7 +285,33 @@ def test_two_step_and_kalman_agree_at_high_snr():
 
     fc_ts = forecast_dns(res_ts, 12)
     fc_kf = forecast_dns(res_kf, 12)
-    assert_allclose(fc_kf.yields.to_numpy(), fc_ts.yields.to_numpy(), atol=5e-3)
+    # Exact stationary MLE scores y_1 ~ N(Z mu, Z P_0 Z' + H) while two_step uses
+    # conditional OLS on t=2..T, yielding an O(1/T) transition/intercept shift at T=220.
+    assert_allclose(fc_kf.yields.iloc[0].to_numpy(), fc_ts.yields.iloc[0].to_numpy(), atol=0.025)
+    assert_allclose(fc_kf.yields.to_numpy(), fc_ts.yields.to_numpy(), atol=0.10)
+
+
+def test_svensson_kalman_converges_at_high_snr():
+    taus = np.array([3.0, 6.0, 12.0, 24.0, 36.0, 60.0, 84.0, 120.0])
+    Z = svensson_loadings(taus, 0.0609, 0.02)
+    rng = np.random.default_rng(7)
+    T = 160
+    A_true = np.diag([0.92, 0.85, 0.78, 0.72])
+    c_true = (np.eye(4) - A_true) @ np.array([4.5, -1.2, 0.4, -0.3])
+    f = np.zeros((T, 4))
+    f[0] = [4.5, -1.2, 0.4, -0.3]
+    for t in range(1, T):
+        f[t] = c_true + A_true @ f[t - 1] + 0.08 * rng.standard_normal(4)
+    y = f @ Z.T + 1e-5 * rng.standard_normal((T, len(taus)))
+    df = pd.DataFrame(y, columns=[f"m{int(t)}" for t in taus])
+
+    res_kf = fit_dns(
+        df, taus, lam=0.0609, lam2=0.02, method="kalman", factor_dynamics="ar1", estimate_lambda=True
+    )
+    assert res_kf.converged is True
+    assert res_kf.status == "ok"
+    assert res_kf.lam2 is not None
+    assert_allclose(res_kf.fitted_yields.to_numpy(), y, atol=5e-4)
 
 
 def test_kalman_recovers_nondefault_lambda():

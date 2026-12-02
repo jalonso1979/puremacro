@@ -1010,12 +1010,25 @@ def _fit_kalman_ml(
         )
     parts.append(np.log(h_em))
     bounds.extend([(float(np.log(1e-12 * y_scale)), float(np.log(1e4 * y_scale)))] * m)
+    lam_scale = min(1.0, max(float(np.sqrt(np.mean(h_em))) / f_scale, 1e-6))
+    log_lam0 = float(np.log(lam0))
+    log_lam2_0 = float(np.log(lam2)) if lam2 is not None else 0.0
     if estimate_lam:
-        parts.append(np.array([np.log(lam0)]))
-        bounds.append((float(np.log(lo_lam)), float(np.log(hi_lam))))
+        parts.append(np.array([0.0]))
+        bounds.append(
+            (
+                (float(np.log(lo_lam)) - log_lam0) / lam_scale,
+                (float(np.log(hi_lam)) - log_lam0) / lam_scale,
+            )
+        )
         if lam2 is not None:
-            parts.append(np.array([np.log(lam2)]))
-            bounds.append((float(np.log(lo_lam)), float(np.log(hi_lam))))
+            parts.append(np.array([0.0]))
+            bounds.append(
+                (
+                    (float(np.log(lo_lam)) - log_lam2_0) / lam_scale,
+                    (float(np.log(hi_lam)) - log_lam2_0) / lam_scale,
+                )
+            )
     x_init = np.concatenate(parts)
 
     def _unpack(theta: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float | None]:
@@ -1040,9 +1053,9 @@ def _fit_kalman_ml(
         h_v = np.exp(theta[pos : pos + m])
         pos += m
         if estimate_lam:
-            lam_v = float(np.exp(theta[pos]))
+            lam_v = float(np.exp(log_lam0 + lam_scale * theta[pos]))
             pos += 1
-            lam2_v = float(np.exp(theta[pos])) if lam2 is not None else None
+            lam2_v = float(np.exp(log_lam2_0 + lam_scale * theta[pos])) if lam2 is not None else None
         else:
             lam_v = lam0
             lam2_v = lam2
@@ -1069,6 +1082,7 @@ def _fit_kalman_ml(
         _neg_mean_ll,
         x_init,
         method="L-BFGS-B",
+        jac="3-point",
         bounds=bounds,
         options={"maxiter": maxiter, "ftol": 1e-9, "gtol": 1e-5},
     )
