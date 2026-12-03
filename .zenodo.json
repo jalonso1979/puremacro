@@ -1,9 +1,10 @@
 {
-  "title": "puremacro: Production-grade Macroeconometric and Heterogeneous-Agent Structural Modeling in Pure Python",
-  "description": "puremacro is a self-contained, zero-C-extension macroeconomic computing library built in pure Python and NumPy. It unifies structural models, high-dimensional econometrics, mixed-frequency nowcasting, penalized forecasting, and climate-macro integration, portable to web browsers via Pyodide.",
+  "title": "puremacro: Macroeconometrics and structural modeling in Python",
+  "description": "puremacro is a Python library for macroeconometrics and structural macroeconomic modeling. It includes vector autoregressions, local projections, mixed-frequency nowcasting, and heterogeneous-agent models.",
   "creators": [
     {
       "name": "Alonso Ortiz, Jorge",
+      "orcid": "0000-0002-5941-9928",
       "affiliation": "Instituto Tecnológico Autónomo de México (ITAM), Mexico City, Mexico"
     }
   ],

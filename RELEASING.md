@@ -117,7 +117,9 @@ Everything here is local and reversible until step 7.
    the CHANGELOG heading, **`CITATION.cff`**, and the wheel pin in
    `playground/jupyter_lite_config.json` (`./wheels/puremacro-X.Y.Z-py3-none-any.whl`).
    A pre-release is written `X.Y.ZaN`, `X.Y.ZbN` or `X.Y.ZrcN` in all five, and the
-   gate's version check accepts those forms.
+   gate's version check accepts those forms. Update `date-released` in
+   `CITATION.cff` when bumping the version. Replace the previous release DOI
+   with the DOI reserved for this version, or omit the field until registration.
 4. **Run the gate:** `python tools/release_check.py`. All six must pass. Gate 8 runs
    mypy under a Python 3.11 environment with the package installed (one-time setup in
    §4, "The local gate runs on one Python and one platform"); while iterating,
@@ -330,6 +332,16 @@ After successful review, follow the handling editor's instructions to tag the
 reviewed version, archive that version with Zenodo or figshare, and supply its
 version-specific DOI. The manuscript draft can be built before this step.
 [JOSS review process](https://joss.readthedocs.io/en/latest/submitting.html#review-process)
+
+After the first manual Zenodo deposit, select **New version** on that record
+for each subsequent archive. To include the release DOI in the tagged
+`CITATION.cff`, reserve it in that draft before tagging. Upload the source
+from the published tag to the same draft and set the version to match.
+Once the DOI resolves, verify the version and files on its landing page,
+then update the English and Spanish release citations. For a tag that
+predates its DOI, update the matching citation metadata on the development
+branch and preserve the original tag. The concept
+DOI links all releases in the same series. [Zenodo DOI versioning](https://support.zenodo.org/help/en-gb/1-upload-deposit/97-what-is-doi-versioning)
 
 ### 6.5 Refresh release evidence
 
