@@ -1,0 +1,31 @@
+name: JOSS manuscript
+
+on:
+  pull_request:
+    paths:
+      - 'paper/**'
+      - '.github/workflows/joss-draft.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile JOSS draft
+        uses: openjournals/openjournals-draft-action@85a18372e48f551d8af9ddb7a747de685fbbb01c # v1.0
+        with:
+          journal: joss
+          paper-path: paper/paper.md
+      - name: Upload manuscript proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: joss-draft
+          path: paper/paper.pdf
+          if-no-files-found: error

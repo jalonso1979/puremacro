@@ -269,183 +269,149 @@ only stdio.
 
 ## 6. JOSS submission
 
-*Requirements checked against joss.readthedocs.io on 2026-08-20. Check them again
-before submitting — they have tightened at least once.*
+The manuscript describes the published 6.7.0 release. Development toward 7.0.0
+can proceed while the paper awaits evidence of public development history, research
+use and the author's final disclosures. A package release and a journal submission
+are separate decisions. Requirements last checked on 2026-12-03.
+[JOSS submission and screening criteria](https://joss.readthedocs.io/en/latest/submitting.html)
 
-`paper/paper.md` (+ `paper.bib`, `scorecard.png`) is drafted but **is not currently
-submittable**. The length and section requirements (§6.1) and the ORCID (§6.2) were
-closed in the 3.3.0–3.4.0 rewrite and are kept below as the record of what the paper now
-has to keep true. What is left is §6.3: the public repository's first commit is dated
-2026-07-20, and JOSS requires more than six months of public history, so the project
-**cannot be submitted before 2027-01-21**. Until then the paper is a draft that has to
-stay in step with the release it describes (§6.5).
+### 6.1 Manuscript and supporting files
 
-### 6.1 Length and sections — done, keep it that way
+The source is `paper/paper.md`, with bibliography `paper/paper.bib` and three
+figure files. JOSS specifies 750–1,750 words and sections for summary, need,
+state of the field, software design, research impact and AI use. The repository
+checks these sections, metadata, word count, citations, figure files and links.
+Read the rendered proof as well. [JOSS paper format](https://joss.readthedocs.io/en/latest/paper.html)
 
-JOSS asks for **750–1750 words** ("papers significantly longer than 1750 words may be
-asked to reduce the length"). At 4.4.0 the draft is **~1,630 words of prose**: front
-matter, HTML comments, headings, the figure caption and `[@...]` citations are excluded.
-Counted raw from the Markdown (headings, caption and citation keys included) it is
-~1,760. Rendered with author–year citations it is ~1,870. So it sits at the limit: do not
-add text without cutting some. It carries all six required sections:
+### 6.2 Author review
 
-| section | state |
-|---|---|
-| Summary | ✓ |
-| Statement of need | ✓ |
-| State of the field | ✓ — statsmodels / arch / linearmodels as oracles, Dynare, `sequence-jacobian`, HARK, QuantEcon.py, and the build-vs-contribute argument |
-| Software design | ✓ — the import invariant, the stored-oracle strategy, graceful degradation, and the costs |
-| Research impact statement | ✓ — teaching use at ITAM, reproducible material, community readiness |
-| AI usage disclosure | ✓ — drafted; the AUTHOR comment in that section still has to be worked through before submitting |
+The author should confirm ORCID `0000-0002-5941-9928`, affiliation, author list,
+financial support, sponsor involvement, potential conflicts and related papers.
+Review the AI disclosure across the private development period and public history.
+Commit trailers identify some tools and versions. Others can only be recovered
+from the author's records. State how human review, editing and validation were
+performed and who made the core design decisions. Resolve the `AUTHOR` comment
+after confirming those facts. JOSS reserves conversational exchanges with
+editors and reviewers to the authors, with an exception for translation.
+[JOSS author policies](https://joss.readthedocs.io/en/latest/submitting.html#ai-usage-policy)
 
-There is no longer a `# Features` section. The draft tracks **4.4.0**: whenever the module
-count, line count, test count, validation-check count or notebook count moves, refresh
-them in the same pass (§6.5).
+### 6.3 Public history and research use
 
-### 6.2 The ORCID
+JOSS screens for more than six months of active public development. The repository
+was created June 1, 2026 and is currently public. The first commit in the public
+history is dated July 20, 2026. The first GitHub Release was published August 15
+and the first pull request opened August 31. GitHub's creation date and current
+visibility alone cannot establish when the repository became public. If July 20
+was the first day of public development, **January 21, 2027** is the earliest
+full calendar day after the six-month threshold. Confirm that visibility history
+before filing. Private monorepo work predates the public record.
+[Repository metadata](https://api.github.com/repos/jalonso1979/puremacro) ·
+[Initial commit](https://github.com/jalonso1979/puremacro/commit/bb9a3bc13eddad2fa88b95b23fbdc920e587c02a) ·
+[First GitHub Release](https://github.com/jalonso1979/puremacro/releases/tag/v1.0.0) ·
+[First pull request](https://github.com/jalonso1979/puremacro/pull/1)
 
-`paper/paper.md` carries `orcid: 0000-0002-5941-9928`, the only "Jorge Alonso Ortiz"
-(ITAM) record in the public ORCID registry as of 2026-09-13. Confirm it is yours and
-delete the AUTHOR comment that follows the front matter.
+The screening criteria also require demonstrated use in research. Use by a
+developer can qualify. The manuscript documents an author-produced SCF
+calibration, replication gallery and classroom use. As of December 3, the
+author knows of no separate research paper or workflow using the package.
+Document a concrete research application and how a reviewer can verify it before
+filing. If a genuine private research workflow emerges, JOSS allows the author
+to demonstrate it directly to the editors. The calendar threshold alone does
+not establish research impact. [JOSS pre-review screening](https://joss.readthedocs.io/en/latest/submitting.html#pre-review-screening-criteria)
 
-### 6.3 Eligibility: not before 2027-01-21 — wait it out, do not rewrite history
+A search of the public review tracker for PureMacro returned no issue on
+2026-12-03. An application awaiting editorial processing can precede a public
+issue. Check the corresponding author's submission dashboard before filing.
+[Public review tracker](https://github.com/openjournals/joss-reviews/issues?q=PureMacro)
 
-**This section previously said the opposite.** It advised submitting early and explaining
-the private history in the *comments to the editor* box. JOSS's rule does not allow that.
-`docs/submitting.md` (<https://joss.readthedocs.io/en/latest/submitting.html>, checked
-2026-10-02) says, verbatim:
+### 6.4 Software archive
 
-> The repository must have been public for more than six months prior to submission, with
-> active development spanning that period.
+After successful review, follow the handling editor's instructions to tag the
+reviewed version, archive that version with Zenodo or figshare, and supply its
+version-specific DOI. The manuscript draft can be built before this step.
+[JOSS review process](https://joss.readthedocs.io/en/latest/submitting.html#review-process)
 
-> Projects developed privately are not eligible until there is a public record of open
-> development: at least six months of public history prior to submission, with evidence
-> of releases, public issues and pull requests.
+### 6.5 Refresh release evidence
 
-> A repository made public immediately before submission, or one showing development
-> concentrated into a few days or weeks, will not be accepted.
-
-> We run automated checks on commit distribution — a repo dump is not a history.
-
-The private history does not count, and an editor note cannot make it count. This repo's
-public history starts with the squash commit `Initial public release (v0.92.0)` (1,256
-files), dated **2026-07-20**. More than six months after that is **2027-01-21 at the
-earliest**. Before submitting, check on GitHub when the repository was actually made
-public. If that was after 2026-07-20, the date moves with it.
-
-Until then, the things that decide eligibility are all things you can build now:
-
-- **Keep development visible and spread out.** Make regular commits and releases across
-  October to January, not a burst just before submitting. The automated check looks at
-  how commits are distributed over time.
-- **Public issues and pull requests.** JOSS asks for "evidence of releases, public issues
-  and pull requests". Track real bugs and features as GitHub issues, and land some
-  changes through PRs instead of direct pushes to `main`. The 20 merged Jules PRs already
-  count.
-- **GitHub Releases, not just tags** (see §6.4). They are the release evidence a reviewer
-  sees.
-
-**Rewriting history to import the private commits was investigated and rejected.**
-Re-splitting with `git filter-repo --subdirectory-filter puremacro` against the monorepo
-branch `feature/puremacro-v0.93.0` does work. It yields 965 commits spanning 2026-04-28
-to 2026-07-25, and a scan of every text blob in that history for AWS, FRED and Banxico
-key formats came back clean. It is still the wrong trade:
-
-- JOSS counts how long the repository has been *public*, and imported old commit dates do
-  not change that. So it would probably not move eligibility at all.
-- It rewrites **every** SHA. `v1.0.0`–`v1.3.1` would move, and the commits PyPI actually
-  built from would no longer exist under those hashes.
-- It publishes 965 commit messages out of a private repository.
-- The trees do not line up. The private history carries `matlab/`, `.claude/`, `egg-info`
-  and a v0.93.0 tip, while the public repo's root is v0.92.0. The version timeline would
-  read "0.93.0" and then "Initial public release (v0.92.0)".
-- The first cleaning pass still missed the nested `.DS_Store` files. That is the real
-  argument: after a force-push, every miss is permanent.
-
-**At submission (2027-01-21 or later)**, still say plainly in the *comments to the editor*
-box where the earlier history went. It no longer argues for eligibility; it is context, and
-the AI-usage disclosure has to cover the private period anyway:
-
-> `puremacro` was developed from 2026-04-28 inside a private monorepo, as its
-> `puremacro/` subdirectory, and was extracted into this
-> standalone public repository on 2026-07-20. The extraction squashed the prior history
-> into the initial commit. The public history since then is more than six months long,
-> and release history is continuous from v0.92.0 through the current release
-> (`CHANGELOG.md`, tags and GitHub Releases).
-
-### 6.4 Zenodo comes *after* acceptance, not before
-
-**This doc previously said the opposite.** JOSS: *"Upon successful completion of the
-review, authors will deposit a copy of the repository with a data-archiving service such
-as Zenodo or figshare, get a DOI for the archive."* You do **not** need a DOI to submit.
-
-When you do get there, note that Zenodo archives on a **GitHub Release**, not on a tag.
-This repo has tags through `v3.3.0` but only one Release (`v1.0.0`), so
-`gh release create vX.Y.Z --generate-notes` is a step you will need.
-
-### 6.5 Refresh the paper's numbers with every release it claims to describe
-
-`paper/paper.md` quotes counts that move under it. Recompute all of them in one pass and
-edit the text; the scale and Pyodide figures were last refreshed for 5.0.0a1 on 2026-10-13,
-the rest for 4.6.0 on 2026-10-04. The rendered `paper/paper.html` and `paper/paper.pdf`
-are not tracked since 5.0.0a1: build them at submission (§6.6) from the committed
-`paper.md`, so the repository never carries a render that disagrees with its source.
+Check out the revision the manuscript will describe, install its development
+dependencies and record the commit hash. The current release counts refer to
+`v6.7.0` (`03fc0512`). Run the following commands in that checkout. The first
+two pytest commands count collection, not passes.
 
 ```bash
-# modules and lines (the "Scale" paragraph)
-git ls-files 'puremacro/*.py' 'puremacro/**/*.py' | wc -l
-git ls-files 'puremacro/*.py' 'puremacro/**/*.py' | xargs cat | wc -l
-# tests collected (the same paragraph)
-PYTHONPATH=. python -m pytest --collect-only -q tests/ | tail -1
-# library modules in the import sweep ("An import invariant")
-PYTHONPATH=. python -c "import sys; sys.path.insert(0,'tests'); \
-from test_pyodide_compat import _shippable_modules as m; print(len(m()))"
-# validation gallery: checks, subsystems, and the figure's legend counts
-PYTHONPATH=. python -c "import puremacro.validation as v; s=v.scorecard(); \
-print(len(s), s['subsystem'].nunique(), s['mechanism'].value_counts().to_dict(), bool(s['passed'].all()))"
-# bilingual showcase pairs ("Reproducible material")
-ls notebooks/[0-9][0-9]_*.py | grep -v '_es\.py$' | wc -l
-# commit counts (the AI usage disclosure)
-git rev-list --count origin/main
-git log origin/main -i --grep='co-authored-by: claude' --oneline | wc -l
+git rev-parse HEAD
+git ls-files 'puremacro/*.py' | wc -l
+git ls-files -z 'puremacro/*.py' | xargs -0 cat | wc -l
+python -m pytest --collect-only -q tests/ | tail -1
+python -m pytest --collect-only -q -m "" tests/ | tail -1
+python -c "import sys; sys.path.insert(0, 'tests'); from test_pyodide_compat import _shippable_modules; print(len(_shippable_modules()))"
+python -c "from puremacro.validation import scorecard; s = scorecard(); print(len(s), s.subsystem.nunique(), s.mechanism.value_counts().to_dict()); assert s.passed.all()"
+git ls-files 'notebooks/[0-9][0-9]_*.ipynb' | grep -v '_es\.ipynb$' | wc -l
+git ls-files 'notebooks/course/*.ipynb' | wc -l
+git rev-list --count HEAD
+git log HEAD -i --grep='co-authored-by: claude' --oneline | wc -l
+git log HEAD --format='%aN' | grep -Fxc 'google-labs-jules[bot]'
 ```
 
-If the mechanism split (`package` + `scipy` + `published` = external reference,
-`analytical`, `internal`) or the subsystem counts move, `scorecard.png` is stale too:
-regenerate it with `python paper/make_scorecard_fig.py` before touching the caption.
+Check that each English showcase notebook has a Spanish counterpart before
+updating the pair count. If the scorecard changes, regenerate
+`paper/scorecard.png` using `PYTHONPATH=. python paper/make_scorecard_fig.py`
+and refresh the other two figures and their labels with
+`python paper/generate_joss_figures.py`. Rerun `python tools/pyodide_gallery.py`
+to measure a development wheel. For the December 3 paper result, download
+`puremacro==6.7.0` from PyPI with `pip download --no-deps --only-binary=:all:`,
+then pass the downloaded wheel via `--wheel PATH --json result.json`.
+The 8,421,688-byte wheel had SHA-256
+`f1b24392c26a8a01e3dd62ef2d77cf812835b39c90988d201350d885ebb372f9`.
+All 116 cases passed in Node-hosted Pyodide 0.28.3 without package preloads.
+[Published release files](https://pypi.org/project/puremacro/6.7.0/#files)
 
-### 6.6 Then submit
+The two bibliography entries previously marked for verification were checked
+against the publisher and the versioned software release on 2026-12-03.
+[Krusell and Smith (1998)](https://www.journals.uchicago.edu/doi/10.1086/250034) ·
+[Dolo 0.4.9.20](https://pypi.org/project/dolo/0.4.9.20/)
+
+### 6.6 Build the proof and submit
+
+For pull requests that change the manuscript, the **JOSS manuscript** workflow
+compiles a proof with the Open Journals draft action. Download `joss-draft`
+from the workflow run to review the PDF for that revision.
+
+From the repository root, run the local paper checks and compile a draft in a
+scratch copy of the manuscript directory.
 
 ```bash
-# preview the compiled paper exactly as JOSS will build it
-docker run --rm --volume $PWD/paper:/data --user $(id -u):$(id -g) \
+python -m pytest -q tests/test_paper.py tests/test_e2e_upgrade.py -k 'test_paper or f15'
+paper_build=$(mktemp -d)
+cp -R paper/. "$paper_build/"
+docker run --rm --volume "$paper_build:/data" --user "$(id -u):$(id -g)" \
   --env JOURNAL=joss openjournals/inara
 ```
 
-Without Docker (verified 2026-10-02 at 4.4.0 with pandoc 3.11 and TeX Live 2025
-lualatex; the draft builds with no pandoc or citeproc warnings). It needs:
-
-- the `openjournals/inara` sources (`main` tarball);
-- the **Hack** font: the template's `\setmonofont{Hack}` does not resolve to
-  "Hack Nerd Font";
-- the Libre Franklin fonts that ship in inara's `fonts/`.
+A local build without Docker can use the Inara source tree, Pandoc, TeX Live
+with `latexmk` and LuaLaTeX, the upstream Hack TrueType fonts, and the Libre
+Franklin fonts bundled with Inara. Set `inara_src` and `hack_ttf` to their
+absolute paths. The December 3 proof used Inara revision `0769697` and Hack
+v3.003. [Inara](https://github.com/openjournals/inara) ·
+[Hack](https://github.com/source-foundry/Hack)
 
 ```bash
-OJ=/path/to/oj; SRC=/path/to/inara-main          # SRC = unpacked inara tarball
-mkdir -p $OJ && cp -R $SRC/resources/* $OJ/ && cp -R $SRC/data $OJ/data
-export OSFONTDIR=/path/to/Hack/ttf:$SRC/fonts/libre-franklin
-cp -R paper /tmp/paperbuild && cd /tmp/paperbuild   # build in a scratch copy
-pandoc --data-dir=$OJ/data --defaults=shared --defaults=pdf \
-  --defaults=$OJ/joss/defaults.yaml --resource-path=.:$OJ \
+paper_build=$(mktemp -d)
+cp -R paper "$paper_build/paper"
+cp -R "$inara_src/resources" "$paper_build/oj"
+cp -R "$inara_src/data" "$paper_build/oj/data"
+cd "$paper_build/paper"
+export OSFONTDIR="$hack_ttf:$inara_src/fonts/libre-franklin"
+pandoc --data-dir=../oj/data --defaults=shared --defaults=pdf \
+  --defaults=../oj/joss/defaults.yaml --resource-path=.:../oj \
   --variable=joss --variable=draft:true --metadata=draft:true paper.md
 ```
 
-Then open <https://joss.theoj.org/papers/new> with the repository URL. Review is
-conversational and public on GitHub; you are expected to answer reviewers within 2 weeks
-and land changes within 4–6.
-
-What JOSS checks that this repo already satisfies: an OSI licence (MIT, and GitHub's
-licensee detects it), documentation, automated tests, and a functioning CI.
+On the final submission revision, update the front-matter date and run
+`PUREMACRO_JOSS_SUBMISSION=1 python -m pytest -q tests/test_e2e_upgrade.py -k f15`
+from the repository root. This opt-in test detects unresolved author comments.
+The author completes the journal form after reviewing the proof and confirming
+the history, research evidence and disclosures. [JOSS submission form](https://joss.theoj.org/papers/new)
 
 ### 6.7 Bundled third-party data
 
