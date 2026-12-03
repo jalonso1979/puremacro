@@ -87,6 +87,8 @@ proyección, y **nunca** recurren silenciosamente a mínimos cuadrados:
 
 Una solución `exact` tiene rango fila completo. Una solución `rank_deficient` cumple restricciones redundantes y consistentes. En 7.0.0rc1, el resultado `infeasible` también cubre el caso en el que los choques permitidos pueden alcanzar la media objetivo pero no compensar cada realización de los demás choques. Consulte `condition_residual` para el error máximo en la media y `non_driving_residual` para la mayor carga residual de un choque no conductor de una desviación estándar. Ambos se expresan en las unidades originales de las restricciones.
 
+Por ejemplo, dos restricciones que fijen la misma tasa en 1 % y 2 % son incompatibles, por grande que sea el choque necesario para alcanzar otra meta de PIB. Si las ecuaciones son consistentes, pero la aritmética de punto flotante no permite reproducir la trayectoria con la precisión requerida, el programa lanza `ValueError`.
+
 ---
 
 ## 2. Inicio rápido: pronósticos incondicionales y condicionales

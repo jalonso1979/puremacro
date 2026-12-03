@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+from scipy.linalg import lu_factor, qr, solve_triangular
 from scipy.stats import norm
 
 from puremacro._linalg import safe_cholesky
@@ -850,6 +851,39 @@ def _compute_modesty(
     }
 
 
+def _compatible_scenario_rhs(
+    driving: np.ndarray,
+    row_space: np.ndarray,
+    rhs: np.ndarray,
+    target_roundoff: np.ndarray,
+) -> bool:
+    """Test the redundant equations in restriction coordinates, independently of shock units."""
+    n_rows, rank = driving.shape[0], row_space.shape[0]
+    if rank == n_rows:
+        return True
+    if rank == 0:
+        return bool(np.all(np.abs(rhs[:, 0]) <= target_roundoff) and not np.any(rhs[:, 1:]))
+
+    # Select independent columns, then pivot within those columns to express
+    # each remaining row as a combination of the independent rows. Compute
+    # the relations from the original coefficients to retain structural zeros.
+    _, columns = qr(row_space, pivoting=True, mode="r")
+    factors, pivots = lu_factor(driving[:, columns[:rank]])
+    order = np.arange(n_rows)
+    for i, pivot in enumerate(pivots):
+        order[i], order[pivot] = order[pivot], order[i]
+    # P * driving[:, columns[:rank]] = L * U. The relations between rows
+    # are identical in L, so the upper factor cancels from the calculation.
+    basis, other = order[:rank], order[rank:]
+    relations = solve_triangular(
+        factors[:rank].T, factors[rank:].T, lower=False, unit_diagonal=True,
+    ).T
+    difference = rhs[other] - relations @ rhs[basis]
+    tolerance = _CONS_RTOL * np.abs(rhs[other]) + np.abs(relations) @ (_CONS_RTOL * np.abs(rhs[basis]))
+    tolerance[:, 0] += target_roundoff[other] + np.abs(relations) @ target_roundoff[basis]
+    return bool(np.all(np.abs(difference) <= tolerance))
+
+
 def _solve_scenario(
     res: VarEstimateResult,
     history: np.ndarray | pd.DataFrame,
@@ -941,39 +975,52 @@ def _solve_scenario(
     # in the SVD rank test. Keep diagnostics in the original restriction units.
     driving_scale = np.max(np.abs(R_F), axis=1, initial=0.0)
     driving_scale[driving_scale == 0.0] = 1.0
-    U, sv, Vt = np.linalg.svd(R_F / driving_scale[:, None], full_matrices=False)
+    scaled_driving = R_F / driving_scale[:, None]
+    U, sv, Vt = np.linalg.svd(scaled_driving, full_matrices=False)
     rank_rtol = max(_RANK_RTOL, max(k, m_F) * np.finfo(float).eps)
     rank = int(np.sum(sv > rank_rtol * sv.max(initial=0.0)))
     Vt_r = Vt[:rank]
-    # Apply retained singular values to projected right-hand sides, avoiding
-    # an explicit reciprocal of tiny singular values in the pseudoinverse.
-    projected = U[:, :rank].T @ (r_tilde / driving_scale)
-    eps_F = Vt_r.T @ (projected / sv[:rank])
-    if not np.isfinite(eps_F).all():
-        raise ValueError("Implied driving shocks exceed the finite numerical range.")
-    mean_error = np.abs(R_F @ eps_F - r_tilde)
-    condition_residual = float(np.max(row_scale * mean_error, initial=0.0))
-    mean_scale = np.abs(r_tilde) + np.abs(R_F) @ np.abs(eps_F)
-    target_roundoff = np.finfo(float).eps * (np.abs(f_vec) + np.abs(S) @ np.abs(y_base))
-    target_roundoff *= np.count_nonzero(S, axis=1) + 1
-    # SVD backward error can mix tiny shock coordinates with large ones.
-    svd_uncertainty = max(k, m_F) * np.finfo(float).eps * np.linalg.norm(R_F, axis=1)
-    mean_tol = target_roundoff + _CONS_RTOL * mean_scale + svd_uncertainty * np.linalg.norm(eps_F)
-    feasible = not np.any(mean_error > mean_tol)
+    # The first right-hand side sets the mean. Under APR each further column
+    # asks the driving shocks to offset one unrestricted non-driving shock.
+    # Feasibility must hold for every column, including when the mean is zero.
+    random_non_driving = non_driving == "unconditional" and m_N > 0
+    rhs = np.column_stack((r_tilde, R_N)) if random_non_driving else r_tilde[:, None]
 
-    # APR leaves the distribution of N unrestricted. The mean can be reachable
-    # even when some realizations of N force a hard target off its path.
-    non_driving_residual = 0.0
-    if non_driving == "unconditional" and m_N:
-        projected_n = U[:, :rank].T @ (R_N / driving_scale[:, None])
-        adjustment = Vt_r.T @ (projected_n / sv[:rank, None])
-        if not np.isfinite(adjustment).all():
-            raise ValueError("Non-driving shock adjustments exceed the finite numerical range.")
-        support_error = np.abs(R_F @ adjustment - R_N)
-        non_driving_residual = float(np.max(row_scale[:, None] * support_error, initial=0.0))
-        support_scale = np.abs(R_N) + np.abs(R_F) @ np.abs(adjustment)
-        support_tol = _CONS_RTOL * support_scale + svd_uncertainty[:, None] * np.linalg.norm(adjustment, axis=0)
-        feasible = feasible and not np.any(support_error > support_tol)
+    def solve_rhs(b: np.ndarray) -> np.ndarray:
+        projected = U[:, :rank].T @ (b / driving_scale[:, None])
+        return Vt_r.T @ (projected / sv[:rank, None])
+
+    solution = solve_rhs(rhs)
+    if not np.isfinite(solution).all():
+        raise ValueError("Implied shock means or non-driving adjustments exceed the finite numerical range.")
+
+    residual = rhs - R_F @ solution
+    # Measure accuracy in each equation's target and innovation units. An
+    # arbitrarily large, unrelated shock supplies no tolerance.
+    row_norm = np.max(np.abs(R_F), axis=1, initial=0.0)
+    tolerance = _CONS_RTOL * np.abs(rhs) + (max(k, m_F) * np.finfo(float).eps * row_norm[:, None])
+    eps = np.finfo(float).eps
+    target_roundoff = eps * np.abs(f_vec) + np.abs(S) @ (eps * np.abs(y_base))
+    target_roundoff *= np.count_nonzero(S, axis=1) + 1
+    tolerance[:, 0] += target_roundoff
+    for _ in range(2):
+        if np.all(np.abs(residual) <= tolerance):
+            break
+        # Refine in the retained row space. The SVD can otherwise give a
+        # numerically nonzero coordinate for a feasible zero target.
+        solution += solve_rhs(residual)
+        residual = rhs - R_F @ solution
+    if not np.isfinite(solution).all() or not np.isfinite(residual).all():
+        raise ValueError("Conditional restriction solve exceeds the finite numerical range.")
+    feasible = _compatible_scenario_rhs(
+        scaled_driving, Vt_r, rhs / driving_scale[:, None], target_roundoff / driving_scale,
+    )
+    if feasible and np.any(np.abs(residual) > tolerance):
+        raise ValueError("Feasible restrictions cannot be enforced at the requested numerical precision.")
+    eps_F = solution[:, 0]
+    adjustment = solution[:, 1:]
+    condition_residual = float(np.max(row_scale * np.abs(residual[:, 0]), initial=0.0))
+    non_driving_residual = float(np.max(row_scale[:, None] * np.abs(residual[:, 1:]), initial=0.0))
 
     status = "exact" if rank == k else "rank_deficient"
     if not feasible:
@@ -1034,12 +1081,16 @@ def _solve_scenario(
     # Project in the (usually much smaller) retained row space. Applying
     # the projection before forming the covariance avoids subtracting two
     # nearly identical variances for a hard target.
-    MQ = M_F - (M_F @ Vt_r.T) @ Vt_r
     # Both terms are symmetric Gram matrices. Adding a transpose before
     # dividing by two would overflow for some representable variances.
     with np.errstate(over="ignore", invalid="ignore"):
-        cov_y = MQ @ MQ.T
-        if non_driving == "unconditional" and m_N > 0:
+        if rank == m_F:
+            # All driving shock coordinates are determined by the restrictions.
+            cov_y = np.zeros((H * n, H * n))
+        else:
+            MQ = M_F - (M_F @ Vt_r.T) @ Vt_r
+            cov_y = MQ @ MQ.T
+        if random_non_driving:
             M_N = M[:, nondriving_arr]
             A_N = M_N - M_F @ adjustment
             cov_y = cov_y + A_N @ A_N.T

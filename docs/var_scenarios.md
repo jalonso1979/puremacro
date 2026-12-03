@@ -86,6 +86,8 @@ back silently to least squares:
 
 An `exact` solution has full row rank. A `rank_deficient` solution satisfies redundant, consistent conditions. In 7.0.0rc1, `infeasible` also covers cases where the chosen driving shocks can match the target mean but cannot offset every realization of the non-driving shocks. Read `condition_residual` for the maximum mean error and `non_driving_residual` for the largest remaining loading on a one-standard-deviation non-driving shock. Both use the original restriction units.
 
+For example, two restrictions that set the same rate to 1% and 2% are infeasible regardless of the shock needed to meet a separate GDP target. If the equations are consistent but floating-point arithmetic cannot reproduce the path to the required precision, the solver raises `ValueError`.
+
 ---
 
 ## 2. Quickstart: Unconditional & Conditional Forecasts

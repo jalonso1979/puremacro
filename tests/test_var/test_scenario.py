@@ -821,3 +821,99 @@ def test_forecast_covariance_at_float_limits(coefficient):
             out = conditional_forecast(res, np.zeros((1, 1)), 2)
             assert out.conditional_cov[-1, -1] == pytest.approx(1e308)
             assert out.conditional_sd.iloc[-1, 0] == pytest.approx(1e154)
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_independent_shock_cannot_make_contradictory_targets_feasible(rotate):
+    # Keeping y at one requires a huge shock to a nearly fixed variable.
+    # Even after rotating the shocks, it cannot resolve x=1 and x=2.
+    impact = np.diag([1.0, 1e-15])
+    if rotate:
+        impact = impact @ np.array([[0.6, 0.8], [-0.8, 0.6]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(2), Sigma=impact @ impact.T,
+        resid=np.zeros((2, 2)), X=np.ones((2, 1)), names=("x", "y"),
+    )
+
+    def run(duplicate):
+        return structural_scenario(
+            res, np.zeros((1, 2)), 1, {("x", 1): 1, ("y", 1): 1},
+            B0=impact, free_shocks=[0, 1],
+            linear_conditions=[LinearPathCondition({("x", 1): 1}, duplicate)],
+        )
+
+    out = run(2.0)
+    assert out.status == "infeasible"
+    assert out.condition_residual >= 0.5
+    assert out.conditional.isna().all().all()
+    if not rotate:
+        good = run(1.0)
+        assert good.status == "rank_deficient"
+        np.testing.assert_allclose(good.conditional.iloc[0], [1, 1], atol=1e-14)
+    else:
+        # An exactly consistent system can be beyond the precision of float64
+        # shock reconstruction. The solver must not return a different target.
+        try:
+            good = run(1.0)
+        except ValueError as error:
+            assert "numerical precision" in str(error)
+        else:
+            np.testing.assert_allclose(good.conditional.iloc[0], [1, 1], atol=1e-10)
+
+
+def test_independent_shock_cannot_hide_infeasible_non_driving_support():
+    # Keeping the third variable fixed requires a large second driving shock.
+    # The non-driving shock moves just one of the first two observables,
+    # while the first driving shock moves them together.
+    impact = np.array([[1., 0., 0.], [1., 0., 1.], [0., 1e-15, 1.]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(3), Sigma=impact @ impact.T,
+        resid=np.zeros((3, 3)), X=np.ones((3, 1)),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 3)), 1, {(j, 1): 0.0 for j in range(3)},
+        B0=impact, free_shocks=[0, 1],
+    )
+    assert out.status == "infeasible"
+    assert out.condition_residual == 0
+    assert out.non_driving_residual == pytest.approx(0.5)
+    assert np.isnan(out.conditional_cov).all()
+
+
+def test_full_rank_weighted_path_has_no_residual_driving_uncertainty():
+    # The two restrictions determine x=y=0 for every draw, even if x and y
+    # usually have large innovations in their reporting units.
+    impact = np.eye(2) * 1e15
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(2), Sigma=impact @ impact.T,
+        resid=np.zeros((2, 2)), X=np.ones((2, 1)), names=("x", "y"),
+    )
+    out = conditional_forecast(res, np.zeros((1, 2)), 1, linear_conditions=[
+        LinearPathCondition({("x", 1): 1, ("y", 1): 3}, 0),
+        LinearPathCondition({("x", 1): 2, ("y", 1): -1}, 0),
+    ])
+    assert out.status == "exact"
+    np.testing.assert_array_equal(out.conditional_cov, np.zeros((2, 2)))
+    np.testing.assert_array_equal(out.conditional_sd.iloc[0], [0, 0])
+
+
+@pytest.mark.parametrize(("third_target", "status"), [(4.0, "rank_deficient"), (5.0, "infeasible")])
+def test_consistency_of_distinct_weighted_rows_with_large_unrelated_shock(third_target, status):
+    # x+z=2 and x-z=0 imply 3x+z=4. This relation holds in observable
+    # coordinates regardless of the shock required to fix a third variable.
+    impact = np.diag([1., 1., 1e-15])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(3), Sigma=impact @ impact.T,
+        resid=np.zeros((2, 3)), X=np.ones((2, 1)), names=("x", "z", "y"),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 3)), 1, {("y", 1): 1}, B0=impact, free_shocks=[0, 1, 2],
+        linear_conditions=[
+            LinearPathCondition({("x", 1): 1, ("z", 1): 1}, 2),
+            LinearPathCondition({("x", 1): 1, ("z", 1): -1}, 0),
+            LinearPathCondition({("x", 1): 3, ("z", 1): 1}, third_target),
+        ],
+    )
+    assert out.status == status
+    if status == "rank_deficient":
+        np.testing.assert_allclose(out.conditional.iloc[0], [1, 1, 1], atol=1e-12)
