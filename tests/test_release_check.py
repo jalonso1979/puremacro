@@ -254,6 +254,25 @@ def test_gate1_parsed_failures_still_use_the_declared_baseline(monkeypatch, tmp_
     assert result["new"] == set()
 
 
+def test_gate1_distinguishes_parametrized_failures_with_spaces(monkeypatch, tmp_path):
+    known = "tests/test_notebook.py::test_build[language English]"
+    new_failure = "tests/test_notebook.py::test_build[language Spanish]"
+    setup_error = "tests/test_notebook.py::test_build[language [Spanish] - extended]"
+    output = (
+        f"FAILED {known} - AssertionError: expected [en] - got [es]\n"
+        f"FAILED {new_failure}\n"
+        f"ERROR {setup_error} - FileNotFoundError: input file\n"
+        "2 failed, 1 error in 0.01s\n"
+    )
+    monkeypatch.setattr(release_check.subprocess, "run", lambda cmd, **kwargs:
+                        subprocess.CompletedProcess(cmd, 1, stdout=output, stderr=""))
+    monkeypatch.setattr(release_check, "load_whitelist", lambda _p: {known})
+    result = release_check.gate_test_baseline(tmp_path)
+    assert result["passed"] is False
+    assert result["new"] == {new_failure, setup_error}
+    assert result["recovered"] == set()
+
+
 def test_gate3_snapshot_equal(tmp_path):
     snap = {"all": {"puremacro._linalg": ["inv_xtx", "safe_cholesky"]}}
     f = tmp_path / "snap.json"

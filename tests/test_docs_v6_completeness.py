@@ -10,6 +10,7 @@ import tomllib
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from packaging.version import Version
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +111,8 @@ def test_v6_guides_have_language_switchers(rel_path):
 
 def test_v6_frontdoors_and_catalogs_synchronized():
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    source_version = Version(version)
+    release_notices = set()
     for rel_path in ("README.md", "README.es.md", "docs/index.md", "docs/es/index.md"):
         txt = (ROOT / rel_path).read_text(encoding="utf-8")
         notices = [line for line in txt.splitlines() if line.startswith((
@@ -118,16 +121,33 @@ def test_v6_frontdoors_and_catalogs_synchronized():
         ))]
         assert len(notices) == 1, f"{rel_path} must have one explicit version notice"
         notice = notices[0]
-        assert f"**{version}**" in notice, f"{rel_path} does not match the source version"
         if notice.startswith(("**Version guide:", "**Guía de versiones:")):
             # Source documentation may precede PyPI publication. Do not require
             # an unavailable version link or manufacture a publication date.
+            assert f"**{version}**" in notice, f"{rel_path} does not match the source version"
             assert "[PyPI](https://pypi.org/project/puremacro/)" in notice
+            release_notices.add(("source", version))
         else:
             checked = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", notice)
             assert checked is not None, f"{rel_path} needs a publication-check date"
             date.fromisoformat(checked.group(1))
-            assert f"[PyPI](https://pypi.org/project/puremacro/{version}/)" in notice
+            published = re.search(r":\*\* \*\*([^*]+)\*\*", notice)
+            assert published is not None, f"{rel_path} needs an explicit published version"
+            release = published.group(1)
+            assert f"[PyPI](https://pypi.org/project/puremacro/{release}/)" in notice
+            assert f"`python -m pip install puremacro=={release}`" in notice
+            release_notices.add((checked.group(1), release))
+            if source_version.is_prerelease and release != version:
+                assert Version(release) < source_version
+                # Published and source installs must each identify the correct version.
+                source_install = [line for line in txt.splitlines() if "`python -m pip install .`" in line]
+                assert any(re.search(rf"\b{re.escape(version)}\b", line) for line in source_install), (
+                    f"{rel_path} needs a source-candidate install notice"
+                )
+            else:
+                assert release == version, f"{rel_path} does not match the source version"
+
+    assert len(release_notices) == 1, "English and Spanish front pages must agree on release status"
 
     for idx_file in ("index.md", "es/index.md"):
         txt = (DOCS_DIR / idx_file).read_text(encoding="utf-8")

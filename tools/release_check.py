@@ -146,6 +146,20 @@ def compare_failures(failing: set[str], whitelist: set[str]) -> dict:
 PYTEST_BASELINE_TIMEOUT_S = float(os.environ.get("PUREMACRO_BASELINE_TIMEOUT_S", 5400))
 
 
+def _summary_nodeid(summary: str) -> str:
+    """Strip pytest's optional failure reason, keeping separators inside parameter IDs."""
+    bracket_depth = 0
+    for match in re.finditer(r"\[|\]| - ", summary):
+        token = match.group()
+        if token == "[":
+            bracket_depth += 1
+        elif token == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif bracket_depth == 0:
+            return summary[:match.start()]
+    return summary
+
+
 def run_pytest_collect_failures(repo_root: Path) -> set[str]:
     """Run the full suite (minus network) and return the red-nodeid set.
 
@@ -190,8 +204,7 @@ def run_pytest_collect_failures(repo_root: Path) -> set[str]:
     for line in proc.stdout.splitlines():
         for prefix in ("FAILED ", "ERROR "):
             if line.startswith(prefix):
-                nid = line[len(prefix):].split(" ", 1)[0]
-                failures.add(nid)
+                failures.add(_summary_nodeid(line[len(prefix):]))
     if proc.returncode == 1 and not failures:
         raise RuntimeError(
             "pytest reported failing tests (exit code 1), but no FAILED/ERROR "
