@@ -97,6 +97,8 @@ assert latent.mean == change.mean and latent.std <= change.std
 
 The prediction accounts for covariance across maturities and dates. `observed=True` includes measurement noise at each date. A Kalman fit propagates uncertainty in the last filtered state. A two-step fit treats that state as known. The Gaussian interval conditions on fitted parameters. The December technical report derives the variance and illustrates it with the original Treasury backtest. [Technical report](https://www.researchgate.net/publication/418776106)
 
+When the maturities and decay rates produce nearly identical factor loadings, `fit_dns` raises `ValueError`. This can occur with two nearly equal Svensson decay rates. Check the maturity range and the decay pair before using a forecast interval. The same check applies when forecasting from a previously saved fit.
+
 ## Held-out US Treasury spreads
 
 This exercise forecasts the ten-year minus three-month spread using eight maturities of the US Treasury par curve. The sample contains the last published observation of each month from January 2015 through December 2024. The first fit uses 60 months ending in December 2019. Each month the training sample expands and the forecasts are scored against subsequent observations. The benchmark carries forward the latest observed spread. [US Treasury rate archive](https://home.treasury.gov/interest-rates-data-csv-archive/)

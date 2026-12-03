@@ -23,6 +23,12 @@ but not published; their additions are included in 6.0.1, published on
 - With unconditional non-driving shocks, a VAR scenario now reports `infeasible` when the driving shocks match the target mean but cannot enforce the restriction for every realization. VAR forecast bands also retain small variances when the series are measured in small units.
 - Joint restrictions on variables with different units now retain independent shock directions. For example, expressing GDP in dollars or trillions yields the same feasibility decision, implied shocks and yield covariance when a scenario also fixes a yield spread.
 - Scenario intervals now use the conditional covariance even when a high-variance shock is pinned. Large finite variances are preserved, and a forecast whose mean or covariance exceeds floating-point range raises an error.
+- A large shock needed by one VAR restriction no longer masks contradictory targets or unsupported shocks in another. Fixing every driving shock removes its contribution to forecast variance.
+- Nelson–Siegel and Svensson fits and forecasts now raise an identification error when the maturity panel cannot distinguish the factors accurately enough to propagate covariance. Nearly equal Svensson decay rates could otherwise produce a zero-width spread interval.
+
+### Validation
+
+- A second Treasury spread backtest extends the original design through November 2026. For the 17 new six-month forecasts, the model's RMSE was 52.07 basis points compared with 40.28 for the last observed spread. The nominal 90% model interval covered 15 of 17 outcomes. [Data and replication](tools/reference_validation/treasury_spread/README.md)
 
 ## 6.7.0 (2026-12-01)
 

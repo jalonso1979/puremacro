@@ -320,6 +320,18 @@ def _build_loadings(
     return svensson_loadings(maturities, lam, lam2)
 
 
+def _check_factor_identification(loadings: np.ndarray) -> None:
+    # All factors are in yield units. Recovering Q from the yield panel can
+    # amplify roundoff by cond(loadings)**2. Require eps * cond**2 <= eps**(1/3)
+    # before propagating that covariance through the factor dynamics.
+    singular = np.linalg.svd(loadings, compute_uv=False)
+    if singular[-1] <= np.cbrt(np.finfo(float).eps) * singular[0]:
+        raise ValueError(
+            "yield-curve factors are numerically unidentified on these maturities; "
+            "check the maturity range and decay rates"
+        )
+
+
 def _factor_names(lam2: float | None) -> tuple[str, ...]:
     if lam2 is None:
         return ("level", "slope", "curvature")
@@ -792,6 +804,10 @@ def _optimize_cs_lambda(
 
     def rss(log_lam: float) -> float:
         Z = nelson_siegel_loadings(maturities, float(np.exp(log_lam)))
+        try:
+            _check_factor_identification(Z)
+        except ValueError:
+            return np.inf
         f = np.linalg.lstsq(Z, y.T, rcond=None)[0].T
         diff = y - f @ Z.T
         return float(np.sum(diff * diff))
@@ -932,9 +948,7 @@ def _fit_two_step_core(
         lam_use = _optimize_cs_lambda(y, maturities)
 
     Z = _build_loadings(maturities, lam_use, lam2)
-    K = Z.shape[1]
-    if int(np.linalg.matrix_rank(Z)) < K:
-        raise ValueError("factor loadings matrix is rank deficient; check maturities and decay parameter(s)")
+    _check_factor_identification(Z)
     f_ols = np.linalg.lstsq(Z, y.T, rcond=None)[0].T
     A, c, Q, var_res = _fit_factor_dynamics_ols(f_ols, factor_dynamics)
     resid = y - f_ols @ Z.T
@@ -976,8 +990,7 @@ def _fit_kalman_ml(
     def _init_at(lam_cand: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
         Z_c = _build_loadings(maturities, lam_cand, lam2)
         K_c = Z_c.shape[1]
-        if int(np.linalg.matrix_rank(Z_c)) < K_c:
-            raise ValueError("factor loadings matrix is rank deficient")
+        _check_factor_identification(Z_c)
         f_c = np.linalg.lstsq(Z_c, y.T, rcond=None)[0].T
         A_c, c_c, Q_c, _ = _fit_factor_dynamics_ols(f_c, factor_dynamics)
         rho_c = _spectral_radius(A_c)
@@ -1106,13 +1119,17 @@ def _fit_kalman_ml(
 
     def _neg_mean_ll(theta: np.ndarray) -> float:
         mu_v, A_v, Q_v, h_v, lam_v, lam2_v = _unpack(theta)
-        if lam2_v is not None and abs(lam_v - lam2_v) <= 1e-6 * max(lam_v, lam2_v):
-            return 1e8 + 1e4
         rho_v = _spectral_radius(A_v)
         if not np.isfinite(rho_v) or rho_v >= _STATIONARITY_BOUND:
             excess = (rho_v - _STATIONARITY_BOUND) if np.isfinite(rho_v) else 10.0
             return 1e8 + 1e4 * (excess ** 2)
-        Z_v = _build_loadings(maturities, lam_v, lam2_v)
+        Z_v = Z0
+        if estimate_lam:
+            Z_v = _build_loadings(maturities, lam_v, lam2_v)
+            try:
+                _check_factor_identification(Z_v)
+            except ValueError:
+                return 1e8 + 1e4
         c_v = (np.eye(K) - A_v) @ mu_v
         evaluated = _eval_stationary_ll(y, A_v, c_v, Q_v, Z_v, h_v)
         if evaluated is None:
@@ -1131,7 +1148,13 @@ def _fit_kalman_ml(
     mu_f, A_f, Q_f, h_f, lam_f, lam2_f = _unpack(opt.x)
     c_f = (np.eye(K) - A_f) @ mu_f
     Z_f = _build_loadings(maturities, lam_f, lam2_f)
-    eval_f = _eval_stationary_ll(y, A_f, c_f, Q_f, Z_f, h_f)
+    try:
+        _check_factor_identification(Z_f)
+    except ValueError:
+        eval_f = None
+    else:
+        eval_f = _eval_stationary_ll(y, A_f, c_f, Q_f, Z_f, h_f)
+    converged = bool(opt.success and eval_f is not None)
 
     if eval_f is None or eval_f[0] < ll_em:
         # Retain strictly better EM solution if line search exited early, while
@@ -1155,7 +1178,6 @@ def _fit_kalman_ml(
     P_last = 0.5 * (P_last + P_last.T)
 
     rho_f = _spectral_radius(A_f)
-    converged = bool(opt.success)
     if not converged:
         status = "not_converged"
     elif not np.isfinite(rho_f) or rho_f >= 1.0:
@@ -1237,6 +1259,12 @@ def fit_dns(
     DNSResult
         Frozen dataclass containing extracted factors, loadings, state-space
         transition/covariance matrices, diagnostics, and presentation methods.
+
+    Raises
+    ------
+    ValueError
+        If the maturity schedule and decay rates make the factor loading
+        matrix too ill-conditioned for reliable covariance calculations.
 
     References
     ----------
@@ -1402,6 +1430,7 @@ def forecast_dns(res: DNSResult, horizon: int) -> DNSForecastResult:
     if not isinstance(res, DNSResult):
         raise ValueError(f"res must be a DNSResult instance; got {type(res).__name__}")
     h_max = _validate_positive_int(horizon, "horizon", minimum=1)
+    _check_factor_identification(res.loadings)
 
     K = len(res.factor_names)
     m = len(res.maturity_names)
@@ -1482,6 +1511,7 @@ def forecast_dns_contrast(
     values = weights.to_numpy(dtype=float, na_value=np.nan)
     if not np.isfinite(values).all():
         raise ValueError("weights must be finite")
+    _check_factor_identification(res.loadings)
 
     # Integrate out each gap between successive requested dates. A block of
     # length d maps f to B f + b + u, where Var(u) = V. Doubling gives the

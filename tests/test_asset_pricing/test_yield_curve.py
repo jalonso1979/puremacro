@@ -180,6 +180,54 @@ def test_forecast_contrast_sparse_long_horizon_and_validation():
         numeric_fit.forecast_contrast(pd.DataFrame([[1., 0.]], columns=[6, "6"], index=[1]))
 
 
+@pytest.mark.parametrize("method", ["two_step", "kalman"])
+def test_unidentified_svensson_curve_rejects_spurious_zero_spread_variance(method):
+    from tools.reference_validation.treasury_spread.backtest import MATURITIES, load_panel
+
+    panel = load_panel().iloc[:78]
+    maturities = list(MATURITIES.values())
+    # This basis has full algebraic rank. Both curvature factors load almost
+    # identically. Previously its 12-month latent spread interval had zero width.
+    weak = svensson_loadings(maturities, 0.0609, 0.06090001)
+    assert np.linalg.matrix_rank(weak) == 4
+    with pytest.raises(ValueError, match="numerically unidentified"):
+        fit_dns(panel, maturities, method=method, lam=0.0609, lam2=0.06090001,
+                estimate_lambda=False)
+
+    if method == "two_step":
+        # A result saved by an older version must also fail explicitly.
+        ordinary = fit_dns(panel, maturities, lam=0.0609, lam2=0.025)
+        legacy = replace(ordinary, loadings=weak, lam2=0.06090001)
+        spread = pd.DataFrame({"10 Yr": [1.], "3 Mo": [-1.]}, index=[12])
+        with pytest.raises(ValueError, match="numerically unidentified"):
+            legacy.forecast_contrast(spread, observed=False)
+        with pytest.raises(ValueError, match="numerically unidentified"):
+            legacy.forecast(12)
+
+
+def test_kalman_rejects_unidentified_optimizer_proposal(monkeypatch):
+    from types import SimpleNamespace
+    from puremacro.asset_pricing import yield_curve
+
+    panel, taus, *_ = _simulate_dns(T=35)
+    lam, lam2 = 0.0609, 0.025
+
+    def propose_nearly_equal_decays(objective, initial, *, bounds, **kwargs):
+        # Recover the optimizer's common log-decay scale from its two upper
+        # bounds, then force the second curvature loading next to the first.
+        scale = np.log(lam / lam2) / (bounds[-1][1] - bounds[-2][1])
+        proposal = initial.copy()
+        proposal[-1] = np.log((lam + 1e-6) / lam2) / scale
+        assert objective(proposal) > 1e7
+        return SimpleNamespace(x=proposal, success=True)
+
+    monkeypatch.setattr(yield_curve, "minimize", propose_nearly_equal_decays)
+    fit = fit_dns(panel, taus, method="kalman", lam=lam, lam2=lam2, estimate_lambda=True)
+    assert fit.lam2 == lam2
+    assert not fit.converged
+    assert fit.forecast_contrast(pd.DataFrame({"y_120m": [1.]}, index=[12])).std > 0
+
+
 def test_exact_svensson_factor_recovery_from_noiseless_yields():
     rng = np.random.default_rng(19)
     taus = np.array([3.0, 6.0, 12.0, 24.0, 36.0, 60.0, 120.0, 240.0])

@@ -97,6 +97,8 @@ assert latent.mean == change.mean and latent.std <= change.std
 
 La predicción combina las covarianzas entre fechas y vencimientos. `observed=True` incorpora el error de medición de cada fecha. La incertidumbre del estado final entra en el ajuste de Kalman y vale cero en la estimación en dos etapas. El intervalo gaussiano se calcula dados los parámetros estimados. El informe técnico de diciembre deriva la varianza e ilustra el cálculo con el ejercicio original del Tesoro. [Informe técnico](https://www.researchgate.net/publication/418776106)
 
+Si los vencimientos y las tasas de decaimiento generan cargas factoriales casi idénticas, `fit_dns` lanza `ValueError`. Esto puede suceder con dos tasas de decaimiento de Svensson muy cercanas. Revise el rango de vencimientos y ambos parámetros antes de usar el intervalo. La misma comprobación se aplica al generar un pronóstico a partir de un ajuste guardado.
+
 ## Comprobación fuera de muestra con rendimientos del Tesoro de EE. UU.
 
 El ejercicio pronostica el diferencial entre las tasas a diez años y a tres meses con ocho vencimientos de la curva par del Tesoro. La muestra contiene el último dato publicado de cada mes entre enero de 2015 y diciembre de 2024. El primer ajuste utiliza 60 meses hasta diciembre de 2019. Cada mes se amplía la muestra y se evalúan los pronósticos contra los valores posteriores. La referencia mantiene el último diferencial observado. [Archivo de tasas del Tesoro](https://home.treasury.gov/interest-rates-data-csv-archive/)
