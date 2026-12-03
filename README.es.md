@@ -18,6 +18,14 @@ Requiere Python 3.11 o posterior:
 python -m pip install puremacro
 ```
 
+**Cómo citar PureMacro 6.7.0**
+
+Si utilizó esta versión en un artículo, incluya el software en las referencias.
+
+> Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (versión 6.7.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
+
+Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https://doi.org/10.5281/zenodo.24791177).
+
 | Comience por su tarea | Primeros pasos |
 |---|---|
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](docs/es/first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](docs/es/quickstart.md); luego explore las [fuentes de datos](docs/es/micro_data.md) y los [flujos de investigación](docs/es/research_workflows.md). |
