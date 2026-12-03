@@ -17,6 +17,14 @@ Requires Python 3.11 or later:
 python -m pip install puremacro
 ```
 
+**Citing PureMacro 6.7.0**
+
+If you used this release in a paper, include the software in your references.
+
+> Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 6.7.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
+
+For a reference to the project across releases, use the [DOI for all versions](https://doi.org/10.5281/zenodo.24791177).
+
 | Start with your task | First steps |
 |---|---|
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](docs/first_brief_fiscal.md), or a shock response with the [quickstart](docs/quickstart.md); then explore [data sources](docs/micro_data.md) and [research workflows](docs/research_workflows.md). |
