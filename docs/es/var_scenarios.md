@@ -85,7 +85,7 @@ Antes de invertir $R_F$, tanto `conditional_forecast` como
 `structural_scenario` examinan los valores singulares de $R_F$ y el residuo de
 proyección, y **nunca** recurren silenciosamente a mínimos cuadrados:
 
-Una solución `exact` tiene rango fila completo. Una solución `rank_deficient` cumple restricciones redundantes y consistentes. En desarrollo hacia 7.0, el resultado `infeasible` también cubre el caso en el que los choques permitidos pueden alcanzar la media objetivo pero no compensar cada realización de los demás choques. Consulte `condition_residual` para el error máximo en la media y `non_driving_residual` para la mayor carga residual de un choque no conductor de una desviación estándar. Ambos se expresan en las unidades originales de las restricciones.
+Una solución `exact` tiene rango fila completo. Una solución `rank_deficient` cumple restricciones redundantes y consistentes. En 7.0.0rc1, el resultado `infeasible` también cubre el caso en el que los choques permitidos pueden alcanzar la media objetivo pero no compensar cada realización de los demás choques. Consulte `condition_residual` para el error máximo en la media y `non_driving_residual` para la mayor carga residual de un choque no conductor de una desviación estándar. Ambos se expresan en las unidades originales de las restricciones.
 
 ---
 
@@ -172,7 +172,7 @@ print(tidy.head(6))
 
 ## 4. Condicionar el pronóstico a una media trimestral
 
-En la versión de desarrollo hacia 7.0, cada `LinearPathCondition` fija una suma ponderada de observaciones futuras. Puede combinarla con `conditions` tanto en `conditional_forecast` como en `structural_scenario`. Los pesos de signos opuestos definen diferenciales o variaciones entre fechas.
+En 7.0.0rc1, cada `LinearPathCondition` fija una suma ponderada de observaciones futuras. Puede combinarla con `conditions` tanto en `conditional_forecast` como en `structural_scenario`. Los pesos de signos opuestos definen diferenciales o variaciones entre fechas.
 
 ¿Cuánto habría cambiado el pronóstico de desempleo de diciembre de 2019 al conocer la tasa media de fondos federales de 2020 T2? Estimamos un VAR(6) hasta diciembre y usamos la media observada de abril a junio como información adicional. Las tasas se expresan en puntos porcentuales.
 

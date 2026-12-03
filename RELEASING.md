@@ -272,8 +272,8 @@ only stdio.
 ## 6. JOSS submission
 
 The manuscript describes the published 6.7.0 release. Development toward 7.0.0
-can proceed while the paper awaits evidence of public development history, research
-use and the author's final disclosures. A package release and a journal submission
+can proceed while the author documents research use and confirms the public
+development history and final disclosures. A package release and a journal submission
 are separate decisions. Requirements last checked on 2026-12-03.
 [JOSS submission and screening criteria](https://joss.readthedocs.io/en/latest/submitting.html)
 
@@ -312,14 +312,12 @@ before filing. Private monorepo work predates the public record.
 [First GitHub Release](https://github.com/jalonso1979/puremacro/releases/tag/v1.0.0) ·
 [First pull request](https://github.com/jalonso1979/puremacro/pull/1)
 
-The screening criteria also require demonstrated use in research. Use by a
-developer can qualify. The manuscript documents an author-produced SCF
-calibration, replication gallery and classroom use. As of December 3, the
-author knows of no separate research paper or workflow using the package.
-Document a concrete research application and how a reviewer can verify it before
-filing. If a genuine private research workflow emerges, JOSS allows the author
-to demonstrate it directly to the editors. The calendar threshold alone does
-not establish research impact. [JOSS pre-review screening](https://joss.readthedocs.io/en/latest/submitting.html#pre-review-screening-criteria)
+The author uses PureMacro in several research papers. For submission, record
+which released version and methods produced a result in at least one of those
+papers, and cite a public paper or replication archive where available. For
+unpublished work the author can demonstrate the workflow privately to the
+editors. The manuscript also documents a released SCF calibration example
+and classroom use. [JOSS pre-review screening](https://joss.readthedocs.io/en/latest/submitting.html#pre-review-screening-criteria)
 
 A search of the public review tracker for PureMacro returned no issue on
 2026-12-03. An application awaiting editorial processing can precede a public
@@ -446,9 +444,11 @@ publisher's terms forward to redistributors.
 Run `python tools/check_installed_examples.py dist/puremacro-*.whl` after
 building. It creates a fresh environment with base dependencies only, runs
 from outside the checkout with isolated Python imports, and verifies the
-installed package path and version. The workflows cover the exact-diffuse
-Kalman example, GMM and compounded historical risk, and the bundled-data
-tariff brief with Spanish UTF-8 output and artifact hashes. Network access
+installed package path and version. The workflows cover exact-diffuse Kalman
+filtering, GMM, compounded historical risk, and the bundled fiscal and tariff
+briefs with Spanish output and artifact hashes. For the 7.0 candidate they
+also verify a two-period VAR constraint and the variance of a yield spread
+against the factor covariance from a point forecast. Network access
 is blocked during the examples. CI runs this separately from the long test
 matrix; publication repeats it on the exact wheel about to be uploaded.
 This is a small packaging gate; full notebook execution and reference

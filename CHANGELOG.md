@@ -9,10 +9,19 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## Unreleased
+## 7.0.0rc1 (2026-12-03)
 
-- VAR conditional forecasts and structural scenarios now accept `LinearPathCondition` for weighted sums, spreads and averages across horizons. The MCP tool accepts the same restrictions as JSON terms. With unconditional non-driving shocks, the solver now reports an infeasible scenario when the driving shocks can match the target mean but cannot enforce the restriction for every shock realization. Forecast bands also retain small variances when series are measured in small units.
-- `forecast_dns_contrast` and `DNSResult.forecast_contrast` compute a Gaussian prediction interval for a weighted sum of Dynamic Nelson–Siegel or Svensson yields across maturities and dates. The result separates terminal-state, future factor-innovation and measurement uncertainty. A [US Treasury backtest](tools/reference_validation/treasury_spread/README.md) records forecast errors and empirical interval coverage at one, three and six months.
+**The first 7.0 release candidate adds exact linear restrictions on VAR forecast paths and prediction intervals for yield spreads and averages.**
+
+### Added
+
+- Pass `LinearPathCondition` to a VAR conditional forecast or structural scenario to fix a weighted sum, spread or average across variables and horizons. The MCP tool accepts the same restrictions as JSON terms. [VAR scenario guide](docs/var_scenarios.md)
+- Use `forecast_dns_contrast` or `DNSResult.forecast_contrast` to compute a Gaussian prediction interval for a weighted sum of Dynamic Nelson–Siegel or Svensson yields across maturities and dates. The result reports the contributions of terminal-state, factor-innovation and measurement uncertainty. A U.S. Treasury backtest compares observed interval coverage and forecast errors with persistence at one, three and six months. [Yield curve guide](docs/yield_curve.md) · [Backtest and replication instructions](tools/reference_validation/treasury_spread/README.md)
+
+### Fixed
+
+- With unconditional non-driving shocks, a VAR scenario now reports `infeasible` when the driving shocks match the target mean but cannot enforce the restriction for every realization. VAR forecast bands also retain small variances when the series are measured in small units.
+- Joint restrictions on variables with different units now retain independent shock directions. For example, expressing GDP in dollars or trillions yields the same feasibility decision, implied shocks and yield covariance when a scenario also fixes a yield spread.
 
 ## 6.7.0 (2026-12-01)
 

@@ -84,7 +84,7 @@ print(res_kf.to_frame("loadings").round(4))
 
 ## Intervalo de predicción para el cambio de pendiente
 
-En la versión de desarrollo hacia 7.0, `forecast_contrast` cuantifica cuánto puede cambiar el diferencial entre las tasas a diez años y a tres meses del primer al sexto mes del pronóstico. Las columnas contienen los pesos por vencimiento y el índice indica los meses posteriores al último dato.
+En 7.0.0rc1, `forecast_contrast` cuantifica cuánto puede cambiar el diferencial entre las tasas a diez años y a tres meses del primer al sexto mes del pronóstico. Las columnas contienen los pesos por vencimiento y el índice indica los meses posteriores al último dato.
 
 ```python
 weights = pd.DataFrame({"y_120m": [1.0, -1.0], "y_3m": [-1.0, 1.0]}, index=[6, 1])

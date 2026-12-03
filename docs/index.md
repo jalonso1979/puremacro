@@ -27,7 +27,7 @@ python -m pip install puremacro
 **Status checked 2026-12-01:** **6.7.0** is published on [PyPI](https://pypi.org/project/puremacro/6.7.0/). Install with `python -m pip install puremacro==6.7.0` and match the documentation to your installed version.
 See the [recommended tests and next milestones](research_reliability.md).
 
-Development toward 7.0.0 adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. [Development roadmap](1.0_path.md)
+The 7.0.0rc1 source candidate adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. To try it, check out the [candidate branch](https://github.com/jalonso1979/puremacro/pull/237) and run `python -m pip install .` in a fresh environment. [Development roadmap](1.0_path.md)
 
 In 6.7.0, [VAR scenarios](var_scenarios.md) (`conditional_forecast`, `structural_scenario`) add conditional and structural counterfactual paths; the [ARRW sign/zero sampler](var_arrw.md) (`sign_zero_arrw`) adds importance-weighted sign/zero identification; [weak-IV-robust proxy-SVAR AR sets](proxy_svar_robust.md) (`proxy_svar_ar_set`) add Anderson–Rubin confidence sets; [Bayesian local projections](bayesian_lp.md) (`bayesian_lp`) add hierarchical BLP shrinkage; [dynamic Nelson–Siegel/Svensson yield curves](yield_curve.md) (`fit_dns`, `forecast_dns`) add yield-curve estimation and forecasting; the [offline local CI harness](local_ci.md) (`tools/local_ci.py`) speeds up local qualification; the [MCP server](mcp_server.md) adds `var_conditional_forecast` and `proxy_svar_ar_set`; and DSGE SMC prior sampling and BVAR log marginal likelihood scaling are fixed.
 

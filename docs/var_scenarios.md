@@ -84,7 +84,7 @@ Before inverting $R_F$, `conditional_forecast` and `structural_scenario` inspect
 the singular values of $R_F$ and the projection residual. They **never** fall
 back silently to least squares:
 
-An `exact` solution has full row rank. A `rank_deficient` solution satisfies redundant, consistent conditions. In the development version for 7.0, `infeasible` also covers cases where the chosen driving shocks can match the target mean but cannot offset every realization of the non-driving shocks. Read `condition_residual` for the maximum mean error and `non_driving_residual` for the largest remaining loading on a one-standard-deviation non-driving shock. Both use the original restriction units.
+An `exact` solution has full row rank. A `rank_deficient` solution satisfies redundant, consistent conditions. In 7.0.0rc1, `infeasible` also covers cases where the chosen driving shocks can match the target mean but cannot offset every realization of the non-driving shocks. Read `condition_residual` for the maximum mean error and `non_driving_residual` for the largest remaining loading on a one-standard-deviation non-driving shock. Both use the original restriction units.
 
 ---
 
@@ -170,7 +170,7 @@ print(tidy.head(6))
 
 ## 4. Condition on a quarterly average
 
-In the development version for 7.0, each `LinearPathCondition` fixes one weighted sum of future observations. Combine these rows with `conditions` in either `conditional_forecast` or `structural_scenario`. Opposite signs define a spread or a change between dates.
+In 7.0.0rc1, each `LinearPathCondition` fixes one weighted sum of future observations. Combine these rows with `conditions` in either `conditional_forecast` or `structural_scenario`. Opposite signs define a spread or a change between dates.
 
 How much would knowing the 2020 Q2 average federal funds rate have changed a December 2019 unemployment forecast? Fit a VAR(6) through December, then give it the realized April–June average as additional information. Both rates are in percentage points.
 

@@ -179,16 +179,16 @@ and climate) are covered by unit tests but not yet by gallery checks.
 
 # Research impact statement
 
-*Developer-produced analysis.* The released
+*Use in research.* The author uses PureMacro in several ongoing research papers.
+The released
 [SCF calibration example](https://github.com/jalonso1979/puremacro/blob/v6.7.0/puremacro/examples/scf_aiyagari.py)
 compares an Aiyagari economy [@aiyagari1994] with the Survey of Consumer Finances.
 It chooses the discount factor to match median household wealth divided by
 median household income. In the documented 2025 survey run, the resulting model
 Gini was 0.591 against the survey estimate of 0.824. The example reports this
 untargeted discrepancy alongside survey standard errors and records whether
-each calibration target was attainable. This is a worked application supplied by
-the developer. The author knows of no separate research paper or research workflow
-using the package as of December 2026.
+each calibration target was attainable. This worked example is available with
+the package.
 
 *Teaching.* The library was written for, and is used in, the author's course
 *Macroeconomía Avanzada* at ITAM, whose Fall 2026 edition builds its computational

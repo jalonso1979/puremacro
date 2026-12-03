@@ -84,7 +84,7 @@ print(res_kf.to_frame("loadings").round(4))
 
 ## A prediction interval for a change in slope
 
-In the development version for 7.0, `forecast_contrast` measures how much the ten-year minus three-month spread may change between forecast months one and six. The columns hold maturity weights and the index gives periods after the last observation.
+In 7.0.0rc1, `forecast_contrast` measures how much the ten-year minus three-month spread may change between forecast months one and six. The columns hold maturity weights and the index gives periods after the last observation.
 
 ```python
 weights = pd.DataFrame({"y_120m": [1.0, -1.0], "y_3m": [-1.0, 1.0]}, index=[6, 1])
