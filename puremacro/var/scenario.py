@@ -1035,12 +1035,14 @@ def _solve_scenario(
     # the projection before forming the covariance avoids subtracting two
     # nearly identical variances for a hard target.
     MQ = M_F - (M_F @ Vt_r.T) @ Vt_r
-    cov_y = MQ @ MQ.T
-    if non_driving == "unconditional" and m_N > 0:
-        M_N = M[:, nondriving_arr]
-        A_N = M_N - M_F @ adjustment
-        cov_y = cov_y + A_N @ A_N.T
-    cov_y = 0.5 * (cov_y + cov_y.T)
+    # Both terms are symmetric Gram matrices. Adding a transpose before
+    # dividing by two would overflow for some representable variances.
+    with np.errstate(over="ignore", invalid="ignore"):
+        cov_y = MQ @ MQ.T
+        if non_driving == "unconditional" and m_N > 0:
+            M_N = M[:, nondriving_arr]
+            A_N = M_N - M_F @ adjustment
+            cov_y = cov_y + A_N @ A_N.T
 
     # A single-observable equality fixes that coordinate exactly. Remove its
     # projection roundoff from the covariance itself so reported SDs and bands
@@ -1049,6 +1051,8 @@ def _solve_scenario(
     fixed_coords = np.nonzero(single_term_rows)[1]
     cov_y[fixed_coords, :] = 0.0
     cov_y[:, fixed_coords] = 0.0
+    if not np.isfinite(y_cond).all() or not np.isfinite(cov_y).all():
+        raise ValueError("Conditional forecast mean or covariance exceeds the finite numerical range.")
     sd_arr = np.sqrt(np.diag(cov_y)).reshape(H, n)
     cond_df = pd.DataFrame(y_cond, index=h_index, columns=list(var_names))
     shocks_df = pd.DataFrame(eps_flat.reshape(H, n), index=h_index, columns=list(var_names))

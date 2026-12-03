@@ -804,3 +804,20 @@ def test_forecast_band_ignores_variance_of_a_pinned_shock():
     assert out.conditional_sd.iloc[0, 0] == 1
     assert out.bands["lower"].iloc[0, 0] == pytest.approx(norm.ppf(0.05))
     assert out.bands["upper"].iloc[0, 0] == pytest.approx(norm.ppf(0.95))
+
+
+@pytest.mark.parametrize("coefficient", [1e154, 2e154])
+def test_forecast_covariance_at_float_limits(coefficient):
+    # The second-horizon variance for a scalar AR(1) is 1 + coefficient**2.
+    res = VarEstimateResult(
+        A_list=[np.array([[coefficient]])], c=np.zeros(1), Sigma=np.ones((1, 1)),
+        resid=np.zeros((2, 1)), X=np.ones((2, 2)),
+    )
+    with np.errstate(over="ignore"):
+        if coefficient == 2e154:
+            with pytest.raises(ValueError, match="finite numerical range"):
+                conditional_forecast(res, np.zeros((1, 1)), 2)
+        else:
+            out = conditional_forecast(res, np.zeros((1, 1)), 2)
+            assert out.conditional_cov[-1, -1] == pytest.approx(1e308)
+            assert out.conditional_sd.iloc[-1, 0] == pytest.approx(1e154)
