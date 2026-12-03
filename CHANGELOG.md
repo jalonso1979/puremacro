@@ -9,6 +9,11 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## Unreleased
+
+- VAR conditional forecasts and structural scenarios now accept `LinearPathCondition` for weighted sums, spreads and averages across horizons. The MCP tool accepts the same restrictions as JSON terms. With unconditional non-driving shocks, the solver now reports an infeasible scenario when the driving shocks can match the target mean but cannot enforce the restriction for every shock realization. Forecast bands also retain small variances when series are measured in small units.
+- `forecast_dns_contrast` and `DNSResult.forecast_contrast` compute a Gaussian prediction interval for a weighted sum of Dynamic Nelson–Siegel or Svensson yields across maturities and dates. The result separates terminal-state, future factor-innovation and measurement uncertainty. A [US Treasury backtest](tools/reference_validation/treasury_spread/README.md) records forecast errors and empirical interval coverage at one, three and six months.
+
 ## 6.7.0 (2026-12-01)
 
 **Waggoner–Zha / Antolín-Díaz–Petrella–Rubio-Ramírez VAR conditional forecasts

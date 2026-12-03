@@ -81,3 +81,34 @@ print(res_kf.to_frame("loadings").round(4))
 - **Explicit status**: `res.status` distinguishes `"ok"` (converged, stationary $\rho(A) < 1$), `"nonstationary_factors"` ($\rho(A) \ge 1$), `"boundary_stationarity"` ($\rho(A)$ pinned near the unit circle in Kalman ML), and `"not_converged"`.
 - **Reporting & plotting**: Both `DNSResult` and `DNSForecastResult` expose `.summary()`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()`, and `.plot()`.
 - **Methodological scope**: Assumes a constant factor loading decay rate $\lambda$ over the sample, stationary Gaussian transition dynamics for Kalman exact initialization, and complete (non-missing) yield panels.
+
+## A prediction interval for a change in slope
+
+In the development version for 7.0, `forecast_contrast` measures how much the ten-year minus three-month spread may change between forecast months one and six. The columns hold maturity weights and the index gives periods after the last observation.
+
+```python
+weights = pd.DataFrame({"y_120m": [1.0, -1.0], "y_3m": [-1.0, 1.0]}, index=[6, 1])
+change = res_ts.forecast_contrast(weights, level=0.90)
+print(change.summary())
+print(change.to_frame()[["initial_state_variance", "innovation_variance", "measurement_variance"]])
+latent = res_ts.forecast_contrast(weights, observed=False)
+assert latent.mean == change.mean and latent.std <= change.std
+```
+
+The prediction accounts for covariance across maturities and dates. `observed=True` includes measurement noise at each date. A Kalman fit propagates uncertainty in the last filtered state. A two-step fit treats that state as known. The Gaussian interval conditions on fitted parameters.
+
+## Held-out US Treasury spreads
+
+This exercise forecasts the ten-year minus three-month spread using eight maturities of the US Treasury par curve. The sample contains the last published observation of each month from January 2015 through December 2024. The first fit uses 60 months ending in December 2019. Each month the training sample expands and the forecasts are scored against subsequent observations. The benchmark carries forward the latest observed spread. [US Treasury rate archive](https://home.treasury.gov/interest-rates-data-csv-archive/)
+
+| Horizon (months) | Forecasts | Model RMSE (bp) | Last-spread RMSE (bp) | Coverage of nominal 90% interval |
+|---:|---:|---:|---:|---:|
+| 1 | 60 | 32.45 | 32.31 | 43/60 (71.7%) |
+| 3 | 58 | 53.54 | 60.63 | 40/58 (69.0%) |
+| 6 | 55 | 65.68 | 86.59 | 39/55 (70.9%) |
+
+The model reduced root mean squared error at three and six months, but its intervals undercovered at every horizon. The table includes one fit with nonstationary factor dynamics. Forecast errors overlap at longer horizons, and the source is a historical data vintage. From the repository root, inspect each forecast origin, outcome and prediction with
+
+```bash
+python -m tools.reference_validation.treasury_spread.backtest --details
+```

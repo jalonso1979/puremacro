@@ -81,3 +81,34 @@ print(res_kf.to_frame("loadings").round(4))
 - **Estado explícito**: `res.status` distingue `"ok"` (convergido y estacionario $\rho(A) < 1$), `"nonstationary_factors"` ($\rho(A) \ge 1$), `"boundary_stationarity"` ($\rho(A)$ retenido junto al círculo unitario en MV por Kalman) y `"not_converged"`.
 - **Reportes y gráficas**: Tanto `DNSResult` como `DNSForecastResult` ofrecen `.summary()`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()` y `.plot()`.
 - **Alcance metodológico**: Asume una tasa de decaimiento $\lambda$ constante a lo largo de la muestra, dinámica gaussiana estacionaria para la inicialización exacta del filtro de Kalman y paneles de rendimientos completos sin valores faltantes.
+
+## Intervalo de predicción para el cambio de pendiente
+
+En la versión de desarrollo hacia 7.0, `forecast_contrast` cuantifica cuánto puede cambiar el diferencial entre las tasas a diez años y a tres meses del primer al sexto mes del pronóstico. Las columnas contienen los pesos por vencimiento y el índice indica los meses posteriores al último dato.
+
+```python
+weights = pd.DataFrame({"y_120m": [1.0, -1.0], "y_3m": [-1.0, 1.0]}, index=[6, 1])
+change = res_ts.forecast_contrast(weights, level=0.90)
+print(change.summary())
+print(change.to_frame()[["initial_state_variance", "innovation_variance", "measurement_variance"]])
+latent = res_ts.forecast_contrast(weights, observed=False)
+assert latent.mean == change.mean and latent.std <= change.std
+```
+
+La predicción combina las covarianzas entre fechas y vencimientos. `observed=True` incorpora el error de medición de cada fecha. La incertidumbre del estado final entra en el ajuste de Kalman y vale cero en la estimación en dos etapas. El intervalo gaussiano condiciona en los parámetros estimados.
+
+## Comprobación fuera de muestra con rendimientos del Tesoro de EE. UU.
+
+El ejercicio pronostica el diferencial entre las tasas a diez años y a tres meses con ocho vencimientos de la curva par del Tesoro. La muestra contiene el último dato publicado de cada mes entre enero de 2015 y diciembre de 2024. El primer ajuste utiliza 60 meses hasta diciembre de 2019. Cada mes se amplía la muestra y se evalúan los pronósticos contra los valores posteriores. La referencia mantiene el último diferencial observado. [Archivo de tasas del Tesoro](https://home.treasury.gov/interest-rates-data-csv-archive/)
+
+| Horizonte (meses) | Pronósticos | RECM del modelo (pb) | RECM de la referencia (pb) | Cobertura del intervalo nominal del 90 % |
+|---:|---:|---:|---:|---:|
+| 1 | 60 | 32,45 | 32,31 | 43/60 (71,7 %) |
+| 3 | 58 | 53,54 | 60,63 | 40/58 (69,0 %) |
+| 6 | 55 | 65,68 | 86,59 | 39/55 (70,9 %) |
+
+El modelo reduce la raíz del error cuadrático medio (RECM) a tres y seis meses, pero sus intervalos cubren menos del 90 % en los tres horizontes. Las cifras incluyen un ajuste con dinámica factorial no estacionaria. Los errores de horizontes superpuestos están correlacionados y la fuente recoge una edición histórica de los datos. Para ver cada fecha de estimación, realización y pronóstico, ejecute desde la raíz del repositorio
+
+```bash
+python -m tools.reference_validation.treasury_spread.backtest --details
+```
