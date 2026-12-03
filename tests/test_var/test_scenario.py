@@ -767,3 +767,25 @@ def test_weighted_cancellation_cannot_create_a_driving_shock_direction():
     assert out.status == "infeasible"
     assert out.rank == 0
     assert out.condition_residual == pytest.approx(1)
+
+
+@pytest.mark.parametrize("gdp_units", [1.0, 1e12])
+def test_independent_targets_in_dollars_and_yield_units(gdp_units):
+    # GDP in trillions or dollars, and two yields in decimal units.
+    B0 = np.array([[gdp_units, 0., 0.], [0., 0.01, 0.02], [0., 0., 0.01]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(3), Sigma=B0 @ B0.T, resid=np.zeros((2, 3)),
+        X=np.ones((2, 1)), names=("gdp", "long", "short"),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 3)), 1, {("gdp", 1): gdp_units}, B0=B0,
+        free_shocks=["gdp", "long"],
+        linear_conditions=[LinearPathCondition({("long", 1): 1, ("short", 1): -1}, 0.02)],
+    )
+    assert out.status == "exact"
+    assert out.rank == 2
+    np.testing.assert_allclose(out.implied_shocks.iloc[0], [1, 2, 0])
+    np.testing.assert_allclose(out.conditional.iloc[0], [gdp_units, 0.02, 0])
+    # The non-driving shock still moves the two yields together by one percent.
+    yield_exposure = np.array([0, 0.01, 0.01])
+    np.testing.assert_allclose(out.conditional_cov, np.outer(yield_exposure, yield_exposure), atol=1e-16)

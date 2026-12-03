@@ -936,14 +936,18 @@ def _solve_scenario(
     if not np.isfinite(R).all() or not np.isfinite(r_tilde).all():
         raise ValueError("Normalized restriction matrix and targets must be finite.")
 
-    # The thin SVD also handles an empty set of conditions or driving shocks.
-    U, sv, Vt = np.linalg.svd(R_F, full_matrices=False)
+    # Put each restriction in units of its largest driving-shock loading.
+    # Otherwise a GDP target in dollars can erase an independent yield target
+    # in the SVD rank test. Keep diagnostics in the original restriction units.
+    driving_scale = np.max(np.abs(R_F), axis=1, initial=0.0)
+    driving_scale[driving_scale == 0.0] = 1.0
+    U, sv, Vt = np.linalg.svd(R_F / driving_scale[:, None], full_matrices=False)
     rank_rtol = max(_RANK_RTOL, max(k, m_F) * np.finfo(float).eps)
     rank = int(np.sum(sv > rank_rtol * sv.max(initial=0.0)))
     Vt_r = Vt[:rank]
     # Apply retained singular values to projected right-hand sides, avoiding
     # an explicit reciprocal of tiny singular values in the pseudoinverse.
-    projected = U[:, :rank].T @ r_tilde
+    projected = U[:, :rank].T @ (r_tilde / driving_scale)
     eps_F = Vt_r.T @ (projected / sv[:rank])
     if not np.isfinite(eps_F).all():
         raise ValueError("Implied driving shocks exceed the finite numerical range.")
@@ -961,7 +965,8 @@ def _solve_scenario(
     # even when some realizations of N force a hard target off its path.
     non_driving_residual = 0.0
     if non_driving == "unconditional" and m_N:
-        adjustment = Vt_r.T @ ((U[:, :rank].T @ R_N) / sv[:rank, None])
+        projected_n = U[:, :rank].T @ (R_N / driving_scale[:, None])
+        adjustment = Vt_r.T @ (projected_n / sv[:rank, None])
         if not np.isfinite(adjustment).all():
             raise ValueError("Non-driving shock adjustments exceed the finite numerical range.")
         support_error = np.abs(R_F @ adjustment - R_N)
