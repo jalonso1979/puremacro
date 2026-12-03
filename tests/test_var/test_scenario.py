@@ -789,3 +789,18 @@ def test_independent_targets_in_dollars_and_yield_units(gdp_units):
     # The non-driving shock still moves the two yields together by one percent.
     yield_exposure = np.array([0, 0.01, 0.01])
     np.testing.assert_allclose(out.conditional_cov, np.outer(yield_exposure, yield_exposure), atol=1e-16)
+
+
+def test_forecast_band_ignores_variance_of_a_pinned_shock():
+    # Once the second shock is pinned, the first observable is exactly N(0, 1).
+    B0 = np.array([[1., 1e16], [0., 1.]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(2), Sigma=B0 @ B0.T, resid=np.zeros((2, 2)), X=np.ones((2, 1)),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 2)), 1, B0=B0, free_shocks=[0], shock_paths={(1, 1): 0}, bands=0.9,
+    )
+    assert out.conditional_cov[0, 0] == 1
+    assert out.conditional_sd.iloc[0, 0] == 1
+    assert out.bands["lower"].iloc[0, 0] == pytest.approx(norm.ppf(0.05))
+    assert out.bands["upper"].iloc[0, 0] == pytest.approx(norm.ppf(0.95))

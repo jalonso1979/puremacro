@@ -1042,13 +1042,14 @@ def _solve_scenario(
         cov_y = cov_y + A_N @ A_N.T
     cov_y = 0.5 * (cov_y + cov_y.T)
 
-    diag_cov = np.diag(cov_y).copy()
-    uncond_var_scale = np.sum(M * M, axis=1)
-    # cov_y is assembled from squared loadings. A loading rounded to zero
-    # has variance on the order of eps**2 in that variable's own units.
-    noise_floor = (max(8, H * n) * np.finfo(float).eps) ** 2 * uncond_var_scale
-    diag_cov = np.where(diag_cov <= noise_floor, 0.0, diag_cov)
-    sd_arr = np.sqrt(diag_cov).reshape(H, n)
+    # A single-observable equality fixes that coordinate exactly. Remove its
+    # projection roundoff from the covariance itself so reported SDs and bands
+    # agree with it, even when a pinned shock dwarfs the remaining uncertainty.
+    single_term_rows = S[np.count_nonzero(S, axis=1) == 1]
+    fixed_coords = np.nonzero(single_term_rows)[1]
+    cov_y[fixed_coords, :] = 0.0
+    cov_y[:, fixed_coords] = 0.0
+    sd_arr = np.sqrt(np.diag(cov_y)).reshape(H, n)
     cond_df = pd.DataFrame(y_cond, index=h_index, columns=list(var_names))
     shocks_df = pd.DataFrame(eps_flat.reshape(H, n), index=h_index, columns=list(var_names))
     sd_df = pd.DataFrame(sd_arr, index=h_index, columns=list(var_names))
