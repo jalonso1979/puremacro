@@ -95,7 +95,7 @@ latent = res_ts.forecast_contrast(weights, observed=False)
 assert latent.mean == change.mean and latent.std <= change.std
 ```
 
-The prediction accounts for covariance across maturities and dates. `observed=True` includes measurement noise at each date. A Kalman fit propagates uncertainty in the last filtered state. A two-step fit treats that state as known. The Gaussian interval conditions on fitted parameters.
+The prediction accounts for covariance across maturities and dates. `observed=True` includes measurement noise at each date. A Kalman fit propagates uncertainty in the last filtered state. A two-step fit treats that state as known. The Gaussian interval conditions on fitted parameters. The December technical report derives the variance and illustrates it with the original Treasury backtest. [Technical report](https://www.researchgate.net/publication/418776106)
 
 ## Held-out US Treasury spreads
 
@@ -111,4 +111,20 @@ The model reduced root mean squared error at three and six months, but its inter
 
 ```bash
 python -m tools.reference_validation.treasury_spread.backtest --details
+```
+
+### Forecasts made with data from January 2025 onward
+
+Keeping the same model, eight maturities and expanding estimation window, we extended the data through November 2026. Each forecast uses only observations through its origin. The table includes every origin from January 2025 for which the spread was subsequently observed.
+
+| Horizon (months) | Forecasts | Model RMSE (bp) | Last-spread RMSE (bp) | Model 90% coverage | Last-spread 90% coverage |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 22 | 26.14 | 20.74 | 18/22 | 22/22 |
+| 3 | 20 | 41.28 | 25.63 | 18/20 | 20/20 |
+| 6 | 17 | 52.07 | 40.28 | 15/17 | 17/17 |
+
+Carrying forward the last spread gave lower RMSE at all three horizons in this sample. At six months its interval averaged 235.75 basis points wide, compared with 145.89 for the model. The model missed two outcomes, both above its upper bound. The 17 forecasts overlap and use a single Treasury data vintage, so the observed coverage is an imprecise guide to future coverage. Reproduce the table and inspect the dated forecasts from the repository root.
+
+```bash
+python -m tools.reference_validation.treasury_spread.holdout --details
 ```

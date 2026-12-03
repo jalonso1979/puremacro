@@ -95,7 +95,7 @@ latent = res_ts.forecast_contrast(weights, observed=False)
 assert latent.mean == change.mean and latent.std <= change.std
 ```
 
-La predicción combina las covarianzas entre fechas y vencimientos. `observed=True` incorpora el error de medición de cada fecha. La incertidumbre del estado final entra en el ajuste de Kalman y vale cero en la estimación en dos etapas. El intervalo gaussiano condiciona en los parámetros estimados.
+La predicción combina las covarianzas entre fechas y vencimientos. `observed=True` incorpora el error de medición de cada fecha. La incertidumbre del estado final entra en el ajuste de Kalman y vale cero en la estimación en dos etapas. El intervalo gaussiano se calcula dados los parámetros estimados. El informe técnico de diciembre deriva la varianza e ilustra el cálculo con el ejercicio original del Tesoro. [Informe técnico](https://www.researchgate.net/publication/418776106)
 
 ## Comprobación fuera de muestra con rendimientos del Tesoro de EE. UU.
 
@@ -111,4 +111,20 @@ El modelo reduce la raíz del error cuadrático medio (RECM) a tres y seis meses
 
 ```bash
 python -m tools.reference_validation.treasury_spread.backtest --details
+```
+
+### Pronósticos con información a partir de enero de 2025
+
+Ampliamos los datos hasta noviembre de 2026 y mantuvimos el mismo modelo, los ocho vencimientos y la ventana de estimación creciente. Cada pronóstico usa únicamente las observaciones disponibles hasta su fecha de origen. La tabla incluye todas las fechas de origen desde enero de 2025 para las que ya se observó el diferencial al final del horizonte.
+
+| Horizonte (meses) | Pronósticos | RECM del modelo (pb) | RECM de la referencia (pb) | Cobertura del 90 % del modelo | Cobertura del 90 % de la referencia |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 22 | 26,14 | 20,74 | 18/22 | 22/22 |
+| 3 | 20 | 41,28 | 25,63 | 18/20 | 20/20 |
+| 6 | 17 | 52,07 | 40,28 | 15/17 | 17/17 |
+
+Mantener el último diferencial observado produjo una RECM menor en los tres horizontes de esta muestra. A seis meses, el intervalo de esa referencia tuvo una amplitud media de 235,75 puntos básicos, frente a 145,89 para el modelo. Los dos valores que quedaron fuera del intervalo del modelo superaron su límite superior. Los 17 pronósticos se superponen y los cálculos usan una sola edición de los datos del Tesoro. Por ello, la cobertura observada estima con poca precisión la cobertura futura. Para reproducir la tabla e inspeccionar cada pronóstico, ejecute desde la raíz del repositorio
+
+```bash
+python -m tools.reference_validation.treasury_spread.holdout --details
 ```

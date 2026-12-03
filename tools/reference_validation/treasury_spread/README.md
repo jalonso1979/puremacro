@@ -23,3 +23,22 @@ The central 90% DNS interval propagates factor innovations and yield measurement
 | 6 | 2024-06-28 | 55 | 65.68 | 86.59 | 70.91 | 67.27 |
 
 The script also reports mean absolute error and mean interval width. Coverage falls below 90% at all three horizons. Each horizon uses every realization available through December 2024. The three- and six-month forecast errors overlap across origins, so the percentages describe this historical sample without an independent-trials interpretation.
+
+## Forecasts issued after 2024
+
+Run the same expanding-window design with the additional 23 complete months from January 2025 through November 2026. The first new origin is January 31, 2025. Each row uses an observed target through November 30, 2026. The shorter six-month sample therefore ends at the May 29, 2026 origin. These are retrospective forecasts from the December 3 data vintage. [Treasury source and verification](SOURCES.md#20252026-extension)
+
+```sh
+python -m tools.reference_validation.treasury_spread.holdout
+```
+
+| Horizon, months | Method | RMSE, bp | Covered by 90% interval | Mean width, bp | Mean interval score, bp |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | DNS | 26.14 | 18/22 | 82.09 | 113.42 |
+| 1 | Last spread | 20.74 | 22/22 | 83.18 | 83.18 |
+| 3 | DNS | 41.28 | 18/20 | 119.19 | 164.37 |
+| 3 | Last spread | 25.63 | 20/20 | 146.98 | 146.98 |
+| 6 | DNS | 52.07 | 15/17 | 145.89 | 177.89 |
+| 6 | Last spread | 40.28 | 17/17 | 235.75 | 235.75 |
+
+The last observed spread produced smaller point errors at all three horizons in this sample. At six months the DNS interval was narrower and received the lower interval score. The central 90% interval score adds the width and 20 times the distance of an outcome outside its nearer bound. Lower scores favor narrower intervals and penalize misses. The three- and six-month outcomes overlap. With 17 realized six-month forecasts, the coverage fraction is sensitive to a single observation. Add `--details` to inspect the dated results.
