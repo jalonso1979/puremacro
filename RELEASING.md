@@ -184,7 +184,10 @@ Everything here is local and reversible until step 7.
     Distinguish the PyPI release from unreleased source-tree work; a tag, changelog
     heading or successful local build does not establish publication. Check the
     installation links, trade/API migration guidance, citation version and any
-    capability claims changed by this release. Prefer links to the evidence
+    capability claims changed by this release. For a published prerelease, keep
+    the default stable install and its version-specific citation. Add the exact
+    candidate pin and its versioned PyPI URL to the existing candidate notice.
+    Prefer links to the evidence
     inventories over manually maintained test/example counts.
 
     Keep the course edition separate. Do not update its package pins or claim
@@ -299,14 +302,17 @@ editors and reviewers to the authors, with an exception for translation.
 
 ### 6.3 Public history and research use
 
-JOSS screens for more than six months of active public development. The repository
-was created June 1, 2026 and is currently public. The first commit in the public
-history is dated July 20, 2026. The first GitHub Release was published August 15
-and the first pull request opened August 31. GitHub's creation date and current
-visibility alone cannot establish when the repository became public. If July 20
-was the first day of public development, **January 21, 2027** is the earliest
-full calendar day after the six-month threshold. Confirm that visibility history
-before filing. Private monorepo work predates the public record.
+JOSS screens for more than six months of active public development. GitHub records
+repository creation on June 1, 2026, a first commit dated July 20, a first GitHub
+Release on August 15 and a first pull request on August 31. Visibility on July 20
+is unverified. The Sigstore certificate for the PyPI 0.93.0 wheel identifies the
+PureMacro repository as public at `refs/tags/v0.93.0`. Its transparency log entry
+is dated July 24, 2026 at 18:32:44 UTC. Using that documented point,
+**January 25, 2027** is the first full calendar day beyond six months. Confirm
+that active public development spans the period through submission. Private monorepo work
+predates the public record.
+[PyPI wheel provenance](https://pypi.org/integrity/puremacro/0.93.0/puremacro-0.93.0-py3-none-any.whl/provenance) ·
+[Sigstore certificate field definitions](https://github.com/sigstore/fulcio/blob/main/docs/oid-info.md) ·
 [Repository metadata](https://api.github.com/repos/jalonso1979/puremacro) ·
 [Initial commit](https://github.com/jalonso1979/puremacro/commit/bb9a3bc13eddad2fa88b95b23fbdc920e587c02a) ·
 [First GitHub Release](https://github.com/jalonso1979/puremacro/releases/tag/v1.0.0) ·

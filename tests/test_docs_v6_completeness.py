@@ -113,6 +113,7 @@ def test_v6_frontdoors_and_catalogs_synchronized():
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     source_version = Version(version)
     release_notices = set()
+    candidate_channels = set()
     for rel_path in ("README.md", "README.es.md", "docs/index.md", "docs/es/index.md"):
         txt = (ROOT / rel_path).read_text(encoding="utf-8")
         notices = [line for line in txt.splitlines() if line.startswith((
@@ -137,16 +138,24 @@ def test_v6_frontdoors_and_catalogs_synchronized():
             assert f"[PyPI](https://pypi.org/project/puremacro/{release}/)" in notice
             assert f"`python -m pip install puremacro=={release}`" in notice
             release_notices.add((checked.group(1), release))
-            if source_version.is_prerelease and release != version:
-                assert Version(release) < source_version
-                # Published and source installs must each identify the correct version.
-                source_install = [line for line in txt.splitlines() if "`python -m pip install .`" in line]
-                assert any(re.search(rf"\b{re.escape(version)}\b", line) for line in source_install), (
-                    f"{rel_path} needs a source-candidate install notice"
-                )
+            if source_version.is_prerelease:
+                assert not Version(release).is_prerelease and Version(release) < source_version
+                pin = f"`python -m pip install puremacro=={version}`"
+                source_install = "`python -m pip install .`"
+                candidate = [line for line in txt.splitlines() if re.search(rf"\b{re.escape(version)}\b", line)
+                             and (pin in line or source_install in line)]
+                assert len(candidate) == 1, f"{rel_path} needs one candidate install notice"
+                url = f"https://pypi.org/project/puremacro/{version}/"
+                if pin in candidate[0]:
+                    assert url in candidate[0] and source_install not in candidate[0]
+                    candidate_channels.add("pypi")
+                else:
+                    assert url not in candidate[0]
+                    candidate_channels.add("source")
             else:
                 assert release == version, f"{rel_path} does not match the source version"
 
+    assert len(candidate_channels) <= 1, "English and Spanish pages must agree on candidate availability"
     assert len(release_notices) == 1, "English and Spanish front pages must agree on release status"
 
     for idx_file in ("index.md", "es/index.md"):

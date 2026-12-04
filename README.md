@@ -32,10 +32,10 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Status checked 2026-12-01:** **6.7.0** is published on [PyPI](https://pypi.org/project/puremacro/6.7.0/). Install with `python -m pip install puremacro==6.7.0` and match the documentation to your installed version.
+**Status checked 2026-12-04:** **6.7.0** is the stable version that pip installs by default. To reproduce it, run `python -m pip install puremacro==6.7.0`. [PyPI](https://pypi.org/project/puremacro/6.7.0/)
 See the [recommended tests and next milestones](docs/research_reliability.md).
 
-The 7.0.0rc1 source candidate adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. To try it, check out the [candidate branch](https://github.com/jalonso1979/puremacro/pull/237) and run `python -m pip install .` in a fresh environment. [Development roadmap](docs/1.0_path.md)
+To test **7.0.0rc1**, run `python -m pip install puremacro==7.0.0rc1` in a fresh environment. This release candidate adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. [PyPI prerelease](https://pypi.org/project/puremacro/7.0.0rc1/) · [Development roadmap](docs/1.0_path.md)
 
 In 6.7.0, [VAR scenarios](docs/var_scenarios.md) (`conditional_forecast`, `structural_scenario`) add conditional and structural counterfactual paths; the [ARRW sign/zero sampler](docs/var_arrw.md) (`sign_zero_arrw`) adds importance-weighted sign/zero identification; [weak-IV-robust proxy-SVAR AR sets](docs/proxy_svar_robust.md) (`proxy_svar_ar_set`) add Anderson–Rubin confidence sets; [Bayesian local projections](docs/bayesian_lp.md) (`bayesian_lp`) add hierarchical BLP shrinkage; [dynamic Nelson–Siegel/Svensson yield curves](docs/yield_curve.md) (`fit_dns`, `forecast_dns`) add yield-curve estimation and forecasting; the [offline local CI harness](docs/local_ci.md) (`tools/local_ci.py`) speeds up local qualification; the [MCP server](docs/mcp_server.md) adds `var_conditional_forecast` and `proxy_svar_ar_set`; and DSGE SMC prior sampling and BVAR log marginal likelihood scaling are fixed.
 
