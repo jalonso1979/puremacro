@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from puremacro.dsge._ast import BinOp, Call, Const, Node, Param, UnaryOp, Var
+from puremacro.dsge._piecewise import prepare_equation
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 # Standard Greek symbols for LaTeX parameter rendering
@@ -215,6 +216,10 @@ def detect_linear_model(model_dag: Any) -> bool:
     for eq in equations:
         if not isinstance(eq, Node):
             continue
+        eq, switches = prepare_equation(eq)
+        if switches:
+            # Zero formal Hessians on each branch do not imply one affine law.
+            return False
         coords = list(eq.variables())
         if not coords:
             continue

@@ -20,6 +20,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from puremacro.dsge._ast import BinOp, Call, Const, Node, Param, UnaryOp, Var
+from puremacro.dsge._piecewise import prepare_equation, validate_expansion
 
 
 def _is_zero(node: Node) -> bool:
@@ -50,7 +51,10 @@ def _count_composite_subexprs(node: Node, counter: Counter[Node]) -> None:
             _count_composite_subexprs(node.left, counter)
             _count_composite_subexprs(node.right, counter)
         elif isinstance(node, Call):
-            for a in node.args:
+            # Branch derivatives can be singular outside their active regime.
+            # Hoisting them into unconditional temporaries breaks lazy selection.
+            args = node.args[:2] if node.func in ("_select_min", "_select_max") else node.args
+            for a in args:
                 _count_composite_subexprs(a, counter)
 
 
@@ -148,6 +152,8 @@ def _node_to_py(
             )
             for a in node.args
         ]
+        if fn in ("_select_min", "_select_max"):
+            return node.python_call(args_py)
         if fn == "exp":
             return f"math.exp({args_py[0]})"
         if fn in ("log", "ln"):
@@ -367,6 +373,14 @@ class CompiledDerivatives:
     _eval_second_order_impl: Callable
     _eval_derivatives_impl: Callable
     _eval_third_order_impl: Callable | None = None
+    _piecewise_equations: dict[int, tuple[Node, tuple[Call | BinOp, ...]]] = field(
+        default_factory=dict, init=False, repr=False,
+    )
+
+    def _validate_perturbation(self, steady: Any, params: Mapping[str, float], order: int) -> None:
+        if self._piecewise_equations:
+            validate_expansion(self._piecewise_equations, self.model_dag, steady,
+                               {**self.parameter_defaults, **params}, order)
 
     @property
     def N(self) -> int:
@@ -520,7 +534,10 @@ def compile_derivatives(model_dag: Any) -> CompiledDerivatives:
     a_minus_sparsity: list[tuple[int, int]] = []
     b_u_sparsity: list[tuple[int, int]] = []
 
-    for i, eq in enumerate(model_dag.equations):
+    equations = [prepare_equation(eq) for eq in model_dag.equations]
+    pieces = {i: (eq, switches) for i, (eq, switches) in enumerate(equations) if switches}
+
+    for i, (eq, _) in enumerate(equations):
         eq_vars = eq.variables()
 
         # Lead variables (+1) -> A_+
@@ -559,7 +576,7 @@ def compile_derivatives(model_dag: Any) -> CompiledDerivatives:
     h_f_entries: list[tuple[int, int, int, Node]] = []
     h_f_sparsity: list[tuple[int, int, int]] = []
 
-    for i, eq in enumerate(model_dag.equations):
+    for i, (eq, _) in enumerate(equations):
         eq_vars = eq.variables()
         for p, cp in enumerate(coords):
             if cp in eq_vars:
@@ -625,7 +642,7 @@ def compile_derivatives(model_dag: Any) -> CompiledDerivatives:
         ),
     }
 
-    is_linear = len(h_f_entries) == 0 and len(t_f_entries) == 0
+    is_linear = not pieces and len(h_f_entries) == 0 and len(t_f_entries) == 0
 
     # 3. Common Subexpression Elimination (CSE) across first-, second-, and third-order
     first_order_nodes = (
@@ -826,7 +843,7 @@ def compile_derivatives(model_dag: Any) -> CompiledDerivatives:
     }
     exec(compiled_src, scope)
 
-    return CompiledDerivatives(
+    compiled = CompiledDerivatives(
         variables=variables,
         shocks=shocks,
         parameters=parameters,
@@ -839,3 +856,5 @@ def compile_derivatives(model_dag: Any) -> CompiledDerivatives:
         _eval_derivatives_impl=scope["_compiled_eval_derivatives"],
         _eval_third_order_impl=scope["_compiled_eval_third_order"],
     )
+    compiled._piecewise_equations = pieces
+    return compiled

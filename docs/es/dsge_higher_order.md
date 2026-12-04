@@ -28,6 +28,14 @@ El módulo Tier 2 proporciona un conjunto unificado y riguroso de métodos para 
 
 ---
 
+### Elección del orden de perturbación en un cambio de régimen
+
+Considere la ecuación `x = .4*x(-1) + .1*abs(x(-1))^3 + e;` en el estado estacionario `x=0`. La persistencia de primer orden es 0.4 y la segunda derivada respecto de `x` rezagada es cero. La tercera derivada del lado derecho tiende a −0.6 por la izquierda y a +0.6 por la derecha. En la versión 7.0.0 propuesta, el modelo leído del archivo admite los órdenes uno y dos y genera `ModelError` al solicitar el tercero. Si se identifica la ecuación con una etiqueta como `[name='capital law']`, el diagnóstico incluye ese nombre.
+
+La comprobación abarca `abs`, `sign`, las funciones binarias `min` y `max`, y las comparaciones que dependen de variables dinámicas en las ecuaciones del modelo. Cuando coinciden varios cambios de régimen en una ecuación, PureMacro puede rechazar la aproximación si no logra establecer una expansión de Taylor común. El diagnóstico admite hasta seis superficies simultáneas por ecuación.
+
+Para un término proporcional a `abs(x(-1))` en cero, las pendientes ya difieren en el primer orden. Compruebe en qué régimen se encuentra el estado estacionario. Si busca estudiar trayectorias que cruzan la frontera, especifique los regímenes o las restricciones de forma explícita. [Restricciones ocasionalmente activas](#4-occbin-multirrestriccion-y-filtro-de-kalman-por-tramos)
+
 ## 2. Perturbación de orden 3 y poda de Andreasen
 
 ### 2.1 Fundamentos teóricos y la maldición de la dimensionalidad

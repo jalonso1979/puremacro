@@ -17,6 +17,8 @@ analyses, the upgrade notes describe when a VAR forecast returns an infeasible
 result and when a yield-curve fit raises an identification error.
 [English upgrade notes](docs/1.0_path.md) · [Guía de actualización](docs/es/1.0_path.md) · [Published RC1](https://pypi.org/project/puremacro/7.0.0rc1/)
 
+Ordinary DSGE perturbations of parsed models now check whether the equation has compatible derivatives through the requested order at a switching steady state. For example, `abs(x)^3` at zero admits a second-order solution. A third-order request raises `ModelError` and identifies the equation. Previous versions could return a spurious zero cubic coefficient. [Higher-order DSGE guide](docs/dsge_higher_order.md)
+
 ## 7.0.0rc1 (2026-12-03)
 
 **The first 7.0 release candidate adds exact linear restrictions on VAR forecast paths and prediction intervals for yield spreads and averages.**

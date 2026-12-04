@@ -28,6 +28,14 @@ Tier 2 provides a unified suite of methods to overcome these limitations:
 
 ---
 
+### Choosing the perturbation order at a switching steady state
+
+Consider the model equation `x = .4*x(-1) + .1*abs(x(-1))^3 + e;` at the steady state `x=0`. The first-order persistence is 0.4 and the second derivative with respect to lagged `x` is zero. The third derivative of the right-hand side approaches −0.6 from below and +0.6 from above. In the proposed 7.0.0 release, a parsed model accepts orders one and two and raises `ModelError` for order three. An equation tag such as `[name='capital law']` appears in the diagnostic.
+
+The check covers dynamic `abs`, `sign`, binary `min` and `max`, and comparisons in parsed equations. With several switches in one equation, PureMacro can decline the approximation when it cannot establish a common Taylor expansion. The diagnostic supports up to six simultaneous switching surfaces per equation.
+
+For a term proportional to `abs(x(-1))` at zero, even the first-order slopes disagree. Check which regime the steady state occupies. If the purpose is to study paths that cross the boundary, specify the regimes or constraints explicitly. [Occasionally binding constraints](#4-multi-constraint-occbin-piecewise-kalman-filter)
+
 ## 2. 3rd-Order Perturbation & Andreasen Pruning
 
 ### 2.1 Theoretical Foundations & The Curse of Dimensionality

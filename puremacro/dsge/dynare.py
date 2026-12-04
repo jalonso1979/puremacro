@@ -59,6 +59,7 @@ from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
 from puremacro.dsge._macro import preprocess_macro, DynareMacroError
 from puremacro.dsge._parser import parse_mod_to_dag, DynareParseError, ParsedModelDAG
+from puremacro.dsge._piecewise import prepare_equation, refine_switching_steady
 from puremacro.dsge._symbolic import compile_derivatives, CompiledDerivatives
 from puremacro.dsge._sylvester import (
     SylvesterWorkCounts,
@@ -499,12 +500,19 @@ def build_dynare(
             allow_singular=allow_singular,
         )
 
+    compiled = getattr(equations, "_compiled", None)
+    if isinstance(compiled, CompiledDerivatives) and (check_steady_state or steady_state is None):
+        polished = refine_switching_steady(compiled, ss_arr, par_dict, ss_res)
+        if polished is not ss_arr and ss_info is not None:
+            ss_info["max_residual"] = float(np.max(np.abs(ss_res(polished))))
+        ss_arr = polished
     ss_series = pd.Series(ss_arr, index=variables, name="steady_state")
 
     # 2. Jacobians at steady state:  A_+ = df/d(lead), A_0 = df/d(curr),
     #    A_- = df/d(lag), B_u = df/d(shocks)
-    compiled = getattr(equations, "_compiled", None)
     if compiled is not None:
+        if isinstance(compiled, CompiledDerivatives):
+            compiled._validate_perturbation(ss_arr, par_dict, 1)
         A_plus, A_0, A_minus, B_u = compiled.eval_first_order(
             lead=ss_arr,
             curr=ss_arr,
@@ -805,6 +813,8 @@ def solve_dynare_2nd_order(
 
     compiled = getattr(equations, "_compiled", None) or getattr(m, "_compiled", None)
     dag = getattr(equations, "_dag", None) or getattr(m, "_dag", None)
+    if isinstance(compiled, CompiledDerivatives):
+        compiled._validate_perturbation(m.steady_state.to_numpy(), dict(params or {}), 2)
     is_linear = getattr(m, "_is_linear", False) or (compiled is not None and getattr(compiled, "is_linear", False))
     par_dict = dict(params or {})
     par_vec = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
@@ -1237,6 +1247,8 @@ def solve_dynare_3rd_order(
 
     compiled = getattr(equations, "_compiled", None) or getattr(m, "_compiled", None)
     dag = getattr(equations, "_dag", None) or getattr(m, "_dag", None)
+    if isinstance(compiled, CompiledDerivatives):
+        compiled._validate_perturbation(m.steady_state.to_numpy(), dict(params or {}), 3)
     is_linear = getattr(m, "_is_linear", False) or (compiled is not None and getattr(compiled, "is_linear", False))
     par_dict = dict(params or {})
     par_vec = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
@@ -2118,7 +2130,7 @@ def _resolve_dynare_model(
             tol=tol,
             method=getattr(model, "method", "complex"),
             verify_derivatives=False,
-            check_steady_state=False,
+            check_steady_state=exact,
             strict=strict,
             qz_criterium=qz,
             allow_singular=singular,
@@ -2171,6 +2183,10 @@ def _dag_equations(dag: Any) -> Callable:
     is one ``exec`` of the rendered equations.
     """
     eq_fn = dag.compile_equations()
+    if any(prepare_equation(eq)[1] for eq in dag.equations):
+        # A symmetric finite difference could cross the switching surface,
+        # even at a regular expansion point close to the boundary.
+        object.__setattr__(eq_fn, "_compiled", compile_derivatives(dag))
     for attr, val in (
         ("_dag", dag),
         ("_steady_state_at", getattr(dag, "evaluate_steady_state", None)),
@@ -2254,7 +2270,7 @@ def _resolve_parsed_dag_model(
         shock_cov=None if cov is None else np.asarray(cov, dtype=float),
         tol=tol,
         verify_derivatives=False,
-        check_steady_state=False,
+        check_steady_state=exact,
         strict=strict,
         qz_criterium=qz_criterium if qz_criterium is not None else 1.0 + 1e-8,
         allow_singular=allow_singular,

@@ -470,6 +470,12 @@ class BinOp(Node):
 
         # Multiplication: 0 * x -> 0, x * 0 -> 0, 1 * x -> x, x * 1 -> x, -1 * x -> -x
         if self.op == "*":
+            if isinstance(r, Call) and r.func.lower() == "abs":
+                square = BinOp("^", r.args[0], Const(2))
+                if l == r:
+                    return square.simplify()
+                if isinstance(l, BinOp) and l.op == "*" and l.right == r:
+                    return BinOp("*", l.left, square).simplify()
             if (isinstance(l, Const) and l.value == 0) or (
                 isinstance(r, Const) and r.value == 0
             ):
@@ -504,6 +510,9 @@ class BinOp(Node):
 
         # Exponentiation: x ^ 0 -> 1, x ^ 1 -> x, 1 ^ x -> 1, 0 ^ x -> 0 (for x > 0)
         if self.op == "^":
+            if (isinstance(l, Call) and l.func.lower() == "abs" and isinstance(r, Const)
+                    and r.value > 0 and r.value % 2 == 0):
+                return BinOp("^", l.args[0], r).simplify()
             if isinstance(r, Const) and r.value == 0:
                 return Const(1)
             if isinstance(r, Const) and r.value == 1:
@@ -682,6 +691,25 @@ class Call(Node):
     def simplify(self) -> Node:
         s_args = tuple(a.simplify() for a in self.args)
 
+        if self.func.lower() in ("min", "max") and len(s_args) == 2:
+            a, b = s_args
+            if a == b:
+                return a
+            for arg, other in ((a, b), (b, a)):
+                nonnegative = (isinstance(arg, Call) and arg.func.lower() == "abs") or (
+                    isinstance(arg, BinOp) and arg.op == "^" and isinstance(arg.right, Const)
+                    and arg.right.value > 0 and arg.right.value % 2 == 0
+                )
+                if nonnegative and isinstance(other, Const) and other.value == 0:
+                    return arg if self.func.lower() == "max" else other
+
+        if self.func.lower() == "abs" and len(s_args) == 1:
+            arg = s_args[0]
+            if ((isinstance(arg, Call) and arg.func.lower() == "abs")
+                    or (isinstance(arg, BinOp) and arg.op == "^" and isinstance(arg.right, Const)
+                        and arg.right.value > 0 and arg.right.value % 2 == 0)):
+                return arg
+
         # Constant folding for unary math functions if argument is Const
         if len(s_args) == 1 and isinstance(s_args[0], Const):
             v = s_args[0].value
@@ -790,8 +818,22 @@ class Call(Node):
             f"Symbolic derivative not implemented for function: {self.func!r}"
         )
 
+    def _selected_derivative(self, differentiate: Callable[[Node], Node]) -> Node:
+        # Differentiate the active smooth extension. At equality the ordinary
+        # perturbation validator checks both branches at the requested order.
+        fn = self.func.lower()
+        left, right = self.args[:2]
+        values = self.args[2:] if fn.startswith("_select_") else self.args
+        dl, dr = (differentiate(v).simplify() for v in values)
+        if dl == dr:
+            return dl
+        return Call("_select_" + fn.removeprefix("_select_"), (left, right, dl, dr))
+
     def diff(self, var_name: str, var_lead: int) -> Node:
         fn = self.func.lower()
+
+        if (fn in ("min", "max") and len(self.args) == 2) or fn in ("_select_min", "_select_max"):
+            return self._selected_derivative(lambda arg: arg.diff(var_name, var_lead))
 
         # Steady state operator has zero dynamic derivative by definition
         if fn == "steady_state":
@@ -814,6 +856,9 @@ class Call(Node):
 
     def diff_param(self, param_name: str) -> Node:
         fn = self.func.lower()
+
+        if (fn in ("min", "max") and len(self.args) == 2) or fn in ("_select_min", "_select_max"):
+            return self._selected_derivative(lambda arg: arg.diff_param(param_name))
 
         # Steady state operator: static derivative inside steady_state(expr)
         if fn == "steady_state":
@@ -862,6 +907,12 @@ class Call(Node):
                     ss_var_values[k] = v
                     ss_var_values[k[0]] = v
             return self.args[0].eval(ss_var_values, param_values)
+
+        if fn in ("_select_min", "_select_max"):
+            a, b, left, right = self.args
+            x, y = a.eval(var_values, param_values), b.eval(var_values, param_values)
+            choose_left = x >= y if fn == "_select_max" else x <= y
+            return (left if choose_left else right).eval(var_values, param_values)
 
         arg_vals = [a.eval(var_values, param_values) for a in self.args]
 
@@ -969,6 +1020,10 @@ class Call(Node):
         args_py = list(args_py)
         joined = ", ".join(args_py)
 
+        if fn in ("_select_min", "_select_max"):
+            a, b, left, right = args_py
+            comparison = ">=" if fn == "_select_max" else "<="
+            return f"(({left}) if ({a}) {comparison} ({b}) else ({right}))"
         if fn in (
             "exp",
             "log",
