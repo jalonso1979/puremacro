@@ -24,7 +24,9 @@ python -m pip install puremacro
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-**Status checked 2026-12-04:** **6.7.0** is the stable version that pip installs by default. To reproduce it, run `python -m pip install puremacro==6.7.0`. [PyPI](https://pypi.org/project/puremacro/6.7.0/)
+**Version guide:** this checkout contains the proposed **7.0.0** build. To try it, run `python -m pip install .` from the repository root in a fresh environment. [PyPI](https://pypi.org/project/puremacro/)
+
+**6.7.0** is the stable version that pip installs by default. To reproduce it, run `python -m pip install puremacro==6.7.0`. [Stable release](https://pypi.org/project/puremacro/6.7.0/)
 See the [recommended tests and next milestones](research_reliability.md).
 
 To test **7.0.0rc1**, run `python -m pip install puremacro==7.0.0rc1` in a fresh environment. This release candidate adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. [PyPI prerelease](https://pypi.org/project/puremacro/7.0.0rc1/) · [Development roadmap](1.0_path.md)

@@ -9,6 +9,14 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## 7.0.0 (unreleased)
+
+**The proposed 7.0.0 build carries forward the conditional VAR forecasts and
+yield-curve prediction intervals from the published 7.0.0rc1.** For existing
+analyses, the upgrade notes describe when a VAR forecast returns an infeasible
+result and when a yield-curve fit raises an identification error.
+[English upgrade notes](docs/1.0_path.md) · [Guía de actualización](docs/es/1.0_path.md) · [Published RC1](https://pypi.org/project/puremacro/7.0.0rc1/)
+
 ## 7.0.0rc1 (2026-12-03)
 
 **The first 7.0 release candidate adds exact linear restrictions on VAR forecast paths and prediction intervals for yield spreads and averages.**

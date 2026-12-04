@@ -1,7 +1,7 @@
 {
   "PipliteAddon": {
     "piplite_urls": [
-      "./wheels/puremacro-7.0.0rc1-py3-none-any.whl"
+      "./wheels/puremacro-7.0.0-py3-none-any.whl"
     ]
   }
 }

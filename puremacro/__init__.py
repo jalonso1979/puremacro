@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from .climate_panel import build_climate_panel as build_climate_panel
     from .financial_panel import build_financial_panel as build_financial_panel
 
-__version__ = "7.0.0rc1"
+__version__ = "7.0.0"
 __all__ = [
     "__version__",
     "build_climate_panel",

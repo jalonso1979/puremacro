@@ -24,7 +24,9 @@ python -m pip install puremacro
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |
 
-**Estado comprobado 2026-12-04:** **6.7.0** es la versión estable que pip instala de forma predeterminada. Para reproducir esta versión, ejecute `python -m pip install puremacro==6.7.0`. [PyPI](https://pypi.org/project/puremacro/6.7.0/)
+**Guía de versiones:** este código fuente corresponde a **7.0.0**, en preparación. Para probar la compilación local, ejecute `python -m pip install .` desde la raíz del repositorio en un entorno nuevo. [PyPI](https://pypi.org/project/puremacro/)
+
+**6.7.0** es la versión estable que pip instala de forma predeterminada. Para reproducir esta versión, ejecute `python -m pip install puremacro==6.7.0`. [Versión estable](https://pypi.org/project/puremacro/6.7.0/)
 Consulte las [pruebas recomendadas y próximos hitos](research_reliability.md).
 
 Para probar **7.0.0rc1**, ejecute `python -m pip install puremacro==7.0.0rc1` en un entorno nuevo. Esta versión candidata permite condicionar un VAR a una media trimestral y obtener intervalos de predicción para cambios en la pendiente de la curva de rendimientos. [Versión candidata en PyPI](https://pypi.org/project/puremacro/7.0.0rc1/) · [Hoja de ruta](1.0_path.md)

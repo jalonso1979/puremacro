@@ -32,7 +32,9 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Status checked 2026-12-04:** **6.7.0** is the stable version that pip installs by default. To reproduce it, run `python -m pip install puremacro==6.7.0`. [PyPI](https://pypi.org/project/puremacro/6.7.0/)
+**Version guide:** this checkout contains the proposed **7.0.0** build. To try it, run `python -m pip install .` from the repository root in a fresh environment. [PyPI](https://pypi.org/project/puremacro/)
+
+**6.7.0** is the stable version that pip installs by default. To reproduce it, run `python -m pip install puremacro==6.7.0`. [Stable release](https://pypi.org/project/puremacro/6.7.0/)
 See the [recommended tests and next milestones](docs/research_reliability.md).
 
 To test **7.0.0rc1**, run `python -m pip install puremacro==7.0.0rc1` in a fresh environment. This release candidate adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. [PyPI prerelease](https://pypi.org/project/puremacro/7.0.0rc1/) · [Development roadmap](docs/1.0_path.md)
