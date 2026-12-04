@@ -32,10 +32,12 @@ from .fundamentals import (fundamentals_asof, fundamental_ratios, ValuationResul
                            discounted_cash_flow, dividend_discount, valuation_sensitivity)
 from .beliefs import BeliefSimulationResult, simulate_brock_hommes
 from .yield_curve import (
+    DNSForecastContrastResult,
     DNSForecastResult,
     DNSResult,
     fit_dns,
     forecast_dns,
+    forecast_dns_contrast,
     nelson_siegel_loadings,
     svensson_loadings,
 )
@@ -83,6 +85,6 @@ __all__ = [
     "fundamentals_asof", "fundamental_ratios", "ValuationResult", "discounted_cash_flow",
     "dividend_discount", "valuation_sensitivity",
     "BeliefSimulationResult", "simulate_brock_hommes",
-    "DNSResult", "DNSForecastResult",
-    "nelson_siegel_loadings", "svensson_loadings", "fit_dns", "forecast_dns",
+    "DNSResult", "DNSForecastResult", "DNSForecastContrastResult",
+    "nelson_siegel_loadings", "svensson_loadings", "fit_dns", "forecast_dns", "forecast_dns_contrast",
 ]

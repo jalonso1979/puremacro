@@ -110,8 +110,17 @@ Add `.cursor/mcp.json` in your workspace (or global Cursor MCP settings):
 | `cce_mg_panel_lp` | `puremacro.lp.cce.cce_panel_lp` | Estimate Pesaran Common Correlated Effects Mean Group or Pooled panel local projections controlling for unobserved factors | `rows` / `columns` / `data_path`, `y`, `x`, `unit_col`, `time_col`, `controls`, `estimator` (`mean_group` / `pooled`), `horizons` / `horizon`, `n_lags` / `lags`, `min_obs`, `ci` / `alpha`, `include_markdown` |
 | `identification_robust_set` | `puremacro.structural.robust` | Evaluate point-null moment restriction tests, exact 1D quadratic confidence set inversions, or sampled moment grids | `targets` (`values`, `covariance`, `labels`, `units`), `model_moments`, `covariance`, `curve`, `domain`, `grid`, `grid_moments`, `alpha`, `calibration`, `include_markdown` |
 | `run_workbench_dossier` | `puremacro.workbench.run_empirical_structural_workbench` | Run the unified preflight, LP/sensitivity, IRF comparison, scorecard, and identification-robust workbench pipeline | `rows` / `columns` / `data_path`, `y`, `x`, `unit_col`, `time_col`, `controls`, `horizons`, `lags`, `ci`, `estimator`, `model_irf`, `targets`, `moment_test_targets`, `model_moments`, `moment_curve`, `moment_domain`, `moment_grid`, `lang`, `include_markdown` |
-| `var_conditional_forecast` | `puremacro.var.scenario.conditional_forecast` | Compute Waggoner–Zha (1999) conditional VAR forecasts and APR (2021) structural scenarios with modesty diagnostics | `rows` / `columns` / `data_path`, `time_col`, `variables` (max 16), `lags` (1–24), `horizon` (1–120), `conditions` (max 200), `free_shocks`, `non_driving`, `bands`, `include_markdown` |
+| `var_conditional_forecast` | `puremacro.var.scenario.conditional_forecast` | Compute Waggoner–Zha (1999) conditional VAR forecasts and APR (2021) structural scenarios with modesty diagnostics | `rows` / `columns` / `data_path`, `time_col`, `variables` (max 16), `lags` (1–24), `horizon` (1–120), `conditions`, `linear_conditions` (200 combined), `free_shocks`, `non_driving`, `bands`, `include_markdown` |
 | `proxy_svar_ar_set` | `puremacro.var.identify.proxy_robust.proxy_svar_ar_set` | Compute weak-IV-robust Montiel Olea–Stock–Watson (2021) Anderson–Rubin confidence sets and first-stage effective $F$ for Proxy-SVARs | `rows` / `columns` / `data_path`, `time_col`, `variables` (max 16), `instrument`, `lags` (1–24), `horizon` (0–120), `target_vars`, `normalize_var`, `level`, `hac`, `bandwidth`, `include_markdown` |
+
+In the development version for 7.0, add this property to the `var_conditional_forecast` arguments to set a two-period average rate to 2. Horizons start at 1.
+
+```json
+{"linear_conditions": [{"target": 2.0, "terms": [
+  {"variable": "rate", "h": 1, "weight": 0.5},
+  {"variable": "rate", "h": 2, "weight": 0.5}
+]}]}
+```
 
 ### Resource Caps
 

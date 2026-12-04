@@ -25,6 +25,7 @@ from pathlib import Path
 import socket
 import sys
 import numpy as np
+import pandas as pd
 import puremacro
 
 # -I and the working directory isolate the source checkout; also prove origin.
@@ -52,6 +53,36 @@ assert fit.converged and np.all(np.isfinite(fit.se))
 from puremacro.asset_pricing import value_at_risk
 np.testing.assert_allclose(value_at_risk([.1, -.1, .1], horizon=2), .01, atol=1e-12)
 print('PASS: GMM and compounded risk workflow', flush=True)
+
+from puremacro.var import LinearPathCondition, conditional_forecast, fit_var
+from puremacro.asset_pricing import fit_dns, forecast_dns_contrast
+
+# A small, reproducible yield panel supports both public forecast workflows.
+maturities = [3, 12, 60, 120]
+yields = pd.DataFrame(
+    np.random.default_rng(70).normal([2., 2.5, 3., 3.5], 0.15, size=(40, 4)),
+    columns=['3m', '1y', '5y', '10y'],
+)
+history = yields[['3m', '10y']]
+average = LinearPathCondition({('3m', 1): 0.5, ('3m', 2): 0.5}, target=2.25)
+scenario = conditional_forecast(fit_var(history, p=1), history, 2, linear_conditions=[average])
+assert scenario.status == 'exact'
+np.testing.assert_allclose(scenario.conditional['3m'].mean(), average.target)
+# The average is fixed even though each component can still vary.
+np.testing.assert_allclose([0.5, 0., 0.5, 0.] @ scenario.conditional_cov, 0., atol=1e-12)
+assert (scenario.conditional_sd['3m'] > 0.).all()
+print('PASS: exact VAR path average and conditional covariance', flush=True)
+
+curve = fit_dns(yields, maturities, lam=0.0609)
+point = curve.forecast(2)
+weights = pd.DataFrame({'3m': [-1.], '10y': [1.]}, index=[2])
+spread = forecast_dns_contrast(curve, weights)
+expected_mean = point.yields.loc[2, '10y'] - point.yields.loc[2, '3m']
+# Both yields share the forecast factor innovations and have independent measurement errors.
+loading = curve.loadings[-1] - curve.loadings[0]
+expected_variance = loading @ point.factor_cov[1] @ loading + curve.H[0, 0] + curve.H[-1, -1]
+np.testing.assert_allclose([spread.mean, spread.std**2], [expected_mean, expected_variance])
+print('PASS: observed yield-spread forecast and variance', flush=True)
 
 from puremacro.examples.first_brief_tariffs import run_brief
 output = Path('tariff_brief')

@@ -8,7 +8,7 @@ Petrella & Rubio-Ramírez, 2021, *Journal of Monetary Economics*) on top of any
 estimated `VarEstimateResult` from `puremacro.var.estimate.estimate_var`
 (`fit_var`).
 
-Everything on this page runs completely offline with synthetic data. Execute the
+The examples run offline using simulated data and a bundled US monthly panel. Execute the
 code blocks in order inside a Python session.
 
 ---
@@ -33,8 +33,7 @@ $\Phi_k = \sum_{j=1}^{\min(k, p)} \Phi_{k-j} A_j$.
 
 ### 1.1 Hard Conditions & Minimum-Norm Shock Inversion
 
-Let $S \in \mathbb{R}^{k \times nH}$ select the constrained coordinates so that
-hard path conditions $S y = f$ take the linear form:
+Let the rows of $S \in \mathbb{R}^{k \times nH}$ select individual coordinates or weight several dates and variables. The hard conditions $S y = f$ imply
 
 $$R \varepsilon = r, \qquad R := S M, \quad r := f - S \mu$$
 
@@ -85,11 +84,9 @@ Before inverting $R_F$, `conditional_forecast` and `structural_scenario` inspect
 the singular values of $R_F$ and the projection residual. They **never** fall
 back silently to least squares:
 
-| `status` | Meaning | `condition_residual` |
-|---|---|---|
-| `"exact"` | $R_F$ has full row rank $k$ and conditions are met exactly | $< 10^{-10}$ |
-| `"rank_deficient"` | $R_F$ has rank $< k$ (e.g., duplicate/collinear conditions) but is consistent | $< 10^{-10}$ |
-| `"infeasible"` | Conditions are contradictory or unreachable; conditional paths are `NaN` | $> 0$ |
+An `exact` solution has full row rank. A `rank_deficient` solution satisfies redundant, consistent conditions. In 7.0.0rc1, `infeasible` also covers cases where the chosen driving shocks can match the target mean but cannot offset every realization of the non-driving shocks. Read `condition_residual` for the maximum mean error and `non_driving_residual` for the largest remaining loading on a one-standard-deviation non-driving shock. Both use the original restriction units.
+
+For example, two restrictions that set the same rate to 1% and 2% are infeasible regardless of the shock needed to meet a separate GDP target. If the equations are consistent but floating-point arithmetic cannot reproduce the path to the required precision, the solver raises `ValueError`.
 
 ---
 
@@ -172,3 +169,29 @@ scen_combo = structural_scenario(
 tidy = scen_combo.to_frame()
 print(tidy.head(6))
 ```
+
+## 4. Condition on a quarterly average
+
+In 7.0.0rc1, each `LinearPathCondition` fixes one weighted sum of future observations. Combine these rows with `conditions` in either `conditional_forecast` or `structural_scenario`. Opposite signs define a spread or a change between dates.
+
+How much would knowing the 2020 Q2 average federal funds rate have changed a December 2019 unemployment forecast? Fit a VAR(6) through December, then give it the realized April–June average as additional information. Both rates are in percentage points.
+
+```python
+from puremacro.datasets import load_macro_monthly
+from puremacro.var import LinearPathCondition, conditional_forecast, fit_var
+
+panel = load_macro_monthly()[["unemployment_rate", "fed_funds"]]
+history = panel.loc["1985-01":"2019-12"]
+model = fit_var(history, p=6)
+target = panel.loc["2020-04":"2020-06", "fed_funds"].mean()
+average = LinearPathCondition({("fed_funds", h): 1 / 3 for h in (4, 5, 6)}, target)
+scenario = conditional_forecast(model, history, 6, linear_conditions=[average])
+
+assert scenario.status == "exact"
+assert np.isclose(scenario.conditional.loc[4:6, "fed_funds"].mean(), target)
+print(scenario.unconditional.loc[6, "unemployment_rate"],
+      scenario.conditional.loc[6, "unemployment_rate"],
+      panel.loc["2020-06", "unemployment_rate"])
+```
+
+In the bundled data (420 estimation months), supplying the 0.06% quarterly average raises the June unemployment forecast from 3.80% to 4.11%. Observed unemployment was 11.0%. The model can allocate different rates to each month, including a negative rate in June. This exercise uses revised data and an average supplied in hindsight. Estimating a causal effect of monetary policy would require additional identification assumptions.

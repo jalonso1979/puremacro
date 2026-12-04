@@ -36,6 +36,7 @@ from .functional import (
 )
 from .scenario import (
     ConditionalForecastResult,
+    LinearPathCondition,
     conditional_forecast,
     structural_scenario,
     var_forecast,
@@ -66,6 +67,7 @@ __all__ = [
     "FunctionalVARResult",
     "estimate_functional_var",
     "ConditionalForecastResult",
+    "LinearPathCondition",
     "var_forecast",
     "conditional_forecast",
     "structural_scenario",

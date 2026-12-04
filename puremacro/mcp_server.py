@@ -1688,7 +1688,7 @@ def _resolve_var_selector(
 def _handle_var_conditional_forecast(args: Mapping[str, Any], allowed_root: Path | None) -> dict[str, Any]:
     from puremacro.lp._common import check_regular_index
     from puremacro.reports import df_to_markdown
-    from puremacro.var import conditional_forecast, fit_var
+    from puremacro.var import LinearPathCondition, conditional_forecast, fit_var
 
     df = _load_dataframe_from_args(args, allowed_root=allowed_root)
     df = _apply_time_index(df, args.get("time_col"))
@@ -1703,9 +1703,10 @@ def _handle_var_conditional_forecast(args: Mapping[str, Any], allowed_root: Path
         raise ValueError(f"horizon must lie in [1, {_MAX_HORIZON}], got {horizon}")
 
     raw_conditions = args.get("conditions", ())
-    if len(raw_conditions) > _MAX_SCENARIO_CONDITIONS:
+    raw_linear = args.get("linear_conditions", ())
+    if len(raw_conditions) + len(raw_linear) > _MAX_SCENARIO_CONDITIONS:
         raise ValueError(
-            f"conditions exceeds maximum of {_MAX_SCENARIO_CONDITIONS} entries"
+            f"conditions and linear_conditions exceed the combined maximum of {_MAX_SCENARIO_CONDITIONS} entries"
         )
     cond_map: dict[tuple[str | int, int], float] = {}
     for idx, entry in enumerate(raw_conditions):
@@ -1724,6 +1725,17 @@ def _handle_var_conditional_forecast(args: Mapping[str, Any], allowed_root: Path
                 f"Duplicate condition for variable {key[0]!r} at horizon {key[1]}"
             )
         cond_map[key] = float(entry["value"])
+
+    linear = []
+    for idx, restriction in enumerate(raw_linear):
+        weights: dict[tuple[str | int, int], float] = {}
+        for term in restriction["terms"]:
+            j = _resolve_var_selector(term["variable"], var_cols, context=f"linear_conditions[{idx}]")
+            key = (var_cols[j], term["h"])
+            if key in weights:
+                raise ValueError(f"duplicate term {key!r} in linear_conditions[{idx}]")
+            weights[key] = term["weight"]
+        linear.append(LinearPathCondition(weights=weights, target=restriction["target"]))
 
     free_shocks_arg = args.get("free_shocks")
     free_shocks: list[int] | None = None
@@ -1746,6 +1758,7 @@ def _handle_var_conditional_forecast(args: Mapping[str, Any], allowed_root: Path
         var_df,
         horizon,
         cond_map,
+        linear_conditions=linear,
         free_shocks=free_shocks,
         bands=float(bands_arg) if bands_arg is not None else None,
         non_driving=non_driving,
@@ -1757,6 +1770,7 @@ def _handle_var_conditional_forecast(args: Mapping[str, Any], allowed_root: Path
         "horizon": horizon,
         "status": cf_res.status,
         "condition_residual": float(cf_res.condition_residual),
+        "non_driving_residual": float(cf_res.non_driving_residual),
         "rank": int(cf_res.rank),
         "n_conditions": int(cf_res.n_conditions),
         "non_driving": cf_res.non_driving,
@@ -2378,7 +2392,7 @@ _RAW_TOOLS: tuple[dict[str, Any], ...] = (
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["variables", "horizon", "conditions"],
+            "required": ["variables", "horizon"],
             "properties": {
                 "rows": {"type": "array", "items": {"type": "object"}},
                 "columns": {"type": "object"},
@@ -2404,6 +2418,33 @@ _RAW_TOOLS: tuple[dict[str, Any], ...] = (
                             "variable": {"type": ["string", "integer"]},
                             "h": {"type": "integer", "minimum": 1, "maximum": _MAX_HORIZON},
                             "value": {"type": "number"},
+                        },
+                    },
+                },
+                "linear_conditions": {
+                    "description": "Exact restrictions on weighted sums of future VAR observations.",
+                    "type": "array",
+                    "maxItems": _MAX_SCENARIO_CONDITIONS,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["target", "terms"],
+                        "properties": {
+                            "target": {"type": "number"},
+                            "terms": {
+                                "type": "array", "minItems": 1,
+                                "maxItems": _MAX_HORIZON * _MAX_VAR_VARS,
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["variable", "h", "weight"],
+                                    "properties": {
+                                        "variable": {"type": ["string", "integer"]},
+                                        "h": {"type": "integer", "minimum": 1, "maximum": _MAX_HORIZON},
+                                        "weight": {"type": "number"},
+                                    },
+                                },
+                            },
                         },
                     },
                 },

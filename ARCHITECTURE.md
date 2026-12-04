@@ -4,11 +4,93 @@ This document is the design map for `puremacro`. It complements `README.md` (whi
 
 If you are revising the package, read this first. If your change makes anything below stale, update it in the same commit.
 
-The package was significantly extended in **Phase 5** (April–early-May 2026, commits `c4482f2` … `03ecc41`), which absorbed ~22K LOC from the pre-existing `src/` tree into `puremacro/`. The map below reflects that post-Phase-5 reality.
+The module map describes the source checkout. The forecasting section distinguishes the 6.7.0 interfaces from the extensions in development for 7.0.0. For changes grouped by release, see the [changelog](CHANGELOG.md).
 
 ---
 
 ## Module map
+
+### Forecast paths and uncertainty
+
+Two operations use the same economic quantity in different ways. A VAR scenario
+can impose a yield spread on the future path and calculate which shocks would
+support it. A dynamic yield-curve model can forecast that spread and quantify its
+uncertainty. Both calculations take fitted parameters as given.
+
+#### Conditioning a VAR on future observables
+
+In 6.7.0, `var.conditional_forecast` accepts exact values for individual
+observables at specified horizons. In the development interface,
+`conditional_forecast` and `structural_scenario` also accept a sequence of
+`LinearPathCondition(weights, target)` objects through `linear_conditions`. Stack the forecast path $y$ by horizon and then
+by variable. A VAR with fixed structural impact matrix $B_0$ gives $y=\mu+M\varepsilon$,
+where $\mu$ is the iterated baseline and $M$ has moving-average blocks
+$\Phi_{h-s}B_0$ for $s\le h$. One row of $S$ in $Sy=f$ can select a single
+observation, assign weights $+1,-1$ to two yields at the same horizon, or
+assign $1/4$ to each of four quarterly observations. The target $f$ must use
+the units of that weighted sum.
+
+After accounting for any pinned shocks in the baseline $b$, the free driving
+shocks have restriction matrix $R_F=SM_F$. Their minimum-norm mean is
+$R_F^+(f-Sb)$, with $+$ denoting the SVD pseudoinverse. A redundant, consistent
+row leaves the distribution unchanged and yields `rank_deficient`. An
+unreachable target yields `infeasible`. If non-driving shocks retain their
+unconditional distribution, the free shocks must also be able to offset their
+effect on every restriction. With $R_N=SM_N$, this requires
+$(I-R_FR_F^+)R_N=0$ to numerical precision. A feasible scenario satisfies both the
+mean and variance restrictions below.
+
+$$
+S\,\mathbb{E}[y]=f,\qquad S\,\mathrm{Cov}(y)\,S^\top=0.
+$$
+
+For a fixed spread, the two constituent yields can each have positive variance.
+Their conditional covariance accounts for their joint movement.
+[VAR scenarios](docs/var_scenarios.md) · [Scenario tests](tests/test_var/test_scenario.py)
+
+#### Forecasting a weighted path of yields
+
+In 6.7.0, `asset_pricing.forecast_dns` returns factor covariances and
+maturity-specific yield standard deviations at each horizon. The development
+interface `forecast_dns_contrast` returns a forecast for a single quantity
+$L=\sum_{h=1}^K w_h^\top y_{T+h}$. A researcher can compare, for example, the
+average ten-year yield over the next four quarters with the average two-year
+yield over those quarters. Each row of the input weights is labeled by a
+positive forecast horizon and each column by a fitted maturity name. The
+observation frequency comes from the fitted data.
+
+With factor transition $f_t=c+A f_{t-1}+\eta_t$ and observation equation
+$y_t=Zf_t+e_t$, let $Q$ and $H$ be the factor innovation and measurement
+covariances, respectively. Set $g_{K+1}=0$ and recurse backward using
+$g_h=Z^\top w_h+A^\top g_{h+1}$. The exposure to uncertainty in the terminal
+factor estimate is $g_0=A^\top g_1$. The scalar prediction variance for
+observed yields is then
+
+$$
+g_0^\top P_{T|T}g_0+
+\sum_{h=1}^K g_h^\top Q g_h+
+\sum_{h=1}^K w_h^\top H w_h.
+$$
+
+The recursion accounts for a common innovation moving several future yields
+without allocating a joint covariance matrix for the entire path. For sparse
+weights, the implementation composes multi-period transitions across gaps. Two-step
+estimation conditions on the last estimated factor vector, so its initial-state
+term is zero. Kalman estimation uses the last filtered covariance.
+For the latent curve, `observed=False` drops the measurement term. The reported
+central Gaussian prediction interval conditions on the fitted parameters and
+covers one prespecified contrast. An expanding-window backtest of the ten-year
+minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
+90% DNS intervals at one, three and six months over 2020–2024.
+[Treasury spread backtest](tools/reference_validation/treasury_spread/README.md) · [Yield-curve fitting and forecasting](docs/yield_curve.md) · [Yield-curve tests](tests/test_asset_pricing/test_yield_curve.py)
+
+#### Inference on structural responses in 6.7.0
+
+| Estimand | Implementation and evidence |
+|---|---|
+| Structural VAR responses under sign and zero restrictions | `var.identify.sign_zero_arrw` draws reduced-form coefficients and covariance, samples rotations subject to zeros, then checks signs. With importance weighting, posterior summaries use the volume-element correction. The effective sample size reports the concentration of accepted weights. [ARRW guide](docs/var_arrw.md) · [Volume-element and restriction tests](tests/test_var/test_arrw.py) |
+| Proxy-SVAR response per unit impact on a normalization variable | `var.identify.proxy_svar_ar_set` inverts an Anderson–Rubin test with a joint HAC covariance for the reduced-form coefficients and instrument moments. Weak instruments can yield unbounded sets. Each horizon carries its own set type and endpoints. [Proxy-SVAR guide](docs/proxy_svar_robust.md) · [Inversion tests](tests/test_var/test_proxy_robust.py) |
+| Local-projection response under a VAR-centered prior | `lp.bayesian_lp` centers a conjugate prior on coefficients implied by an auxiliary VAR. It allows horizon-specific marginal-likelihood selection of shrinkage. Its Student-$t$ credible bands summarize the marginal posterior at each horizon. [Bayesian LP guide](docs/bayesian_lp.md) · [Quadrature and limiting-case tests](tests/test_lp/test_bayesian_lp.py) |
 
 ### Empirical-to-structural estimation and replication
 
@@ -186,7 +268,7 @@ The tree below is grouped by **intent**, not by alphabet. Estimators and inferen
 
 ```
 puremacro/
-├── __init__.py            ← only re-exports __version__
+├── __init__.py            ← version plus lazily imported climate and financial panel builders
 ├── _linalg.py             ← internal linalg primitives (inv_xtx, safe_cholesky)
 ├── numerics.py            ← MLE / numerical-differentiation primitives
 ├── state_space.py         ← Kalman filter / smoother
@@ -199,13 +281,14 @@ puremacro/
 │   ├── estimate.py        ← reduced-form OLS VAR
 │   ├── irf.py             ← IRF / FEVD / GFEVD primitives
 │   ├── bootstrap.py       ← residual bootstrap for IRF bands
+│   ├── scenario.py        ← Gaussian conditional forecasts and structural shock scenarios
 │   ├── bvar.py            ← Minnesota-prior BVAR (dummy obs + Gibbs)
 │   ├── vecm.py            ← Engle-Granger, Johansen, VECM
 │   ├── tvp.py             ← time-varying-parameter VAR
 │   ├── panel.py           ← panel VAR
 │   ├── diagnostics.py     ← Granger, stability, residual tests
 │   ├── identify/          ← canonical SVAR identifications (cholesky / sign /
-│   │                       sign_zero / sign_robust / proxy / hetero /
+│   │                       sign_zero / arrw / sign_robust / proxy / proxy_robust / hetero /
 │   │                       maxshare / non_gaussian / bq); result-object std.
 │   │                       `panel.mean_group_svar` (PanelSVARResult) and
 │   │                       `maxshare.identify_maxshare` (MaxShareResult)
@@ -217,6 +300,7 @@ puremacro/
 │   ├── _panel_helpers.py  ← two_way_fe_within + panel_lp_horizon_loop
 │   ├── jorda.py           ← single-country LP-HAC (pure-numpy)
 │   ├── iv.py / iv_helpers.py    ← LP-IV
+│   ├── bayesian.py        ← conjugate VAR-centered Bayesian local projections
 │   ├── la_lp.py           ← lag-augmented LP (Montiel Olea-Plagborg-Møller 2021)
 │   ├── panel.py           ← panel LP, cluster SE (thin wrapper, pure-numpy)
 │   ├── panel_dk.py        ← panel LP, Driscoll-Kraay SE (thin wrapper)

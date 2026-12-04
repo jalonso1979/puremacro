@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
+from puremacro.var import LinearPathCondition
 from puremacro.var._results import VarEstimateResult
 from puremacro.var.estimate import estimate_var
 from puremacro.var.irf import irf as compute_var_irf
@@ -367,7 +368,7 @@ def test_contradictory_and_duplicate_conditions_status():
     assert scen_over.condition_residual > 0.1
     assert np.isnan(scen_over.conditional.to_numpy()).all()
 
-    # 4. Structural scenario with 1 free shock and 2 targets aligned with B0[:, 0] -> rank_deficient
+    # 4. The mean is reachable, but stochastic non-driving shocks break the targets.
     unc = var_forecast(res, df, H)
     step_vec = 1.5 * B0[:, 0]
     scen_collinear = structural_scenario(
@@ -381,7 +382,8 @@ def test_contradictory_and_duplicate_conditions_status():
         B0=B0,
         free_shocks=[0],
     )
-    assert scen_collinear.status == "rank_deficient"
+    assert scen_collinear.status == "infeasible"
+    assert scen_collinear.non_driving_residual > 0.1
     assert scen_collinear.condition_residual < 1e-10
 
     # 5. Zero-impact direction: Cholesky B0[0, 1] = 0 so shock 1 cannot move gdp at h=1
@@ -626,3 +628,292 @@ def test_unnamed_ndarray_var_and_shock_paths_formats():
     )
     assert np.max(np.abs(s_arr.conditional.to_numpy() - s_seq.conditional.to_numpy())) < 1e-12
     assert np.max(np.abs(s_arr.conditional_cov - s_seq.conditional_cov)) < 1e-12
+
+
+@pytest.mark.parametrize("multiplier", [1.0, -1e-18, 1e18])
+def test_joint_average_spread_and_point_match_dense_oracle(multiplier):
+    res, df = _make_var_system()
+    H, n = 4, 3
+    mu, _, cov = _dense_gaussian_oracle(res, df, H, [])
+    # Output growth average, terminal real rate and first-quarter inflation.
+    S = np.zeros((3, H * n))
+    S[0, ::n] = 1 / H
+    S[1, -2:] = [-1, 1]
+    S[2, 1] = 1
+    targets = np.array([1.0, 1.5, 0.25])
+    gain = np.linalg.solve(S @ cov @ S.T, S @ cov).T
+    expected_mean = mu.ravel() + gain @ (targets - S @ mu.ravel())
+    expected_cov = cov - gain @ S @ cov
+
+    average = LinearPathCondition({(0, h): multiplier / H for h in range(1, H + 1)}, multiplier)
+    spread = LinearPathCondition({("rate", H): 1, ("cpi", H): -1}, targets[1])
+    out = conditional_forecast(
+        res, df, H, {("cpi", 1): targets[2]}, linear_conditions=[average, spread]
+    )
+    assert out.status == "exact"
+    assert out.rank == out.n_conditions == 3
+    assert out.linear_conditions[0].weights == {("gdp", h): multiplier / H for h in range(1, H + 1)}
+    np.testing.assert_allclose(out.conditional.to_numpy().ravel(), expected_mean, atol=1e-12)
+    np.testing.assert_allclose(out.conditional_cov, expected_cov, atol=1e-12)
+    np.testing.assert_allclose(S @ out.conditional_cov, 0, atol=1e-12)
+    assert "realized=" in out.summary()
+    assert out.conditional_sd["gdp"].min() > 0.1
+
+
+def test_linear_feasibility_with_pinned_and_random_non_driving_shocks():
+    res, df = _make_var_system()
+    H = 1
+    mu = var_forecast(res, df, H).iloc[0]
+    # Fix a spread solely exposed to shocks outside the available driving set.
+    spread = LinearPathCondition({("rate", 1): 1, ("cpi", 1): -1}, mu["rate"] - mu["cpi"])
+    kwargs = dict(B0=np.eye(3), free_shocks=["gdp"], linear_conditions=[spread])
+    random = structural_scenario(res, df, H, **kwargs)
+    assert random.status == "infeasible"
+    assert random.condition_residual == pytest.approx(0)
+    assert random.non_driving_residual == pytest.approx(1)
+    assert random.conditional.isna().all().all()
+    assert np.isnan(random.conditional_cov).all()
+
+    zero = structural_scenario(res, df, H, non_driving="zero", **kwargs)
+    assert zero.status == "rank_deficient"
+    assert zero.non_driving_residual == 0
+
+    pinned = structural_scenario(
+        res, df, H, B0=np.eye(3), free_shocks=["cpi"], shock_paths={("rate", 1): 1.5},
+        linear_conditions=[spread],
+    )
+    assert pinned.status == "exact"
+    assert pinned.implied_shocks.loc[1, "cpi"] == pytest.approx(1.5)
+    assert pinned.implied_shocks.loc[1, "rate"] == pytest.approx(1.5)
+    assert pinned.conditional_sd.loc[1, "gdp"] == pytest.approx(1.0)
+
+
+def test_scaled_redundant_and_contradictory_linear_conditions():
+    res, df = _make_var_system()
+    spread = LinearPathCondition({("rate", 1): 1, ("cpi", 1): -1}, 1.5)
+    alias = {(2, 1): -1e-15, (1, 1): 1e-15}
+    for target, expected in [(-1.5e-15, "rank_deficient"), (-2e-15, "infeasible")]:
+        conditions = [spread, LinearPathCondition(alias, target)]
+        result = conditional_forecast(res, df, 1, linear_conditions=conditions)
+        assert result.rank == 1
+        assert result.status == expected
+
+
+@pytest.mark.parametrize(("weights", "target", "message"), [
+    ({}, 1, "nonzero"),
+    ({("rate", 1): 0}, 1, "nonzero"),
+    ({("rate", 1): 1, (2, 1): 1}, 1, "duplicate"),
+    ({("rate", 1): np.nan}, 1, "finite"),
+    ({("rate", 1): np.complex128(1 + 2j)}, 1, "real scalar"),
+    ({("rate", 1): 1}, np.array([2.0]), "real scalar"),
+    ({("missing", 1): 1}, 1, "unknown variable"),
+    ({("gdp", 3): 1}, 1, "out of range"),
+    ({("gdp", 1): True}, 1, "bool"),
+    ({("gdp", 1): 1}, np.inf, "finite"),
+    ({("gdp", 1): 1}, False, "bool"),
+])
+def test_invalid_linear_conditions_fail_closed(weights, target, message):
+    res, df = _make_var_system()
+    with pytest.raises(ValueError, match=message):
+        conditional_forecast(res, df, 2, linear_conditions=[LinearPathCondition(weights, target)])
+
+
+def test_small_units_keep_uncertainty_on_unpinned_dates():
+    res, df = _make_var_system()
+    # Think of the same forecast in units a billion times smaller.
+    scale = 1e-9
+    tiny = VarEstimateResult(
+        A_list=res.A_list, c=res.c * scale, Sigma=res.Sigma * scale**2,
+        resid=res.resid * scale, X=res.X, names=res.names,
+    )
+    weights = {("rate", 1): 0.5, ("rate", 2): 0.5}
+    standard = conditional_forecast(
+        res, df, 3, linear_conditions=[LinearPathCondition(weights, 1.0)]
+    )
+    scaled = conditional_forecast(
+        tiny, df * scale, 3, linear_conditions=[LinearPathCondition(weights, scale)]
+    )
+    assert scaled.status == "exact"
+    np.testing.assert_allclose(scaled.conditional_sd / scale, standard.conditional_sd, atol=1e-12)
+    np.testing.assert_allclose(scaled.conditional_cov / scale**2, standard.conditional_cov, atol=1e-12)
+
+
+def test_weighted_target_with_random_non_driving_shocks_analytic_distribution():
+    # I.i.d. structural shocks u,v. The spread x - y = t, with B0 = I,
+    # requires u = t + v in deviations from baseline. APR leaves Var(v) = 1.
+    res, df = _make_var_system()
+    mu = var_forecast(res, df, 1).iloc[0]
+    spread = LinearPathCondition({("gdp", 1): 1, ("cpi", 1): -1}, mu["gdp"] - mu["cpi"] + 2)
+    options = dict(B0=np.eye(3), free_shocks=["gdp"])
+    for rows, status in [([spread], "exact"), ([spread, spread], "rank_deficient")]:
+        out = structural_scenario(res, df, 1, linear_conditions=rows, **options)
+        assert out.status == status
+        np.testing.assert_allclose(out.implied_shocks.iloc[0], [2, 0, 0], atol=1e-12)
+        np.testing.assert_allclose(out.conditional_cov, [[1, 1, 0], [1, 1, 0], [0, 0, 1]], atol=1e-12)
+        assert out.non_driving_residual < 1e-12
+
+
+def test_weighted_cancellation_cannot_create_a_driving_shock_direction():
+    res, df = _make_var_system()
+    a, b = 0.6732655185893089, 0.3428080423874833
+    B0 = np.array([[a, 0, 0], [b, 1, 0], [0, 0, 1]])
+    mu = var_forecast(res, df, 1).iloc[0]
+    # The first innovation moves x and y in proportions a and b.
+    # The loading of b*x - a*y on the first innovation is identically zero.
+    condition = LinearPathCondition({("gdp", 1): b, ("cpi", 1): -a}, b * mu["gdp"] - a * mu["cpi"] + 1)
+    out = structural_scenario(
+        res, df, 1, B0=B0, free_shocks=[0], non_driving="zero", linear_conditions=[condition]
+    )
+    assert out.status == "infeasible"
+    assert out.rank == 0
+    assert out.condition_residual == pytest.approx(1)
+
+
+@pytest.mark.parametrize("gdp_units", [1.0, 1e12])
+def test_independent_targets_in_dollars_and_yield_units(gdp_units):
+    # GDP in trillions or dollars, and two yields in decimal units.
+    B0 = np.array([[gdp_units, 0., 0.], [0., 0.01, 0.02], [0., 0., 0.01]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(3), Sigma=B0 @ B0.T, resid=np.zeros((2, 3)),
+        X=np.ones((2, 1)), names=("gdp", "long", "short"),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 3)), 1, {("gdp", 1): gdp_units}, B0=B0,
+        free_shocks=["gdp", "long"],
+        linear_conditions=[LinearPathCondition({("long", 1): 1, ("short", 1): -1}, 0.02)],
+    )
+    assert out.status == "exact"
+    assert out.rank == 2
+    np.testing.assert_allclose(out.implied_shocks.iloc[0], [1, 2, 0])
+    np.testing.assert_allclose(out.conditional.iloc[0], [gdp_units, 0.02, 0])
+    # The non-driving shock still moves the two yields together by one percent.
+    yield_exposure = np.array([0, 0.01, 0.01])
+    np.testing.assert_allclose(out.conditional_cov, np.outer(yield_exposure, yield_exposure), atol=1e-16)
+
+
+def test_forecast_band_ignores_variance_of_a_pinned_shock():
+    # Once the second shock is pinned, the first observable is exactly N(0, 1).
+    B0 = np.array([[1., 1e16], [0., 1.]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(2), Sigma=B0 @ B0.T, resid=np.zeros((2, 2)), X=np.ones((2, 1)),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 2)), 1, B0=B0, free_shocks=[0], shock_paths={(1, 1): 0}, bands=0.9,
+    )
+    assert out.conditional_cov[0, 0] == 1
+    assert out.conditional_sd.iloc[0, 0] == 1
+    assert out.bands["lower"].iloc[0, 0] == pytest.approx(norm.ppf(0.05))
+    assert out.bands["upper"].iloc[0, 0] == pytest.approx(norm.ppf(0.95))
+
+
+@pytest.mark.parametrize("coefficient", [1e154, 2e154])
+def test_forecast_covariance_at_float_limits(coefficient):
+    # The second-horizon variance for a scalar AR(1) is 1 + coefficient**2.
+    res = VarEstimateResult(
+        A_list=[np.array([[coefficient]])], c=np.zeros(1), Sigma=np.ones((1, 1)),
+        resid=np.zeros((2, 1)), X=np.ones((2, 2)),
+    )
+    with np.errstate(over="ignore"):
+        if coefficient == 2e154:
+            with pytest.raises(ValueError, match="finite numerical range"):
+                conditional_forecast(res, np.zeros((1, 1)), 2)
+        else:
+            out = conditional_forecast(res, np.zeros((1, 1)), 2)
+            assert out.conditional_cov[-1, -1] == pytest.approx(1e308)
+            assert out.conditional_sd.iloc[-1, 0] == pytest.approx(1e154)
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_independent_shock_cannot_make_contradictory_targets_feasible(rotate):
+    # Keeping y at one requires a huge shock to a nearly fixed variable.
+    # Even after rotating the shocks, it cannot resolve x=1 and x=2.
+    impact = np.diag([1.0, 1e-15])
+    if rotate:
+        impact = impact @ np.array([[0.6, 0.8], [-0.8, 0.6]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(2), Sigma=impact @ impact.T,
+        resid=np.zeros((2, 2)), X=np.ones((2, 1)), names=("x", "y"),
+    )
+
+    def run(duplicate):
+        return structural_scenario(
+            res, np.zeros((1, 2)), 1, {("x", 1): 1, ("y", 1): 1},
+            B0=impact, free_shocks=[0, 1],
+            linear_conditions=[LinearPathCondition({("x", 1): 1}, duplicate)],
+        )
+
+    out = run(2.0)
+    assert out.status == "infeasible"
+    assert out.condition_residual >= 0.5
+    assert out.conditional.isna().all().all()
+    if not rotate:
+        good = run(1.0)
+        assert good.status == "rank_deficient"
+        np.testing.assert_allclose(good.conditional.iloc[0], [1, 1], atol=1e-14)
+    else:
+        # An exactly consistent system can be beyond the precision of float64
+        # shock reconstruction. The solver must not return a different target.
+        try:
+            good = run(1.0)
+        except ValueError as error:
+            assert "numerical precision" in str(error)
+        else:
+            np.testing.assert_allclose(good.conditional.iloc[0], [1, 1], atol=1e-10)
+
+
+def test_independent_shock_cannot_hide_infeasible_non_driving_support():
+    # Keeping the third variable fixed requires a large second driving shock.
+    # The non-driving shock moves just one of the first two observables,
+    # while the first driving shock moves them together.
+    impact = np.array([[1., 0., 0.], [1., 0., 1.], [0., 1e-15, 1.]])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(3), Sigma=impact @ impact.T,
+        resid=np.zeros((3, 3)), X=np.ones((3, 1)),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 3)), 1, {(j, 1): 0.0 for j in range(3)},
+        B0=impact, free_shocks=[0, 1],
+    )
+    assert out.status == "infeasible"
+    assert out.condition_residual == 0
+    assert out.non_driving_residual == pytest.approx(0.5)
+    assert np.isnan(out.conditional_cov).all()
+
+
+def test_full_rank_weighted_path_has_no_residual_driving_uncertainty():
+    # The two restrictions determine x=y=0 for every draw, even if x and y
+    # usually have large innovations in their reporting units.
+    impact = np.eye(2) * 1e15
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(2), Sigma=impact @ impact.T,
+        resid=np.zeros((2, 2)), X=np.ones((2, 1)), names=("x", "y"),
+    )
+    out = conditional_forecast(res, np.zeros((1, 2)), 1, linear_conditions=[
+        LinearPathCondition({("x", 1): 1, ("y", 1): 3}, 0),
+        LinearPathCondition({("x", 1): 2, ("y", 1): -1}, 0),
+    ])
+    assert out.status == "exact"
+    np.testing.assert_array_equal(out.conditional_cov, np.zeros((2, 2)))
+    np.testing.assert_array_equal(out.conditional_sd.iloc[0], [0, 0])
+
+
+@pytest.mark.parametrize(("third_target", "status"), [(4.0, "rank_deficient"), (5.0, "infeasible")])
+def test_consistency_of_distinct_weighted_rows_with_large_unrelated_shock(third_target, status):
+    # x+z=2 and x-z=0 imply 3x+z=4. This relation holds in observable
+    # coordinates regardless of the shock required to fix a third variable.
+    impact = np.diag([1., 1., 1e-15])
+    res = VarEstimateResult(
+        A_list=[], c=np.zeros(3), Sigma=impact @ impact.T,
+        resid=np.zeros((2, 3)), X=np.ones((2, 1)), names=("x", "z", "y"),
+    )
+    out = structural_scenario(
+        res, np.zeros((1, 3)), 1, {("y", 1): 1}, B0=impact, free_shocks=[0, 1, 2],
+        linear_conditions=[
+            LinearPathCondition({("x", 1): 1, ("z", 1): 1}, 2),
+            LinearPathCondition({("x", 1): 1, ("z", 1): -1}, 0),
+            LinearPathCondition({("x", 1): 3, ("z", 1): 1}, third_target),
+        ],
+    )
+    assert out.status == status
+    if status == "rank_deficient":
+        np.testing.assert_allclose(out.conditional.iloc[0], [1, 1, 1], atol=1e-12)

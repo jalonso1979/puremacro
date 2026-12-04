@@ -1,6 +1,7 @@
 """Tests for puremacro.asset_pricing.yield_curve (Dynamic Nelson-Siegel / Svensson)."""
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal, getcontext
 import subprocess
 import sys
@@ -107,6 +108,124 @@ def test_exact_factor_recovery_from_noiseless_yields():
     perm = np.array([5, 0, 7, 2, 4, 1, 6, 3])
     res_perm = fit_dns(df.iloc[:, perm], taus[perm], lam=0.0609, method="two_step")
     assert_allclose(res_perm.factors.to_numpy(), f_true, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("method,lam2", [("two_step", 0.025), ("kalman", None)])
+def test_forecast_contrast_matches_joint_gaussian(method, lam2):
+    from puremacro.asset_pricing import forecast_dns_contrast
+
+    panel, taus, *_ = _simulate_dns(T=35)
+    fit = fit_dns(panel, taus, method=method, lam2=lam2, estimate_lambda=False, maxiter=2)
+    point = fit.forecast(9)
+    # A delayed steepening of the curve, with a second exposure at h=2.
+    w = pd.DataFrame([[1., -1.], [-0.6, 0.2]], columns=["y_120m", "y_3m"], index=[9, 2])
+    observed = forecast_dns_contrast(fit, w, level=0.95)
+    latent = fit.forecast_contrast(w, observed=False, level=0.95)
+    mean = (w * point.yields.loc[w.index, w.columns]).to_numpy().sum()
+
+    # Independent forward construction: Cov(f_t, f_s) = A^(t-s) P_s for t >= s.
+    Z = fit.loadings[[-1, 0]]
+    joint = np.empty((4, 4))
+    for i, h in enumerate(w.index):
+        for j, k in enumerate(w.index):
+            cross = np.linalg.matrix_power(fit.A, abs(h - k)) @ point.factor_cov[min(h, k) - 1]
+            joint[2*i:2*i+2, 2*j:2*j+2] = Z @ (cross if h >= k else cross.T) @ Z.T
+    vec = w.to_numpy().ravel()
+    noise = np.kron(np.eye(2), fit.H[np.ix_([-1, 0], [-1, 0])])
+    for result, cov in [(observed, joint + noise), (latent, joint)]:
+        assert_allclose(result.mean, mean)
+        assert_allclose(result.std**2, vec @ cov @ vec)
+        assert_allclose([result.lower, result.upper], stats.norm.interval(0.95, mean, result.std))
+        assert_allclose(result.std**2, result.initial_state_variance
+                        + result.innovation_variance + result.measurement_variance)
+        assert result.status == fit.status
+        assert result.to_frame().loc[0, "mean"] == result.mean
+    assert (observed.initial_state_variance > 0) == (method == "kalman")
+    assert latent.measurement_variance == 0
+    assert observed.measurement_variance > 0
+
+
+def test_forecast_contrast_sparse_long_horizon_and_validation():
+    panel, taus, *_ = _simulate_dns(T=90)
+    fit = fit_dns(panel, taus)
+    weights = pd.DataFrame({"y_6m": [1.]}, index=[10**9])
+    distant = fit.forecast_contrast(weights)
+    z = fit.loadings[1]
+    assert_allclose(distant.mean, z @ fit.mu)
+    assert_allclose(distant.std**2, z @ fit.P0 @ z + fit.H[1, 1])
+    for bad in (weights.rename(columns={"y_6m": "typo"}), weights.set_axis([0]),
+                weights.set_axis([1.5]), weights.set_axis([True]), weights * np.nan,
+                weights.astype(bool), weights.astype(complex), pd.concat([weights, weights])):
+        with pytest.raises(ValueError):
+            fit.forecast_contrast(bad)
+    for level in (True, 0, 1, np.nan):
+        with pytest.raises(ValueError):
+            fit.forecast_contrast(weights, level=level)
+    with pytest.raises(ValueError):
+        fit.forecast_contrast(weights, observed="false")
+    zero = fit.forecast_contrast(weights * 0)
+    assert zero.lower == zero.upper == zero.mean == zero.std == 0.0
+
+    numeric_panel = panel.set_axis(taus.astype(int), axis=1)
+    numeric_fit = fit_dns(numeric_panel, taus)
+    near = pd.DataFrame({6: [1.]}, index=[1])
+    assert_allclose(numeric_fit.forecast_contrast(near).mean, fit.forecast(1).yields["y_6m"].iloc[0])
+    unstable = replace(numeric_fit, A=1.2 * np.eye(3), status="nonstationary_factors")
+    padded = near.reindex([1, 10**9], fill_value=0.)
+    assert unstable.forecast_contrast(padded) == unstable.forecast_contrast(near)
+    assert unstable.forecast_contrast(padded * 0).std == 0
+    with pytest.raises(ValueError, match="unique"):
+        fit_dns(numeric_panel.rename(columns={12: "6"}), taus)
+    with pytest.raises(ValueError, match="unique"):
+        numeric_fit.forecast_contrast(pd.DataFrame([[1., 0.]], columns=[6, "6"], index=[1]))
+
+
+@pytest.mark.parametrize("method", ["two_step", "kalman"])
+def test_unidentified_svensson_curve_rejects_spurious_zero_spread_variance(method):
+    from tools.reference_validation.treasury_spread.backtest import MATURITIES, load_panel
+
+    panel = load_panel().iloc[:78]
+    maturities = list(MATURITIES.values())
+    # This basis has full algebraic rank. Both curvature factors load almost
+    # identically. Previously its 12-month latent spread interval had zero width.
+    weak = svensson_loadings(maturities, 0.0609, 0.06090001)
+    assert np.linalg.matrix_rank(weak) == 4
+    with pytest.raises(ValueError, match="numerically unidentified"):
+        fit_dns(panel, maturities, method=method, lam=0.0609, lam2=0.06090001,
+                estimate_lambda=False)
+
+    if method == "two_step":
+        # A result saved by an older version must also fail explicitly.
+        ordinary = fit_dns(panel, maturities, lam=0.0609, lam2=0.025)
+        legacy = replace(ordinary, loadings=weak, lam2=0.06090001)
+        spread = pd.DataFrame({"10 Yr": [1.], "3 Mo": [-1.]}, index=[12])
+        with pytest.raises(ValueError, match="numerically unidentified"):
+            legacy.forecast_contrast(spread, observed=False)
+        with pytest.raises(ValueError, match="numerically unidentified"):
+            legacy.forecast(12)
+
+
+def test_kalman_rejects_unidentified_optimizer_proposal(monkeypatch):
+    from types import SimpleNamespace
+    from puremacro.asset_pricing import yield_curve
+
+    panel, taus, *_ = _simulate_dns(T=35)
+    lam, lam2 = 0.0609, 0.025
+
+    def propose_nearly_equal_decays(objective, initial, *, bounds, **kwargs):
+        # Recover the optimizer's common log-decay scale from its two upper
+        # bounds, then force the second curvature loading next to the first.
+        scale = np.log(lam / lam2) / (bounds[-1][1] - bounds[-2][1])
+        proposal = initial.copy()
+        proposal[-1] = np.log((lam + 1e-6) / lam2) / scale
+        assert objective(proposal) > 1e7
+        return SimpleNamespace(x=proposal, success=True)
+
+    monkeypatch.setattr(yield_curve, "minimize", propose_nearly_equal_decays)
+    fit = fit_dns(panel, taus, method="kalman", lam=lam, lam2=lam2, estimate_lambda=True)
+    assert fit.lam2 == lam2
+    assert not fit.converged
+    assert fit.forecast_contrast(pd.DataFrame({"y_120m": [1.]}, index=[12])).std > 0
 
 
 def test_exact_svensson_factor_recovery_from_noiseless_yields():

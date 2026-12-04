@@ -9,6 +9,27 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## 7.0.0rc1 (2026-12-03)
+
+**The first 7.0 release candidate adds exact linear restrictions on VAR forecast paths and prediction intervals for yield spreads and averages.**
+
+### Added
+
+- Pass `LinearPathCondition` to a VAR conditional forecast or structural scenario to fix a weighted sum, spread or average across variables and horizons. The MCP tool accepts the same restrictions as JSON terms. [VAR scenario guide](docs/var_scenarios.md)
+- Use `forecast_dns_contrast` or `DNSResult.forecast_contrast` to compute a Gaussian prediction interval for a weighted sum of Dynamic Nelson–Siegel or Svensson yields across maturities and dates. The result reports the contributions of terminal-state, factor-innovation and measurement uncertainty. A U.S. Treasury backtest compares observed interval coverage and forecast errors with persistence at one, three and six months. [Yield curve guide](docs/yield_curve.md) · [Backtest and replication instructions](tools/reference_validation/treasury_spread/README.md)
+
+### Fixed
+
+- With unconditional non-driving shocks, a VAR scenario now reports `infeasible` when the driving shocks match the target mean but cannot enforce the restriction for every realization. VAR forecast bands also retain small variances when the series are measured in small units.
+- Joint restrictions on variables with different units now retain independent shock directions. For example, expressing GDP in dollars or trillions yields the same feasibility decision, implied shocks and yield covariance when a scenario also fixes a yield spread.
+- Scenario intervals now use the conditional covariance even when a high-variance shock is pinned. Large finite variances are preserved, and a forecast whose mean or covariance exceeds floating-point range raises an error.
+- A large shock needed by one VAR restriction no longer masks contradictory targets or unsupported shocks in another. Fixing every driving shock removes its contribution to forecast variance.
+- Nelson–Siegel and Svensson fits and forecasts now raise an identification error when the maturity panel cannot distinguish the factors accurately enough to propagate covariance. Nearly equal Svensson decay rates could otherwise produce a zero-width spread interval.
+
+### Validation
+
+- A second Treasury spread backtest extends the original design through November 2026. For the 17 new six-month forecasts, the model's RMSE was 52.07 basis points compared with 40.28 for the last observed spread. The nominal 90% model interval covered 15 of 17 outcomes. [Data and replication](tools/reference_validation/treasury_spread/README.md)
+
 ## 6.7.0 (2026-12-01)
 
 **Waggoner–Zha / Antolín-Díaz–Petrella–Rubio-Ramírez VAR conditional forecasts

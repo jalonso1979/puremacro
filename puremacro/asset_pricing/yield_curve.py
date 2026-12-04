@@ -19,13 +19,14 @@ Diebold, F.X., Rudebusch, G.D. and Aruoba, S.B. (2006). The macroeconomy and
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
 from scipy.linalg import solve_discrete_lyapunov
 from scipy.optimize import minimize, minimize_scalar
+from scipy.special import erfinv
 
 from ..inference._results import _ReportMixin
 from ..state_space import StateSpaceModel, kalman_filter, kalman_smoother
@@ -35,10 +36,12 @@ from ._results import _finish, _new_ax
 __all__ = [
     "DNSResult",
     "DNSForecastResult",
+    "DNSForecastContrastResult",
     "nelson_siegel_loadings",
     "svensson_loadings",
     "fit_dns",
     "forecast_dns",
+    "forecast_dns_contrast",
 ]
 
 _DEFAULT_LAMBDA = 0.0609
@@ -65,7 +68,7 @@ def _validate_positive_scalar(value: Any, name: str) -> float:
     """Validate a finite strictly positive real scalar, rejecting bools/strings."""
     if isinstance(value, (bool, np.bool_, str, bytes)) or np.ndim(value) != 0:
         raise ValueError(f"{name} must be a finite positive scalar; got {value!r}")
-    if isinstance(value, complex):
+    if np.iscomplexobj(value):
         raise ValueError(f"{name} must be real-valued; got {value!r}")
     try:
         out = float(value)
@@ -125,7 +128,8 @@ def _validate_yields(
     if isinstance(yields, pd.DataFrame):
         if yields.empty:
             raise ValueError("yields must be a non-empty 2-D DataFrame or array")
-        if yields.columns.has_duplicates:
+        names = pd.Index([str(c) for c in yields.columns])
+        if names.has_duplicates:
             raise ValueError("yields must have unique column names")
         if isinstance(yields.index, pd.DatetimeIndex):
             if yields.index.hasnans:
@@ -143,7 +147,7 @@ def _validate_yields(
         df = pd.DataFrame(
             arr.copy(),
             index=yields.index.copy(),
-            columns=[str(c) for c in yields.columns],
+            columns=names,
         )
     else:
         if isinstance(yields, pd.Series):
@@ -316,6 +320,18 @@ def _build_loadings(
     return svensson_loadings(maturities, lam, lam2)
 
 
+def _check_factor_identification(loadings: np.ndarray) -> None:
+    # All factors are in yield units. Recovering Q from the yield panel can
+    # amplify roundoff by cond(loadings)**2. Require eps * cond**2 <= eps**(1/3)
+    # before propagating that covariance through the factor dynamics.
+    singular = np.linalg.svd(loadings, compute_uv=False)
+    if singular[-1] <= np.cbrt(np.finfo(float).eps) * singular[0]:
+        raise ValueError(
+            "yield-curve factors are numerically unidentified on these maturities; "
+            "check the maturity range and decay rates"
+        )
+
+
 def _factor_names(lam2: float | None) -> tuple[str, ...]:
     if lam2 is None:
         return ("level", "slope", "curvature")
@@ -325,6 +341,37 @@ def _factor_names(lam2: float | None) -> tuple[str, ...]:
 # ---------------------------------------------------------------------------
 # Result containers
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DNSForecastContrastResult(_ReportMixin):
+    """Gaussian prediction interval for a weighted sum of future yields.
+
+    The three variance contributions are in squared units of the contrast.
+    The status is inherited from the fit. All moments condition on its parameters.
+    """
+
+    mean: float
+    std: float
+    lower: float
+    upper: float
+    level: float
+    initial_state_variance: float
+    innovation_variance: float
+    measurement_variance: float
+    observed: bool
+    status: str
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """Return the prediction and its variance decomposition as one row."""
+        return pd.DataFrame([asdict(self)])
+
+    def summary(self) -> str:
+        """Return a labeled prediction interval in the units of the contrast."""
+        target = "observed" if self.observed else "latent"
+        return (f"{target.capitalize()} yield contrast {self.mean:.6g}, "
+                f"{self.level:.1%} prediction interval [{self.lower:.6g}, {self.upper:.6g}] "
+                f"(fit status {self.status})")
 
 
 @dataclass(frozen=True)
@@ -562,6 +609,12 @@ class DNSResult(_ReportMixin):
         """Forecast factors and yield curves ``1 .. horizon`` steps ahead."""
         return forecast_dns(self, horizon)
 
+    def forecast_contrast(
+        self, weights: pd.DataFrame, *, level: float = 0.90, observed: bool = True
+    ) -> DNSForecastContrastResult:
+        """Forecast a weighted sum over maturities and dates with its prediction interval."""
+        return forecast_dns_contrast(self, weights, level=level, observed=observed)
+
     def to_dataframe(self, kind: str = "factors") -> pd.DataFrame:
         """Return tidy DataFrame view: ``'factors'``, ``'loadings'``, ``'fitted'``, ``'residuals'``, or ``'summary'``."""
         if kind == "factors":
@@ -751,6 +804,10 @@ def _optimize_cs_lambda(
 
     def rss(log_lam: float) -> float:
         Z = nelson_siegel_loadings(maturities, float(np.exp(log_lam)))
+        try:
+            _check_factor_identification(Z)
+        except ValueError:
+            return np.inf
         f = np.linalg.lstsq(Z, y.T, rcond=None)[0].T
         diff = y - f @ Z.T
         return float(np.sum(diff * diff))
@@ -891,9 +948,7 @@ def _fit_two_step_core(
         lam_use = _optimize_cs_lambda(y, maturities)
 
     Z = _build_loadings(maturities, lam_use, lam2)
-    K = Z.shape[1]
-    if int(np.linalg.matrix_rank(Z)) < K:
-        raise ValueError("factor loadings matrix is rank deficient; check maturities and decay parameter(s)")
+    _check_factor_identification(Z)
     f_ols = np.linalg.lstsq(Z, y.T, rcond=None)[0].T
     A, c, Q, var_res = _fit_factor_dynamics_ols(f_ols, factor_dynamics)
     resid = y - f_ols @ Z.T
@@ -935,8 +990,7 @@ def _fit_kalman_ml(
     def _init_at(lam_cand: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
         Z_c = _build_loadings(maturities, lam_cand, lam2)
         K_c = Z_c.shape[1]
-        if int(np.linalg.matrix_rank(Z_c)) < K_c:
-            raise ValueError("factor loadings matrix is rank deficient")
+        _check_factor_identification(Z_c)
         f_c = np.linalg.lstsq(Z_c, y.T, rcond=None)[0].T
         A_c, c_c, Q_c, _ = _fit_factor_dynamics_ols(f_c, factor_dynamics)
         rho_c = _spectral_radius(A_c)
@@ -1065,13 +1119,17 @@ def _fit_kalman_ml(
 
     def _neg_mean_ll(theta: np.ndarray) -> float:
         mu_v, A_v, Q_v, h_v, lam_v, lam2_v = _unpack(theta)
-        if lam2_v is not None and abs(lam_v - lam2_v) <= 1e-6 * max(lam_v, lam2_v):
-            return 1e8 + 1e4
         rho_v = _spectral_radius(A_v)
         if not np.isfinite(rho_v) or rho_v >= _STATIONARITY_BOUND:
             excess = (rho_v - _STATIONARITY_BOUND) if np.isfinite(rho_v) else 10.0
             return 1e8 + 1e4 * (excess ** 2)
-        Z_v = _build_loadings(maturities, lam_v, lam2_v)
+        Z_v = Z0
+        if estimate_lam:
+            Z_v = _build_loadings(maturities, lam_v, lam2_v)
+            try:
+                _check_factor_identification(Z_v)
+            except ValueError:
+                return 1e8 + 1e4
         c_v = (np.eye(K) - A_v) @ mu_v
         evaluated = _eval_stationary_ll(y, A_v, c_v, Q_v, Z_v, h_v)
         if evaluated is None:
@@ -1090,7 +1148,13 @@ def _fit_kalman_ml(
     mu_f, A_f, Q_f, h_f, lam_f, lam2_f = _unpack(opt.x)
     c_f = (np.eye(K) - A_f) @ mu_f
     Z_f = _build_loadings(maturities, lam_f, lam2_f)
-    eval_f = _eval_stationary_ll(y, A_f, c_f, Q_f, Z_f, h_f)
+    try:
+        _check_factor_identification(Z_f)
+    except ValueError:
+        eval_f = None
+    else:
+        eval_f = _eval_stationary_ll(y, A_f, c_f, Q_f, Z_f, h_f)
+    converged = bool(opt.success and eval_f is not None)
 
     if eval_f is None or eval_f[0] < ll_em:
         # Retain strictly better EM solution if line search exited early, while
@@ -1114,7 +1178,6 @@ def _fit_kalman_ml(
     P_last = 0.5 * (P_last + P_last.T)
 
     rho_f = _spectral_radius(A_f)
-    converged = bool(opt.success)
     if not converged:
         status = "not_converged"
     elif not np.isfinite(rho_f) or rho_f >= 1.0:
@@ -1196,6 +1259,12 @@ def fit_dns(
     DNSResult
         Frozen dataclass containing extracted factors, loadings, state-space
         transition/covariance matrices, diagnostics, and presentation methods.
+
+    Raises
+    ------
+    ValueError
+        If the maturity schedule and decay rates make the factor loading
+        matrix too ill-conditioned for reliable covariance calculations.
 
     References
     ----------
@@ -1361,6 +1430,7 @@ def forecast_dns(res: DNSResult, horizon: int) -> DNSForecastResult:
     if not isinstance(res, DNSResult):
         raise ValueError(f"res must be a DNSResult instance; got {type(res).__name__}")
     h_max = _validate_positive_int(horizon, "horizon", minimum=1)
+    _check_factor_identification(res.loadings)
 
     K = len(res.factor_names)
     m = len(res.maturity_names)
@@ -1402,4 +1472,88 @@ def forecast_dns(res: DNSResult, horizon: int) -> DNSForecastResult:
         method=res.method,
         factor_dynamics=res.factor_dynamics,
         status=res.status,
+    )
+
+
+def forecast_dns_contrast(
+    res: DNSResult, weights: pd.DataFrame, *, level: float = 0.90, observed: bool = True
+) -> DNSForecastContrastResult:
+    """Forecast the sum of future yields times their signed weights.
+
+    Rows of ``weights`` are distinct, one-based integer forecast horizons and
+    columns are maturity labels from the fitted panel. Omitted dates and
+    maturities have weight zero. Weights need not sum to one. Set
+    ``observed=False`` for the latent curve. The central Gaussian prediction
+    interval conditions on the estimated parameters. Two-step fits also treat
+    the terminal cross-sectional factor estimate as known.
+
+    Shared factor innovations induce dependence across maturities and dates.
+    The backward recursion aggregates exposure to each innovation before
+    computing its variance, without constructing a joint yield covariance.
+    """
+    if not isinstance(res, DNSResult):
+        raise ValueError("res must be a DNSResult")
+    if not isinstance(observed, (bool, np.bool_)):
+        raise ValueError("observed must be a boolean")
+    level = _validate_positive_scalar(level, "level")
+    if level >= 1:
+        raise ValueError("level must lie strictly between zero and one")
+    if not isinstance(weights, pd.DataFrame) or weights.empty:
+        raise ValueError("weights must be a non-empty DataFrame")
+    labels = pd.Index([str(c) for c in weights.columns])
+    if not weights.index.is_unique or not labels.is_unique:
+        raise ValueError("weights must have unique horizons and maturity labels")
+    horizons = [_validate_positive_int(h, "horizon") for h in weights.index]
+    if not labels.isin(res.maturity_names).all():
+        raise ValueError(f"unknown maturity in weights; expected labels from {res.maturity_names}")
+    if any(dtype.kind not in "iuf" for dtype in weights.dtypes):
+        raise ValueError("weights must be real numeric values")
+    values = weights.to_numpy(dtype=float, na_value=np.nan)
+    if not np.isfinite(values).all():
+        raise ValueError("weights must be finite")
+    _check_factor_identification(res.loadings)
+
+    # Integrate out each gap between successive requested dates. A block of
+    # length d maps f to B f + b + u, where Var(u) = V. Doubling gives the
+    # same transition for 2d even when I - A is singular.
+    rows = sorted(np.flatnonzero(values.any(axis=1)).tolist(), key=horizons.__getitem__)
+    previous = [0] + [horizons[i] for i in rows[:-1]]
+    gaps = [horizons[i] - start for i, start in zip(rows, previous)]
+    blocks = [(res.A, res.c, res.Q)]
+    for _ in range(1, max(gaps, default=0).bit_length()):
+        B, b, V = blocks[-1]
+        blocks.append((B @ B, b + B @ b, V + B @ V @ B.T))
+
+    columns = pd.Index(res.maturity_names).get_indexer(labels)
+    factor_weights = values @ res.loadings[columns]
+    measurement_variance = 0.0
+    if observed:
+        noise = res.H[np.ix_(columns, columns)]
+        measurement_variance = float(np.sum((values @ noise) * values))
+    exposure = np.zeros(len(res.factor_names))
+    mean = innovation_variance = 0.0
+    for row, gap in zip(reversed(rows), reversed(gaps)):
+        exposure += factor_weights[row]
+        for power in range(gap.bit_length()):
+            if gap & (1 << power):
+                B, b, V = blocks[power]
+                mean += float(exposure @ b)
+                innovation_variance += float(exposure @ V @ exposure)
+                exposure = B.T @ exposure
+    mean += float(exposure @ res.filtered_factors.iloc[-1].to_numpy())
+    initial_variance = float(exposure @ res.P_last @ exposure)
+    if not np.isfinite([mean, innovation_variance, measurement_variance, initial_variance]).all():
+        raise ValueError("forecast contrast exceeds the numerical range of the fitted dynamics")
+    # Fitted covariance matrices can be singular. Remove negative roundoff.
+    initial_variance = max(0.0, initial_variance)
+    innovation_variance = max(0.0, innovation_variance)
+    measurement_variance = max(0.0, measurement_variance)
+    std = float(np.sqrt(initial_variance + innovation_variance + measurement_variance))
+    radius = float(np.sqrt(2.0) * erfinv(level) * std)
+    if not np.isfinite([mean - radius, mean + radius]).all():
+        raise ValueError("forecast interval exceeds the numerical range")
+    return DNSForecastContrastResult(
+        mean=mean, std=std, lower=mean - radius, upper=mean + radius, level=level,
+        initial_state_variance=initial_variance, innovation_variance=innovation_variance,
+        measurement_variance=measurement_variance, observed=bool(observed), status=res.status,
     )

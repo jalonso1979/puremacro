@@ -8,8 +8,7 @@ gaussianos (Waggoner y Zha, 1999) y análisis de escenarios estructurales
 a partir de cualquier resultado `VarEstimateResult` estimado mediante
 `puremacro.var.estimate.estimate_var` (`fit_var`).
 
-Todo el código de esta página se ejecuta sin conexión a internet con datos
-sintéticos. Ejecute los bloques en orden dentro de una misma sesión de Python.
+Todo el código de esta página se ejecuta sin conexión con datos simulados y un panel mensual de Estados Unidos incluido en el paquete. Ejecute los bloques en orden dentro de una misma sesión de Python.
 
 ---
 
@@ -34,8 +33,7 @@ $\Phi_k = \sum_{j=1}^{\min(k, p)} \Phi_{k-j} A_j$.
 
 ### 1.1 Restricciones exactas e inversión de norma mínima
 
-Sea $S \in \mathbb{R}^{k \times nH}$ la matriz que selecciona las coordenadas
-condicionadas, de modo que las restricciones exactas $S y = f$ se expresan como:
+Las filas de $S \in \mathbb{R}^{k \times nH}$ pueden seleccionar una coordenada o combinar varias fechas y variables mediante ponderaciones. Las condiciones $S y = f$ implican
 
 $$R \varepsilon = r, \qquad R := S M, \quad r := f - S \mu$$
 
@@ -87,11 +85,9 @@ Antes de invertir $R_F$, tanto `conditional_forecast` como
 `structural_scenario` examinan los valores singulares de $R_F$ y el residuo de
 proyección, y **nunca** recurren silenciosamente a mínimos cuadrados:
 
-| `status` | Significado | `condition_residual` |
-|---|---|---|
-| `"exact"` | $R_F$ tiene rango completo $k$ y las condiciones se cumplen exactamente | $< 10^{-10}$ |
-| `"rank_deficient"` | $R_F$ tiene rango $< k$ (condiciones duplicadas o colineales) pero consistentes | $< 10^{-10}$ |
-| `"infeasible"` | Condiciones contradictorias o inalcanzables; las sendas condicionales son `NaN` | $> 0$ |
+Una solución `exact` tiene rango fila completo. Una solución `rank_deficient` cumple restricciones redundantes y consistentes. En 7.0.0rc1, el resultado `infeasible` también cubre el caso en el que los choques permitidos pueden alcanzar la media objetivo pero no compensar cada realización de los demás choques. Consulte `condition_residual` para el error máximo en la media y `non_driving_residual` para la mayor carga residual de un choque no conductor de una desviación estándar. Ambos se expresan en las unidades originales de las restricciones.
+
+Por ejemplo, dos restricciones que fijen la misma tasa en 1 % y 2 % son incompatibles, por grande que sea el choque necesario para alcanzar otra meta de PIB. Si las ecuaciones son consistentes, pero la aritmética de punto flotante no permite reproducir la trayectoria con la precisión requerida, el programa lanza `ValueError`.
 
 ---
 
@@ -175,3 +171,29 @@ scen_combo = structural_scenario(
 tidy = scen_combo.to_frame()
 print(tidy.head(6))
 ```
+
+## 4. Condicionar el pronóstico a una media trimestral
+
+En 7.0.0rc1, cada `LinearPathCondition` fija una suma ponderada de observaciones futuras. Puede combinarla con `conditions` tanto en `conditional_forecast` como en `structural_scenario`. Los pesos de signos opuestos definen diferenciales o variaciones entre fechas.
+
+¿Cuánto habría cambiado el pronóstico de desempleo de diciembre de 2019 al conocer la tasa media de fondos federales de 2020 T2? Estimamos un VAR(6) hasta diciembre y usamos la media observada de abril a junio como información adicional. Las tasas se expresan en puntos porcentuales.
+
+```python
+from puremacro.datasets import load_macro_monthly
+from puremacro.var import LinearPathCondition, conditional_forecast, fit_var
+
+panel = load_macro_monthly()[["unemployment_rate", "fed_funds"]]
+history = panel.loc["1985-01":"2019-12"]
+model = fit_var(history, p=6)
+target = panel.loc["2020-04":"2020-06", "fed_funds"].mean()
+average = LinearPathCondition({("fed_funds", h): 1 / 3 for h in (4, 5, 6)}, target)
+scenario = conditional_forecast(model, history, 6, linear_conditions=[average])
+
+assert scenario.status == "exact"
+assert np.isclose(scenario.conditional.loc[4:6, "fed_funds"].mean(), target)
+print(scenario.unconditional.loc[6, "unemployment_rate"],
+      scenario.conditional.loc[6, "unemployment_rate"],
+      panel.loc["2020-06", "unemployment_rate"])
+```
+
+En los datos incluidos (420 meses de estimación), conocer la media trimestral de 0,06 % eleva el pronóstico de desempleo de junio de 3,80 % a 4,11 %. El valor observado fue 11,0 %. El VAR puede asignar tasas distintas a cada mes, incluso una tasa negativa en junio. El ejercicio utiliza datos revisados y una media conocida a posteriori. Para estimar el efecto causal de una intervención monetaria se necesitarían supuestos de identificación adicionales.

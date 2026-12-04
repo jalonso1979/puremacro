@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+from scipy.linalg import lu_factor, qr, solve_triangular
 from scipy.stats import norm
 
 from puremacro._linalg import safe_cholesky
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 __all__ = [
+    "LinearPathCondition",
     "ConditionalForecastResult",
     "var_forecast",
     "conditional_forecast",
@@ -50,6 +52,19 @@ _RANK_RTOL = 1e-12
 _CONS_RTOL = 1e-10
 _VALID_STATUSES = frozenset({"exact", "rank_deficient", "infeasible"})
 _VALID_NON_DRIVING = frozenset({"unconditional", "zero"})
+
+
+@dataclass(frozen=True)
+class LinearPathCondition:
+    """Hard equality between a weighted sum of future observables and a target.
+
+    Each key in ``weights`` is a (variable name or zero-based index, horizon)
+    pair. Horizons start at one. For example, weights of 0.25 on the next
+    four quarterly rates constrain their arithmetic average.
+    """
+
+    weights: Mapping[tuple[str | int, int], float]
+    target: float
 
 
 @dataclass(frozen=True)
@@ -103,6 +118,13 @@ class ConditionalForecastResult:
         Maximum absolute constraint violation ``max |R_F eps_F* - r_tilde|``.
     conditions : tuple[tuple[str, int, float], ...]
         Normalized hard observable conditions ``(var_name, horizon, value)``.
+    linear_conditions : tuple[LinearPathCondition, ...]
+        Weighted path restrictions in the caller's units with resolved variable names.
+    non_driving_residual : float
+        Maximum absolute loading on a non-driving shock left in any restriction
+        after the driving-shock adjustment, in the original restriction units.
+        A material loading makes an unconditional non-driving scenario
+        infeasible even when the conditional mean can meet its target.
     free_shocks : tuple[int, ...]
         Zero-based indices of structural shocks allowed to adjust freely.
     horizon : int
@@ -136,6 +158,8 @@ class ConditionalForecastResult:
     rank: int = 0
     n_conditions: int = 0
     non_driving: str = "unconditional"
+    linear_conditions: tuple[LinearPathCondition, ...] = ()
+    non_driving_residual: float = 0.0
 
     def __post_init__(self) -> None:
         if self.status not in _VALID_STATUSES:
@@ -243,15 +267,25 @@ class ConditionalForecastResult:
             f"Non-driving shocks  : {self.non_driving}",
             f"Status              : {self.status} (rank {self.rank} / {self.n_conditions} conditions)",
             f"Condition residual  : {self.condition_residual:.3e}",
+            f"Non-driving residual: {self.non_driving_residual:.3e}",
             f"Modesty KL / APR q  : KL = {kl:.6f}, q = {q_val:.6f} "
             f"(||eps*||_2 = {l2_norm:.4f}, max |eps*| = {max_shock:.4f})",
             "-" * 78,
         ]
-        if self.conditions:
+        if self.conditions or self.linear_conditions:
             lines.append("Conditions:")
             for var, h, target in self.conditions:
                 realized = float(self.conditional.loc[h, var])
                 lines.append(f"  ({var}, h={h}): target={target:.6g}, realized={realized:.6g}")
+            for condition in self.linear_conditions:
+                terms = [
+                    f"{weight:g}*{var}[{h}]" for (var, h), weight in condition.weights.items()
+                ]
+                realized = sum(
+                    weight * float(self.conditional.loc[h, var])
+                    for (var, h), weight in condition.weights.items()
+                )
+                lines.append(f"  {' + '.join(terms)}: target={condition.target:.6g}, realized={realized:.6g}")
         else:
             lines.append("Conditions: (none)")
 
@@ -283,12 +317,12 @@ class ConditionalForecastResult:
             bad = [v for v in plot_vars if v not in self.var_names]
             if bad:
                 raise ValueError(f"Unknown variable(s) in plot: {bad}; expected subset of {self.var_names}")
-        elif self.conditions:
-            seen: list[str] = []
-            for v, _, _ in self.conditions:
-                if v not in seen:
-                    seen.append(v)
-            plot_vars = seen
+        elif self.conditions or self.linear_conditions:
+            named_vars = [v for v, _, _ in self.conditions]
+            named_vars.extend(
+                str(var) for cond in self.linear_conditions for var, _ in cond.weights
+            )
+            plot_vars = list(dict.fromkeys(named_vars))
         else:
             plot_vars = list(self.var_names[: min(4, len(self.var_names))])
 
@@ -547,6 +581,20 @@ def _build_stacked_impact(
     return M
 
 
+def _finite_value(raw: Any, label: str) -> float:
+    if isinstance(raw, (bool, np.bool_)):
+        raise ValueError(f"{label} must be numeric, got bool.")
+    if np.iscomplexobj(raw) or np.ndim(raw) != 0:
+        raise ValueError(f"{label} must be a real scalar.")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a finite float, got {raw!r}.") from exc
+    if not np.isfinite(value):
+        raise ValueError(f"{label} must be finite, got {value!r}.")
+    return value
+
+
 def _parse_conditions(
     conditions: Mapping[tuple[str | int, int], float],
     var_names: tuple[str, ...],
@@ -576,21 +624,47 @@ def _parse_conditions(
             raise ValueError(
                 f"Condition horizon {h_int} out of range 1..{horizon}."
             )
-        if isinstance(raw_val, (bool, np.bool_)):
-            raise ValueError(f"Condition value for {key!r} must be numeric, got bool.")
-        try:
-            val = float(raw_val)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"Condition value for {key!r} must be a finite float, got {raw_val!r}."
-            ) from exc
-        if not np.isfinite(val):
-            raise ValueError(
-                f"Condition value for {key!r} must be finite, got {val!r}."
-            )
+        val = _finite_value(raw_val, f"Condition value for {key!r}")
         parsed.append((var_idx, h_int, val))
         normalized.append((var_names[var_idx], h_int, val))
     return parsed, tuple(normalized)
+
+
+def _restriction_system(
+    conditions: Mapping[tuple[str | int, int], float] | None,
+    linear_conditions: Sequence[LinearPathCondition],
+    names: tuple[str, ...],
+    horizon: int,
+) -> tuple[
+    np.ndarray, np.ndarray, tuple[tuple[str, int, float], ...], tuple[LinearPathCondition, ...]
+]:
+    """Build restriction rows in horizon-major order, retaining user units."""
+    n = len(names)
+    points, point_metadata = _parse_conditions({} if conditions is None else conditions, names, n, horizon)
+    if not isinstance(linear_conditions, Sequence) or isinstance(linear_conditions, (str, bytes)):
+        raise ValueError("linear_conditions must be a sequence of LinearPathCondition objects.")
+    k = len(points) + len(linear_conditions)
+    S = np.zeros((k, n * horizon))
+    targets = np.empty(k)
+    for row, (var, h, target) in enumerate(points):
+        S[row, (h - 1) * n + var] = 1.0
+        targets[row] = target
+
+    linear_metadata: list[LinearPathCondition] = []
+    for row, condition in enumerate(linear_conditions, start=len(points)):
+        if not isinstance(condition, LinearPathCondition):
+            raise ValueError("Each linear_conditions entry must be a LinearPathCondition.")
+        terms, named = _parse_conditions(condition.weights, names, n, horizon)
+        weights: dict[tuple[str | int, int], float] = {(v, h): w for v, h, w in named}
+        if len(weights) != len(terms):
+            raise ValueError("LinearPathCondition has duplicate terms for the same variable and horizon.")
+        if not any(weights.values()):
+            raise ValueError("LinearPathCondition must have at least one nonzero weight.")
+        for var, h, weight in terms:
+            S[row, (h - 1) * n + var] = weight
+        targets[row] = _finite_value(condition.target, "LinearPathCondition target")
+        linear_metadata.append(LinearPathCondition(weights, float(targets[row])))
+    return S, targets, point_metadata, tuple(linear_metadata)
 
 
 def _resolve_free_shocks(
@@ -777,12 +851,46 @@ def _compute_modesty(
     }
 
 
+def _compatible_scenario_rhs(
+    driving: np.ndarray,
+    row_space: np.ndarray,
+    rhs: np.ndarray,
+    target_roundoff: np.ndarray,
+) -> bool:
+    """Test the redundant equations in restriction coordinates, independently of shock units."""
+    n_rows, rank = driving.shape[0], row_space.shape[0]
+    if rank == n_rows:
+        return True
+    if rank == 0:
+        return bool(np.all(np.abs(rhs[:, 0]) <= target_roundoff) and not np.any(rhs[:, 1:]))
+
+    # Select independent columns, then pivot within those columns to express
+    # each remaining row as a combination of the independent rows. Compute
+    # the relations from the original coefficients to retain structural zeros.
+    _, columns = qr(row_space, pivoting=True, mode="r")
+    factors, pivots = lu_factor(driving[:, columns[:rank]])
+    order = np.arange(n_rows)
+    for i, pivot in enumerate(pivots):
+        order[i], order[pivot] = order[pivot], order[i]
+    # P * driving[:, columns[:rank]] = L * U. The relations between rows
+    # are identical in L, so the upper factor cancels from the calculation.
+    basis, other = order[:rank], order[rank:]
+    relations = solve_triangular(
+        factors[:rank].T, factors[rank:].T, lower=False, unit_diagonal=True,
+    ).T
+    difference = rhs[other] - relations @ rhs[basis]
+    tolerance = _CONS_RTOL * np.abs(rhs[other]) + np.abs(relations) @ (_CONS_RTOL * np.abs(rhs[basis]))
+    tolerance[:, 0] += target_roundoff[other] + np.abs(relations) @ target_roundoff[basis]
+    return bool(np.all(np.abs(difference) <= tolerance))
+
+
 def _solve_scenario(
     res: VarEstimateResult,
     history: np.ndarray | pd.DataFrame,
     horizon: int,
-    conditions: Mapping[tuple[str | int, int], float],
+    conditions: Mapping[tuple[str | int, int], float] | None,
     *,
+    linear_conditions: Sequence[LinearPathCondition],
     B0: np.ndarray | None,
     free_shocks: Sequence[str | int] | None,
     shock_paths: Any,
@@ -809,7 +917,7 @@ def _solve_scenario(
         if not np.isfinite(B0_arr).all():
             raise ValueError("B0 contains non-finite values.")
 
-    parsed_conds, norm_conds = _parse_conditions(conditions, var_names, n, H)
+    S, f_vec, norm_conds, norm_linear = _restriction_system(conditions, linear_conditions, var_names, H)
     free_idx = _resolve_free_shocks(free_shocks, var_names, n)
     pinned_mask, pinned_vals = _parse_shock_paths(shock_paths, var_names, n, H)
     band_levels = _parse_bands(bands)
@@ -841,71 +949,82 @@ def _solve_scenario(
 
     y_base = mu.ravel() + (M[:, pinned_arr] @ eps_pinned if pinned_arr.size else np.zeros(H * n, dtype=float))
 
-    k = len(parsed_conds)
-    m_F = int(free_arr.size)
-    m_N = int(nondriving_arr.size)
-
-    S = np.zeros((k, H * n), dtype=float)
-    f_vec = np.zeros(k, dtype=float)
-    for row_idx, (var_idx, h_int, val) in enumerate(parsed_conds):
-        S[row_idx, (h_int - 1) * n + var_idx] = 1.0
-        f_vec[row_idx] = val
-
+    # Normalize complete equations, including targets, so changing the units
+    # of an average or spread cannot alter the SVD rank or feasibility gate.
+    row_scale = np.max(np.abs(S), axis=1)
+    S = S / row_scale[:, None]
+    f_vec = f_vec / row_scale
     R = S @ M
-    R_F = R[:, free_arr] if k > 0 and m_F > 0 else np.zeros((k, m_F), dtype=float)
-    R_N = R[:, nondriving_arr] if k > 0 and m_N > 0 else np.zeros((k, m_N), dtype=float)
+    if norm_linear:
+        # A spread can cancel a structural loading exactly. Discard dot-product
+        # roundoff there before an SVD interprets it as the only driving direction.
+        weighted_rows = S[len(norm_conds):]
+        loadings = R[len(norm_conds):]
+        terms_per_row = np.count_nonzero(weighted_rows, axis=1)[:, None]
+        dot_error = terms_per_row * np.finfo(float).eps * (np.abs(weighted_rows) @ np.abs(M))
+        loadings[np.abs(loadings) <= dot_error] = 0.0
+    R_F, R_N = R[:, free_arr], R[:, nondriving_arr]
+    k, m_F = R_F.shape
+    m_N = nondriving_arr.size
     r_tilde = f_vec - S @ y_base
+    if not np.isfinite(R).all() or not np.isfinite(r_tilde).all():
+        raise ValueError("Normalized restriction matrix and targets must be finite.")
 
-    # Rank and consistency gate on R_F eps_F = r_tilde (never silent LS fallback).
-    if k == 0:
-        rank = 0
-        status = "exact"
-        condition_residual = 0.0
-        eps_F = np.zeros(m_F, dtype=float)
-        Vt_r = np.zeros((0, m_F), dtype=float)
-        R_F_pinv = np.zeros((m_F, 0), dtype=float)
-    elif m_F == 0:
-        rank = 0
-        eps_F = np.empty(0, dtype=float)
-        Vt_r = np.zeros((0, 0), dtype=float)
-        R_F_pinv = np.zeros((0, k), dtype=float)
-        condition_residual = float(np.max(np.abs(r_tilde)))
-        cons_tol = _CONS_RTOL * max(float(np.max(np.abs(f_vec))), float(np.max(np.abs(r_tilde))), 1e-15)
-        status = "infeasible" if condition_residual > cons_tol else "rank_deficient"
-    else:
-        U, sv, Vt = np.linalg.svd(R_F, full_matrices=False)
-        s_max = float(sv[0]) if sv.size else 0.0
-        if s_max == 0.0:
-            rank = 0
-            U_r = np.zeros((k, 0), dtype=float)
-            s_r = np.zeros(0, dtype=float)
-            Vt_r = np.zeros((0, m_F), dtype=float)
-            R_F_pinv = np.zeros((m_F, k), dtype=float)
-            eps_F = np.zeros(m_F, dtype=float)
-        else:
-            rank_rtol = max(_RANK_RTOL, float(max(k, m_F)) * float(np.finfo(float).eps))
-            rank = int(np.sum(sv > rank_rtol * s_max))
-            U_r = U[:, :rank]
-            s_r = sv[:rank]
-            Vt_r = Vt[:rank, :]
-            R_F_pinv = Vt_r.T @ ((1.0 / s_r)[:, None] * U_r.T)
-            eps_F = Vt_r.T @ ((U_r.T @ r_tilde) / s_r)
+    # Put each restriction in units of its largest driving-shock loading.
+    # Otherwise a GDP target in dollars can erase an independent yield target
+    # in the SVD rank test. Keep diagnostics in the original restriction units.
+    driving_scale = np.max(np.abs(R_F), axis=1, initial=0.0)
+    driving_scale[driving_scale == 0.0] = 1.0
+    scaled_driving = R_F / driving_scale[:, None]
+    U, sv, Vt = np.linalg.svd(scaled_driving, full_matrices=False)
+    rank_rtol = max(_RANK_RTOL, max(k, m_F) * np.finfo(float).eps)
+    rank = int(np.sum(sv > rank_rtol * sv.max(initial=0.0)))
+    Vt_r = Vt[:rank]
+    # The first right-hand side sets the mean. Under APR each further column
+    # asks the driving shocks to offset one unrestricted non-driving shock.
+    # Feasibility must hold for every column, including when the mean is zero.
+    random_non_driving = non_driving == "unconditional" and m_N > 0
+    rhs = np.column_stack((r_tilde, R_N)) if random_non_driving else r_tilde[:, None]
 
-        res_vec = R_F @ eps_F - r_tilde
-        condition_residual = float(np.max(np.abs(res_vec)))
-        err_scale = max(
-            float(np.max(np.abs(r_tilde))),
-            float(np.max(np.abs(f_vec))),
-            float(s_max * np.linalg.norm(eps_F)) if rank > 0 else 0.0,
-            1e-15,
-        )
-        cons_tol = _CONS_RTOL * err_scale
-        if condition_residual > cons_tol:
-            status = "infeasible"
-        elif rank < k:
-            status = "rank_deficient"
-        else:
-            status = "exact"
+    def solve_rhs(b: np.ndarray) -> np.ndarray:
+        projected = U[:, :rank].T @ (b / driving_scale[:, None])
+        return Vt_r.T @ (projected / sv[:rank, None])
+
+    solution = solve_rhs(rhs)
+    if not np.isfinite(solution).all():
+        raise ValueError("Implied shock means or non-driving adjustments exceed the finite numerical range.")
+
+    residual = rhs - R_F @ solution
+    # Measure accuracy in each equation's target and innovation units. An
+    # arbitrarily large, unrelated shock supplies no tolerance.
+    row_norm = np.max(np.abs(R_F), axis=1, initial=0.0)
+    tolerance = _CONS_RTOL * np.abs(rhs) + (max(k, m_F) * np.finfo(float).eps * row_norm[:, None])
+    eps = np.finfo(float).eps
+    target_roundoff = eps * np.abs(f_vec) + np.abs(S) @ (eps * np.abs(y_base))
+    target_roundoff *= np.count_nonzero(S, axis=1) + 1
+    tolerance[:, 0] += target_roundoff
+    for _ in range(2):
+        if np.all(np.abs(residual) <= tolerance):
+            break
+        # Refine in the retained row space. The SVD can otherwise give a
+        # numerically nonzero coordinate for a feasible zero target.
+        solution += solve_rhs(residual)
+        residual = rhs - R_F @ solution
+    if not np.isfinite(solution).all() or not np.isfinite(residual).all():
+        raise ValueError("Conditional restriction solve exceeds the finite numerical range.")
+    feasible = _compatible_scenario_rhs(
+        scaled_driving, Vt_r, rhs / driving_scale[:, None], target_roundoff / driving_scale,
+    )
+    if feasible and np.any(np.abs(residual) > tolerance):
+        raise ValueError("Feasible restrictions cannot be enforced at the requested numerical precision.")
+    eps_F = solution[:, 0]
+    adjustment = solution[:, 1:]
+    condition_residual = float(np.max(row_scale * np.abs(residual[:, 0]), initial=0.0))
+    non_driving_residual = float(np.max(row_scale[:, None] * np.abs(residual[:, 1:]), initial=0.0))
+
+    status = "exact" if rank == k else "rank_deficient"
+    if not feasible:
+        status = "infeasible"
 
     h_index = pd.RangeIndex(1, H + 1, name="horizon")
     uncond_df = pd.DataFrame(mu, index=h_index, columns=list(var_names))
@@ -934,6 +1053,8 @@ def _solve_scenario(
             status=status,
             condition_residual=condition_residual,
             conditions=norm_conds,
+            linear_conditions=norm_linear,
+            non_driving_residual=non_driving_residual,
             free_shocks=free_idx,
             horizon=H,
             var_names=var_names,
@@ -957,20 +1078,33 @@ def _solve_scenario(
     # - Under APR (2021) non_driving="unconditional", non-driving shocks retain N(0, I_N)
     #   and driving shocks adjust by -R_F^+ R_N eps_N, giving A_N A_N' with
     #   A_N = M_N - M_F R_F^+ R_N.
-    Q_F = np.eye(m_F, dtype=float) - Vt_r.T @ Vt_r
-    MQ = M_F @ Q_F
-    cov_y = MQ @ MQ.T
-    if non_driving == "unconditional" and m_N > 0:
-        M_N = M[:, nondriving_arr]
-        A_N = M_N - (M_F @ (R_F_pinv @ R_N) if m_F > 0 and k > 0 else np.zeros((H * n, m_N), dtype=float))
-        cov_y = cov_y + A_N @ A_N.T
-    cov_y = 0.5 * (cov_y + cov_y.T)
+    # Project in the (usually much smaller) retained row space. Applying
+    # the projection before forming the covariance avoids subtracting two
+    # nearly identical variances for a hard target.
+    # Both terms are symmetric Gram matrices. Adding a transpose before
+    # dividing by two would overflow for some representable variances.
+    with np.errstate(over="ignore", invalid="ignore"):
+        if rank == m_F:
+            # All driving shock coordinates are determined by the restrictions.
+            cov_y = np.zeros((H * n, H * n))
+        else:
+            MQ = M_F - (M_F @ Vt_r.T) @ Vt_r
+            cov_y = MQ @ MQ.T
+        if random_non_driving:
+            M_N = M[:, nondriving_arr]
+            A_N = M_N - M_F @ adjustment
+            cov_y = cov_y + A_N @ A_N.T
 
-    diag_cov = np.diag(cov_y).copy()
-    uncond_var_scale = np.sum(M * M, axis=1)
-    noise_floor = 64.0 * np.finfo(float).eps * np.maximum(uncond_var_scale, 1.0)
-    diag_cov = np.where(diag_cov <= noise_floor, 0.0, diag_cov)
-    sd_arr = np.sqrt(diag_cov).reshape(H, n)
+    # A single-observable equality fixes that coordinate exactly. Remove its
+    # projection roundoff from the covariance itself so reported SDs and bands
+    # agree with it, even when a pinned shock dwarfs the remaining uncertainty.
+    single_term_rows = S[np.count_nonzero(S, axis=1) == 1]
+    fixed_coords = np.nonzero(single_term_rows)[1]
+    cov_y[fixed_coords, :] = 0.0
+    cov_y[:, fixed_coords] = 0.0
+    if not np.isfinite(y_cond).all() or not np.isfinite(cov_y).all():
+        raise ValueError("Conditional forecast mean or covariance exceeds the finite numerical range.")
+    sd_arr = np.sqrt(np.diag(cov_y)).reshape(H, n)
     cond_df = pd.DataFrame(y_cond, index=h_index, columns=list(var_names))
     shocks_df = pd.DataFrame(eps_flat.reshape(H, n), index=h_index, columns=list(var_names))
     sd_df = pd.DataFrame(sd_arr, index=h_index, columns=list(var_names))
@@ -979,7 +1113,7 @@ def _solve_scenario(
     if band_levels:
         bands_dict = {}
         for idx_lvl, lvl in enumerate(band_levels):
-            z_crit = float(norm.ppf(0.5 * (1.0 + lvl)))
+            z_crit = float(norm.isf(0.5 * (1.0 - lvl)))
             tag = _format_band_tag(lvl)
             lo_df = pd.DataFrame(y_cond - z_crit * sd_arr, index=h_index, columns=list(var_names))
             hi_df = pd.DataFrame(y_cond + z_crit * sd_arr, index=h_index, columns=list(var_names))
@@ -1011,6 +1145,8 @@ def _solve_scenario(
         status=status,
         condition_residual=condition_residual,
         conditions=norm_conds,
+        linear_conditions=norm_linear,
+        non_driving_residual=non_driving_residual,
         free_shocks=free_idx,
         horizon=H,
         var_names=var_names,
@@ -1065,8 +1201,9 @@ def conditional_forecast(
     res: VarEstimateResult,
     history: np.ndarray | pd.DataFrame,
     horizon: int,
-    conditions: Mapping[tuple[str | int, int], float],
+    conditions: Mapping[tuple[str | int, int], float] | None = None,
     *,
+    linear_conditions: Sequence[LinearPathCondition] = (),
     B0: np.ndarray | None = None,
     free_shocks: Sequence[str | int] | None = None,
     bands: float | Sequence[float] | None = 0.68,
@@ -1091,6 +1228,9 @@ def conditional_forecast(
     conditions : Mapping[tuple[str | int, int], float]
         Hard target conditions mapping ``(variable, h)`` with ``1 <= h <= horizon``
         to target values.
+    linear_conditions : sequence of LinearPathCondition, optional
+        Additional exact weighted sums of future levels, including spreads and
+        averages across horizons. May be supplied without point conditions.
     B0 : np.ndarray, optional
         Structural impact matrix of shape ``(n, n)``. Defaults to the
         lower-triangular Cholesky factor of ``res.Sigma``.
@@ -1115,6 +1255,7 @@ def conditional_forecast(
         history,
         horizon,
         conditions,
+        linear_conditions=linear_conditions,
         B0=B0,
         free_shocks=free_shocks,
         shock_paths=None,
@@ -1128,8 +1269,9 @@ def structural_scenario(
     res: VarEstimateResult,
     history: np.ndarray | pd.DataFrame,
     horizon: int,
-    conditions: Mapping[tuple[str | int, int], float],
+    conditions: Mapping[tuple[str | int, int], float] | None = None,
     *,
+    linear_conditions: Sequence[LinearPathCondition] = (),
     B0: np.ndarray,
     free_shocks: Sequence[str | int],
     shock_paths: Any = None,
@@ -1153,6 +1295,8 @@ def structural_scenario(
     conditions : Mapping[tuple[str | int, int], float]
         Hard target conditions mapping ``(variable, h)`` with ``1 <= h <= horizon``
         to target values. May be empty ``{}`` when specifying pure ``shock_paths``.
+    linear_conditions : sequence of LinearPathCondition, optional
+        Weighted path equalities imposed jointly with point targets and shock pins.
     B0 : np.ndarray
         Identified structural impact matrix of shape ``(n, n)``.
     free_shocks : sequence of str or int
@@ -1177,6 +1321,7 @@ def structural_scenario(
         history,
         horizon,
         conditions,
+        linear_conditions=linear_conditions,
         B0=B0,
         free_shocks=free_shocks,
         shock_paths=shock_paths,

@@ -1102,6 +1102,26 @@ def test_mcp_var_conditional_forecast_and_bounds(tmp_path: Path) -> None:
         )
 
 
+def test_mcp_var_linear_restrictions():
+    base = {"rows": _sample_ts_rows(60), "variables": ["y", "x"], "horizon": 3}
+    terms = [{"variable": "x", "h": 1, "weight": -1.0},
+             {"variable": 0, "h": 3, "weight": 1.0}]
+    restriction = {"terms": terms, "target": 2.5}
+    result = call_tool("var_conditional_forecast", {**base, "linear_conditions": [restriction]})
+    assert result["n_conditions"] == result["rank"] == 1
+    assert result["non_driving_residual"] == 0
+    assert result["conditional"][2]["y"] - result["conditional"][0]["x"] == pytest.approx(2.5)
+    json.dumps(result, allow_nan=False)
+    duplicate = {"terms": [terms[0], {**terms[0], "variable": 1}], "target": 2.5}
+    with pytest.raises(ValueError, match="duplicate"):
+        call_tool("var_conditional_forecast", {**base, "linear_conditions": [duplicate]})
+    with pytest.raises(ValueError, match="combined maximum"):
+        call_tool("var_conditional_forecast", {
+            **base, "conditions": [{"variable": 0, "h": 1, "value": 0.0}],
+            "linear_conditions": [restriction] * 200,
+        })
+
+
 def test_mcp_proxy_svar_ar_set_and_bounds(tmp_path: Path) -> None:
     rng = np.random.default_rng(202)
     T = 160

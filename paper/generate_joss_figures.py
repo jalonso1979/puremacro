@@ -109,12 +109,12 @@ def generate_graphical_abstract():
     ax.text(11.55, 4.45, "Portable Numerical Core", color=AMBER, fontsize=12, fontweight="bold", ha="center")
 
     arch_features = [
-        "• Pure Python wheel; requests for data",
+        "• Pure-Python wheel with requests for data",
         "• NumPy, SciPy, pandas, Matplotlib core",
-        "• In-Browser Pyodide / WebAssembly Support",
+        "• Pyodide runtime for browser examples",
         "• 116 Scorecard Self-Validation Checks",
-        "• External Reference Oracles (SciPy, statsmodels)",
-        "• 24,000+ Automated Test Suite",
+        "• Reference results from SciPy and statsmodels",
+        "• Over 24,000 tests in release 6.7.0",
         "• 77 Bilingual Notebook Pairs"
     ]
     for idx, feat in enumerate(arch_features):
@@ -153,7 +153,7 @@ def generate_architecture_schematic():
         ("dsge", "Rational Expectations"),
         ("dsge.hank", "Sequence-Space HANK"),
         ("trade", "Quantitative Spatial/Trade"),
-        ("micro", "Microdata & Weights"),
+        ("fetch.micro", "Microdata & Weights"),
         ("climate", "Integrated DICE Models"),
     ]
     for i, (name, desc) in enumerate(modules):
@@ -210,7 +210,7 @@ def generate_architecture_schematic():
         boxstyle="round,pad=0.1,rounding_size=0.15",
         facecolor=LIGHT_AMBER, edgecolor=AMBER, lw=1.5
     ))
-    ax.text(1.0, 1.65, "Execution Layer & Portability Targets (Zero C Extensions)", color=AMBER, fontsize=11, fontweight="bold")
+    ax.text(1.0, 1.65, "Execution environments for the pure-Python wheel", color=AMBER, fontsize=11, fontweight="bold")
 
     targets = [
         ("Core Stack", "NumPy, SciPy, pandas, Matplotlib", BLUE),

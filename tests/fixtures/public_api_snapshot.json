@@ -66,6 +66,7 @@
       "BeliefSimulationResult",
       "CCAPMResult",
       "CovarianceResult",
+      "DNSForecastContrastResult",
       "DNSForecastResult",
       "DNSResult",
       "FamaMacBethResult",
@@ -93,6 +94,7 @@
       "fama_macbeth",
       "fit_dns",
       "forecast_dns",
+      "forecast_dns_contrast",
       "fred_consumption_growth",
       "fred_risk_free",
       "fundamental_ratios",
@@ -178,10 +180,12 @@
       "technical_indicators"
     ],
     "puremacro.asset_pricing.yield_curve": [
+      "DNSForecastContrastResult",
       "DNSForecastResult",
       "DNSResult",
       "fit_dns",
       "forecast_dns",
+      "forecast_dns_contrast",
       "nelson_siegel_loadings",
       "svensson_loadings"
     ],
@@ -4637,6 +4641,7 @@
       "GVARGIRFResult",
       "GVARIndependentNullResult",
       "GVARResult",
+      "LinearPathCondition",
       "OptimalPolicyPerturbationResult",
       "PolicyCounterfactualResult",
       "SVARResult",
@@ -4809,6 +4814,7 @@
     ],
     "puremacro.var.scenario": [
       "ConditionalForecastResult",
+      "LinearPathCondition",
       "conditional_forecast",
       "structural_scenario",
       "var_forecast"
@@ -5370,6 +5376,18 @@
       "n_obs",
       "names",
       "seed"
+    ],
+    "puremacro.asset_pricing.yield_curve.DNSForecastContrastResult": [
+      "initial_state_variance",
+      "innovation_variance",
+      "level",
+      "lower",
+      "mean",
+      "measurement_variance",
+      "observed",
+      "status",
+      "std",
+      "upper"
     ],
     "puremacro.asset_pricing.yield_curve.DNSForecastResult": [
       "factor_cov",
@@ -11698,13 +11716,19 @@
       "free_shocks",
       "horizon",
       "implied_shocks",
+      "linear_conditions",
       "modesty",
       "n_conditions",
       "non_driving",
+      "non_driving_residual",
       "rank",
       "status",
       "unconditional",
       "var_names"
+    ],
+    "puremacro.var.scenario.LinearPathCondition": [
+      "target",
+      "weights"
     ],
     "puremacro.var.svar.SVARResult": [
       "A_list",

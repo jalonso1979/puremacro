@@ -81,3 +81,52 @@ print(res_kf.to_frame("loadings").round(4))
 - **Explicit status**: `res.status` distinguishes `"ok"` (converged, stationary $\rho(A) < 1$), `"nonstationary_factors"` ($\rho(A) \ge 1$), `"boundary_stationarity"` ($\rho(A)$ pinned near the unit circle in Kalman ML), and `"not_converged"`.
 - **Reporting & plotting**: Both `DNSResult` and `DNSForecastResult` expose `.summary()`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()`, and `.plot()`.
 - **Methodological scope**: Assumes a constant factor loading decay rate $\lambda$ over the sample, stationary Gaussian transition dynamics for Kalman exact initialization, and complete (non-missing) yield panels.
+
+## A prediction interval for a change in slope
+
+In 7.0.0rc1, `forecast_contrast` measures how much the ten-year minus three-month spread may change between forecast months one and six. The columns hold maturity weights and the index gives periods after the last observation.
+
+```python
+weights = pd.DataFrame({"y_120m": [1.0, -1.0], "y_3m": [-1.0, 1.0]}, index=[6, 1])
+change = res_ts.forecast_contrast(weights, level=0.90)
+print(change.summary())
+print(change.to_frame()[["initial_state_variance", "innovation_variance", "measurement_variance"]])
+latent = res_ts.forecast_contrast(weights, observed=False)
+assert latent.mean == change.mean and latent.std <= change.std
+```
+
+The prediction accounts for covariance across maturities and dates. `observed=True` includes measurement noise at each date. A Kalman fit propagates uncertainty in the last filtered state. A two-step fit treats that state as known. The Gaussian interval conditions on fitted parameters. The December technical report derives the variance and illustrates it with the original Treasury backtest. [Technical report](https://www.researchgate.net/publication/418776106)
+
+When the maturities and decay rates produce nearly identical factor loadings, `fit_dns` raises `ValueError`. This can occur with two nearly equal Svensson decay rates. Check the maturity range and the decay pair before using a forecast interval. The same check applies when forecasting from a previously saved fit.
+
+## Held-out US Treasury spreads
+
+This exercise forecasts the ten-year minus three-month spread using eight maturities of the US Treasury par curve. The sample contains the last published observation of each month from January 2015 through December 2024. The first fit uses 60 months ending in December 2019. Each month the training sample expands and the forecasts are scored against subsequent observations. The benchmark carries forward the latest observed spread. [US Treasury rate archive](https://home.treasury.gov/interest-rates-data-csv-archive/)
+
+| Horizon (months) | Forecasts | Model RMSE (bp) | Last-spread RMSE (bp) | Coverage of nominal 90% interval |
+|---:|---:|---:|---:|---:|
+| 1 | 60 | 32.45 | 32.31 | 43/60 (71.7%) |
+| 3 | 58 | 53.54 | 60.63 | 40/58 (69.0%) |
+| 6 | 55 | 65.68 | 86.59 | 39/55 (70.9%) |
+
+The model reduced root mean squared error at three and six months, but its intervals undercovered at every horizon. The table includes one fit with nonstationary factor dynamics. Forecast errors overlap at longer horizons, and the source is a historical data vintage. From the repository root, inspect each forecast origin, outcome and prediction with
+
+```bash
+python -m tools.reference_validation.treasury_spread.backtest --details
+```
+
+### Forecasts made with data from January 2025 onward
+
+Keeping the same model, eight maturities and expanding estimation window, we extended the data through November 2026. Each forecast uses only observations through its origin. The table includes every origin from January 2025 for which the spread was subsequently observed.
+
+| Horizon (months) | Forecasts | Model RMSE (bp) | Last-spread RMSE (bp) | Model 90% coverage | Last-spread 90% coverage |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 22 | 26.14 | 20.74 | 18/22 | 22/22 |
+| 3 | 20 | 41.28 | 25.63 | 18/20 | 20/20 |
+| 6 | 17 | 52.07 | 40.28 | 15/17 | 17/17 |
+
+Carrying forward the last spread gave lower RMSE at all three horizons in this sample. At six months its interval averaged 235.75 basis points wide, compared with 145.89 for the model. The model missed two outcomes, both above its upper bound. The 17 forecasts overlap and use a single Treasury data vintage, so the observed coverage is an imprecise guide to future coverage. Reproduce the table and inspect the dated forecasts from the repository root.
+
+```bash
+python -m tools.reference_validation.treasury_spread.holdout --details
+```
