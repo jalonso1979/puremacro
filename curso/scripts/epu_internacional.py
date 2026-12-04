@@ -84,7 +84,7 @@ def main():
     panel = pd.read_csv(PANEL)
     panel["mes"] = pd.PeriodIndex(panel.mes, freq="M")
     _nbstyle.apply_style(theme="papel", perfil="lamina")
-    fig, ejes = plt.subplots(2, 3, figsize=(6.0, 2.64), sharex=True, sharey=True, layout="constrained")
+    fig, ejes = plt.subplots(2, 3, figsize=_nbstyle.LAMINA["ancha"], sharex=True, sharey=True, layout="constrained")
     resultados = []
     for eje, (pais, (_, nombre)) in zip(ejes.flat, PAISES.items()):
         irf = proyecciones(panel.loc[panel.pais == pais, ["mes", "epu", "industria"]])

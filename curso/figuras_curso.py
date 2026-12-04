@@ -2062,7 +2062,7 @@ def fig_hp_vs_hamilton(refresh: bool = False) -> None:
     ax2.plot(cyc_ham_pre.loc[w].index, cyc_ham_pre.loc[w].values,
              label="_hamilton_pre", **{**S3, "linewidth": 1.35}, zorder=2)
 
-    gap_hp = float(cyc_hp_pre.loc[fin] - cyc_hp.loc[fin])
+    gap_hp = float(cyc_hp.loc[fin] - cyc_hp_pre.loc[fin])
     gap_ham = float((cyc_ham_pre.loc[w] - cyc_ham.loc[w]).abs().max())
     ax2.plot([fin, fin], [float(cyc_hp.loc[fin]), float(cyc_hp_pre.loc[fin])],
              color=TINTA, lw=1.0, ls=":", zorder=5)
@@ -9562,7 +9562,7 @@ def fig_labor_share_usa(refresh: bool = False) -> None:
     ni nota de fuente (van en la lámina)."""
     prs = fred_series("PRS85006173", refresh=refresh)
     ANCLA = 0.62  # labor share del sector empresarial no agrícola ≈ 62% en 2012
-    anual = (ANCLA * prs).groupby(prs.index.year).mean()
+    anual = 100 * ANCLA * prs.groupby(prs.index.year).mean() / prs.loc["2012"].mean()
     anual.index = pd.to_datetime([f"{y}-07-01" for y in anual.index])
 
     fig, ax = plt.subplots(figsize=LAMINA["dos_tercios"], layout="constrained")
@@ -9628,146 +9628,11 @@ def _fred_puremacro(series_id: str, *, refresh: bool = False) -> pd.Series:
 
 # ranura: dos_tercios  usos: Slides01mav.tex (marco 37, «Hall y Kehoe se replican entre sí, pero su K/Y se duplica: sólo la BEA es estable»; width=.62\linewidth)
 def fig_ky_nipa3(refresh: bool = False) -> None:
-    """KY_nipa3.png (ráster) → graphs/fig_ky_nipa3.pdf (vectorial, B&N).
+    """Inventarios con flujos y acervos fechados, 1947–2024."""
+    from scripts.comparaciones_internacionales_a1 import capital, OUT
 
-    Capital/PIB de EUA por tres vías (frames 'El método de Hall' y 'El método
-    de Kehoe' de Slides01mav.tex):
-
-    * **Hall** — senda de crecimiento balanceado: ``1+g=(I_{t2}/I_{t1})^{1/(t2-t1)}``,
-      ``K_0 = I_1/(g+δ)`` con δ *asumida* (la 'encontrada para EUA', que aquí es
-      la que estima Kehoe), e inventario perpetuo ``K_t=(1-δ)K_{t-1}+I_t``.
-    * **Kehoe** — estima ``(K_0, δ)`` a la vez con dos momentos de senda
-      balanceada sobre una ventana tranquila [1960,2000]:
-        ``mean(DEP_t/PIB_t) = δ·mean(K_{t-1}/PIB_t)``  y
-        ``K_0/PIB_1 = mean(K_{t-1}/PIB_t)``.
-    * **BEA** — serie publicada: acervo neto de activos fijos privados a coste
-      corriente (K1PTOTL1ES000) sobre el PIB nominal (GDPA).
-
-    Datos (todos vía puremacro): inversión real GPDIC1 y PIB real GDPC1 ya
-    cacheados en data_curso/ (fetchers de puremacro); las series BEA que
-    faltaban (GPDI, M1PTOTL1ES000, K1PTOTL1ES000, GDPA) se descargan con
-    ``puremacro.fetch.fetch_fred`` y se cachean.
-
-    Cómputo: el inventario perpetuo se hace con **numpy** (DECLARADO: puremacro
-    no trae ese helper) y el sistema de Kehoe se resuelve con
-    ``puremacro.numerics.minimize`` (firma verificada:
-    ``minimize(fun, x0, args=(), method=None, ...)``; es el minimizador de SciPy
-    reexpuesto por puremacro) minimizando la suma de cuadrados de los dos
-    residuos con cotas L-BFGS-B.
-
-    Notas de fidelidad (declaradas): (i) el inventario perpetuo produce capital
-    a precios *constantes* encadenados (base 2017), por lo que se compara contra
-    el acervo BEA a coste corriente; ambos son K/PIB legítimos y quedan en el
-    mismo rango (~2), aunque en niveles no idénticos por el abaratamiento
-    relativo del capital. (ii) DEP se lleva a precios constantes con el deflactor
-    de la inversión ``P_I = GPDI/GPDIC1`` (como en el cuaderno del curso), lo que
-    da una δ sensata; deflactar con el del PIB la distorsiona. (iii) Hall/Kehoe
-    arrancan en 1947 (datos cacheados GPDIC1/GDPC1); la serie BEA arranca en
-    1929. La K/Y sube al principio: con muestra corta y ``K_0=I_1/(g+δ)`` el
-    acervo inicial queda subestimado (el propio frame advierte que Hall 'es
-    preferible cuando se dispone de suficientes datos').
-
-    Dibujo a ranura «dos_tercios»: tres series con etiqueta directa (Hall,
-    Kehoe, BEA) y la δ estimada en NOTA. Sin título ni nota de fuente."""
-    # --- datos: cacheados (puremacro) + descarga puremacro de lo que falte ----
-    def _anual_prom(sid: str) -> pd.Series:
-        """Trimestral SAAR (cacheado) → nivel anual real (años completos)."""
-        s = fred_series(sid, refresh=refresh)
-        cnt = s.resample("YE").count()
-        a = s.resample("YE").mean()[cnt >= 4]
-        a.index = a.index.year
-        return a.dropna()
-
-    def _anual(sid: str, *, pm: bool = False) -> pd.Series:
-        """Serie ya anual → indexada por año entero."""
-        s = (_fred_puremacro(sid, refresh=refresh) if pm
-             else fred_series(sid, refresh=refresh))
-        a = s.copy()
-        a.index = a.index.year
-        return a[~a.index.duplicated()].dropna()
-
-    Y = _anual_prom("GDPC1")     # PIB real anual (cacheado)
-    I = _anual_prom("GPDIC1")    # inversión privada bruta real anual (cacheada)
-    Inom = _anual_prom("GPDI") if (DATA / "GPDI.csv").exists() else None
-    if Inom is None:  # nominal, para el deflactor de la inversión (descarga pm)
-        s = _fred_puremacro("GPDI", refresh=refresh)
-        cnt = s.resample("YE").count()
-        Inom = s.resample("YE").mean()[cnt >= 4]
-        Inom.index = Inom.index.year
-        Inom = Inom.dropna()
-    yrs = Y.index.intersection(I.index).intersection(Inom.index)
-    Y, I, Inom = Y.loc[yrs], I.loc[yrs], Inom.loc[yrs]
-    Yv, Iv = Y.to_numpy(), I.to_numpy()
-    anios = list(yrs)
-
-    # --- inventario perpetuo: numpy (DECLARADO: puremacro no trae este helper) -
-    def inventario_perpetuo(inv: np.ndarray, delta: float, k0: float) -> np.ndarray:
-        K = np.empty(len(inv))
-        K[0] = k0
-        for t in range(1, len(inv)):
-            K[t] = (1.0 - delta) * K[t - 1] + inv[t]
-        return K
-
-    # crecimiento geométrico de la inversión real (senda balanceada, frame Hall)
-    g = (Iv[-1] / Iv[0]) ** (1.0 / (len(Iv) - 1)) - 1.0
-
-    # --- Kehoe: DEP real (deflactor de inversión P_I=GPDI/GPDIC1) + minimize ---
-    M1P = _anual("M1PTOTL1ES000", pm=True) / 1000.0   # CFC privado nominal, $B
-    P_I = (Inom / I).reindex(yrs)                      # deflactor de la inversión
-    DEP = (M1P.reindex(yrs) / P_I)                     # DEP a precios constantes
-    DEPv = DEP.to_numpy()
-    w1, w2 = anios.index(1960), anios.index(2000)      # ventana tranquila (BGP)
-
-    def _residuos(x):
-        k0, delta = x
-        K = inventario_perpetuo(Iv, delta, k0)
-        kylag = K[:-1] / Yv[1:]          # K_{t-1}/PIB_t (capital rezagado, frame)
-        dy = (DEPv / Yv)[1:]             # DEP_t/PIB_t
-        m1 = np.nanmean(dy[w1:w2]) - delta * np.nanmean(kylag[w1:w2])
-        m2 = k0 / Yv[0] - np.nanmean(kylag[w1:w2])
-        return m1 * m1 + m2 * m2
-
-    from puremacro.numerics import minimize  # = minimizador de SciPy (puremacro)
-    sol = minimize(_residuos, x0=[2.5 * Yv[0], 0.05], method="L-BFGS-B",
-                   bounds=[(0.3 * Yv[0], 5.0 * Yv[0]), (0.02, 0.20)],
-                   options=dict(ftol=1e-16, gtol=1e-14, maxiter=8000))
-    k0_kehoe, delta = float(sol.x[0]), float(sol.x[1])
-    ky_kehoe = inventario_perpetuo(Iv, delta, k0_kehoe) / Yv
-
-    # --- Hall: misma δ 'encontrada para EUA' (la de Kehoe), K_0 de la BGP ------
-    k0_hall = Iv[0] / (g + delta)
-    ky_hall = inventario_perpetuo(Iv, delta, k0_hall) / Yv
-
-    # --- BEA: acervo neto de activos fijos privados (coste corriente) / PIB ----
-    GDPA = _anual("GDPA", pm=True)                       # PIB nominal, $B
-    K1P = _anual("K1PTOTL1ES000", pm=True) / 1000.0      # acervo neto priv., $B
-    ky_bea = (K1P / GDPA).dropna().sort_index()
-
-    # --- figura B&N -----------------------------------------------------------
-    fig, ax = plt.subplots(figsize=LAMINA["dos_tercios"], layout="constrained")
-    ax.plot(anios, ky_hall, **{**S1, "linewidth": 1.5}, label="Hall")
-    # Kehoe se rotula A MANO sobre su propio tramo separable (los primeros
-    # años, antes de que converja con Hall): con etiquetar(donde="auto") el
-    # rótulo caía al final de la serie BEA y el lector se la atribuía.
-    ln_kehoe, = ax.plot(anios, ky_kehoe, **{**S3, "linewidth": 1.5},
-                        label="_Kehoe")
-    ax.plot(list(ky_bea.index), ky_bea.values, **{**S2, "linewidth": 1.5},
-            label="BEA")
-
-    ax.annotate(f"δ = {delta*100:.1f}%/año (estimada por Kehoe;\nHall la toma como dada)",
-                xy=(0.02, 0.03), xycoords="axes fraction", color=NOTA,
-                ha="left", va="bottom")
-
-    fin = anios[-1]
-    ax.set_ylabel("Capital / PIB")
-    ax.set_xlim(1929, fin + 1)
-    ax.set_ylim(0, max(float(np.nanmax(ky_bea.values)),
-                       float(np.nanmax(ky_kehoe))) * 1.12)
-    etiquetar(ax, donde="auto")
-    _nombrar_linea(ax, ln_kehoe, 1957, arriba=True, nombre="Kehoe")
-
-    guardar(fig, "fig_ky_nipa3.pdf")
-
+    OUT.mkdir(parents=True, exist_ok=True)
+    capital()
 
 
 # ranura: ancha  usos: Slides04mav.tex (marco 46, «Prudencia y ahorro precautorio: la desigualdad de Jensen sobre u'(c)»; width=.90\textwidth); también Slides03 (marco 22, columna 0.48) y Slides06 (marco 8, columna 0.46)
@@ -9889,49 +9754,16 @@ def fig_prudencia(refresh: bool = False) -> None:
 
 # ranura: media  usos: Slides01mav.tex (marco 15, «2025--26: la IA encarece el capital --- ¿se rompe el hecho estilizado?»; columna 0.44, width=.92\linewidth)
 def fig_dram_2026(refresh: bool = False) -> None:
-    """42b. Precios de contrato de DRAM 2026: la IA encarece el capital (A1).
+    """DRAM convencional, previsiones y estimación posterior al cierre de 2026T1.
 
-    ESQUEMA CON CIFRAS REPORTADAS (sin descarga): cambios trimestrales de
-    precios de contrato de DRAM, como rangos publicados por TrendForce vía
-    prensa especializada (feb--jun 2026):
-
-      - PC DRAM, 2026T1:            +105 a +110 %
-      - DRAM convencional, 2026T1:  +90  a +95  %
-      - DRAM convencional, 2026T2:  +58  a +63  %  (proyección PREVIA al
-        cierre del trimestre: la fuente es de feb--jun 2026 y el trimestre
-        cerró el 30-jun-2026)
-
-    TODO(profesor): sustituir la tercera fila por el dato REALIZADO de
-    2026T2 en cuanto TrendForce lo publique (barra sólida, ``proy=False``,
-    etiqueta sin «proy.») y, si se quiere conservar el mensaje de escasez,
-    añadir 2026T3 como nueva proyección. Mientras tanto la barra queda
-    rotulada como proyección previa al cierre, para no presentar como
-    pronóstico un trimestre ya terminado.
-
-    La barra de proyección va en blanco con borde discontinuo (el estado
-    distinto se codifica en la forma, no solo en el gris). La línea punteada
-    marca la caída secular promedio del precio relativo del equipo (PERIC,
-    −4.8 % anual ≈ −1.2 % trimestral, 1947--2024): a la escala de este
-    trimestre es visualmente indistinguible de cero, y ese contraste es el
-    mensaje de la lámina. No hay serie oficial del spot de DRAM en FRED; la
-    medición llega vía deflactores hedónicos con rezago --- ese hueco es
-    parte de la lección de medición de A1.
-
-    ``refresh`` se ignora: cifras citadas de prensa, no series descargadas.
-
-    Dibujo a ranura «media»: el rango publicado se escribe dentro de cada
-    barra; la fuente (TrendForce vía prensa) va en la lámina, no en la figura.
+    TrendForce, comunicados del 5 de enero, 2 de febrero y 1 de junio de 2026.
+    El mazo enlaza a los tres originales. Todos se refieren al mismo trimestre.
     """
-    del refresh  # cifras citadas: sin datos ni descargas
-
+    del refresh
     filas = [
-        ("PC DRAM\n2026T1", 105.0, 110.0, False),
-        ("DRAM conv.\n2026T1", 90.0, 95.0, False),
-        # Proyección publicada ANTES del cierre de 2026T2 (30-jun-2026): se
-        # rotula así para no presentarla como pronóstico de un trimestre que
-        # ya cerró. Ver TODO(profesor) del docstring.
-        ("DRAM conv.\n2026T2\n(proy. previa\nal cierre)",
-         58.0, 63.0, True),
+        ("5 ene.\nprevisión", 55.0, 60.0, True),
+        ("2 feb.\nprevisión", 90.0, 95.0, True),
+        ("1 jun.\nestimación", 93.0, 98.0, False),
     ]
     secular = -1.2  # PERIC: −4.8% anual ≈ −1.2% trimestral, 1947–2024
 
@@ -13329,6 +13161,7 @@ def fig_a1_kaldor_cy_crecimiento(refresh: bool = False) -> None:
         ("USA", (4, 3)), ("GBR", (5, -4)), ("FRA", (-4, 6)),
         ("DEU", (-4, -6)), ("ESP", (5, -6)), ("MEX", (4, -5)),
         ("KOR", (-4, -6)), ("JPN", (4, 4)), ("CHL", (4, 5)), ("COL", (-4, 5)),
+        ("LUX", (5, 3)), ("IRL", (5, 4)), ("MLT", (5, -3)), ("BIH", (-5, -3)),
     ]
     for cc, (dx, dy) in etqs:
         if cc in df.index:
@@ -13339,14 +13172,15 @@ def fig_a1_kaldor_cy_crecimiento(refresh: bool = False) -> None:
                          ha=ha, va="center", fontsize=6.2, color=TINTA, zorder=5).set_path_effects(halo)
     ax1.annotate("SCB: crec. = 0", xy=(31.0, 0.04), ha="left", va="bottom",
                  fontsize=6.1, color=NOTA).set_path_effects(halo)
-    ax1.set_xlim(28.0, 77.0)
-    ax1.set_ylim(-1.55, 1.15)
+    ax1.margins(x=0.06)
+    ax1.margins(y=0.06)
     ax1.set_xlabel("Promedio muestral de C*/Y*, %")
-    ax1.set_ylabel("Crec. geométrico de C*/Y*, % anual")
-    ax1.set_title("A. Nivel medio y deriva, 47 países")
+    ax1.set_ylabel("Δ log C*/Y*, % anual")
+    ax1.set_title("A. Nivel y deriva, 47 países")
 
     # Panel B: efecto del ajuste de duraderos en C/Y (publicada vs C*/Y*) en 8 economías
-    foco = [c for c in ["MEX", "USA", "GBR", "CHL", "ESP", "DEU", "JPN", "KOR"] if c in df.index]
+    foco = [c for c in ["MEX", "USA", "GBR", "CHL", "ESP", "DEU", "JPN", "KOR", "FRA", "CAN", "ITA", "SWE", "AUS", "NLD", "POL", "COL"] if c in df.index]
+    foco.sort(key=lambda c: df.loc[c, "cy_star_mean"], reverse=True)
     ypos = np.arange(len(foco))[::-1]
     c_pub = [float(df.loc[c, "cy_pub_mean"]) for c in foco]
     c_str = [float(df.loc[c, "cy_star_mean"]) for c in foco]
@@ -13363,10 +13197,10 @@ def fig_a1_kaldor_cy_crecimiento(refresh: bool = False) -> None:
                  textcoords="offset points", ha="left", va="bottom",
                  fontsize=6.2, color=TEXTO).set_path_effects(halo)
     ax2.set_yticks(ypos, foco, fontsize=6.4)
-    ax2.set_xlim(42.0, 75.5)
-    ax2.set_ylim(-0.6, len(foco) - 0.1)
+    ax2.set_xlim(min(c_str)-6, max(c_pub)+3)
+    ax2.set_ylim(-0.6, len(foco) + .4)
     ax2.set_xlabel("Participación del consumo, %")
-    ax2.set_title("B. Efecto de reclasificar duraderos")
+    ax2.set_title("B. Ajuste por duraderos")
     ax2.grid(axis="y", visible=False)
 
     guardar(fig, "fig_a1_kaldor_cy_crecimiento.pdf")
@@ -13383,24 +13217,24 @@ def fig_a1_precios_equipo_fx(refresh: bool = False) -> None:
 
     # Panel A: curva ordenada de los 45 países (puntos log acumulados: crudo vs limpio de FX)
     idx_n = np.arange(len(df))
-    y_raw = np.clip(df["cum_log_raw"].to_numpy(), -138.0, 52.0)
-    y_cln = np.clip(df["cum_log_clean"].to_numpy(), -138.0, 52.0)
+    y_raw = df["cum_log_raw"].to_numpy()
+    y_cln = df["cum_log_clean"].to_numpy()
     ax1.axhline(0.0, color=SPINE, lw=0.9, ls="-", zorder=1)
     ax1.axhline(float(dp["median_cum_log_struct"]), color=NOTA, lw=0.85, ls=":", zorder=1)
     ax1.scatter(idx_n, y_raw, s=12, facecolors=FONDO,
                 edgecolors=NOTA, lw=0.8, zorder=2)
     ax1.plot(idx_n, y_cln, **{**S1, "linewidth": 1.4}, zorder=3)
     ax1.scatter(idx_n, y_cln, s=13, color=TINTA, zorder=4)
-    ax1.annotate("Construcción, mediana +7,6", xy=(1.5, float(dp["median_cum_log_struct"]) + 3.5),
+    ax1.annotate(f"Construcción, mediana {dp['median_cum_log_struct']:+.1f}".replace(".", ","), xy=(1.5, float(dp["median_cum_log_struct"]) + 3.5),
                  ha="left", va="bottom", fontsize=6.0, color=NOTA).set_path_effects(halo)
-    ax1.annotate("Equipo sin FX\n43 de 45 < 0", xy=(14, float(y_cln[14])),
+    ax1.annotate(f"Equipo ajustado\n{dp['n_fall_clean']} de {dp['n']} < 0", xy=(14, float(y_cln[14])),
                  xytext=(19, -98), ha="left", va="center", fontsize=6.1, color=TINTA,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
     ax1.annotate("Crudo con FX", xy=(36, float(y_raw[36])),
                  xytext=(23, 28), ha="center", va="bottom", fontsize=6.0, color=NOTA,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
     ax1.set_xlim(-1.5, len(df) + 1.0)
-    ax1.set_ylim(-144, 58)
+    ax1.margins(y=0.06)
     ax1.set_xticks([0, 15, 30, 44], ["1", "16", "31", "45"])
     ax1.set_xlabel("Economías ordenadas, 1995–2019")
     ax1.set_ylabel("Cambio log acumulado, puntos")
@@ -13428,8 +13262,8 @@ def fig_a1_precios_equipo_fx(refresh: bool = False) -> None:
     ax2.set_yticks(ypos, foco, fontsize=6.4)
     ax2.set_xlim(-134, 26)
     ax2.set_ylim(-0.65, len(foco) + 0.35)
-    ax2.set_xlabel("Δ log(P_eq / P_C*), puntos log")
-    ax2.set_title("B. Purga del tipo de cambio")
+    ax2.set_xlabel("Δ log(P_eq / P_C), puntos log")
+    ax2.set_title("B. Ajuste por tipo de cambio")
     ax2.grid(axis="y", visible=False)
 
     guardar(fig, "fig_a1_precios_equipo_fx.pdf")
@@ -13569,79 +13403,48 @@ def fig_a1_trabajo_anual(refresh: bool = False) -> None:
 
 # ranura: ancha  usos: Slides01mav.tex (volatilidad consumo duraderos vs modelos RBC)
 def fig_a1_consumo_duraderos_rbc(refresh: bool = False) -> None:
-    """A1-CRBC. Volatilidad relativa del consumo en 3 definiciones frente a modelos RBC."""
+    """Consumo y servicios de duraderos en todo el panel; horas en la muestra común."""
     dc = _cargar_a1_resumen()["consumo_duraderos_rbc"]
-    df = pd.DataFrame(dc["countries"]).set_index("code")
-    rbc = dc["rbc_benchmarks"]
-    halo = _halo(FONDO)
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=LAMINA["ancha"], layout="constrained")
-
-    # Bandas verticales de referencia de modelos RBC en Panel A
-    v_div = float(rbc["rbc_canonico_div"]["hp"])
-    v_lot = float(rbc["rbc_indivisible"]["hp"])
-    v_mul = float(rbc["rbc_multichoque"]["hp"])
-    v_soe = float(rbc["soe_ag_tendencia"]["hp"])
-
-    ax1.axvspan(v_lot, v_div, color=REJILLA, alpha=0.85, zorder=1)
-    ax1.axvline(v_mul, color=NOTA, lw=1.0, ls="--", zorder=1)
-    ax1.axvline(1.0, color=SPINE, lw=0.9, ls=":", zorder=1)
-    ax1.axvline(v_soe, color=TEXTO, lw=1.0, ls="-.", zorder=1)
-
-    foco = [c for c in ["KOR", "CHL", "ESP", "MEX", "GBR", "FRA", "USA", "JPN", "DEU"] if c in df.index]
-    ypos = np.arange(len(foco))[::-1]
-    v_tot = [float(df.loc[c, "sc_tot_hp"]) for c in foco]
-    v_nds = [float(df.loc[c, "sc_nds_hp"]) for c in foco]
-    v_str = [float(df.loc[c, "sc_star_hp"]) for c in foco]
-
-    for yi, vt, vs in zip(ypos, v_tot, v_str):
-        ax1.plot([vs, vt], [yi, yi], color=SPINE, lw=1.1, ls="-", zorder=2)
-    ax1.scatter(v_tot, ypos, marker="s", s=22, facecolors=FONDO, edgecolors=NOTA, lw=1.0, zorder=3)
-    ax1.scatter(v_nds, ypos, marker="o", s=22, facecolors=REJILLA, edgecolors=TEXTO, lw=0.9, zorder=4)
-    ax1.scatter(v_str, ypos, marker="o", s=26, color=TINTA, zorder=5)
-
-    y_top = len(foco) - 0.15
-    ax1.text((v_lot + v_div) / 2, y_top, "RBC", ha="center", va="bottom", fontsize=5.9, color=TEXTO)
-    ax1.text(v_mul, y_top, "Multi", ha="center", va="bottom", fontsize=5.9, color=NOTA)
-    ax1.text(v_soe, y_top, "SOE", ha="center", va="bottom", fontsize=5.9, color=TEXTO)
-    ax1.text(1.62, -0.45, "● C*   ○ CND+S   □ Ch", ha="right", va="center",
-             fontsize=5.8, color=TEXTO).set_path_effects(halo)
-
-    ax1.set_yticks(ypos, foco, fontsize=6.4)
-    ax1.set_xlim(0.22, 1.66)
-    ax1.set_ylim(-0.75, len(foco) + 0.55)
-    ax1.set_xlabel("σ(c) / σ(y), ciclo HP")
-    ax1.set_title("A. Tres medidas frente al RBC")
-    ax1.grid(axis="y", visible=False)
-
-    # Panel B: escalera en las 41 economías
-    etapas = np.array([0.0, 1.0, 2.0])
-    mat = np.clip(df[["sc_tot_hp", "sc_nds_hp", "sc_star_hp"]].to_numpy(), 0.2, 1.72)
-    for fila in mat:
-        ax2.plot(etapas, fila, color=REJILLA, lw=0.65, ls="-", zorder=1)
-    meds = np.median(df[["sc_tot_hp", "sc_nds_hp", "sc_star_hp"]].to_numpy(), axis=0)
-    p25 = np.percentile(df[["sc_tot_hp", "sc_nds_hp", "sc_star_hp"]].to_numpy(), 25, axis=0)
-    p75 = np.percentile(df[["sc_tot_hp", "sc_nds_hp", "sc_star_hp"]].to_numpy(), 75, axis=0)
-    ax2.fill_between(etapas, p25, p75, color=BARRA_COLORES[2], alpha=0.35, zorder=2)
-    ax2.plot(etapas, meds, **{**S1, "linewidth": 1.8}, zorder=4)
-    ax2.scatter(etapas, meds, s=30, color=TINTA, zorder=5)
-    for xi, mv in zip(etapas, meds):
-        ax2.annotate(f"{mv:.2f}", xy=(xi, float(mv)), xytext=(0, 6),
-                     textcoords="offset points", ha="center", va="bottom",
-                     fontsize=6.3, color=TINTA, zorder=6).set_path_effects(halo)
-    ax2.axhline(1.0, color=SPINE, lw=0.85, ls=":", zorder=2)
-    ax2.axhline(v_mul, color=NOTA, lw=0.9, ls="--", zorder=2)
-    ax2.axhline(v_div, color=TEXTO, lw=0.9, ls="-.", zorder=2)
-    ax2.text(2.04, v_mul + 0.02, "RBC multichoque 0,50", ha="right", va="bottom", fontsize=5.9, color=NOTA)
-    ax2.text(2.04, v_div - 0.03, "RBC base 0,35", ha="right", va="top", fontsize=5.9, color=TEXTO)
-    ax2.set_xticks(etapas, ["Total\nCh", "Sin dur.\nCND+S", "Imputado\nC*"], fontsize=6.2)
-    ax2.set_xlim(-0.22, 2.22)
-    ax2.set_ylim(0.20, 1.78)
-    ax2.set_ylabel("σ(c) / σ(y), 41 economías")
-    ax2.set_title("B. Mediana y rango intercuartil")
-    ax2.grid(axis="x", visible=False)
-
+    df = pd.DataFrame(dc["countries"]).set_index("code").sort_values("sc_star_hp")
+    modelos = dc["rbc_benchmarks"]
+    fig, axes = plt.subplots(1, 3, figsize=LAMINA["completa"], sharex=True, layout="constrained")
+    for ax, paises in zip(axes, np.array_split(df.index.to_numpy(), 3)):
+        d = df.loc[paises]
+        y = np.arange(len(d))
+        ax.hlines(y, d.sc_star_hp, d.sc_tot_hp, color="0.65", linewidth=1)
+        ax.plot(d.sc_tot_hp, y, "s", mfc="white", mec="0.32", ms=3.1)
+        ax.plot(d.sc_star_hp, y, "o", color=TINTA, ms=2.7)
+        ax.set_yticks(y, paises, fontsize=6.5)
+        ax.invert_yaxis()
+        ax.set_xlim(0, max(2.3, df.sc_tot_hp.max() + .05))
+        ax.set_xticks([0, .5, 1., 1.5, 2.])
+        ax.axvline(1, color="0.62", ls=":", lw=.7)
+        ax.grid(axis="y", visible=False)
+    fig.supxlabel("Volatilidad del consumo / volatilidad del PIB", size=8)
     guardar(fig, "fig_a1_consumo_duraderos_rbc.pdf")
+
+    datos = df.dropna(subset=["sh_hp", "rho_hy_hp"]).copy()
+    fig, axes = plt.subplots(1, 2, figsize=LAMINA["ancha"], layout="constrained")
+    variantes = [("rbc_multichoque", "Real"), ("CIA C+I", "Monetario"), ("soe_completo", "Abierto")]
+    for ax, variable, xlabel in zip(axes, ["sc_star_hp", "rho_hy_hp"],
+                                    ["σ(C*) / σ(Y)", "Correlación de horas y PIB"]):
+        ax.scatter(datos[variable], datos.sh_hp, s=13, facecolor="0.81", edgecolor="0.42", linewidth=.45)
+        for country in ("USA", "MEX", "MNE", "SRB"):
+            pt = datos.loc[country]
+            ax.annotate(country, (pt[variable], pt.sh_hp), (0, 4), textcoords="offset points",
+                        ha="center", fontsize=6.2)
+        for (key, label), offset in zip(variantes, [(5, -3), (6, 5), (5, -8)]):
+            row = modelos[key]
+            x, y = row["hp" if variable == "sc_star_hp" else variable], row["sh_hp"]
+            ax.plot(x, y, "D", mfc="white", mec=TINTA, ms=4, zorder=4)
+            if variable == "rho_hy_hp":
+                offset = {"Real": (-2,-10), "Monetario": (-4,4), "Abierto": (-5,-7)}[label]
+            ax.annotate(label, (x,y), offset, textcoords="offset points", ha="right" if variable == "rho_hy_hp" else "left",
+                        fontsize=6.4, bbox=dict(facecolor="white", edgecolor="none", pad=.1))
+        ax.set_ylim(0, max(datos.sh_hp.max() + .16, 2.05))
+        ax.set_xlabel(xlabel)
+    axes[0].set_ylabel("σ(H) / σ(Y)")
+    guardar(fig, "fig_a1_duraderos_horas_modelos.pdf")
 
 
 # ranura: ancha  usos: Slides01mav.tex (inflación, tasas y diferencial financiero en el ciclo)
@@ -13699,7 +13502,7 @@ def fig_a1_monetario_financiero(refresh: bool = False) -> None:
     ax2.annotate(f"CFG: {sp.loc[p09]:.1f} pp", xy=(p09, float(sp.loc[p09])),
                  xytext=(pd.Timestamp("2018-06-01"), 5.75), ha="center", va="center",
                  fontsize=6.1, color=TINTA, arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
-    ax2.annotate("sombras: recesiones NBER\ncrédito procíclico: 36/38",
+    ax2.annotate("Sombras: recesiones NBER",
                  xy=(0.03, 0.95), xycoords="axes fraction", ha="left", va="top",
                  fontsize=6.0, color=NOTA).set_path_effects(halo)
     ax2.set_xlim(sp.index[0], sp.index[-1] + pd.Timedelta(days=180))
@@ -13904,13 +13707,14 @@ def fig_a2_intangibles_equipo(refresh: bool = False) -> None:
     _etiquetar_finales_float(ax1, curvas)
 
     # Panel B: equipo físico vs intangibles (% del PIB, último año) en 54 economías
-    df_sub = df[df["iipp_gdp_1"] < 14.0]  # excluye outlier fiscal IRL (>20%) del rango visual, anotado aparte
-    ax2.plot([0, 12.5], [0, 12.5], color=SPINE, lw=0.9, ls="--", zorder=1)
+    df_sub = df
+    ax2.plot([0, 13], [0, 13], color=SPINE, lw=0.9, ls="--", zorder=1)
     ax2.scatter(df_sub["ieq_gdp_1"], df_sub["iipp_gdp_1"], s=14, color=NOTA, alpha=0.52, edgecolors="none", zorder=2)
     for cc, (dx, dy) in [
         ("USA", (-5, 4)), ("SWE", (-5, 4)), ("GBR", (-5, 3)),
         ("FRA", (-5, -5)), ("JPN", (4, 3)), ("KOR", (4, 3)),
         ("ESP", (-5, -4)), ("DEU", (5, -4)), ("MEX", (4, 3)),
+        ("IRL", (4, 3)), ("CHE", (4, 3)), ("UKR", (-4, 4)),
     ]:
         if cc in df_sub.index:
             rx, ry = float(df_sub.loc[cc, "ieq_gdp_1"]), float(df_sub.loc[cc, "iipp_gdp_1"])
@@ -13922,8 +13726,8 @@ def fig_a2_intangibles_equipo(refresh: bool = False) -> None:
              fontsize=5.9, color=TINTA).set_path_effects(halo)
     ax2.text(12.2, 0.35, f"Crece en {di['n_ipp_rising']}/{di['n_ipp_total']} países", ha="right", va="bottom",
              fontsize=5.9, color=NOTA).set_path_effects(halo)
-    ax2.set_xlim(1.5, 12.6)
-    ax2.set_ylim(0.0, 9.2)
+    ax2.set_xlim(0, 15.3)
+    ax2.set_ylim(0.0, 13.5)
     ax2.set_xlabel("Equipo físico / PIB, %")
     ax2.set_ylabel("Inversión intangible / PIB, %")
     ax2.set_title("B. Intangibles vs equipo, 54 países")
@@ -13945,7 +13749,7 @@ def fig_a2_korv_internacional(refresh: bool = False) -> None:
     y1 = df["ann_ws_wu"].to_numpy()
     ax1.axhline(0.0, color=SPINE, lw=0.8, ls=":", zorder=1)
     # Contrafactual de demanda fija sin profundización de equipo: dlog(w_s/w_u) = -(1/sigma_su)*dlog(L_s/L_u) con sigma_su=1.5
-    xg = np.linspace(0.5, 6.6, 50)
+    xg = np.linspace(0.5, 8.6, 50)
     ax1.plot(xg, -(1.0 / 1.5) * xg, **{**S4, "color": NOTA, "linewidth": 1.15}, zorder=2)
     # Recta MCO observada entre países
     b1, a1 = np.polyfit(x1, y1, 1)
@@ -13962,15 +13766,15 @@ def fig_a2_korv_internacional(refresh: bool = False) -> None:
             ha = "left" if dx >= 0 else "right"
             ax1.annotate(cc, xy=(rx, ry), xytext=(dx, dy), textcoords="offset points",
                          ha=ha, va="center", fontsize=6.0, color=TINTA, zorder=5).set_path_effects(halo)
-    ax1.annotate("Sin equipo (σ = 1,5)", xy=(4.8, -3.2), xytext=(2.8, -3.85),
+    ax1.annotate("Demanda fija (σ = 1,5)", xy=(4.8, -3.2), xytext=(2.8, -3.85),
                  ha="center", va="top", fontsize=5.8, color=NOTA,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
     ax1.text(0.65, 1.55, "Oferta calificada > 0\nen 25 de 25 países", ha="left", va="top",
              fontsize=5.9, color=TINTA).set_path_effects(halo)
-    ax1.set_xlim(0.4, 6.7)
+    ax1.set_xlim(0.4, 8.7)
     ax1.set_ylim(-4.35, 1.85)
-    ax1.set_xlabel("Crec. oferta calificada Ls/Lu, % anual")
-    ax1.set_ylabel("Cambio prima ws/wu, % anual")
+    ax1.set_xlabel("Horas relativas, 100 × Δ log(Ls/Lu)")
+    ax1.set_ylabel("Prima, 100 × Δ log(ws/wu)")
     ax1.set_title("A. Oferta y prima, 25 países KLEMS")
 
     # Panel B: cambio precio relativo del equipo vs profundización de equipo por no calificado
@@ -13993,13 +13797,13 @@ def fig_a2_korv_internacional(refresh: bool = False) -> None:
             ha = "left" if dx >= 0 else "right"
             ax2.annotate(cc, xy=(rx, ry), xytext=(dx, dy), textcoords="offset points",
                          ha=ha, va="center", fontsize=6.0, color=TINTA, zorder=5).set_path_effects(halo)
-    ax2.text(-2.15, -1.75, "GMM 3 mom.: $\\hat\\sigma_{eu}$ = 0,79 (0,06)\n$\\hat\\sigma_{es}$ = 0,56 < $\\hat\\sigma_{eu}$", ha="left", va="bottom",
+    ax2.text(-2.15, -1.75, "Cada punto es una media anual por país", ha="left", va="bottom",
              fontsize=5.8, color=TINTA).set_path_effects(halo)
     ax2.set_xlim(-2.3, 2.1)
     ax2.set_ylim(-2.1, 8.6)
-    ax2.set_xlabel("Cambio precio equipo $P_K/P_C$, % anual")
-    ax2.set_ylabel("Profundización $I_e/L_u$, % anual")
-    ax2.set_title("B. Precio y acumulación de equipo")
+    ax2.set_xlabel("Precio relativo, 100 × Δ log($P_K/P_C$)")
+    ax2.set_ylabel("Inversión, 100 × Δ log($I_e/L_u$)")
+    ax2.set_title("B. Precio e inversión en equipo")
 
     guardar(fig, "fig_a2_korv_internacional.pdf")
 
@@ -14071,7 +13875,7 @@ def _cargar_a3_resumen() -> dict:
     return json.loads(ruta.read_text(encoding="utf-8"))
 
 
-# ranura: ancha  usos: Slides03mav.tex (PGD de PTF y precio relativo del equipo en EE. UU., 1947-2024)
+# ranura: ancha  usos: Slides03mav.tex (PTF y eficiencia del equipo en EE. UU., 1994–2019)
 def fig_a3_pgd_tfp_equipo(refresh: bool = False) -> None:
     """A3-PGD. Niveles, tendencias cuadráticas e innovaciones de PTF (a_t) y eficiencia de equipo (q_t)."""
     import matplotlib.dates as mdates
@@ -14095,47 +13899,23 @@ def fig_a3_pgd_tfp_equipo(refresh: bool = False) -> None:
     for ax in axes.ravel():
         sombrear_recesiones(ax, desde=ini, hasta=fin, refresh=refresh)
 
-    # Panel A: nivel de PTF y tendencia cuadrática
-    ax_a.plot(fechas, a, **{**S1, "linewidth": 1.35}, zorder=3)
-    ax_a.plot(fechas, ta, **{**S2, "color": NOTA, "linewidth": 1.15}, zorder=2)
-    ax_a.text(pd.Timestamp("1950-01-01"), 86.0, "PTF (+93 pts log)", ha="left", va="top",
-              fontsize=5.7, color=TINTA).set_path_effects(halo)
-    ax_a.text(pd.Timestamp("2023-06-01"), 10.0, "tendencia cuadrática", ha="right", va="bottom",
-              fontsize=5.6, color=NOTA).set_path_effects(halo)
-    ax_a.set_ylabel("$100\\,\\log A_t$")
-    ax_a.set_title("A. PTF acumulada ($a_t$)")
-
-    # Panel B: eficiencia específica del equipo q_t = -log(PERIC_t) y quiebre TIC
-    ax_q.plot(fechas, q, **{**S1, "linewidth": 1.35}, zorder=3)
-    ax_q.plot(fechas, tq, **{**S2, "color": NOTA, "linewidth": 1.15}, zorder=2)
-    ax_q.axvline(pd.Timestamp("1982-01-01"), color=SPINE, lw=0.75, ls=":", zorder=2)
-    ax_q.text(pd.Timestamp("1950-01-01"), 345.0, "$q_t = -\\ln(P_e/P_c)$ (+371 pts)", ha="left", va="top",
-              fontsize=5.7, color=TINTA).set_path_effects(halo)
-    ax_q.text(pd.Timestamp("1983-06-01"), 45.0, "quiebre TIC\n($\\hat\\rho_q = 1,009 > 1$)", ha="left", va="bottom",
-              fontsize=5.5, color=NOTA).set_path_effects(halo)
-    ax_q.set_ylabel("$100\\,\\log Q_t$")
-    ax_q.set_title("B. Eficiencia equipo ($q_t$)")
-
-    # Panel C: innovaciones de PTF
-    ax_ea.axhline(0.0, color=SPINE, lw=0.7, zorder=1)
-    ax_ea.plot(fechas_e, ea, color=TINTA, lw=0.75, zorder=3)
-    ax_ea.text(pd.Timestamp("1956-01-01"), 3.75, "$\\hat\\rho_a = 0,964$,  $\\hat\\sigma_a = 0,89$",
-               ha="left", va="top", fontsize=5.7, color=TINTA).set_path_effects(halo)
-    ax_ea.set_ylim(-4.2, 4.3)
-    ax_ea.set_ylabel("Residuo, pts")
-    ax_ea.set_title("C. Innovaciones PTF ($\\hat\\epsilon_{a,t}$)")
-
-    # Panel D: innovaciones del precio relativo del equipo
-    ax_eq.axhline(0.0, color=SPINE, lw=0.7, zorder=1)
-    ax_eq.plot(fechas_e, eq, color=TEXTO, lw=0.75, zorder=3)
-    ax_eq.text(pd.Timestamp("1956-01-01"), 3.75, "autocorr. = 0,55 (pide AR(2) o $\\Delta q_t$)",
-               ha="left", va="top", fontsize=5.6, color=NOTA).set_path_effects(halo)
-    ax_eq.set_ylim(-4.8, 4.3)
-    ax_eq.set_ylabel("Residuo, pts")
-    ax_eq.set_title("D. Innovaciones equipo ($\\hat\\epsilon_{q,t}$)")
-
-    for ax in (ax_ea, ax_eq):
-        ax.xaxis.set_major_locator(mdates.YearLocator(20))
+    for ax, serie, tendencia, titulo in [
+        (ax_a, a, ta, "A. PTF ajustada"),
+        (ax_q, q, tq, "B. Eficiencia del equipo ajustada"),
+    ]:
+        ax.plot(fechas, serie, **S1)
+        ax.plot(fechas, tendencia, **S2)
+        ax.set_ylabel("Pts log desde 1994T1")
+        ax.set_title(titulo)
+    for ax, residuos, titulo in [
+        (ax_ea, ea, "C. Innovación AR(1), PTF"),
+        (ax_eq, eq, "D. Innovación AR(1), equipo"),
+    ]:
+        ax.axhline(0.0, color=SPINE, lw=0.65)
+        ax.plot(fechas_e, residuos, color=TINTA, lw=0.9)
+        ax.set_ylabel("Puntos log")
+        ax.set_title(titulo)
+        ax.xaxis.set_major_locator(mdates.YearLocator(5))
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 
     guardar(fig, "fig_a3_pgd_tfp_equipo.pdf")
@@ -14143,63 +13923,28 @@ def fig_a3_pgd_tfp_equipo(refresh: bool = False) -> None:
 
 # ranura: ancha  usos: Slides03mav.tex (comparación internacional OCDE de persistencia y volatilidad de a_t y q_t)
 def fig_a3_var_aq_paises(refresh: bool = False) -> None:
-    """A3-OCDE. Persistencia y volatilidad trimestral de PTF (a_t) frente a equipo (q_t) en 30 economías."""
+    """A3-OCDE. Persistencia y volatilidad trimestral de PTF (a_t) frente a equipo (q_t) en las economías con datos comparables."""
     ocde = _cargar_a3_resumen()["pgd_ocde"]
     df = pd.DataFrame(ocde["countries"]).set_index("code")
     halo = _halo(FONDO)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=LAMINA["ancha"], layout="constrained")
 
-    # Panel A: persistencia estimada rho_a vs rho_q en 30 países (1995-2024)
-    ax1.axvline(1.0, color=SPINE, lw=0.85, ls="--", zorder=1)
-    ax1.axhline(1.0, color=SPINE, lw=0.85, ls="--", zorder=1)
-    ax1.scatter(df["rho_a"], df["rho_q"], s=16, color=NOTA, alpha=0.58, edgecolors="none", zorder=2)
-    for cc, (dx, dy) in [
-        ("USA", (-5, 5)), ("DEU", (-5, -5)), ("FRA", (5, 4)),
-        ("GBR", (5, 2)), ("JPN", (5, -4)), ("KOR", (5, -4)),
-        ("ESP", (-5, -4)), ("MEX", (5, 4)), ("CAN", (-5, -4)),
+    for ax, xcol, ycol, titulo in [
+        (ax1, "rho_a", "rho_q", "A. Persistencia, AR(1)"),
+        (ax2, "sigma_a_100log", "sigma_q_100log", "B. Volatilidad del residuo, pts log"),
     ]:
-        if cc in df.index:
-            rx, ry = float(df.loc[cc, "rho_a"]), float(df.loc[cc, "rho_q"])
-            ax1.scatter([rx], [ry], s=24, color=TINTA, zorder=4)
-            ha = "left" if dx >= 0 else "right"
-            ax1.annotate(cc, xy=(rx, ry), xytext=(dx, dy), textcoords="offset points",
-                         ha=ha, va="center", fontsize=5.9, color=TINTA, zorder=5).set_path_effects(halo)
-    ax1.text(0.66, 1.02, "raíz unitaria ($|\\rho| = 1$)", ha="left", va="bottom",
-             fontsize=5.6, color=NOTA).set_path_effects(halo)
-    ax1.text(0.66, 0.56, f"Mediana (30 países):\n$\\hat\\rho_a = {ocde['median_rho_a']:.2f}$,  $\\hat\\rho_q = {ocde['median_rho_q']:.2f}$",
-             ha="left", va="bottom", fontsize=5.7, color=TINTA).set_path_effects(halo)
-    ax1.set_xlim(0.64, 1.05)
-    ax1.set_ylim(0.53, 1.07)
-    ax1.set_xlabel("Persistencia PTF  $\\hat\\rho_a$")
-    ax1.set_ylabel("Persistencia equipo  $\\hat\\rho_q$")
-    ax1.set_title("A. Persistencia AR(1), 30 países")
-
-    # Panel B: volatilidad de las innovaciones sigma_a vs sigma_q
-    lim_hi = max(float(df["sigma_a_100log"].max()), float(df["sigma_q_100log"].max())) * 1.06
-    lim_hi = min(lim_hi, 5.2)
-    df_v = df[(df["sigma_a_100log"] <= lim_hi) & (df["sigma_q_100log"] <= lim_hi)]
-    ax2.plot([0.3, lim_hi], [0.3, lim_hi], color=SPINE, lw=0.85, ls="--", zorder=1)
-    ax2.scatter(df_v["sigma_a_100log"], df_v["sigma_q_100log"], s=16, color=NOTA, alpha=0.58, edgecolors="none", zorder=2)
-    for cc, (dx, dy) in [
-        ("USA", (5, -4)), ("DEU", (5, -4)), ("FRA", (-4, 5)),
-        ("GBR", (5, 3)), ("JPN", (5, 3)), ("KOR", (5, 3)),
-        ("ESP", (-5, 3)), ("MEX", (-5, 4)), ("SWE", (5, -3)),
-    ]:
-        if cc in df_v.index:
-            rx, ry = float(df_v.loc[cc, "sigma_a_100log"]), float(df_v.loc[cc, "sigma_q_100log"])
-            ax2.scatter([rx], [ry], s=24, color=TINTA, zorder=4)
-            ha = "left" if dx >= 0 else "right"
-            ax2.annotate(cc, xy=(rx, ry), xytext=(dx, dy), textcoords="offset points",
-                         ha=ha, va="center", fontsize=5.9, color=TINTA, zorder=5).set_path_effects(halo)
-    n_q_gt_a = int((df["sigma_q_100log"] > df["sigma_a_100log"]).sum())
-    ax2.text(0.45, lim_hi - 0.22, f"Arriba de 45° ($\\hat\\sigma_q > \\hat\\sigma_a$):\n{n_q_gt_a} de {len(df)} economías",
-             ha="left", va="top", fontsize=5.7, color=TINTA).set_path_effects(halo)
-    ax2.set_xlim(0.35, lim_hi)
-    ax2.set_ylim(0.35, lim_hi)
-    ax2.set_xlabel("Volatilidad PTF  $\\hat\\sigma_a$, %")
-    ax2.set_ylabel("Volatilidad equipo  $\\hat\\sigma_q$, %")
-    ax2.set_title("B. Volatilidad: PTF vs equipo")
+        limite = max(df[[xcol, ycol]].max().max() * 1.08, 1.03)
+        inferior = min(df[[xcol, ycol]].min().min() * 0.85, 0.20)
+        ax.plot([inferior, limite], [inferior, limite], color=SPINE, ls="--", lw=0.75)
+        ax.scatter(df[xcol], df[ycol], s=14, color=TEXTO, alpha=0.7)
+        for code in ["DEU", "GBR", "GRC"]:
+            if code in df.index:
+                point = df.loc[code, [xcol, ycol]]
+                ax.annotate(code, tuple(point), xytext=(3, 2), textcoords="offset points",
+                            fontsize=5.4).set_path_effects(halo)
+        ax.set(xlim=(inferior, limite), ylim=(inferior, limite), title=titulo,
+               xlabel="PTF", ylabel="Equipo ajustado por tipo de cambio")
 
     guardar(fig, "fig_a3_var_aq_paises.pdf")
 
@@ -14221,43 +13966,15 @@ def fig_a3_garch_dcc_aq(refresh: bool = False) -> None:
     sombrear_recesiones(ax1, desde=ini, hasta=fin, refresh=refresh)
     sombrear_recesiones(ax2, desde=ini, hasta=fin, refresh=refresh)
 
-    # Panel A: volatilidades condicionales GARCH(1,1)
-    ax1.plot(fechas, sq, **{**S2, "color": NOTA, "linewidth": 1.15}, zorder=2)
-    ax1.plot(fechas, sa, **{**S1, "linewidth": 1.25}, zorder=3)
-    ax1.text(0.03, 0.96, "continua: PTF ($\\hat\\sigma_{a,t}$)   guiones: equipo ($\\hat\\sigma_{q,t}$)",
-             transform=ax1.transAxes, ha="left", va="top", fontsize=5.5, color=TINTA).set_path_effects(halo)
-    ax1.annotate("petróleo: $\\hat\\sigma_q = 3,7$",
-                 xy=(pd.Timestamp("1975-04-01"), 3.50), xytext=(pd.Timestamp("1980-06-01"), 3.25),
-                 ha="left", va="center", fontsize=5.6, color=NOTA,
-                 arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
-    ax1.annotate("COVID: $\\hat\\sigma_a = 2,3$",
-                 xy=(pd.Timestamp("2020-07-01"), 2.30), xytext=(pd.Timestamp("1997-01-01"), 2.35),
-                 ha="left", va="center", fontsize=5.6, color=TINTA,
-                 arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
-    ax1.text(pd.Timestamp("1995-01-01"), 0.34, "Gran Moderación (1984–2007)",
-             ha="center", va="bottom", fontsize=5.6, color=TINTA).set_path_effects(halo)
-    ax1.set_ylim(0.25, 4.05)
-    ax1.set_ylabel("Volatilidad cond., pts log")
-    ax1.set_title("A. Volatilidad GARCH(1,1)")
-
-    # Panel B: correlación condicional dinámica DCC
-    qbar = float(gd["dcc"]["Qbar_01"])
-    ax2.axhline(0.0, color=SPINE, lw=0.7, ls=":", zorder=1)
-    ax2.axhline(qbar, color=NOTA, lw=0.85, ls="--", zorder=2)
-    ax2.plot(fechas, rc, **{**S1, "linewidth": 1.15}, zorder=3)
-    ax2.text(pd.Timestamp("1950-01-01"), qbar + 0.02, f"media = +{qbar:.2f}",
-             ha="left", va="bottom", fontsize=5.6, color=NOTA).set_path_effects(halo)
-    ax2.annotate("2008–09 y 2020:\nmayor comovimiento",
-                 xy=(pd.Timestamp("2009-01-01"), 0.38),
-                 xytext=(pd.Timestamp("1976-01-01"), 0.42),
-                 ha="left", va="top", fontsize=5.6, color=TINTA,
-                 arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
-    ax2.set_ylim(-0.19, 0.47)
-    ax2.set_ylabel("Correlación cond.  $\\hat\\rho_{aq,t}$")
-    ax2.set_title("B. Correlación dinámica DCC")
-
+    ax1.plot(fechas, sa, **S1, label="PTF ajustada")
+    ax1.plot(fechas, sq, **S2, label="Equipo ajustado")
+    ax1.legend(frameon=False, fontsize=6, loc="upper left")
+    ax1.set(ylabel="Desviación estándar, pts log", title="A. Volatilidad GARCH(1,1)")
+    ax2.axhline(0.0, color=SPINE, ls=":", lw=0.8)
+    ax2.plot(fechas, rc, **S1)
+    ax2.set(ylim=(-0.2, 0.4), ylabel="Correlación condicional", title="B. Correlación DCC")
     for ax in (ax1, ax2):
-        ax.xaxis.set_major_locator(mdates.YearLocator(20))
+        ax.xaxis.set_major_locator(mdates.YearLocator(5))
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 
     guardar(fig, "fig_a3_garch_dcc_aq.pdf")
@@ -14290,8 +14007,8 @@ def fig_a3_dp_precautorio_rbc(refresh: bool = False) -> None:
     ax1.plot(ag[m_vis], da_lo[m_vis], **{**S3, "color": NOTA, "linewidth": 1.25}, zorder=3)
 
     # Cruce de riqueza objetivo donde da_mid = 0
-    idx_z = int(np.argmin(np.abs(da_mi[m_vis])))
-    a_star = float(ag[m_vis][idx_z])
+    j = np.flatnonzero((da_mi[:-1] >= 0) & (da_mi[1:] < 0))[0]
+    a_star = float(np.interp(0.0, da_mi[j:j + 2][::-1], ag[j:j + 2][::-1]))
     ax1.scatter([a_star], [0.0], s=24, facecolors=FONDO, edgecolors=TINTA, lw=1.2, zorder=5)
     ax1.annotate(f"colchón objetivo\n$a^* \\approx {a_star:.1f}$", xy=(a_star, 0.0), xytext=(a_star + 2.4, 0.24),
                  ha="left", va="bottom", fontsize=5.8, color=TINTA,
@@ -14299,30 +14016,30 @@ def fig_a3_dp_precautorio_rbc(refresh: bool = False) -> None:
     ax1.text(9.8, 0.50, "ingreso alto ($z_6$)", ha="left", va="top", fontsize=5.7, color=TINTA).set_path_effects(halo)
     ax1.text(8.5, -0.09, "mediano ($z_4$)", ha="left", va="top", fontsize=5.6, color=TEXTO).set_path_effects(halo)
     ax1.text(5.2, -0.34, "ingreso bajo ($z_2$: desahorra)", ha="left", va="top", fontsize=5.6, color=NOTA).set_path_effects(halo)
-    ax1.text(15.6, -0.55, "masa estacionaria $g^*(a)$", ha="right", va="bottom", fontsize=5.5, color=NOTA).set_path_effects(halo)
+    ax1.text(15.6, -0.55, "masa (reescalada)", ha="right", va="bottom", fontsize=5.5, color=NOTA).set_path_effects(halo)
     ax1.set_xlim(0.0, 16.0)
     ax1.set_ylim(-0.58, 0.68)
     ax1.set_xlabel("Activos actuales  $a$  (salarios)")
     ax1.set_ylabel("Ahorro neto  $a'(a, z) - a$")
-    ax1.set_title("A. Colchón precautorio (EGM)")
+    ax1.set_title("A. Ahorro neto por nivel de ingreso")
 
     # Panel B: exceso precautorio de capital (% sobre k_ss) en el RBC estocástico
     xpos = np.arange(len(rbc_rows))
     w = 0.34
     k_ss = float(dd["k_ss"])
-    pct_o2 = 100.0 * (rbc_rows["k_punto_fijo_a0_orden2"].to_numpy() - k_ss) / k_ss
+    pct_o2 = 100.0 * (rbc_rows["Ek_ergodico_orden2"].to_numpy() - k_ss) / k_ss
     pct_dp = rbc_rows["pct_precautorio_Ek_dp"].to_numpy()
 
     ax2.axhline(0.0, color=SPINE, lw=0.8, zorder=1)
     ax2.bar(xpos - w / 2, pct_o2, width=w, color=BARRA_COLORES[1], edgecolor=TINTA, lw=0.6, zorder=3)
     ax2.bar(xpos + w / 2, pct_dp, width=w, color=BARRA_COLORES[0], edgecolor=TINTA, lw=0.6, zorder=4)
     for xi, v2, vdp in zip(xpos, pct_o2, pct_dp):
-        ax2.text(xi - w / 2, v2 + 0.14, f"+{v2:.2f}%", ha="center", va="bottom", fontsize=5.6, color=TEXTO)
-        ax2.text(xi + w / 2, vdp + 0.14, f"+{vdp:.2f}%", ha="center", va="bottom", fontsize=5.7, color=TINTA)
+        ax2.text(xi - w / 2, v2 + 0.15, f"{v2:.2f}", ha="right", va="bottom", fontsize=5.6, color=TEXTO)
+        ax2.text(xi + w / 2, vdp + 0.15, f"{vdp:.2f}", ha="left", va="bottom", fontsize=5.6, color=TINTA)
     ax2.text(0.03, 0.96, "Orden 1 (certeza equiv.): 0,00%\n□ 2.° orden (dsge)   ■ Global (dp.Model)",
              transform=ax2.transAxes, ha="left", va="top", fontsize=5.6, color=TINTA).set_path_effects(halo)
     ax2.set_xticks(xpos, [f"$\\sigma_a = {s*100:.1f}\\%$" for s in rbc_rows["sigma_a"]], fontsize=6.0)
-    ax2.set_ylim(-0.2, 7.65)
+    ax2.set_ylim(-0.2, 1.35 * max(pct_o2.max(), pct_dp.max()))
     ax2.set_ylabel("Capital sobre $k_{ss}$, %")
     ax2.set_title("B. Exceso de capital bajo riesgo")
     ax2.grid(axis="x", visible=False)

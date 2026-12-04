@@ -1,150 +1,76 @@
 <!doctype html>
 <html lang="es" data-lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-title-es="Materiales · Macroeconomía Avanzada" data-title-en="Materials · Advanced Macroeconomics">Materiales · Macroeconomía Avanzada</title>
-<meta name="description" content="Slides 1–8 y materiales reproducibles del curso Macroeconomía Avanzada (ITAM).">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111'/%3E%3Cpath d='M5 21c4 0 5-10 9-10s5 10 9 10 3-5 4-5' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Materiales del curso · Macroeconomía Avanzada</title><meta name="description" content="Diapositivas, scripts, modelos y datos para las ocho unidades del curso en el ITAM.">
+<link rel="alternate" hreflang="en" href="en/index.html">
 <link rel="stylesheet" href="assets/mav.css?v=dbf54522">
-</head>
-<body>
-<header class="topbar">
-  <div class="wrap">
-    <a class="brand" href="index.html">MAV <span class="es">· Materiales</span><span class="en">· Materials</span></a>
-    <nav class="topnav" aria-label="Principal">
-      <a href="diapositivas/index.html" class="hide-sm"><span class="es">Slides 1–8</span><span class="en">Slides 1–8</span></a>
-      <a href="https://github.com/jalonso1979/puremacro/tree/main/curso" class="hide-sm"><span class="es">Código y datos</span><span class="en">Code &amp; data</span></a>
-      <a href="https://jorgealonsoortiz.work/macro-avanzada/" class="hide-sm"><span class="es">El curso</span><span class="en">The course</span></a>
-      <span class="lang-toggle" role="group" aria-label="Idioma / Language">
-        <button type="button" data-lang="es">ES</button><button type="button" data-lang="en">EN</button>
-      </span>
-    </nav>
-  </div>
-</header>
-<main>
-  <section class="hero wrap">
-    <p class="kicker"><span class="es">ITAM · Otoño 2026 · Jorge Alonso-Ortiz</span><span class="en">ITAM · Fall 2026 · Jorge Alonso-Ortiz</span></p>
-    <h1><span class="es">Macroeconomía Avanzada: Slides 1–8 y materiales reproducibles</span><span class="en">Advanced Macroeconomics: Slides 1–8 &amp; reproducible materials</span></h1>
-    <p class="lead"><span class="es">Los ocho mazos del curso (Slides 1 a Slides 8) junto con todos sus scripts en Python, archivos de modelo .mod, cuadros verificados en CSV/JSON y datos públicos congelados construidos con puremacro.</span><span class="en">The course’s eight slide decks (Slides 1 to Slides 8) together with their Python reproduction scripts, .mod model files, verified CSV/JSON tables, and frozen public datasets built on puremacro.</span></p>
-    <div class="btn-row">
-      <a class="btn btn-primary" href="https://jorgealonsoortiz.work/macro-avanzada/"><span class="es">Página del curso →</span><span class="en">Course webpage →</span></a>
-      <a class="btn" href="diapositivas/index.html"><span class="es">Descargar Slides 1–8</span><span class="en">Download Slides 1–8</span></a>
-      <a class="btn" href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts en GitHub</span><span class="en">Scripts on GitHub</span></a>
-      <a class="btn" href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs"><span class="es">Tablas y salidas CSV</span><span class="en">CSV tables &amp; outputs</span></a>
-      <a class="btn" href="https://jorgealonsoortiz.work/puremacro/">puremacro</a>
-    </div>
-  </section>
-  <section class="section band rule-top">
-    <div class="wrap grid-cards">
-      <div class="card">
-        <span class="unit">A1 · Slides 1 · <span class="es">semanas</span><span class="en">weeks</span> 1–2</span>
-        <h3><a href="diapositivas/Slides1.pdf"><span class="es">Contabilidad nacional y hechos estilizados de largo y corto plazo</span><span class="en">National accounts and long- and short-run stylized facts</span></a></h3>
-        <p><span class="es">Cuentas nacionales, hechos de Kaldor, convergencia condicional, capital y participación laboral, filtros HP y Hamilton, revisiones en tiempo real y momentos cíclicos.</span><span class="en">National accounts, Kaldor facts, conditional convergence, capital and labor share, HP and Hamilton filters, real-time revisions, and cyclical moments.</span></p>
-        <p class="small">PDF · 46 <span class="es">láminas</span><span class="en">slides</span> · 1.09 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides1.pdf"><strong>Slides1.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides1"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-          
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">A2 · Slides 2 · <span class="es">semanas</span><span class="en">weeks</span> 3–4</span>
-        <h3><a href="diapositivas/Slides2.pdf"><span class="es">El modelo neoclásico de crecimiento</span><span class="en">The neoclassical growth model</span></a></h3>
-        <p><span class="es">Planificador y equilibrio competitivo, diagrama de fases con trabajo endógeno, SCB con uno y dos capitales (estructuras y equipo), Klein/Uhlig, KORV en EU-KLEMS, VFI y malla endógena (EGM).</span><span class="en">Planner and competitive equilibrium, phase diagram with endogenous labor, one- and two-capital BGP (structures and equipment), Klein/Uhlig, KORV on EU-KLEMS, VFI, and EGM.</span></p>
-        <p class="small">PDF · 59 <span class="es">láminas</span><span class="en">slides</span> · 0.98 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides2.pdf"><strong>Slides2.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides2"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-           · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos"><span class="es">Modelos .mod</span><span class="en">.mod models</span></a>
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">A3 · Slides 3 · <span class="es">semanas</span><span class="en">weeks</span> 5</span>
-        <h3><a href="diapositivas/Slides3.pdf"><span class="es">Riesgo, incertidumbre y mercados contingentes</span><span class="en">Risk, uncertainty and contingent markets</span></a></h3>
-        <p><span class="es">Índices empíricos y textuales de incertidumbre, VAR/GARCH/DCC conjunto de PTF y precio del equipo, Tauchen, Rouwenhorst y Farmer–Toda, Arrow–Debreu, prudencia de Kimball, BKK/Mace y RBC global bajo riesgo.</span><span class="en">Empirical and text uncertainty indices, joint TFP and equipment-price VAR/GARCH/DCC, Tauchen, Rouwenhorst and Farmer–Toda, Arrow–Debreu, Kimball prudence, BKK/Mace, and global stochastic RBC.</span></p>
-        <p class="small">PDF · 39 <span class="es">láminas</span><span class="en">slides</span> · 1.00 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides3.pdf"><strong>Slides3.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides3"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-          
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">A4 · Slides 4 · <span class="es">semanas</span><span class="en">weeks</span> 7–8</span>
-        <h3><a href="diapositivas/Slides4.pdf"><span class="es">Fluctuaciones económicas y el modelo RBC</span><span class="en">Economic fluctuations and the RBC model</span></a></h3>
-        <p><span class="es">Sistemas lineales estocásticos (Klein y coeficientes indeterminados), momentos del RBC, trabajo indivisible, impuestos distorsionadores, dinero (MIU/CIA), inversión irreversible con OccBin y contabilidad de cuñas.</span><span class="en">Linear stochastic systems (Klein and undetermined coefficients), RBC moments, indivisible labor, distortionary taxes, money (MIU/CIA), irreversible investment with OccBin, and business-cycle accounting.</span></p>
-        <p class="small">PDF · 91 <span class="es">láminas</span><span class="en">slides</span> · 1.06 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides4.pdf"><strong>Slides4.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides4"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-           · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos"><span class="es">Modelos .mod</span><span class="en">.mod models</span></a>
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">A5 · Slides 5 · <span class="es">semanas</span><span class="en">weeks</span> 9–10</span>
-        <h3><a href="diapositivas/Slides5.pdf"><span class="es">Identificación empírica de choques estructurales</span><span class="en">Empirical identification of structural shocks</span></a></h3>
-        <p><span class="es">Del RBC al VAR reducido, restricciones de corto y largo plazo (Galí y Fisher), cointegración y márgenes laborales, métodos narrativos fiscales, STVAR/LP dependientes del estado y proxy-SVAR monetario.</span><span class="en">From RBC to reduced-form VARs, short- and long-run restrictions (Galí and Fisher), cointegration and labor margins, narrative fiscal shocks, state-dependent STVAR/LP, and monetary proxy-SVAR.</span></p>
-        <p class="small">PDF · 54 <span class="es">láminas</span><span class="en">slides</span> · 0.62 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides5.pdf"><strong>Slides5.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides5"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-          
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">A6 · Slides 6 · <span class="es">semanas</span><span class="en">weeks</span> 11</span>
-        <h3><a href="diapositivas/Slides6.pdf"><span class="es">Mercados incompletos, heterogeneidad y riesgo agregado</span><span class="en">Incomplete markets, heterogeneity and aggregate risk</span></a></h3>
-        <p><span class="es">Riqueza y liquidez en SCF y ENIGH, persistencia salarial (NLSY97 y ENOE), Huggett y Aiyagari, programas fiscales y bienestar, dos activos y PMC, Krusell–Smith y jacobianos en el espacio de sucesiones.</span><span class="en">Wealth and liquidity in SCF and ENIGH, wage persistence (NLSY97 and ENOE), Huggett and Aiyagari, fiscal programs and welfare, two-asset portfolios and MPCs, Krusell–Smith, and sequence-space Jacobians.</span></p>
-        <p class="small">PDF · 60 <span class="es">láminas</span><span class="en">slides</span> · 0.65 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides6.pdf"><strong>Slides6.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides6"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-          
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">B1 · Slides 7 · <span class="es">semanas</span><span class="en">weeks</span> 13–14</span>
-        <h3><a href="diapositivas/Slides7.pdf"><span class="es">Mecanismos: trabajo, capital y economía pequeña y abierta</span><span class="en">Mechanisms: labour, capital and the small open economy</span></a></h3>
-        <p><span class="es">Márgenes extensivo e intensivo (Cho–Cooley), retención laboral, producción doméstica, utilización variable del capital, costos de ajuste y q de Tobin (CEE), y economía pequeña y abierta (SGU y Aguiar–Gopinath).</span><span class="en">Extensive and intensive labor margins (Cho–Cooley), labor hoarding, home production, variable capital utilization, investment adjustment costs and Tobin&#x27;s q (CEE), and small open economies (SGU and Aguiar–Gopinath).</span></p>
-        <p class="small">PDF · 74 <span class="es">láminas</span><span class="en">slides</span> · 1.39 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides7.pdf"><strong>Slides7.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides7"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-           · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos"><span class="es">Modelos .mod</span><span class="en">.mod models</span></a>
-        </p>
-      </div>
-      <div class="card">
-        <span class="unit">B2 · Slides 8 · <span class="es">semanas</span><span class="en">weeks</span> 15–16</span>
-        <h3><a href="diapositivas/Slides8.pdf"><span class="es">Mercados no competitivos: precios rígidos y fricciones laborales</span><span class="en">Non-competitive markets: sticky prices and labour-market frictions</span></a></h3>
-        <p><span class="es">Competencia monopolística y márgenes empíricos, Rotemberg y Calvo, modelo Nuevo Keynesiano de 3 ecuaciones, ZLB con OccBin, puente HANK, búsqueda y emparejamiento (DMP/Shimer/Hosios) y dualidad laboral en ENOE.</span><span class="en">Monopolistic competition and empirical markups, Rotemberg and Calvo, 3-equation New Keynesian model, ZLB with OccBin, HANK bridge, search and matching (DMP/Shimer/Hosios), and Mexican labor duality in ENOE.</span></p>
-        <p class="small">PDF · 76 <span class="es">láminas</span><span class="en">slides</span> · 1.48 MB</p>
-        <p class="small">
-          <a href="diapositivas/Slides8.pdf"><strong>Slides8.pdf →</strong></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides8"><span class="es">Tablas CSV y notas</span><span class="en">CSV tables &amp; notes</span></a> ·
-          <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts"><span class="es">Scripts Python</span><span class="en">Python scripts</span></a>
-           · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos"><span class="es">Modelos .mod</span><span class="en">.mod models</span></a>
-        </p>
-      </div>
-    </div>
-  </section>
-</main>
-<footer class="footer">
-  <div class="wrap">
-    <span class="es">Macroeconomía Avanzada · ITAM · Jorge Alonso-Ortiz. Código MIT; diapositivas <a href="https://creativecommons.org/licenses/by/4.0/deed.es">CC BY 4.0</a>. Fuente en</span><span class="en">Advanced Macroeconomics · ITAM · Jorge Alonso-Ortiz. Code MIT; slides <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Source at</span>
-    <a href="https://github.com/jalonso1979/puremacro/tree/main/curso">github.com/jalonso1979/puremacro/tree/main/curso</a>.
-  </div>
-</footer>
-<script defer src="assets/mav.js?v=25ec1916"></script>
-</body>
-</html>
+<script>if(new URLSearchParams(location.search).get("lang")==="en")location.replace("en/index.html"+location.hash)</script>
+</head><body>
+<header class="topbar"><div class="wrap"><a class="brand" href="index.html">MAV · ITAM</a>
+<nav class="topnav" aria-label="Principal"><a class="hide-sm" href="diapositivas/index.html">Slides 1–8</a>
+<a href="https://jorgealonsoortiz.work/macro-avanzada/">El curso</a>
+<a href="en/index.html" lang="en" hreflang="en">English</a></nav></div></header>
+<main><section class="hero wrap"><p class="kicker">ITAM · Otoño 2026 · Jorge Alonso-Ortiz</p>
+<h1>Macroeconomía Avanzada</h1><p class="lead">Diapositivas, scripts, modelos y datos para las ocho unidades del curso en el ITAM.</p>
+<div class="btn-row"><a class="btn btn-primary" href="https://jorgealonsoortiz.work/macro-avanzada/">Programa y calendario</a>
+<a class="btn" href="https://github.com/jalonso1979/puremacro/tree/main/curso">Código y datos</a></div></section>
+<section class="section band rule-top" aria-label="Diapositivas"><div class="wrap grid-cards">
+<article class="card">
+<span class="unit">A1 · Semanas 1–2</span>
+<h2><a href="diapositivas/Slides1.pdf">Contabilidad nacional y hechos estilizados de largo y corto plazo</a></h2>
+<p>Cuentas nacionales, hechos de Kaldor, convergencia condicional, capital y participación laboral, filtros HP y Hamilton, revisiones en tiempo real y momentos cíclicos.</p>
+<p class="small"><a href="diapositivas/Slides1.pdf"><strong>Slides 1 · PDF</strong></a> · 69 páginas · 1.25 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides1">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a></p>
+</article>
+<article class="card">
+<span class="unit">A2 · Semanas 3–4</span>
+<h2><a href="diapositivas/Slides2.pdf">El modelo neoclásico de crecimiento</a></h2>
+<p>Planificador y equilibrio competitivo, diagrama de fases con trabajo endógeno, SCB con uno y dos capitales (estructuras y equipo), Klein/Uhlig, KORV en EU-KLEMS, VFI y malla endógena (EGM).</p>
+<p class="small"><a href="diapositivas/Slides2.pdf"><strong>Slides 2 · PDF</strong></a> · 71 páginas · 1.06 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides2">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos">Modelos .mod</a></p>
+</article>
+<article class="card">
+<span class="unit">A3 · Semanas 5</span>
+<h2><a href="diapositivas/Slides3.pdf">Riesgo, incertidumbre y mercados contingentes</a></h2>
+<p>Índices empíricos y textuales de incertidumbre, VAR/GARCH/DCC conjunto de PTF y precio del equipo, Tauchen, Rouwenhorst y Farmer–Toda, Arrow–Debreu, prudencia de Kimball, BKK/Mace y RBC global bajo riesgo.</p>
+<p class="small"><a href="diapositivas/Slides3.pdf"><strong>Slides 3 · PDF</strong></a> · 39 páginas · 0.85 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides3">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a></p>
+</article>
+<article class="card">
+<span class="unit">A4 · Semanas 7–8</span>
+<h2><a href="diapositivas/Slides4.pdf">Fluctuaciones económicas y el modelo RBC</a></h2>
+<p>Sistemas lineales estocásticos (Klein y coeficientes indeterminados), momentos del RBC, trabajo indivisible, impuestos distorsionadores, dinero (MIU/CIA), inversión irreversible con OccBin y contabilidad de cuñas.</p>
+<p class="small"><a href="diapositivas/Slides4.pdf"><strong>Slides 4 · PDF</strong></a> · 91 páginas · 1.06 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides4">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos">Modelos .mod</a></p>
+</article>
+<article class="card">
+<span class="unit">A5 · Semanas 9–10</span>
+<h2><a href="diapositivas/Slides5.pdf">Identificación empírica de choques estructurales</a></h2>
+<p>Del RBC al VAR reducido, restricciones de corto y largo plazo (Galí y Fisher), cointegración y márgenes laborales, métodos narrativos fiscales, STVAR/LP dependientes del estado y proxy-SVAR monetario.</p>
+<p class="small"><a href="diapositivas/Slides5.pdf"><strong>Slides 5 · PDF</strong></a> · 54 páginas · 0.62 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides5">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a></p>
+</article>
+<article class="card">
+<span class="unit">A6 · Semanas 11</span>
+<h2><a href="diapositivas/Slides6.pdf">Mercados incompletos, heterogeneidad y riesgo agregado</a></h2>
+<p>Riqueza y liquidez en SCF y ENIGH, persistencia salarial (NLSY97 y ENOE), Huggett y Aiyagari, programas fiscales y bienestar, dos activos y PMC, Krusell–Smith y jacobianos en el espacio de sucesiones.</p>
+<p class="small"><a href="diapositivas/Slides6.pdf"><strong>Slides 6 · PDF</strong></a> · 60 páginas · 0.65 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides6">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a></p>
+</article>
+<article class="card">
+<span class="unit">B1 · Semanas 13–14</span>
+<h2><a href="diapositivas/Slides7.pdf">Mecanismos: trabajo, capital y economía pequeña y abierta</a></h2>
+<p>Márgenes extensivo e intensivo (Cho–Cooley), retención laboral, producción doméstica, utilización variable del capital, costos de ajuste y q de Tobin (CEE), y economía pequeña y abierta (SGU y Aguiar–Gopinath).</p>
+<p class="small"><a href="diapositivas/Slides7.pdf"><strong>Slides 7 · PDF</strong></a> · 74 páginas · 1.39 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides7">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos">Modelos .mod</a></p>
+</article>
+<article class="card">
+<span class="unit">B2 · Semanas 15–16</span>
+<h2><a href="diapositivas/Slides8.pdf">Mercados no competitivos: precios rígidos y fricciones laborales</a></h2>
+<p>Competencia monopolística y márgenes empíricos, Rotemberg y Calvo, modelo Nuevo Keynesiano de 3 ecuaciones, ZLB con OccBin, puente HANK, búsqueda y emparejamiento (DMP/Shimer/Hosios) y dualidad laboral en ENOE.</p>
+<p class="small"><a href="diapositivas/Slides8.pdf"><strong>Slides 8 · PDF</strong></a> · 76 páginas · 1.48 MB</p>
+<p class="small"><a href="https://github.com/jalonso1979/puremacro/tree/main/curso/outputs/slides8">Tablas y notas</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/scripts">Scripts en Python</a> · <a href="https://github.com/jalonso1979/puremacro/tree/main/curso/modelos">Modelos .mod</a></p>
+</article>
+</div></section></main><footer class="footer"><div class="wrap">Macroeconomía Avanzada · ITAM · Jorge Alonso-Ortiz.
+Diapositivas <a href="https://creativecommons.org/licenses/by/4.0/deed.es">CC BY 4.0</a> · Código MIT.</div></footer>
+</body></html>

@@ -2,12 +2,12 @@
 """Cálculos reproducibles del Mazo 3 (Slides3): riesgo, incertidumbre y mercados contingentes.
 
 Ejecuta en modo 100% desconectado sobre los datos congelados en ``notebooks/data_curso/``
-usando exclusivamente las APIs vigentes de ``puremacro`` (6.7.0):
+usando statsmodels y las APIs de ``puremacro`` (6.7.0):
   1. Estimación univariada AR(1)/AR(2) y conjunta VAR(1)/VAR(2) de la PTF agregada (a_t, Fernald)
      y la eficiencia específica al equipo (q_t = -log(PERIC_t), inverso del precio relativo 1/Q_t)
-     en EE. UU. (1947T2-2024T4), diagnósticos ADF/KPSS/Phillips-Ouliaris/ARCH-LM/Ljung-Box y
-     simulación de Monte Carlo del sesgo de Hurwicz-Nickell con tendencia cuadrática.
-  2. Estimación trimestral comparada de (a_t, q_t) en economías de la OCDE (1995T1-2024T4).
+     en EE. UU. (1994T1-2019T4), diagnósticos ADF/KPSS/Phillips-Ouliaris/ARCH-LM/Ljung-Box y
+     simulación de Monte Carlo del sesgo de Hurwicz con tendencia cuadrática.
+  2. Estimación trimestral comparada de (a_t, q_t) en economías del panel (1995T1-2019T4).
   3. Volatilidad condicional GARCH(1,1) y correlación dinámica DCC sobre innovaciones (eps_a, eps_q).
   4. Comparación exacta de discretizaciones de Markov (Tauchen, Rouwenhorst y Farmer-Toda + GTH +
      cadena conjunta bivariada combine_markov_chains).
@@ -29,6 +29,9 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl")
 
 import numpy as np
 import pandas as pd
+import statsmodels.api as sm
+from statsmodels.stats.diagnostic import het_arch
+from statsmodels.tsa.stattools import adfuller
 
 from puremacro import cointegration_modern as coint_mod
 from puremacro import dp, dsge, garch, var, volatility
@@ -37,7 +40,7 @@ from puremacro.vfi import discretize
 
 RAIZ = Path(__file__).resolve().parent.parent
 DATA = RAIZ / "notebooks" / "data_curso"
-OUT_REV = RAIZ / "reviews" / "2026-11-30-slides03"
+OUT_REV = RAIZ / "reviews" / "2026-12-02-slides1-5" / "datos3"
 OUT_JSON = DATA / "a3_riesgo_incertidumbre.json"
 
 
@@ -47,28 +50,43 @@ def _ols(X: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarr
     resid = y - X @ beta
     n, k = X.shape
     s2 = float(resid @ resid) / max(n - k, 1)
-    cov = s2 * np.linalg.pinv(X.T @ X)
+    pinv = np.linalg.pinv(X)
+    cov = s2 * pinv @ pinv.T
     se = np.sqrt(np.maximum(np.diag(cov), 0.0))
     return beta, resid, se
 
 
+def quitar_componente_cambiario(q, reer):
+    """Retira de Δq la proyección contemporánea sobre Δlog(REER) y conserva la deriva."""
+    q = np.asarray(q, dtype=float)
+    e = 100.0 * np.log(np.asarray(reer, dtype=float))
+    de = np.diff(e)
+    coef = np.linalg.lstsq(np.column_stack([np.ones_like(de), de]), np.diff(q), rcond=None)[0][1]
+    return q - q[0] - coef * (e - e[0]), float(coef)
+
+
 def bloque_1_pgd_var_usa() -> dict:
-    """Estimación univariada y conjunta (VAR) de (a_t, q_t) en EE. UU., 1947T2-2024T4."""
+    """Estimación univariada y conjunta (VAR) de (a_t, q_t) en EE. UU., 1994T1-2019T4."""
     fern = pd.read_csv(DATA / "fernald_tfp.csv")
     fern["date"] = pd.to_datetime(fern["date"])
     fern = fern.sort_values("date").set_index("date")
     # Nivel acumulado en 100 * log (misma convención que pgd_fernald en figuras_curso.py)
-    a_full = (fern["dtfp"] / 4.0).dropna().cumsum()
+    a_full = (fern["dtfp_util"] / 4.0).dropna().cumsum()
     a_full = a_full - float(a_full.iloc[0])
 
     peric = pd.read_csv(DATA / "PERIC.csv")
     peric["date"] = pd.to_datetime(peric["observation_date"])
     peric = peric.sort_values("date").set_index("date")["PERIC"].dropna()
     # q_t = -100 * ln(PERIC_t / PERIC_0) = +100 * ln(Q_t / Q_0), inverso del precio relativo 1/Q_t
-    idx = a_full.index.intersection(peric.index)
-    a = a_full.loc[idx].copy()
+    panel = pd.read_csv(DATA / "t01_quarterly.csv.gz", parse_dates=["date"])
+    reer = panel.query("code == 'USA' and variable == 'reer'").set_index("date")["value"].dropna()
+    idx = a_full.index.intersection(peric.index).intersection(reer.index).sort_values()
+    idx = idx[idx <= "2019-12-31"]
+    assert idx.equals(pd.date_range("1994-01-01", "2019-10-01", freq="QS"))
+    a = a_full.loc[idx] - a_full.loc[idx[0]]
     p_rel = 100.0 * np.log(peric.loc[idx] / float(peric.loc[idx].iloc[0]))  # 100 * ln(1/Q_t)
-    q = -p_rel.copy()  # 100 * ln(Q_t)
+    q_fx, beta_fx = quitar_componente_cambiario(-p_rel, reer.loc[idx])
+    q = pd.Series(q_fx, index=idx)
 
     n_obs = len(idx)
     t_grid = np.arange(n_obs, dtype=float)
@@ -110,7 +128,7 @@ def bloque_1_pgd_var_usa() -> dict:
         ac1_dx = float(np.corrcoef(dx[1:], dx[:-1])[0, 1])
         ac1_e1 = float(np.corrcoef(e1[1:], e1[:-1])[0, 1])
         ac1_ear2 = float(np.corrcoef(e_ar2[1:], e_ar2[:-1])[0, 1])
-        adf_ct = urc.adf_test(series_arr, lags="auto", regression="ct")
+        adf_stat, adf_p = adfuller(series_arr, regression="ct", autolag="AIC")[:2]
         kpss_ct = urc.kpss_test(series_arr, regression="ct")
         arch1 = volatility.arch_lm_test(e1)
         lb2_1 = volatility.ljung_box_squared(e1)
@@ -126,8 +144,8 @@ def bloque_1_pgd_var_usa() -> dict:
             "sigma_eps_log": sig_1step / 100.0,
             "ac1_crecimiento": ac1_dx,
             "ac1_residuo": ac1_e1,
-            "adf_ct_stat": float(adf_ct["stat"]),
-            "adf_ct_pval": float(adf_ct["p_value"]),
+            "adf_ct_stat": float(adf_stat),
+            "adf_ct_pval": float(adf_p),
             "kpss_ct_stat": float(kpss_ct["stat"]),
             "kpss_ct_pval": float(kpss_ct["p_value"]),
             "arch_lm_pval": float(arch1["p_value"]),
@@ -145,8 +163,8 @@ def bloque_1_pgd_var_usa() -> dict:
             "sigma_eps_log": sig_2step / 100.0,
             "ac1_crecimiento": ac1_dx,
             "ac1_residuo": float(np.corrcoef(e2[1:], e2[:-1])[0, 1]),
-            "adf_ct_stat": float(adf_ct["stat"]),
-            "adf_ct_pval": float(adf_ct["p_value"]),
+            "adf_ct_stat": float(adf_stat),
+            "adf_ct_pval": float(adf_p),
             "kpss_ct_stat": float(kpss_ct["stat"]),
             "kpss_ct_pval": float(kpss_ct["p_value"]),
             "arch_lm_pval": float(volatility.arch_lm_test(e2)["p_value"]),
@@ -164,8 +182,8 @@ def bloque_1_pgd_var_usa() -> dict:
             "sigma_eps_log": float(np.std(e_ar2, ddof=5)) / 100.0,
             "ac1_crecimiento": ac1_dx,
             "ac1_residuo": ac1_ear2,
-            "adf_ct_stat": float(adf_ct["stat"]),
-            "adf_ct_pval": float(adf_ct["p_value"]),
+            "adf_ct_stat": float(adf_stat),
+            "adf_ct_pval": float(adf_p),
             "kpss_ct_stat": float(kpss_ct["stat"]),
             "kpss_ct_pval": float(kpss_ct["p_value"]),
             "arch_lm_pval": float(volatility.arch_lm_test(e_ar2)["p_value"]),
@@ -180,7 +198,7 @@ def bloque_1_pgd_var_usa() -> dict:
     # 4) Estimación conjunta VAR(1) y VAR(2) sobre ciclos (u_a, u_q) con puremacro.var.fit_var
     #    y verificación exacta en 1 paso con tendencia cuadrática común
     U_mat = np.column_stack([ua, uq])
-    lag_sel = var.lag_select(U_mat, max_lags=6)
+    lag_sel = var.lag_select(U_mat, max_lags=6, ic="aic")
     v1 = var.fit_var(U_mat, lags=1)
     v2 = var.fit_var(U_mat, lags=2)
 
@@ -200,19 +218,9 @@ def bloque_1_pgd_var_usa() -> dict:
     # Contraste de cointegración de Phillips-Ouliaris entre a_t y q_t
     po_res = coint_mod.phillips_ouliaris(a.to_numpy(), q.to_numpy()[:, None])
 
-    # Submuestra Gran Moderación (1984Q1-2019Q4)
-    gm_mask = (idx >= pd.Timestamp("1984-01-01")) & (idx <= pd.Timestamp("2019-12-31"))
-    a_gm, q_gm = a.to_numpy()[gm_mask], q.to_numpy()[gm_mask]
-    Tgm = len(a_gm) - 1
-    tgm = np.arange(Tgm, dtype=float)
-    Xgm = np.column_stack([np.ones(Tgm), tgm, tgm ** 2, a_gm[:-1], q_gm[:-1]])
-    ba_gm, ea_gm, _ = _ols(Xgm, a_gm[1:])
-    bq_gm, eq_gm, _ = _ols(Xgm, q_gm[1:])
-    corr_gm = float(np.corrcoef(ea_gm, eq_gm)[0, 1])
-
     rows.append({
         "modelo": "VAR1_conjunto_a_ec",
-        "muestra": "1947Q2-2024Q4",
+        "muestra": "1994Q1-2019Q4",
         "n_trans": T1,
         "rho1_o_Phi11": float(Phi_1step[0, 0]),
         "se_rho1": float(se_Phi_1step[0, 0]),
@@ -231,7 +239,7 @@ def bloque_1_pgd_var_usa() -> dict:
     })
     rows.append({
         "modelo": "VAR1_conjunto_q_ec",
-        "muestra": "1947Q2-2024Q4",
+        "muestra": "1994Q1-2019Q4",
         "n_trans": T1,
         "rho1_o_Phi11": float(Phi_1step[1, 1]),
         "se_rho1": float(se_Phi_1step[1, 1]),
@@ -249,7 +257,7 @@ def bloque_1_pgd_var_usa() -> dict:
         "max_eig_mod": float(np.max(np.abs(eig_v1))),
     })
 
-    # Simulación Monte Carlo (2,000 réplicas) del sesgo de Hurwicz-Nickell con tendencia cuadrática
+    # Simulación Monte Carlo (2,000 réplicas) del sesgo de Hurwicz con tendencia cuadrática
     rng = np.random.default_rng(20261130)
     rho_true = 0.980
     mc_T = n_obs
@@ -288,6 +296,7 @@ def bloque_1_pgd_var_usa() -> dict:
         "eps_q_var1": [round(float(x), 5) for x in eq_v1],
         "summary": {
             "n_obs": n_obs,
+            "beta_fx": beta_fx,
             "cum_a_100log": float(a.iloc[-1] - a.iloc[0]),
             "cum_q_100log": float(q.iloc[-1] - q.iloc[0]),
             "univariate_rows": rows,
@@ -303,15 +312,6 @@ def bloque_1_pgd_var_usa() -> dict:
             "var2_spectral_radius": float(v2.spectral_radius),
             "phillips_ouliaris_zt": float(po_res.z_t),
             "phillips_ouliaris_za": float(po_res.z_alpha),
-            "gm_1984_2019": {
-                "Phi_aa": float(ba_gm[3]),
-                "Phi_aq": float(ba_gm[4]),
-                "Phi_qa": float(bq_gm[3]),
-                "Phi_qq": float(bq_gm[4]),
-                "sigma_a": float(np.std(ea_gm, ddof=5)),
-                "sigma_q": float(np.std(eq_gm, ddof=5)),
-                "corr_eps": corr_gm,
-            },
             "monte_carlo_nickell_rho098": {
                 "true_rho": rho_true,
                 "T": mc_T,
@@ -322,59 +322,68 @@ def bloque_1_pgd_var_usa() -> dict:
             },
         },
         "_raw_eps_df": pd.DataFrame({"a": ea_v1, "q": eq_v1}, index=idx[1:]),
+        "_var2_resid": pd.DataFrame(np.asarray(v2.resid), index=idx[2:], columns=["a", "q"]),
         "_raw_uni_eps_df": pd.DataFrame({"a": e1_a, "q": e1_q}, index=idx[1:]),
     }
 
 
 def bloque_2_paises_ocde() -> dict:
-    """Estimación trimestral comparada de (a_t, q_t) en economías de la OCDE (1995Q1-2024Q4)."""
+    """Estimación trimestral comparada de (a_t, q_t) en economías del panel (1995Q1-2019Q4)."""
     qdf = pd.read_csv(DATA / "t01_quarterly.csv.gz")
-    keep_vars = ["gdp", "inv", "emp", "hours", "inv_equip_defl", "cons_hh_defl", "cons_defl"]
+    keep_vars = ["gdp", "gdp_defl", "inv", "inv_defl", "emp", "hours", "inv_equip_defl", "cons_hh_defl", "cons_defl", "reer"]
     sub = qdf[qdf["variable"].isin(keep_vars)].copy()
     sub["date"] = pd.to_datetime(sub["date"])
-    sub = sub[(sub["date"] >= "1995-01-01") & (sub["date"] <= "2024-12-31")]
+    sub = sub[(sub["date"] >= "1995-01-01") & (sub["date"] <= "2019-12-31")]
 
     alpha = 0.33
     delta_q = 0.015  # 6% anual
 
     out_rows = []
     for code, grp in sub.groupby("code"):
-        piv = grp.pivot_table(index="date", columns="variable", values="value", aggfunc="first").sort_index()
-        if "gdp" not in piv or "inv" not in piv or "inv_equip_defl" not in piv:
+        piv = grp.pivot(index="date", columns="variable", values="value").sort_index().asfreq("QS")
+        origen = grp.pivot(index="date", columns="variable", values="source").reindex(piv.index)
+        if not {"gdp", "gdp_defl", "inv", "inv_defl", "inv_equip_defl", "reer"} <= set(piv):
             continue
-        c_defl = piv["cons_hh_defl"] if "cons_hh_defl" in piv and piv["cons_hh_defl"].notna().sum() >= 60 else piv.get("cons_defl")
-        if c_defl is None:
+        # Las cuentas de PIB y FBCF son a precios corrientes. Cada deflactor
+        # corresponde al mismo concepto y a la misma fuente que su numerador.
+        reales = {}
+        for serie in ("gdp", "inv"):
+            deflactor = serie + "_defl"
+            volumen = 100 * piv[serie] / piv[deflactor]
+            reales[serie] = volumen.where(origen[serie] == origen[deflactor])
+        base = pd.DataFrame({**reales, "pe": piv.inv_equip_defl, "reer": piv.reer})
+        muestras = []
+        for trabajo in ("hours", "emp"):
+            for defl_c in ("cons_hh_defl", "cons_defl"):
+                if trabajo not in piv or defl_c not in piv:
+                    continue
+                candidato = base.assign(l=piv[trabajo], pc=piv[defl_c])
+                valido = np.isfinite(candidato).all(axis=1) & candidato.gt(0).all(axis=1)
+                # Cada bloque conserva trimestres positivos consecutivos; se evita
+                # atravesar saltos anómalos en el deflactor del equipo.
+                corte = ~valido | np.log(candidato.pe.where(candidato.pe>0)).diff().abs().gt(.35)
+                for _, bloque in candidato[valido].groupby(corte.cumsum()[valido], sort=False):
+                    if len(bloque) >= 64:
+                        muestras.append((trabajo, defl_c, bloque))
+        if not muestras:
             continue
-        l_ser = piv["hours"] if "hours" in piv and piv["hours"].notna().sum() >= 60 else piv.get("emp")
-        if l_ser is None:
-            continue
-        df_c = pd.DataFrame({
-            "gdp": piv["gdp"],
-            "inv": piv["inv"],
-            "l": l_ser,
-            "pe": piv["inv_equip_defl"],
-            "pc": c_defl,
-        }).dropna()
-        if len(df_c) < 64 or (df_c <= 0).any().any():
-            continue
-        # Excluir saltos discontinuos de serie rota (> 40% en un trimestre en deflactores)
-        d_pe = np.abs(np.diff(np.log(df_c["pe"].to_numpy())))
-        if np.max(d_pe) > 0.35:
-            continue
+        # Se prefieren horas y el deflactor de hogares. Dentro de esa definición,
+        # se conserva la ventana más larga y, si empatan, la primera.
+        trabajo, defl_c, df_c = min(muestras, key=lambda m: (m[0] != "hours", m[1] != "cons_hh_defl", -len(m[2])))
+        assert np.all(np.diff(df_c.index.to_period("Q").asi8) == 1)
 
-        # Acervo de capital por inventario perpetuo trimestral
+        # Capital de apertura. I[0] es FBCF real. La tasa inicial de crecimiento
+        # de 0.5% trimestral se fija ex ante y no depende del PIB futuro.
         inv_arr = df_c["inv"].to_numpy(dtype=float)
-        g_y = float(np.log(df_c["gdp"].iloc[-1] / df_c["gdp"].iloc[0])) / max(len(df_c) - 1, 1)
-        g_init = max(g_y, 0.002)
         k_arr = np.zeros(len(df_c) + 1)
-        k_arr[0] = float(np.mean(inv_arr[:8])) / (g_init + delta_q)
+        k_arr[0] = inv_arr[0] / (0.005 + delta_q)
         for s in range(len(df_c)):
             k_arr[s + 1] = (1.0 - delta_q) * k_arr[s] + inv_arr[s]
 
         a_c = 100.0 * (np.log(df_c["gdp"].to_numpy()) - alpha * np.log(k_arr[:-1]) - (1.0 - alpha) * np.log(df_c["l"].to_numpy()))
         a_c = a_c - a_c[0]
         q_c = -100.0 * np.log(df_c["pe"].to_numpy() / df_c["pc"].to_numpy())
-        q_c = q_c - q_c[0]
+        q_c, beta_fx = quitar_componente_cambiario(q_c, df_c["reer"])
 
         Tc = len(df_c) - 1
         ttc = np.arange(Tc, dtype=float)
@@ -391,6 +400,9 @@ def bloque_2_paises_ocde() -> dict:
 
         out_rows.append({
             "code": code,
+            "insumo_laboral": trabajo,
+            "deflactor_consumo": defl_c,
+            "beta_fx": beta_fx,
             "n_quarters": len(df_c),
             "first_q": df_c.index[0].strftime("%Y-%m-%d"),
             "last_q": df_c.index[-1].strftime("%Y-%m-%d"),
@@ -444,10 +456,10 @@ def bloque_3_garch_dcc(eps_df: pd.DataFrame) -> dict:
 
     regimes = {}
     for name, d0, d1 in [
-        ("1970s_estanflacion", "1970-01-01", "1982-12-31"),
-        ("Gran_Moderacion", "1984-01-01", "2007-06-30"),
+        ("1994_2007", "1994-01-01", "2007-12-31"),
+        ("2010_2019", "2010-01-01", "2019-12-31"),
         ("GFC_2008_09", "2008-01-01", "2009-12-31"),
-        ("COVID_y_pospandemia", "2020-01-01", "2024-12-31"),
+
     ]:
         m = (eps_df.index >= d0) & (eps_df.index <= d1)
         regimes[name] = {
@@ -463,6 +475,7 @@ def bloque_3_garch_dcc(eps_df: pd.DataFrame) -> dict:
         "sigma_a": [round(float(x), 5) for x in sig_a.to_numpy()],
         "sigma_q": [round(float(x), 5) for x in sig_q.to_numpy()],
         "dcc_rho": [round(float(x), 5) for x in rho_t.to_numpy()],
+        "arch_p_lags4": {k: float(het_arch(eps_df[k], nlags=4)[1]) for k in ("a", "q")},
         "garch_a": {
             "omega": float(ga.omega),
             "alpha": float(ga.alpha),
@@ -566,7 +579,9 @@ def bloque_5_bkk_riesgo_compartido() -> dict:
         c_world = gc[others].mean(axis=1)
         df_i = pd.DataFrame({"dc": gc[c], "dc_w": c_world, "dy": gy[c]}).dropna()
         Xi = np.column_stack([np.ones(len(df_i)), df_i["dc_w"].to_numpy(), df_i["dy"].to_numpy()])
-        bi, ei, sei = _ols(Xi, df_i["dc"].to_numpy())
+        fit = sm.OLS(df_i["dc"].to_numpy(), Xi).fit(cov_type="HAC", cov_kwds={"maxlags": 4})
+        bi, sei = fit.params, fit.bse
+        joint = fit.wald_test((np.array([[0, 1, 0], [0, 0, 1]]), [1, 0]), scalar=True)
         rs_rows.append({
             "code": c,
             "n_q": len(df_i),
@@ -574,6 +589,7 @@ def bloque_5_bkk_riesgo_compartido() -> dict:
             "se_beta": float(sei[1]),
             "gamma_pib_propio": float(bi[2]),
             "se_gamma": float(sei[2]),
+            "p_wald_beta1_gamma0_HAC4": float(joint.pvalue),
             "corr_dc_ocde": float(df_i["dc"].corr(df_i["dc_w"])),
             "corr_dy_ocde": float(df_i["dy"].corr(gy[others].mean(axis=1))),
         })
@@ -589,20 +605,20 @@ def bloque_5_bkk_riesgo_compartido() -> dict:
     }
 
 
-def bloque_6_dp_y_dsge(rho_a_est: float, sig_a_est_log: float) -> dict:
+def bloque_6_dp_y_dsge() -> dict:
     """Ahorro precautorio en puremacro.dp y comparación global vs perturbación de orden 1 y 2."""
     # Parte A: Hogar con ingreso riesgoso y restricción a >= 0 vía puremacro.dp.solve_mod (EGM)
     dp_rows = []
     demo_curves = {}
     for gamma_val in (1.0, 2.0, 4.0):
         for sig_z in (1e-6, 0.12, 0.20):
-            # Normalizar media de exp(z) a 1 con E[exp(z)] = exp(sd_z^2 / 2)
-            sd_z = sig_z / np.sqrt(1.0 - 0.92 ** 2)
-            w_norm = float(np.exp(-0.5 * (sd_z ** 2)))
+            # Normalizar la media de exp(z) bajo la propia cadena finita
+            z_grid, Pz = discretize.rouwenhorst(7, 0.92, sig_z)
+            w_norm = 1.0 / float(discretize.markov_stationary_gth(Pz) @ np.exp(z_grid))
             mod_txt = f"""
             parameters beta gamma r w;
             beta = 0.96; gamma = {gamma_val}; r = 0.025; w = {w_norm:.10f};
-            state a = 25*linspace(0, 1, 160)^2;
+            state a = 200*linspace(0, 1, 500)^2;
             exogenous z = rouwenhorst(rho=0.92, sigma={sig_z}, n=7);
             model;
               c = (1 + r)*a + w*exp(z) - a(+1);
@@ -623,6 +639,7 @@ def bloque_6_dp_y_dsge(rho_a_est: float, sig_a_est_log: float) -> dict:
                 "activos_medios_A": float(sol.aggregates["A"]),
                 "consumo_medio_C": float(sol.aggregates["C"]),
                 "frac_restringida_a0": frac_constrained,
+                "masa_tope_superior": float(dist[-1, :].sum()),
                 "elapsed_ms": float(sol.elapsed * 1000.0),
             })
             if gamma_val == 2.0 and abs(sig_z - 0.20) < 1e-9:
@@ -689,7 +706,7 @@ def bloque_6_dp_y_dsge(rho_a_est: float, sig_a_est_log: float) -> dict:
         m_rbc_dp = dp.Model("RBC-Global-Markov")
         m_rbc_dp.parameters(alpha=alpha_r, beta=beta_r, delta=delta_r, gamma_c=gamma_c)
         m_rbc_dp.exogenous("a", dp.AR1(rho=0.95, sigma=sig_val, n=7, method="rouwenhorst"))
-        m_rbc_dp.state("k", np.linspace(0.65 * k_ss, 1.45 * k_ss, 321))
+        m_rbc_dp.state("k", np.linspace(0.25 * k_ss, 2.5 * k_ss, 901))
         m_rbc_dp.local(
             "y = exp(a) * k^alpha",
             "c = y + (1 - delta)*k - k(+1)",
@@ -705,17 +722,20 @@ def bloque_6_dp_y_dsge(rho_a_est: float, sig_a_est_log: float) -> dict:
         kp_mid_dp = np.asarray(sol_rbc_dp.policy("k(+1)"))[:, 3]  # nodo central a = 0
         idx_fp = int(np.argmin(np.abs(kp_mid_dp - k_grid_dp)))
         k_stoch_ss_dp = float(k_grid_dp[idx_fp])
+        mass_bounds = float(sol_rbc_dp.distribution[[0, -1], :].sum())
 
         rbc_comp_results.append({
             "sigma_a": sig_val,
             "k_ss_orden1": k_ss,
             "k_punto_fijo_a0_orden2": k_stoch_ss_2nd,
+            "Ek_ergodico_orden2": float(mom2.moments.loc["k", "Mean"]),
             "k_punto_fijo_a0_dp": k_stoch_ss_dp,
             "Ek_ergodico_dp": ek_dp,
             "pct_precautorio_Ek_dp": 100.0 * (ek_dp - k_ss) / k_ss,
             "ghs2_k": ghs2_k,
             "ghs2_c": ghs2_c,
             "Ec_ergodico_dp": ec_dp,
+            "masa_extremos_dp": mass_bounds,
         })
 
     pd.DataFrame(dp_rows).to_csv(OUT_REV / "dp_dsge_precautorio_rbc.csv", index=False)
@@ -734,26 +754,21 @@ def bloque_6_dp_y_dsge(rho_a_est: float, sig_a_est_log: float) -> dict:
 def main() -> int:
     OUT_REV.mkdir(parents=True, exist_ok=True)
     b1 = bloque_1_pgd_var_usa()
-    eps_var_df = b1.pop("_raw_eps_df")
-    eps_uni_df = b1.pop("_raw_uni_eps_df")
+    b1.pop("_raw_eps_df")
+    b1.pop("_raw_uni_eps_df")
 
     b2 = bloque_2_paises_ocde()
-    b3 = bloque_3_garch_dcc(eps_uni_df)
+    b3 = bloque_3_garch_dcc(b1.pop("_var2_resid"))
 
-    # Extraer rho y sigma en unidades de log para discretización.
-    # HALLAZGO CLAVE: en 1 paso sobre PERIC 1947-2024, rho_q = 1.0087 > 1 (raíz unitaria / quiebre
-    # de tendencia TIC), por lo que NO admite distribución estacionaria; usamos el ciclo en 2 pasos
-    # (si |rho| < 1) o la submuestra estacionaria 1984-2019 para ilustrar la discretización.
+    # La cadena por producto ilustra el supuesto adicional de innovaciones independientes.
     u_rows = {r["modelo"]: r for r in b1["summary"]["univariate_rows"]}
-    rho_a_u = float(u_rows["PTF_a_AR1_1paso"]["rho1_o_Phi11"])
-    sig_a_u = float(u_rows["PTF_a_AR1_1paso"]["sigma_eps_log"])
-    rho_q_2step = float(u_rows["Equipo_q_AR1_2pasos"]["rho1_o_Phi11"])
-    sig_q_2step = float(u_rows["Equipo_q_AR1_2pasos"]["sigma_eps_log"])
-    rho_q_disc = rho_q_2step if abs(rho_q_2step) < 0.999 else float(b1["summary"]["gm_1984_2019"]["Phi_qq"])
-
+    rho_a_u = u_rows["PTF_a_AR1_1paso"]["rho1_o_Phi11"]
+    sig_a_u = u_rows["PTF_a_AR1_1paso"]["sigma_eps_log"]
+    rho_q_disc = u_rows["Equipo_q_AR1_2pasos"]["rho1_o_Phi11"]
+    sig_q_2step = u_rows["Equipo_q_AR1_2pasos"]["sigma_eps_log"]
     b4 = bloque_4_discretizacion(rho_a_u, sig_a_u, rho_q_disc, sig_q_2step)
     b5 = bloque_5_bkk_riesgo_compartido()
-    b6 = bloque_6_dp_y_dsge(rho_a_u, sig_a_u)
+    b6 = bloque_6_dp_y_dsge()
 
     payload = {
         "pgd_var_usa": b1,
@@ -766,15 +781,15 @@ def main() -> int:
     OUT_JSON.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
     s = b1["summary"]
-    print("=== BLOQUE 1: PGD y VAR (a_t, q_t) EE. UU. 1947Q2-2024Q4 ===")
+    print("=== BLOQUE 1: PGD y VAR (a_t, q_t) EE. UU. 1994Q1-2019Q4 ===")
     for r in s["univariate_rows"]:
         print(f"  {r['modelo']:22s} rho1={r['rho1_o_Phi11']:.4f} (se={r['se_rho1']:.4f}) "
               f"sig={r['sigma_eps_100log']:.3f} ac1_dx={r['ac1_crecimiento']:+.3f} "
               f"ac1_e={r['ac1_residuo']:+.3f} ADF_p={r['adf_ct_pval']:.3f} ARCH_p={r['arch_lm_pval']:.2e}")
     print("  VAR(1) Phi_1step:", np.round(s["var1_1step_Phi"], 4).tolist())
     print("  VAR(1) corr(eps_a, eps_q):", round(s["var1_1step_corr_eps"], 4), "eigs:", [round(x, 4) for x in s["var1_1step_eig_abs"]])
-    print("  Monte Carlo Hurwicz-Nickell (rho=0.98, T=311):", s["monte_carlo_nickell_rho098"])
-    print(f"=== BLOQUE 2: OCDE ({b2['n_countries']} países) ===")
+    print("  Monte Carlo AR(1) (rho=0.98):", s["monte_carlo_nickell_rho098"])
+    print(f"=== BLOQUE 2: panel internacional ({b2['n_countries']} países) ===")
     print(f"  mediana rho_a={b2['median_rho_a']:.3f}, rho_q={b2['median_rho_q']:.3f}, "
           f"sig_a={b2['median_sigma_a']:.2f}, sig_q={b2['median_sigma_q']:.2f}, corr={b2['median_corr_eps']:+.3f}")
     print("=== BLOQUE 3: GARCH(1,1) y DCC ===")

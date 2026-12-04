@@ -23,6 +23,12 @@ DATA = ROOT / "notebooks" / "data_curso"
 OUT_REV = ROOT / "reviews" / "2026-11-30-slides01"
 
 
+def registros(frame: pd.DataFrame) -> list[dict]:
+    """Representa observaciones faltantes con null en el archivo JSON."""
+    datos = frame.reset_index()
+    return datos.astype(object).where(datos.notna(), None).to_dict(orient="records")
+
+
 def ols_hc1(y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     """MCO con errores estándar robustos HC1 y R^2."""
     n, k = X.shape
@@ -120,7 +126,7 @@ def bloque_convergencia() -> dict:
                 "beta_pop": float(b_c[4]), "se_pop": float(se_c[4]),
                 "r2": float(r2_c),
             },
-            "points": df.reset_index().to_dict(orient="records"),
+            "points": registros(df),
         }
         print(
             f"[convergencia {tag}] N={len(df)} | "
@@ -130,12 +136,12 @@ def bloque_convergencia() -> dict:
     return resultados
 
 
-def bloque_kaldor_cy() -> dict:
+def bloque_kaldor_cy(output_dir: Path = OUT_REV) -> dict:
     """Razones C/Y e I/Y promedio y crecimiento geométrico anual con ajuste de duraderos."""
     a = pd.read_csv(DATA / "t01_annual.csv.gz", parse_dates=["date"])
     vars_need = [
         "gdp", "gdp_defl", "cons_hh", "cons_dur", "cons_dur_defl",
-        "inv", "cons_gov", "population", "gdp_real",
+        "inv", "cons_gov", "population", "gdp_real", "exports", "imports",
     ]
     sub = a[a["variable"].isin(vars_need)].copy()
     sub["year"] = sub["date"].dt.year
@@ -195,6 +201,19 @@ def bloque_kaldor_cy() -> dict:
             win = valid.loc[(valid.index >= 1995) & (valid.index <= 2024)]
         if len(win) < 18:
             continue
+        # Convención de economía cerrada: repartir X-M entre consumo y FBCF
+        # según su peso anual tras reclasificar duraderos. G e inventarios se conservan.
+        comercio = piv.reindex(index=win.index, columns=["exports", "imports"])
+        cy_con_saldo = np.nan
+        iy_con_saldo = np.nan
+        if comercio.notna().all().all():
+            xn = comercio["exports"] - comercio["imports"]
+            peso_c = win["c_star"] / (win["c_star"] + win["i_star"])
+            c_imputado = win["c_star"] + peso_c * xn
+            i_imputada = win["i_star"] + (1 - peso_c) * xn
+            np.testing.assert_allclose(c_imputado + i_imputada, win["c_star"] + win["i_star"] + xn)
+            cy_con_saldo = (100 * c_imputado / win["y_star"]).mean()
+            iy_con_saldo = (100 * i_imputada / win["y_star"]).mean()
         span = int(win.index[-1] - win.index[0])
         g_cy_star = 100.0 * float(np.log(win["cy_star_pct"].iloc[-1] / win["cy_star_pct"].iloc[0])) / span
         g_cy_pub = 100.0 * float(np.log(win["cy_pub_pct"].iloc[-1] / win["cy_pub_pct"].iloc[0])) / span
@@ -216,6 +235,8 @@ def bloque_kaldor_cy() -> dict:
             "end": int(win.index[-1]),
             "n_years": int(len(win)),
             "cy_star_mean": float(win["cy_star_pct"].mean()),
+            "cy_con_saldo": float(cy_con_saldo),
+            "iy_con_saldo": float(iy_con_saldo),
             "cy_pub_mean": float(win["cy_pub_pct"].mean()),
             "sd_share_cstar": float(100.0 * (win["sd_nom"] / win["c_star"]).mean()),
             "g_cy_star_pct": g_cy_star,
@@ -227,7 +248,7 @@ def bloque_kaldor_cy() -> dict:
         })
 
     df = pd.DataFrame(rows).set_index("code").sort_values("cy_star_mean", ascending=False)
-    df.to_csv(OUT_REV / "kaldor_cy_duraderos.csv")
+    df.to_csv(output_dir / "kaldor_cy_duraderos.csv")
     print(
         f"[kaldor C*/Y*] N={len(df)} países | mediana C*/Y*={df['cy_star_mean'].median():.1f}% "
         f"(pub {df['cy_pub_mean'].median():.1f}%) | mediana g(C*/Y*)={df['g_cy_star_pct'].median():+.2f}%/año"
@@ -237,7 +258,7 @@ def bloque_kaldor_cy() -> dict:
         "median_cy_star": float(df["cy_star_mean"].median()),
         "median_cy_pub": float(df["cy_pub_mean"].median()),
         "median_g_cy_star": float(df["g_cy_star_pct"].median()),
-        "countries": df.reset_index().to_dict(orient="records"),
+        "countries": registros(df),
     }
 
 
@@ -263,11 +284,18 @@ def bloque_precios_equipo_fx() -> dict:
                 if k in piv.columns and (k + "_defl") in piv.columns]
         p_cstar = None
         if len(xdur) >= 2:
-            nom = piv[xdur].dropna()
-            vol = pd.concat([100.0 * piv[k] / piv[k + "_defl"] for k in xdur], axis=1).dropna()
-            idx = nom.index.intersection(vol.index)
-            if len(idx) >= 40:
-                p_cstar = 100.0 * nom.loc[idx].sum(axis=1) / vol.loc[idx].sum(axis=1)
+            nom = piv[xdur]
+            precios = piv[[k + "_defl" for k in xdur]].set_axis(xdur, axis=1)
+            ok = nom.gt(0).all(axis=1) & precios.gt(0).all(axis=1)
+            if ok.sum() >= 40:
+                # Índice de precios de Törnqvist. Sólo intervienen cambios de
+                # precios y cuotas corrientes, invariantes al año base de cada componente.
+                gasto, precios = nom.loc[ok], precios.loc[ok]
+                cuotas = gasto.div(gasto.sum(axis=1), axis=0)
+                peso = (cuotas + cuotas.shift(1)) / 2
+                cambio = (peso * np.log(precios).diff()).sum(axis=1, min_count=len(xdur))
+                cambio.iloc[0] = 0.0
+                p_cstar = 100.0 * np.exp(cambio.cumsum())
         den = p_cstar if p_cstar is not None else piv["cons_hh_defl"]
         den_tipo = "C_nd_serv" if p_cstar is not None else "C_hh"
 
@@ -278,8 +306,10 @@ def bloque_precios_equipo_fx() -> dict:
             e_ser = fx_map.loc[c]
         elif "fx_usd" in piv.columns:
             e_ser = piv["fx_usd"]
-        else:
+        elif c == "USA":
             e_ser = pd.Series(1.0, index=piv.index)
+        else:
+            continue
 
         df_c = pd.DataFrame({
             "pe": piv["inv_equip_defl"],
@@ -375,7 +405,7 @@ def bloque_precios_equipo_fx() -> dict:
         "median_cum_log_clean": float(df["cum_log_clean"].median()),
         "median_cum_pct_clean": float(df["cum_pct_clean"].median()),
         "median_cum_log_struct": float(df["cum_log_struct"].dropna().median()),
-        "countries": df.reset_index().to_dict(orient="records"),
+        "countries": registros(df),
     }
 
 
@@ -459,7 +489,7 @@ def bloque_trabajo_anual() -> dict:
         "n_2019": int(len(cross)),
         "slope_all": float(b_all[1]),
         "se_slope_all": float(se_all[1]),
-        "cross_2019": cross.reset_index().to_dict(orient="records"),
+        "cross_2019": registros(cross),
         "trajectories": traj,
     }
 
@@ -504,7 +534,10 @@ def bloque_consumo_duraderos_rbc() -> dict:
         "cons_dur", "cons_dur_defl", "cons_nondur", "cons_nondur_defl",
         "cons_semidur", "cons_semidur_defl", "cons_serv", "cons_serv_defl",
     ]
-    sub = q[q["variable"].isin(vars_q)]
+    sub = q.loc[q["variable"].isin(vars_q) & (q.date < "2020-01-01")]
+    horas = q.loc[q.variable.eq("hours")].pivot(index="date", columns="code", values="value")
+    usa = pd.read_csv(DATA / "HOANBS.csv", index_col=0, parse_dates=True)
+    horas["USA"] = usa["HOANBS"]
     delta_dq = 1.0 - (1.0 - 0.21) ** 0.25
     r_q = (1.0 + 0.04) ** 0.25 - 1.0
 
@@ -519,7 +552,7 @@ def bloque_consumo_duraderos_rbc() -> dict:
         cols_all = req + xdur + [k + "_defl" for k in xdur]
         valid = piv[cols_all].dropna()
         valid = valid[(valid > 0).all(axis=1)]
-        if len(valid) < 56:
+        if len(valid) < 48:
             continue
         # Tramo contiguo trimestral
         ord_q = valid.index.to_series().dt.to_period("Q").apply(lambda p: p.ordinal)
@@ -527,7 +560,7 @@ def bloque_consumo_duraderos_rbc() -> dict:
         if brk.any():
             gid = brk.cumsum()
             valid = valid[gid == gid.value_counts().idxmax()]
-        if len(valid) < 56:
+        if len(valid) < 48:
             continue
 
         # Volúmenes reales desestacionalizados (cociente nominal / deflactor primero)
@@ -539,7 +572,7 @@ def bloque_consumo_duraderos_rbc() -> dict:
         gdp_nom_sa = _desestacionalizar_trimestral(valid["gdp"])
 
         # Inventario perpetuo anclado en participación media de senda balanceada
-        g_yq = max(float(np.log(y_real_full.iloc[-1] / y_real_full.iloc[0]) / max(len(valid) - 1, 1)), 0.0)
+        g_yq = max(float(np.expm1(np.log(y_real_full.iloc[-1] / y_real_full.iloc[0]) / (len(valid) - 1))), 0.0)
         cd0_bgp = float((cd_real / y_real_full).mean() * y_real_full.iloc[0])
         kd_prev = cd0_bgp / (g_yq + delta_dq)
         kd_lag, sd_nom = [], []
@@ -561,6 +594,7 @@ def bloque_consumo_duraderos_rbc() -> dict:
             "y_pub": 100.0 * np.log(y_real_full.loc[w]),
             "y_star": 100.0 * np.log(y_star_real.loc[w]),
             "c_tot": 100.0 * np.log(c_tot_real.loc[w]),
+            "c_dur": 100.0 * np.log(cd_real.loc[w]),
             "c_nds": 100.0 * np.log(c_nds_real.loc[w]),
             "c_star": 100.0 * np.log(c_star_real.loc[w]),
         }).dropna()
@@ -584,38 +618,57 @@ def bloque_consumo_duraderos_rbc() -> dict:
             cc_star = fn(df_w["c_star"]).reindex(cy_pub.index).dropna()
             sy_pub = float(cy_pub.loc[cc_tot.index].std(ddof=1))
             sy_star = float(cy_star.loc[cc_star.index].std(ddof=1))
+            out_row[f"sc_dur_{fname}"] = float(fn(df_w["c_dur"]).dropna().std(ddof=1) / sy_pub)
             out_row[f"sc_tot_{fname}"] = float(cc_tot.std(ddof=1) / sy_pub)
             out_row[f"sc_nds_{fname}"] = float(cc_nds.std(ddof=1) / sy_pub)
             out_row[f"sc_star_{fname}"] = float(cc_star.std(ddof=1) / sy_pub)
             out_row[f"sc_star_ystar_{fname}"] = float(cc_star.std(ddof=1) / sy_star)
+        if c in horas:
+            h = horas[c].reindex(df_w.index).dropna()
+            if len(h) >= 48 and (h > 0).all() and np.all(np.diff(h.index.to_period("Q").asi8) == 1):
+                h = _desestacionalizar_trimestral(h)
+                h_ciclo = hp_filter(100 * np.log(h), 1600)[0]
+                y_ciclo = hp_filter(df_w.loc[h.index, "y_pub"], 1600)[0]
+                out_row.update(n_h=len(h), inicio_h=str(h.index[0].to_period("Q")),
+                               fin_h=str(h.index[-1].to_period("Q")),
+                               sh_hp=float(np.std(h_ciclo, ddof=1) / np.std(y_ciclo, ddof=1)),
+                               rho_hy_hp=float(np.corrcoef(h_ciclo, y_ciclo)[0, 1]))
         rows.append(out_row)
 
     df = pd.DataFrame(rows).set_index("code").sort_values("sc_tot_hp", ascending=False)
     df.to_csv(OUT_REV / "consumo_volatilidad_duraderos.csv")
 
     rbc_raw = json.loads((DATA / "a4_rbc_momentos_extensiones.json").read_text())["rbc_modelos"]
-    rbc_bench = {
-        "rbc_canonico_div": {
-            "label": "RBC divisible",
-            "hp": float(rbc_raw["rbc_div_nu4"]["hp1600"]["sc_sy"]),
-            "ham": float(rbc_raw["rbc_div_nu4"]["hamilton"]["sc_sy"]),
-        },
-        "rbc_indivisible": {
-            "label": "RBC loterías",
-            "hp": float(rbc_raw["rbc_hr_loterias"]["hp1600"]["sc_sy"]),
-            "ham": float(rbc_raw["rbc_hr_loterias"]["hamilton"]["sc_sy"]),
-        },
-        "rbc_multichoque": {
-            "label": "RBC multichoque (CTEI + G)",
-            "hp": float(rbc_raw["rbc_multichoque"]["hp1600"]["sc_sy"]),
-            "ham": float(rbc_raw["rbc_multichoque"]["hamilton"]["sc_sy"]),
-        },
-        "soe_ag_tendencia": {
-            "label": "SOE tendencia (AG)",
-            "hp": 1.16,
-            "ham": 1.18,
-        },
-    }
+    rbc_bench = {}
+    for key, label, row in [("rbc_canonico_div", "RBC divisible", "rbc_div_nu4"),
+                            ("rbc_indivisible", "RBC loterías", "rbc_hr_loterias"),
+                            ("rbc_multichoque", "RBC real multichoque", "rbc_multichoque")]:
+        m = rbc_raw[row]["hp1600"]
+        rbc_bench[key] = dict(label=label, hp=m["sc_sy"], ham=rbc_raw[row]["hamilton"]["sc_sy"],
+                              sh_hp=m["sl_sy"], rho_hy_hp=m["corr_ly"])
+
+    # Momentos HP de las tres especificaciones monetarias, con el operador de
+    # ventana finita y la calibración de scripts/ciclo_monetario_a4.py.
+    tabla_monetaria = ROOT / "reviews/2026-11-29-slides04-tarde/momentos_datos_y_modelos.csv"
+    if not tabla_monetaria.exists():
+        tabla_monetaria = ROOT / "outputs/slides4/momentos_datos_y_modelos.csv"
+    monetary = pd.read_csv(tabla_monetaria, index_col="economia")
+    for label in ("MIU", "CIA C", "CIA C+I"):
+        m = monetary.loc[label]
+        rbc_bench[label] = dict(label=label, hp=m["sd_c/sd_y"], sh_hp=m["sd_l/sd_y"],
+                                rho_hy_hp=m["corr_ly"])
+
+    from puremacro.dsge import load_mod
+    from scripts.momentos_tendencia_b1 import momentos_niveles
+    soe = load_mod(ROOT / "modelos/b1_soe_completo.mod")
+    cov = soe.theoretical_moments(hp_filter=1600, lags=0).covariance
+    def sd_relativa(x):
+        return float(np.sqrt(cov.loc[x, x] / cov.loc["y", "y"]) * soe.steady_state.y / soe.steady_state[x])
+    rbc_bench["soe_completo"] = dict(label="SOE multichoque", hp=sd_relativa("c"), sh_hp=sd_relativa("l"),
+        rho_hy_hp=float(cov.loc["l", "y"] / np.sqrt(cov.loc["l", "l"] * cov.loc["y", "y"])))
+    tendencia = load_mod(ROOT / "modelos/b1_soe_ag.mod")
+    ag = momentos_niveles(tendencia, {"e_z": .004, "e_g": .006})
+    rbc_bench["soe_ag_tendencia"] = dict(label="SOE con tendencia emergente", hp=ag["sigma_c_sobre_y"])
     print(
         f"[volatilidad consumo duraderos] N={len(df)} países | mediana HP: "
         f"C_total={df['sc_tot_hp'].median():.2f} -> C_ND+S={df['sc_nds_hp'].median():.2f} "
@@ -637,7 +690,7 @@ def bloque_consumo_duraderos_rbc() -> dict:
         },
         "n_drop_hp": int((df["sc_star_hp"] < df["sc_tot_hp"]).sum()),
         "rbc_benchmarks": rbc_bench,
-        "countries": df.reset_index().to_dict(orient="records"),
+        "countries": registros(df),
     }
 
 
@@ -703,7 +756,7 @@ def bloque_fisco_y_deuda() -> dict:
     )
     return {
         "n_bis_debt": int(dq["code"].nunique()),
-        "table_countries": df_fisc.reset_index().to_dict(orient="records"),
+        "table_countries": registros(df_fisc),
         "debt_trajectories": debt_traj,
         "us_fed_means": {
             "tax_gdp_mean": float(us_f["tax_gdp"].mean()),
@@ -761,20 +814,37 @@ def bloque_monetario_financiero() -> dict:
     spread_exp = float(w_fin.loc[w_fin["rec"] == 0, "baa_spread"].mean())
 
     # 3. Prociclicidad del crédito privado real en el ciclo (USA y panel BIS)
-    cq = q[q["variable"].isin(["gdp", "gdp_defl", "credit_gdp"])].copy()
+    ventana = q[q["date"].between("1995-01-01", "2019-10-01")]
+    # El saldo BIS en moneda nacional es de fin de trimestre (sin ajuste
+    # estacional). La razón BIS se calcula con cuatro flujos de PIB nominal.
+    saldo = ventana.loc[
+        ventana["variable"].eq("credit") & ventana["source"].eq("q_bis")
+    ].set_index(["code", "date"])["value"].rename("credito")
+    # Emparejar PIB nominal desestacionalizado y su propio deflactor.
+    cuentas = ventana[ventana["variable"].isin(["gdp", "gdp_defl"])].pivot(
+        index=["code", "date", "source"], columns="variable", values="value"
+    ).dropna().droplevel("source")
+    panel = cuentas.join(saldo, how="inner", validate="one_to_one")
+    panel = panel[(panel > 0).all(axis=1)].sort_index()
     cred_corrs = []
-    for cc, grp in cq.groupby("code"):
-        piv = grp.pivot_table(index="date", columns="variable", values="value").loc["1995-01-01":"2019-10-01"]
-        if not {"gdp", "gdp_defl", "credit_gdp"}.issubset(piv.columns):
-            continue
-        d = piv[["gdp", "gdp_defl", "credit_gdp"]].dropna()
+    for cc, grp in panel.groupby(level="code"):
+        d = grp.droplevel("code")
+        trimestres = d.index.to_period("Q").asi8
+        tramos = np.r_[0, np.cumsum(np.diff(trimestres) != 1)]
+        # El filtro HP requiere una malla regular. Con huecos se conserva el
+        # tramo común continuo más largo (el primero en caso de empate).
+        d = max((tramo for _, tramo in d.groupby(tramos)), key=len)
         if len(d) < 60:
             continue
         y_real = 100.0 * d["gdp"] / d["gdp_defl"]
-        cred_real = y_real * (d["credit_gdp"] / 100.0)
+        cred_real = 100.0 * d["credito"] / d["gdp_defl"]
         cy = pd.Series(hp_filter(100.0 * np.log(y_real), 1600.0)[0], index=d.index)
         cc_r = pd.Series(hp_filter(100.0 * np.log(cred_real), 1600.0)[0], index=d.index)
-        cred_corrs.append({"code": cc, "corr_cred_y_hp": float(cc_r.corr(cy)), "sd_cred_rel": float(cc_r.std() / cy.std())})
+        cred_corrs.append({
+            "code": cc, "first_quarter": str(d.index[0].to_period("Q")),
+            "last_quarter": str(d.index[-1].to_period("Q")), "n": len(d),
+            "corr_cred_y_hp": float(cc_r.corr(cy)), "sd_cred_rel": float(cc_r.std() / cy.std()),
+        })
     df_cred = pd.DataFrame(cred_corrs)
     df_cred.to_csv(OUT_REV / "credito_ciclico_bis.csv", index=False)
 
@@ -810,7 +880,7 @@ def main() -> None:
         "monetario_financiero": bloque_monetario_financiero(),
     }
     out_json = DATA / "a1_hechos_estilizados.json"
-    out_json.write_text(json.dumps(resumen, indent=2, ensure_ascii=False))
+    out_json.write_text(json.dumps(resumen, indent=2, ensure_ascii=False, allow_nan=False))
     print(f"\nResumen guardado en {out_json} y CSVs en {OUT_REV}/")
 
 

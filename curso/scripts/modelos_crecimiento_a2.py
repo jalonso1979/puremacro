@@ -10,7 +10,7 @@ Todo corre 100% offline sobre ``notebooks/data_curso/`` y ``puremacro`` local:
    comparando choques neutrales (ΔA) y específicos al equipo (ΔQ) con uno y dos capitales.
 5. Evidencia internacional de prima salarial, oferta relativa y equipo en EU-KLEMS (25 economías)
    + estimaciones GMM/2SLS con ``puremacro.korv_gmm``, y auge del capital intangible frente al
-   equipo físico en 51 economías (1995–2023, ``t01_annual.csv.gz``).
+   equipo físico en 54 economías (1995–2023, ``t01_annual.csv.gz``).
 6. Comparación VFI frente a malla endógena (EGM) y especificación declarativa de ambos modelos
    en ``puremacro.dp``.
 """
@@ -103,6 +103,7 @@ def bloque_diagrama_fases() -> dict:
     for k0 in np.linspace(0.8, 5.6, 25):
         y_init = np.array([y_ss, c_ss, float(k0), l_ss, 0.0])
         pf = mod_pf.solve_perfect_foresight(periods=120, shocks=shocks_zero, y_init=y_init, y_end=ss_vec)
+        assert pf.converged and pf.residual_norm < 1e-8
         saddle_k.append(float(k0))
         saddle_c.append(float(pf.path["c"].iloc[0]))
 
@@ -557,26 +558,29 @@ def bloque_transiciones_e_irfs(lin_2k: dsge.LinearModel, meta2: dict) -> dict:
 # ---------------------------------------------------------------------------
 # 4. Evidencia internacional KORV (EU-KLEMS 25 países) + Intangibles (51 países)
 # ---------------------------------------------------------------------------
+def alinear_grupos_educativos(panel: pd.DataFrame) -> pd.DataFrame:
+    """Alinea el sentido de los grupos del panel congelado (umbral distinto en EUA)."""
+    alineado = panel.copy()
+    eu = panel.code.ne("USA")
+    original = panel.loc[eu]
+    for col in ("dlog_ls_lu", "dlog_ws_wu", "dlog_ns_nu"):
+        alineado.loc[eu, col] = -original[col]
+    alineado.loc[eu, "dlog_ke_lu"] -= original.dlog_ls_lu
+    alineado.loc[eu, "dlog_wu_pk"] += original.dlog_ws_wu
+    # pago_s/pago_u = (w_s/w_u)*(L_s/L_u); cambia el numerador de la cuota.
+    alineado.loc[eu, "dlog_lsushare"] += original.dlog_ls_lu + original.dlog_ws_wu
+    return alineado
+
+
 def bloque_korv_e_intangibles() -> dict:
     """Ejecuta estimaciones KORV GMM/2SLS sobre EU-KLEMS y documenta equipo vs intangibles."""
     panel = pd.read_csv(DATA / "korv_panel_klems.csv")
     fit_3m = korv_gmm.fit_korv_pooled(panel)
     fit_2m = korv_gmm.fit_korv_pooled_2moments(panel)
-    fit_iv = korv_gmm.fit_sigma_su_pooled(panel, iv_col="dlog_ns_nu")
 
-    # Alineación homogénea universitario vs no universitario para lectura descriptiva entre países
-    # (en EU-KLEMS LUISS 2023, edu=1 es universitario y edu=3 básico en países no-EUA).
-    p_al = panel.copy()
-    eu = p_al["code"] != "USA"
-    c1 = p_al.loc[eu, "dlog_ls_lu"].copy()
-    c2 = p_al.loc[eu, "dlog_ws_wu"].copy()
-    c3 = p_al.loc[eu, "dlog_ke_lu"].copy()
-    c4 = p_al.loc[eu, "dlog_wu_pk"].copy()
-    p_al.loc[eu, "dlog_ls_lu"] = -c1
-    p_al.loc[eu, "dlog_ws_wu"] = -c2
-    p_al.loc[eu, "dlog_ke_lu"] = c3 - c1
-    p_al.loc[eu, "dlog_wu_pk"] = c4 + c2
-    p_al["dlog_ns_nu"] = p_al.groupby("code")["dlog_ls_lu"].shift(1)
+    p_al = alinear_grupos_educativos(panel)
+    fit_iv = korv_gmm.fit_sigma_su_pooled(p_al, iv_col="dlog_ns_nu")
+    fit_3m_al = korv_gmm.fit_korv_pooled(p_al)
     fit_2m_al = korv_gmm.fit_korv_pooled_2moments(p_al)
 
     agg = p_al.groupby("code").agg(
@@ -593,12 +597,19 @@ def bloque_korv_e_intangibles() -> dict:
         ann_pk_pc=("dlog_pk_pc", lambda s: 100.0 * s.mean()),
     ).reset_index()
 
-    # Para EUA, añadir también la referencia directa CPS (universidad vs bachillerato, 2000-2025)
     agg.to_csv(REV_DIR / "korv_klems_25paises.csv", index=False)
 
     est_rows = [
         {
-            "spec": "GMM agrupado 3 momentos (panel del curso)",
+            "spec": "GMM 3 momentos con grupos educativos alineados",
+            "sigma_su": fit_3m_al.sigma_su, "se_su": fit_3m_al.se_sigma_su,
+            "sigma_eu": fit_3m_al.sigma_eu, "se_eu": fit_3m_al.se_sigma_eu,
+            "sigma_es_allen": fit_3m_al.sigma_es,
+            "hansen_J": fit_3m_al.hansen_J, "hansen_p": fit_3m_al.hansen_p,
+            "n_obs": fit_3m_al.n_obs, "n_countries": fit_3m_al.n_country,
+        },
+        {
+            "spec": "Sensibilidad: 3 momentos con grupos originales sin alinear",
             "sigma_su": fit_3m.sigma_su, "se_su": fit_3m.se_sigma_su,
             "sigma_eu": fit_3m.sigma_eu, "se_eu": fit_3m.se_sigma_eu,
             "sigma_es_allen": fit_3m.sigma_es,
@@ -606,11 +617,11 @@ def bloque_korv_e_intangibles() -> dict:
             "n_obs": fit_3m.n_obs, "n_countries": fit_3m.n_country,
         },
         {
-            "spec": "GMM exacto 2 momentos (sin FOC de participación)",
+            "spec": "Sensibilidad: 2 momentos con grupos originales sin alinear",
             "sigma_su": fit_2m.sigma_su, "se_su": fit_2m.se_sigma_su,
             "sigma_eu": fit_2m.sigma_eu, "se_eu": fit_2m.se_sigma_eu,
             "sigma_es_allen": fit_2m.sigma_es,
-            "hansen_J": np.nan, "hansen_p": np.nan,
+            "hansen_J": None, "hansen_p": None,
             "n_obs": fit_2m.n_obs, "n_countries": fit_2m.n_country,
         },
         {
@@ -618,29 +629,29 @@ def bloque_korv_e_intangibles() -> dict:
             "sigma_su": fit_2m_al.sigma_su, "se_su": fit_2m_al.se_sigma_su,
             "sigma_eu": fit_2m_al.sigma_eu, "se_eu": fit_2m_al.se_sigma_eu,
             "sigma_es_allen": fit_2m_al.sigma_es,
-            "hansen_J": np.nan, "hansen_p": np.nan,
+            "hansen_J": None, "hansen_p": None,
             "n_obs": fit_2m_al.n_obs, "n_countries": fit_2m_al.n_country,
         },
         {
-            "spec": "MC2E Katz-Murphy (IV de oferta rezagada)",
+            "spec": "MC2E con efectos fijos de país (IV de horas relativas rezagadas)",
             "sigma_su": fit_iv.sigma_su, "se_su": fit_iv.se_sigma_su,
-            "sigma_eu": np.nan, "se_eu": np.nan,
-            "sigma_es_allen": np.nan,
-            "hansen_J": np.nan, "hansen_p": np.nan,
+            "sigma_eu": None, "se_eu": None,
+            "sigma_es_allen": None,
+            "hansen_J": None, "hansen_p": None,
             "n_obs": fit_iv.n_obs, "n_countries": fit_iv.n_country,
         },
         {
             "spec": "Referencia estructural KORV (2000, EUA 1963-1992)",
-            "sigma_su": 1.67, "se_su": np.nan,
-            "sigma_eu": 1.67, "se_eu": np.nan,
-            "sigma_es_allen": 0.67,
-            "hansen_J": np.nan, "hansen_p": np.nan,
+            "sigma_su": None, "se_su": None,
+            "sigma_eu": 1.67, "se_eu": None,
+            "sigma_es_allen": None, "sigma_es_nido_korv": 0.67,
+            "hansen_J": None, "hansen_p": None,
             "n_obs": 30, "n_countries": 1,
         },
     ]
     pd.DataFrame(est_rows).to_csv(REV_DIR / "korv_estimaciones_gmm.csv", index=False)
 
-    # Intangibles (IPP) frente a equipo físico y estructuras en 51 economías (t01_annual.csv.gz)
+    # Intangibles (IPP) frente a equipo físico y estructuras en 54 economías (t01_annual.csv.gz)
     ann = pd.read_csv(DATA / "t01_annual.csv.gz")
     ann["year"] = pd.to_datetime(ann["date"]).dt.year
     vars_inv = ["gdp", "inv_struct", "inv_equip", "inv_ipp", "inv_equip_defl", "inv_ipp_defl", "cons_hh_defl"]
@@ -800,16 +811,20 @@ def bloque_vfi_egm_dp() -> dict:
     k_g1 = sol_dp1.grids["k"]
     kp_1 = sol_dp1.policy("k(+1)").ravel()
     lp_1 = sol_dp1.policy("l").ravel()
-    i1 = int(np.argmin(np.abs(kp_1 - k_g1)))
+    # Si hay varios puntos fijos discretos, tomar el más próximo a la SCB continua.
+    l_exacto = (1.0 - alpha) / (1.0 - alpha + 1.0 - (g + delta) * ky)
+    k_exacto = l_exacto * k_ss
+    fijos = np.flatnonzero(np.isclose(kp_1, k_g1, rtol=0, atol=1e-12))
+    i1 = int(fijos[np.argmin(np.abs(k_g1[fijos] - k_exacto))])
 
     # Modelo 2: Dos capitales (estructuras ks y equipo ke) en la SCB de dos velocidades
     dp2 = dp.Model("Dos-Capitales-SCB")
     dp2.parameters(
         a_s=0.17, a_e=0.16, beta=0.97, d_s=0.03, d_e=0.125,
-        g_y=0.029755, g_e=0.079183, a=1.0, q=1.0, l_bar=0.4956,
+        g_y=0.0284910366, g_e=0.0778586064, a=1.0, q=1.0, l_bar=0.471013,
     )
-    dp2.state("ks", np.linspace(1.1, 2.2, 35))
-    dp2.state("ke", np.linspace(0.35, 0.85, 35))
+    dp2.state("ks", np.linspace(0.65, 1.35, 35))
+    dp2.state("ke", np.linspace(0.20, 0.55, 35))
     dp2.local(
         "y = a * ks^a_s * ke^a_e * l_bar^(1 - a_s - a_e)",
         "is_exp = (1+g_y)*ks(+1) - (1-d_s)*ks",
@@ -850,7 +865,7 @@ def ejecutar_todo() -> dict:
         "korv_e_intangibles": korv_int,
         "vfi_egm_dp": vfi_egm,
     }
-    OUT_JSON.write_text(json.dumps(resumen, indent=2), encoding="utf-8")
+    OUT_JSON.write_text(json.dumps(resumen, indent=2, allow_nan=False), encoding="utf-8")
     return resumen
 
 
