@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -373,9 +373,9 @@ class CompiledDerivatives:
     _eval_second_order_impl: Callable
     _eval_derivatives_impl: Callable
     _eval_third_order_impl: Callable | None = None
-    _piecewise_equations: dict[int, tuple[Node, tuple[Call | BinOp, ...]]] = field(
-        default_factory=dict, init=False, repr=False,
-    )
+
+    def __post_init__(self) -> None:
+        self._piecewise_equations: dict[int, tuple[Node, tuple[Call | BinOp, ...]]] = {}
 
     def _validate_perturbation(self, steady: Any, params: Mapping[str, float], order: int) -> None:
         if self._piecewise_equations:
