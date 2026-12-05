@@ -709,7 +709,9 @@ def _repo_with_links(root: Path, links: dict[str, str]) -> Path:
 def test_a_tracked_symlink_yields_its_link_text_not_its_target(tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_bytes(b"TARGET BYTES " + SENTINEL_TOKEN.encode())
-    repo = _repo_with_links(tmp_path / "r", {"link": str(outside)})
+    # Link outside the repository without embedding the test runner's mount path.
+    repo = _repo_with_links(tmp_path / "r", {"link": os.path.join("..", outside.name)})
+    assert (repo / "link").read_bytes() == outside.read_bytes()
     entries = dict(git_entries(repo))
     assert entries["link"] == os.fsencode(os.readlink(repo / "link"))
     assert b"TARGET BYTES" not in entries["link"]

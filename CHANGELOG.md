@@ -19,6 +19,8 @@ result and when a yield-curve fit raises an identification error.
 
 Ordinary DSGE perturbations of parsed models now check whether the equation has compatible derivatives through the requested order at a switching steady state. For example, `abs(x)^3` at zero admits a second-order solution. A third-order request raises `ModelError` and identifies the equation. Previous versions could return a spurious zero cubic coefficient. [Higher-order DSGE guide](docs/dsge_higher_order.md)
 
+Macro Monitor masks macOS mounted-volume paths in connector error messages before exporting reports. The displayed error still identifies the failed operation.
+
 ## 7.0.0rc1 (2026-12-03)
 
 **The first 7.0 release candidate adds exact linear restrictions on VAR forecast paths and prediction intervals for yield spreads and averages.**

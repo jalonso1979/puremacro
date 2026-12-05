@@ -69,13 +69,15 @@ _TIME_CANDIDATES: tuple[str, ...] = (
 )
 _QUARTER_RE = re.compile(r"^\s*(\d{4})[-/\s]?[Qq]([1-4])\s*$")
 _INT_YEAR_RE = re.compile(r"^\s*(\d{4})\s*$")
-_HOST_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"/private/var/[^\s'\",;)\]}]+"),
-    re.compile(r"/var/folders/[^\s'\",;)\]}]+"),
-    re.compile(r"/Users/[^\s'\",;)\]}]+"),
-    re.compile(r"/home/[^\s'\",;)\]}]+"),
-    re.compile(r"/tmp/[^\s'\",;)\]}]+"),
-    re.compile(r"[A-Za-z]:\\[^\s'\",;)\]}]+"),
+_PUBLIC_URL_RE = re.compile(r"""(https?://[^\s<>"']+)""", re.IGNORECASE)
+_HOST_ROOT = r"(?:/(?:Volumes|private/var|var/folders|Users|home|tmp)/|[A-Za-z]:\\)"
+_HOST_PATH_RE = re.compile(
+    # Quotes delimit the complete path, even when the filename has punctuation.
+    rf"""(?P<quote>['"]){_HOST_ROOT}(?:(?!(?P=quote))[^\r\n])*(?P=quote)"""
+    # An unquoted path can contain spaces, parentheses, or no extension.
+    # Redact the rest of its clause and retain the next diagnostic sentence.
+    rf"|{_HOST_ROOT}[^\r\n]*?(?=[.,;:!?](?:\s|$)|[ \t]*\r?$)",
+    re.MULTILINE,
 )
 _HTML_STYLE = """
 :root {
@@ -194,16 +196,18 @@ def _normalize_int_tuple(value: Sequence[int], *, name: str) -> tuple[int, ...]:
 
 
 def _sanitize_text(text: Any, *, extra_paths: Sequence[str | Path | None] = ()) -> str:
-    out = "" if text is None else str(text)
-    for raw in extra_paths:
-        if raw is None:
-            continue
-        p = str(raw).strip()
-        if len(p) > 3 and p in out:
-            out = out.replace(p, Path(p).name or "<path>")
-    for pattern in _HOST_PATH_PATTERNS:
-        out = pattern.sub("<local-path>", out)
-    return out
+    def redact(match: re.Match[str]) -> str:
+        quote = match.group("quote") or ""
+        return f"{quote}<local-path>{quote}"
+
+    # A public endpoint can itself have a URL path such as /home/archive.csv.
+    parts = _PUBLIC_URL_RE.split("" if text is None else str(text))
+    for i in range(0, len(parts), 2):
+        for raw in extra_paths:
+            if raw is not None and len(p := str(raw).strip()) > 3:
+                parts[i] = parts[i].replace(p, Path(p).name or "<path>")
+        parts[i] = _HOST_PATH_RE.sub(redact, parts[i])
+    return "".join(parts)
 
 
 def _safe_print(text: str) -> None:

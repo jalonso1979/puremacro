@@ -7,7 +7,7 @@ import hashlib
 import html
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import warnings
@@ -19,8 +19,45 @@ import pytest
 from puremacro.macro_monitor import (
     MacroMonitorConfig,
     MacroMonitorReport,
+    _sanitize_text,
     run_macro_monitor,
 )
+
+
+def test_connector_diagnostics_redact_paths_without_losing_context() -> None:
+    volume = PurePosixPath("/", "Volumes", "Sample Drive")
+    local = volume / "Data snapshots" / "quarterly input.json"
+    public = "https://example.org/home/archive.csv"
+    assert _sanitize_text(f"Cannot read {local}; retry at {public}") == (
+        f"Cannot read <local-path>; retry at {public}"
+    )
+    assert _sanitize_text(f"Cannot read {local}. Retry using snapshot.csv") == (
+        "Cannot read <local-path>. Retry using snapshot.csv"
+    )
+    assert _sanitize_text(f"Failed at {volume}/Private research; retry") == (
+        "Failed at <local-path>; retry"
+    )
+    assert _sanitize_text(f"{volume.parent}/Data (2019)/Files/series.csv: permission denied") == (
+        "<local-path>: permission denied"
+    )
+    assert _sanitize_text(f"Missing {volume}/series (final).json; retry") == (
+        "Missing <local-path>; retry"
+    )
+    assert _sanitize_text(f"Read {volume}/data.csv. Use docs/guide for help.") == (
+        "Read <local-path>. Use docs/guide for help."
+    )
+    assert _sanitize_text(f'Cannot read "{volume}/O\'Brien data"; retry') == (
+        'Cannot read "<local-path>"; retry'
+    )
+    assert _sanitize_text(f"Cannot read '{volume}/series (final).json', retry") == (
+        "Cannot read '<local-path>', retry"
+    )
+    assert _sanitize_text(r'Cannot read "C:\sample files\report.csv" (locked)') == (
+        'Cannot read "<local-path>" (locked)'
+    )
+    assert _sanitize_text(f"cache '{local}' is stale", extra_paths=(local,)) == (
+        "cache 'quarterly input.json' is stale"
+    )
 
 
 def _make_clean_latam_panel(
@@ -229,8 +266,10 @@ def test_fail_closed_live_outages_stale_and_empty_cache(tmp_path: Path) -> None:
     """Live connector failures, empty returns, stale data, and uncached DB surface explicit failures."""
     clean_df = _make_clean_latam_panel(n_periods=24)
 
+    mounted_input = PurePosixPath("/", "Volumes", "Offline Cache", "panel exports", "data.json")
+
     def _boom() -> pd.DataFrame:
-        raise RuntimeError(f"blocked upstream endpoint near {tmp_path}/secret.json")
+        raise RuntimeError(f"blocked upstream endpoint near {tmp_path}/secret.json; cache '{mounted_input}' unavailable")
 
     def _empty() -> pd.DataFrame:
         return pd.DataFrame(columns=["date", "value"])
@@ -259,7 +298,12 @@ def test_fail_closed_live_outages_stale_and_empty_cache(tmp_path: Path) -> None:
     assert "outages=" in rep_outage.headline()
     assert any("status=failed" in w for w in rep_outage.warnings)
     assert any("status=empty" in w for w in rep_outage.warnings)
-    _assert_no_host_paths(rep_outage.to_json(), forbidden_roots=(str(tmp_path),))
+    forbidden = (str(tmp_path), "Offline Cache", "panel exports")
+    for rendered in (rep_outage.to_json(), rep_outage.to_markdown(), rep_outage.to_html()):
+        _assert_no_host_paths(rendered, forbidden_roots=forbidden)
+    assert "cache '<local-path>' unavailable" in rep_outage.to_json()
+    for exported in rep_outage.write_bundle(tmp_path / "outage-report").values():
+        _assert_no_host_paths(exported.read_text(encoding="utf-8"), forbidden_roots=forbidden)
 
     # Stale probe -> explicit DEGRADED status & stale connector headline/warnings.
     rep_stale = run_macro_monitor(
