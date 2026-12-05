@@ -60,6 +60,19 @@ def test_connector_diagnostics_redact_paths_without_losing_context() -> None:
     )
 
 
+def test_connector_diagnostics_hide_unquoted_directory_after_comma() -> None:
+    local = PurePosixPath("/", "Volumes", "Sample Drive", "Research, private", "panel.csv")
+    assert _sanitize_text(f"Cannot read {local}: permission denied") == (
+        "Cannot read <local-path>: permission denied"
+    )
+
+
+def test_connector_diagnostics_hide_escaped_quotes_in_oserror_paths() -> None:
+    local = PurePosixPath("/", "Volumes", "Sample Drive", "O'Brien", 'May "final".csv')
+    error = FileNotFoundError(2, "No such file or directory", str(local))
+    assert _sanitize_text(error) == "[Errno 2] No such file or directory: '<local-path>'"
+
+
 def _make_clean_latam_panel(
     *,
     n_periods: int = 32,

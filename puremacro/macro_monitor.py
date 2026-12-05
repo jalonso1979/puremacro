@@ -72,11 +72,11 @@ _INT_YEAR_RE = re.compile(r"^\s*(\d{4})\s*$")
 _PUBLIC_URL_RE = re.compile(r"""(https?://[^\s<>"']+)""", re.IGNORECASE)
 _HOST_ROOT = r"(?:/(?:Volumes|private/var|var/folders|Users|home|tmp)/|[A-Za-z]:\\)"
 _HOST_PATH_RE = re.compile(
-    # Quotes delimit the complete path, even when the filename has punctuation.
-    rf"""(?P<quote>['"]){_HOST_ROOT}(?:(?!(?P=quote))[^\r\n])*(?P=quote)"""
+    # OSError quotes filenames with repr(), escaping embedded quotes and backslashes.
+    rf"""(?P<quote>['"])(?={_HOST_ROOT})(?:\\[^\r\n]|(?!(?P=quote))[^\\\r\n])*(?P=quote)"""
     # An unquoted path can contain spaces, parentheses, or no extension.
     # Redact the rest of its clause and retain the next diagnostic sentence.
-    rf"|{_HOST_ROOT}[^\r\n]*?(?=[.,;:!?](?:\s|$)|[ \t]*\r?$)",
+    rf"|{_HOST_ROOT}[^\r\n]*?(?=[.;:!?](?:\s|$)|[ \t]*\r?$)",
     re.MULTILINE,
 )
 _HTML_STYLE = """
