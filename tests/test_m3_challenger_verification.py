@@ -313,10 +313,11 @@ def test_nbstyle_figura_presets_and_overrides():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 
-        # String presets
+        # A named preset must resolve to its physical size in both helpers.
+        expected_sizes = {**mod.LAMINA, **mod.TAMANO, "cuadrada": (6.4, 6.4), "alta": (6.4, 5.0)}
         for p in presets:
             fig, ax = mod.figura(figsize=p)
-            assert fig is not None
+            assert tuple(fig.get_size_inches()) == expected_sizes[p]
             plt.close(fig)
 
         # Tuple figsizes
@@ -329,6 +330,14 @@ def test_nbstyle_figura_presets_and_overrides():
         fig, ax = mod.figura(ancho=7.5, alto=4.0)
         w, h = fig.get_size_inches()
         assert abs(w - 7.5) < 1e-6 and abs(h - 4.0) < 1e-6
+        plt.close(fig)
+
+        fig, ax = mod.figura(1, 2, alto=True, ancho=7.5)
+        assert tuple(fig.get_size_inches()) == (7.5, 5.0)
+        plt.close(fig)
+
+        fig, ax = mod.figura(figsize=(6.0, 4.0), alto=3)
+        assert tuple(fig.get_size_inches()) == (6.0, 3.0)
         plt.close(fig)
 
         # Combination preset + override

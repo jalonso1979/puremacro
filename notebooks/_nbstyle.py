@@ -399,6 +399,8 @@ TAMANO = {
     "1": (6.4, 4.0),          # one panel
     "1_alto": (6.4, 5.0),     # one panel, taller (phase diagrams, maps)
     "1_bajo": (6.4, 3.0),     # one panel, a strip (a single time series)
+    "cuadrada": (6.4, 6.4),   # square diagnostic panel
+    "alta": (6.4, 5.0),       # alias for a tall single panel
     "ancho": (9.6, 3.6),      # one wide panel (long time series, many bars)
     "2": (9.6, 4.0),          # two panels side by side
     "2_alto": (9.6, 5.0),
