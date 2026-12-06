@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence, cast
 
 import numpy as np
 import pandas as pd
@@ -355,7 +355,10 @@ def compute_garch_sigma(panel: pd.DataFrame, proxy: str) -> pd.DataFrame:
         # For uncertainty indices we use first differences scaled by 100.
         x = 100 * s.diff().dropna()
         try:
-            res = arch_model(x, mean="Zero", vol="GARCH", p=1, q=1, rescale=False).fit(disp="off")
+            # arch 7.x stubs require lowercase 'garch'; arch 8.0+ require uppercase 'GARCH'.
+            res = arch_model(
+                x, mean="zero", vol=cast(Any, "GARCH"), p=1, q=1, rescale=False
+            ).fit(disp="off")
             sigma: pd.Series = pd.Series(res.conditional_volatility / 100.0)
             # Align sigma to the date index of the input
             sigma.index = x.index

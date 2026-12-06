@@ -24,7 +24,7 @@ outcomes to that news-anticipated component.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence, cast
 
 import numpy as np
 import pandas as pd
@@ -50,7 +50,8 @@ def _fit_arch_model(y: pd.Series, X: pd.DataFrame | None = None) -> GarchFit:
         common = X.dropna().index.intersection(y.index)
         y = y.loc[common]
         X = X.loc[common]
-    am = arch_model(y, mean="AR", lags=1, vol="GARCH", p=1, q=1,
+    # arch 7.x stubs require lowercase ('ar', 'garch'); arch 8.0+ require uppercase ('AR', 'GARCH').
+    am = arch_model(y, mean=cast(Any, "AR"), lags=1, vol=cast(Any, "GARCH"), p=1, q=1,
                     x=(X.values if X is not None else None),
                     rescale=False)
     res = am.fit(disp="off")

@@ -14,6 +14,7 @@ with columns ``[state, date, log_emp]``.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -126,7 +127,8 @@ def fetch_state_employment_garch_sigma(refresh: bool = False) -> pd.DataFrame:
         if len(growth) < 60:
             continue
         try:
-            fit = _arch_model(growth, mean="AR", lags=1, vol="GARCH", p=1, q=1,
+            # arch 7.x stubs require lowercase ('ar', 'garch'); arch 8.0+ require uppercase ('AR', 'GARCH').
+            fit = _arch_model(growth, mean=cast(Any, "AR"), lags=1, vol=cast(Any, "GARCH"), p=1, q=1,
                               dist="normal", rescale=False).fit(disp="off")
             sigma = pd.Series(fit.conditional_volatility).dropna()
         except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):

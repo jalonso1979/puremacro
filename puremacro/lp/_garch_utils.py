@@ -20,7 +20,7 @@ Design notes
 
 from __future__ import annotations
 
-from typing import Literal, Tuple, Union
+from typing import Any, Literal, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -83,11 +83,13 @@ def fit_garch(
 
     clean = series.dropna()
 
+    # arch 7.x stubs require lowercase 'garch'; arch 8.0+ require uppercase 'GARCH'.
+    vol_spec: Any = cast(Any, "GARCH")
     if model == "GARCH11":
-        am = arch_model(clean, vol="GARCH", p=1, q=1, dist=dist, rescale=rescale)
+        am = arch_model(clean, vol=vol_spec, p=1, q=1, dist=dist, rescale=rescale)
     elif model == "GJR11":
-        # arch >= 5 uses vol="GARCH" with o=1 for the asymmetric (GJR) term.
-        am = arch_model(clean, vol="GARCH", p=1, o=1, q=1, dist=dist, rescale=rescale)
+        # arch >= 5 uses GARCH with o=1 for the asymmetric (GJR) term.
+        am = arch_model(clean, vol=vol_spec, p=1, o=1, q=1, dist=dist, rescale=rescale)
     else:
         raise ValueError(f"model must be 'GARCH11' or 'GJR11', got {model!r}")
 
