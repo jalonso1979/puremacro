@@ -3038,7 +3038,19 @@
     ],
     "korv_estimates": [
       {
-        "spec": "GMM agrupado 3 momentos (panel del curso)",
+        "spec": "GMM 3 momentos con grupos educativos alineados",
+        "sigma_su": 0.4429519028616491,
+        "se_su": 0.08215359153794889,
+        "sigma_eu": 0.9175934091948021,
+        "se_eu": 0.03281500020400021,
+        "sigma_es_allen": 0.5974806469941093,
+        "hansen_J": 2.294463587137814,
+        "hansen_p": 0.1298360594153551,
+        "n_obs": 439,
+        "n_countries": 25
+      },
+      {
+        "spec": "Sensibilidad: 3 momentos con grupos originales sin alinear",
         "sigma_su": 0.43726184593499473,
         "se_su": 0.08382018300590886,
         "sigma_eu": 0.7943670591360303,
@@ -3050,14 +3062,14 @@
         "n_countries": 25
       },
       {
-        "spec": "GMM exacto 2 momentos (sin FOC de participaci\u00f3n)",
+        "spec": "Sensibilidad: 2 momentos con grupos originales sin alinear",
         "sigma_su": 0.49439451132015033,
         "se_su": 0.08889639954630521,
         "sigma_eu": 0.35775979189285667,
         "se_eu": 0.22008596583396967,
         "sigma_es_allen": 0.41512312222321895,
-        "hansen_J": NaN,
-        "hansen_p": NaN,
+        "hansen_J": null,
+        "hansen_p": null,
         "n_obs": 439,
         "n_countries": 25
       },
@@ -3068,32 +3080,33 @@
         "sigma_eu": 0.6158950430506684,
         "se_eu": 0.19060665177555056,
         "sigma_es_allen": 0.5484967669143593,
-        "hansen_J": NaN,
-        "hansen_p": NaN,
+        "hansen_J": null,
+        "hansen_p": null,
         "n_obs": 439,
         "n_countries": 25
       },
       {
-        "spec": "MC2E Katz-Murphy (IV de oferta rezagada)",
+        "spec": "MC2E con efectos fijos de pa\u00eds (IV de horas relativas rezagadas)",
         "sigma_su": 0.18599029405999953,
         "se_su": 0.4826917605632098,
-        "sigma_eu": NaN,
-        "se_eu": NaN,
-        "sigma_es_allen": NaN,
-        "hansen_J": NaN,
-        "hansen_p": NaN,
+        "sigma_eu": null,
+        "se_eu": null,
+        "sigma_es_allen": null,
+        "hansen_J": null,
+        "hansen_p": null,
         "n_obs": 414,
         "n_countries": 25
       },
       {
         "spec": "Referencia estructural KORV (2000, EUA 1963-1992)",
-        "sigma_su": 1.67,
-        "se_su": NaN,
+        "sigma_su": null,
+        "se_su": null,
         "sigma_eu": 1.67,
-        "se_eu": NaN,
-        "sigma_es_allen": 0.67,
-        "hansen_J": NaN,
-        "hansen_p": NaN,
+        "se_eu": null,
+        "sigma_es_allen": null,
+        "sigma_es_nido_korv": 0.67,
+        "hansen_J": null,
+        "hansen_p": null,
         "n_obs": 30,
         "n_countries": 1
       }
@@ -4916,7 +4929,7 @@
       ]
     },
     "dp_model1": {
-      "k_ss_grid": 2.3486666666666665,
+      "k_ss_grid": 2.3613333333333335,
       "l_ss_grid": 0.4675
     },
     "dp_model2": {

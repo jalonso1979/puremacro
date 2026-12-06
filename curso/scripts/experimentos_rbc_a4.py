@@ -101,7 +101,7 @@ def tecnologias_fisco():
             vd[-1, :, :n].round(3),
         )
     filas = []
-    for nombre, elast in [("Complementos", 0.5), ("Cobb–Douglas", 1.0), ("Sustitutos", 2.0)]:
+    for nombre, elast in [("Complementos", 0.5), ("Complementos", 0.8), ("Cobb–Douglas", 1.0), ("Sustitutos", 2.0)]:
         gamma = 0.15 * (1 / elast - 1.0)
         sol, ss = _solve_rbc_klein(**TEC, **FISCO, elasticidad_cruzada_uc=gamma)
         irf = respuestas(sol, ss)[0, :, 3]

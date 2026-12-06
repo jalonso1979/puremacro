@@ -399,6 +399,8 @@ TAMANO = {
     "1": (6.4, 4.0),          # one panel
     "1_alto": (6.4, 5.0),     # one panel, taller (phase diagrams, maps)
     "1_bajo": (6.4, 3.0),     # one panel, a strip (a single time series)
+    "cuadrada": (6.4, 6.4),   # square diagnostic panel
+    "alta": (6.4, 5.0),       # alias for a tall single panel
     "ancho": (9.6, 3.6),      # one wide panel (long time series, many bars)
     "2": (9.6, 4.0),          # two panels side by side
     "2_alto": (9.6, 5.0),
@@ -458,17 +460,17 @@ def figura(nrows: int = 1, ncols: int = 1, *, figsize=None, alto: bool | float =
     """``plt.subplots`` with the course size for the grid and constrained layout.
 
     ``figsize`` can be a key of ``TAMANO`` (or of ``LAMINA``) or a pair of
-    inches.  A figure made here needs no ``tight_layout()``.
+    inches.  ``alto=True`` selects a tall grid preset. Numeric ``ancho`` and
+    ``alto`` override the width and height in inches.
     """
-    if isinstance(figsize, str):
-        figsize = TAMANO.get(figsize) or LAMINA.get(figsize) or TAMANO["ancho"]
-    if ancho is not None or (isinstance(alto, (int, float)) and not isinstance(alto, bool)):
-        base_w, base_h = tamano(nrows, ncols, alto=bool(alto) if isinstance(alto, bool) else False)
-        w = float(ancho) if ancho is not None else (figsize[0] if figsize else base_w)
-        h = float(alto) if (isinstance(alto, (int, float)) and not isinstance(alto, bool)) else (figsize[1] if figsize else base_h)
-        figsize = (w, h)
-    elif figsize is None:
-        figsize = tamano(nrows, ncols, alto=bool(alto))
+    if figsize is None:
+        figsize = tamano(nrows, ncols, alto=alto is True)
+    elif isinstance(figsize, str):
+        figsize = TAMANO.get(figsize) or LAMINA[figsize]
+    if ancho is not None:
+        figsize = (float(ancho), figsize[1])
+    if isinstance(alto, (int, float)) and not isinstance(alto, bool):
+        figsize = (figsize[0], float(alto))
     if layout is not None:
         kwargs.setdefault("layout", layout)
     return plt.subplots(nrows, ncols, figsize=figsize, **kwargs)

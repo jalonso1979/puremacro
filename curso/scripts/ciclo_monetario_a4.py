@@ -11,15 +11,16 @@ from scipy.linalg import solve, toeplitz
 from figuras_curso import LAMINA, S1, S2, guardar, setup_style
 from puremacro.dsge import load_mod
 from scripts.ciclos_rbc_a4 import (
-    DATA, ROOT, anclas_monetarias, comparar_extensiones_monetarias,
+    DATA, ROOT, _solve_rbc_klein, anclas_monetarias, comparar_extensiones_monetarias,
     hamilton_cycle, peso_dinero, series_eeuu,
 )
 from scripts.evidencia_rbc_a4 import correlaciones, hp
+from scripts.experimentos_rbc_a4 import FISCO, SD, TEC, respuestas
 
 OUT = ROOT / "reviews" / "2026-11-29-slides04-tarde"
 OBS = ["y", "c", "i", "l", "pi", "i_nom"]
 CHOQUES = ["e_a", "e_q", "e_tau", "e_g", "e_zeta", "e_theta", "e_m"]
-ESCALAS = .20 * np.array([.007332, .007933, .006, .025, .01, .01, .005])
+ESCALAS = .20 * np.r_[SD, .01, .01, .005]
 PAISES = {
     "DEU": "Alemania", "AUS": "Australia", "AUT": "Austria", "BEL": "Bélgica",
     "BGR": "Bulgaria", "CAN": "Canadá", "KOR": "Corea del Sur", "HRV": "Croacia",
@@ -125,10 +126,21 @@ def monetarios():
     def guardar_momentos(nombre, cov, rho1):
         sd = np.sqrt(np.diag(cov))
         corr = cov / np.outer(sd, sd)
-        res[nombre] = [sd[0], *(sd[1:4]/sd[0]), *corr[0, 1:4], rho1,
-                       *sd[4:], *corr[0, 4:], corr[4, 5]]
+        momentos = [sd[0], *(sd[1:4]/sd[0]), *corr[0, 1:4], rho1]
+        if len(sd) == len(OBS):
+            momentos.extend([*sd[4:], *corr[0, 4:], corr[4, 5]])
+        else:
+            momentos.extend([np.nan] * 5)  # El RBC real carece de inflación y tasa nominal.
+        res[nombre] = momentos
 
     guardar_momentos("EE.UU.", ciclos.cov().to_numpy(), ciclos.y.autocorr())
+    # Respuestas reales en orden y,c,l,i a innovaciones unitarias de a,q,tau,g.
+    sol, ss = _solve_rbc_klein(**TEC, **FISCO)
+    impulsos = 100 * respuestas(sol, ss, h=900)[:, [0, 1, 3, 2], :] * SD
+    assert np.max(abs(impulsos[-1])) < 1e-7
+    covs = [covarianza_hp(irf, filtro) for irf in impulsos.transpose(2, 0, 1)]
+    cov_real, cov_y_real = (sum(grupo) for grupo in zip(*covs))
+    guardar_momentos("RBC multichoque", cov_real, autocorr_agrupada(cov_y_real))
     for nombre, archivo, extra in [("MIU", "miu", {}), ("CIA C", "cia", {}), ("CIA C+I", "cia", {"cash_i": 1})]:
         p = dict(taubar=.25, gshare=.15, rho_a=.6573, rho_q=.8685, **anclas_monetarias(), **extra)
         if archivo == "miu":
@@ -158,7 +170,10 @@ def monetarios():
                 r"$\rho(c,y)$", r"$\rho(i,y)$", r"$\rho(l,y)$", r"$\rho_1(y)$",
                 r"$\sigma_{\pi}$ (pp trimestrales)", r"$\sigma_R$ (pp trimestrales)",
                 r"$\rho(\pi,y)$", r"$\rho(R,y)$", r"$\rho(\pi,R)$"]
-    tabla = [[lab, *["$" + f"{x:.2f}" + "$" for x in df[k]]] for k, lab in zip(nombres, cols_tex)]
+    tabla = []
+    for k, lab in zip(nombres, cols_tex):
+        valores = df[k] if k in nombres[:8] else df[k].drop("RBC multichoque")
+        tabla.append([lab, *["$" + f"{x:.2f}" + "$" for x in valores]])
     partes = pd.DataFrame(cuotas, columns=["economia", "variable", *CHOQUES]).set_index(["economia", "variable"])
     partes.to_csv(OUT / "descomposicion_hp.csv")
     cuerpo = []
@@ -172,7 +187,10 @@ def monetarios():
 
 def impulsos():
     exp = comparar_extensiones_monetarias(horizon=20)
-    df = pd.read_csv(ROOT / "reviews/2026-11-28-slides05/gk_respuestas.csv")
+    referencia = ROOT / "reviews/2026-11-28-slides05/gk_respuestas.csv"
+    if not referencia.exists():
+        referencia = ROOT / "outputs/slides5/gk_respuestas.csv"
+    df = pd.read_csv(referencia)
     irfs = exp["irfs_em_1pct"]
     fig, axes = plt.subplots(1, 3, figsize=LAMINA["ancha_baja"])
     fig.subplots_adjust(left=.082, right=.98, bottom=.25, top=.84, wspace=.43)
@@ -243,4 +261,12 @@ if __name__ == "__main__":
     setup_style()
     tablas = {**agregados(), **monetarios(), **paises()}
     impulsos()
-    tablas_del_mazo(tablas, args.actualizar_tablas)
+    if (ROOT / "Slides04mav.tex").is_file() or args.actualizar_tablas:
+        tablas_del_mazo(tablas, args.actualizar_tablas)
+    else:
+        # El paquete público distribuye el PDF y sus cuadros de referencia.
+        for nombre in ("momentos_pib_agregado", "momentos_datos_y_modelos", "descomposicion_hp",
+                       "irf_crecimiento_monetario", "cunas_dos_crisis_33_paises"):
+            referencia = ROOT / "outputs/slides4" / f"{nombre}.csv"
+            pd.testing.assert_frame_equal(pd.read_csv(OUT / f"{nombre}.csv"),
+                                          pd.read_csv(referencia), rtol=1e-7, atol=1e-9)

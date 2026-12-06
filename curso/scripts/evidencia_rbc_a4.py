@@ -9,7 +9,7 @@ from statsmodels.tsa.stattools import coint
 from statsmodels.tsa.api import VAR
 
 from scripts.ciclos_rbc_a4 import DATA, hamilton_cycle, margenes_laborales, series_eeuu
-from figuras_curso import LAMINA, S1, S2, S3, S4, etiquetas_finales_con_guia, guardar, setup_style
+from figuras_curso import LAMINA, guardar, setup_style
 
 
 def hp(s):
@@ -18,41 +18,35 @@ def hp(s):
 
 def correlaciones():
     niveles = series_eeuu(por_persona=False)
-    estilos = {"y": S1, "c": S2, "i": S3, "l": S4, "prod": S1}
-    fig, axes = plt.subplots(2, 3, figsize=LAMINA["ancha"], sharey="row")
-    for j, (nombre, transformar) in enumerate(
-        [
-            ("HP", hp),
-            ("Hamilton", hamilton_cycle),
-            ("Δ log", lambda x: x.diff()),
-        ]
-    ):
+    transformaciones = [("HP", hp, "-", "0.08"), ("Hamilton", hamilton_cycle, "--", "0.33"),
+                        ("Δ log", lambda x: x.diff(), ":", "0.43")]
+    columnas = [("y", "prod", "PIB", "Producto/hora"), ("c", "c", "Consumo", "Consumo"),
+                ("i", "i", "Inversión", "Inversión"), ("l", "l", "Horas", "Horas")]
+    fig, axes = plt.subplots(2, 4, figsize=LAMINA["completa"], sharey=True)
+    for nombre, transformar, trazo, gris in transformaciones:
         d = niveles.apply(transformar).dropna()
-        ax, bx = axes[:, j]
-        for x in ["y", "c", "i", "l"]:
-            ax.plot(range(1, 13), [d[x].autocorr(k) for k in range(1, 13)], label=x, **estilos[x])
-        for x in ["c", "i", "l", "prod"]:
-            bx.plot(
-                range(-6, 7),
-                [d[x].shift(-k).corr(d.y) for k in range(-6, 7)],
-                label=x if x != "prod" else "prod.",
-                **estilos[x],
-            )
-        ax.set_title(nombre, fontsize=9)
+        for j, (superior, inferior, titulo_a, titulo_b) in enumerate(columnas):
+            ax, bx = axes[:, j]
+            ax.plot(range(1, 13), [d[superior].autocorr(k) for k in range(1, 13)],
+                    ls=trazo, color=gris, linewidth=1.45, label=nombre)
+            bx.plot(range(-6, 7), [d[inferior].shift(-k).corr(d.y) for k in range(-6, 7)],
+                    ls=trazo, color=gris, linewidth=1.45)
+            ax.set_title(titulo_a, fontsize=8)
+            bx.set_title(titulo_b, fontsize=8)
+    for ax in axes.flat:
+        ax.axhline(0, color="0.60", lw=.65, zorder=0)
+        ax.set_yticks([-.5, 0, .5, 1])
+        ax.set_ylim(-.59, 1.06)
+        ax.tick_params(labelsize=7, pad=1)
+    for ax, bx in axes.T:
         ax.set_xticks([1, 4, 8, 12])
         bx.set_xticks([-6, -3, 0, 3, 6])
-        ax.set_xlabel("Rezago (trimestres)" if j == 1 else "", fontsize=8)
-        bx.set_xlabel("$k$ en trimestres (− antecede al PIB, + sigue al PIB)" if j == 1 else "", fontsize=8)
-        for a in [ax, bx]:
-            a.tick_params(labelsize=7)
-            a.axhline(0, color="0.55", lw=0.6)
-        bx.axvline(0, color="0.6", ls=":", lw=0.75)
-    fig.subplots_adjust(left=.095, right=.855, top=.91, bottom=.145, hspace=.66, wspace=.19)
-    nombres = {"y": "PIB", "c": "Consumo", "i": "Inversión", "l": "Horas", "prod.": "Prod./hora"}
-    for ultimo in axes[:, -1]:
-        etiquetas_finales_con_guia(ultimo, nombres=nombres, fontsize=7.6)
-    axes[0, 0].set_ylabel("Autocorrelación")
-    axes[1, 0].set_ylabel(r"$\rho(x_{t+k}, y_t)$", fontsize=9)
+        bx.axvline(0, color=".65", ls=":", lw=.65, zorder=0)
+    axes[0, 0].set_ylabel("Autocorrelación", fontsize=8)
+    axes[1, 0].set_ylabel("Correl. con PIB", fontsize=8)
+    fig.subplots_adjust(left=.093, right=.99, top=.83, bottom=.09, hspace=.79, wspace=.20)
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), ncol=3, frameon=False,
+               loc="upper center", bbox_to_anchor=(.52, 1.035), handlelength=2.8, fontsize=8)
     guardar(fig, "fig_a4_ciclo_tres_filtros.pdf")
 
 
