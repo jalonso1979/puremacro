@@ -59,6 +59,19 @@ def test_pyproject_uses_pep639_license_metadata() -> None:
     )
 
 
+def _collect_setuptools_config_warnings(caught: list[warnings.WarningMessage]) -> list[str]:
+    """Return warnings whose category originates from setuptools (SetuptoolsWarning,
+    SetuptoolsDeprecationWarning, BuildBackendWarning), ignoring unrelated stdlib
+    DeprecationWarnings such as third-party entry-point `pkg_resources` imports.
+    """
+    return [
+        f"{w.category.__name__}: {w.message}"
+        for w in caught
+        if "setuptools" in (w.category.__module__ or "")
+        or w.category.__name__ in ("SetuptoolsWarning", "SetuptoolsDeprecationWarning", "BuildBackendWarning")
+    ]
+
+
 def test_wheel_metadata_builds_without_setuptools_warnings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -88,14 +101,7 @@ def test_wheel_metadata_builds_without_setuptools_warnings(
         build_meta.get_requires_for_build_wheel()
         dist_info_name = build_meta.prepare_metadata_for_build_wheel(str(meta_out))
 
-    setuptools_warnings = [
-        f"{w.category.__name__}: {w.message}"
-        for w in caught
-        if "setuptools" in (w.category.__module__ or "")
-        or "setuptools" in str(w.filename)
-        or "Deprecated" in w.category.__name__
-        or "BuildBackendWarning" in w.category.__name__
-    ]
+    setuptools_warnings = _collect_setuptools_config_warnings(caught)
     assert not setuptools_warnings, (
         "setuptools emitted build warnings while preparing metadata:\n  "
         + "\n  ".join(setuptools_warnings)
@@ -108,3 +114,37 @@ def test_wheel_metadata_builds_without_setuptools_warnings(
     assert "LICENSE" in (msg.get_all("License-File") or [])
     classifiers = msg.get_all("Classifier") or []
     assert not [c for c in classifiers if c.startswith("License ::")]
+
+
+@pytest.mark.mechanism_control
+def test_setuptools_warning_filter_catches_deprecated_license_table_and_ignores_pkg_resources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Positive/negative control for `_collect_setuptools_config_warnings`."""
+    setuptools = pytest.importorskip("setuptools")
+    if _parse_version_prefix(getattr(setuptools, "__version__", "0")) < (77, 0, 3):
+        pytest.skip(f"setuptools>=77.0.3 required (have {setuptools.__version__})")
+
+    from setuptools import build_meta
+
+    src_dir = tmp_path / "legacy_src"
+    pkg_dir = src_dir / "demo_pkg"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "__init__.py").write_text("__version__ = '0.1.0'\n", encoding="utf-8")
+    (src_dir / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["setuptools>=77.0.3"]\nbuild-backend = "setuptools.build_meta"\n'
+        '[project]\nname = "demo_pkg"\nversion = "0.1.0"\nlicense = {text = "MIT"}\n',
+        encoding="utf-8",
+    )
+    meta_out = tmp_path / "legacy_meta"
+    meta_out.mkdir()
+
+    monkeypatch.chdir(src_dir)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warnings.warn("pkg_resources is deprecated as an API.", DeprecationWarning)
+        build_meta.prepare_metadata_for_build_wheel(str(meta_out))
+
+    filtered = _collect_setuptools_config_warnings(caught)
+    assert any("project.license" in item for item in filtered), filtered
+    assert not any("pkg_resources" in item for item in filtered), filtered
