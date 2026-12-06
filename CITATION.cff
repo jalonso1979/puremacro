@@ -3,7 +3,7 @@ message: "If you use puremacro in your research or teaching, please cite it as b
 title: "puremacro: Macroeconometrics and structural modeling in Python"
 version: 7.0.0
 # Provisional preparation date. Confirm against PyPI at publication.
-date-released: 2026-12-04
+date-released: 2026-12-06
 license: MIT
 repository-code: "https://github.com/jalonso1979/puremacro"
 url: "https://jalonso1979.github.io/puremacro/"

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -13,10 +13,10 @@ version = "7.0.0"
 description = "Macroeconometrics and structural modeling on the core scientific-Python stack"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{name = "Jorge Alonso Ortiz"}]
 classifiers = [
-  "License :: OSI Approved :: MIT License",
   "Intended Audience :: Science/Research",
   "Topic :: Scientific/Engineering",
   "Operating System :: OS Independent",
@@ -134,9 +134,6 @@ playground = [
   "jupyterlite-core>=0.8.3,<0.9",
   "jupyterlite-pyodide-kernel>=0.8.4,<0.9",
 ]
-
-[tool.setuptools]
-license-files = ["LICENSE"]
 
 [tool.setuptools.packages.find]
 where = ["."]

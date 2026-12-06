@@ -564,11 +564,15 @@ Escriba las condiciones de equilibrio como una función de Python o cargue archi
 
 ### Desde PyPI (usuarios)
 
+Utilice un entorno virtual nuevo para que la resolución de `pandas`, `numpy` y `scipy` no entre en conflicto con paquetes de una instalación compartida de Python (como `numba` o widgets de Jupyter que acotan `numpy` o `pandas`):
+
 ```bash
-pip install puremacro
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install puremacro
 ```
 
-Esto instala las **cinco dependencias base** (numpy, scipy, pandas, matplotlib, requests): todo lo que necesitan los estimadores y la capa `fetch` para importarse. Todas se distribuyen con Pyodide, así que la misma instalación funciona en el navegador. Leer archivos parquet o Excel requiere los motores opcionales de formato de archivo:
+Esto instala las **cinco dependencias base** (numpy, scipy, pandas, matplotlib, requests): todo lo que necesitan los estimadores y la capa `fetch` para importarse. Todas se distribuyen con Pyodide, así que `%pip install puremacro` funciona en el navegador. Leer archivos parquet o Excel requiere los motores opcionales de formato de archivo:
 
 ```bash
 pip install "puremacro[io]"      # añade pyarrow (parquet) y openpyxl (.xlsx)

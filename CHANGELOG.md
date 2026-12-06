@@ -9,7 +9,7 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## 7.0.0 (unreleased)
+## 7.0.0 (2026-12-06)
 
 **The proposed 7.0.0 build carries forward the conditional VAR forecasts and
 yield-curve prediction intervals from the published 7.0.0rc1.** For existing
@@ -20,6 +20,8 @@ result and when a yield-curve fit raises an identification error.
 Ordinary DSGE perturbations of parsed models now check whether the equation has compatible derivatives through the requested order at a switching steady state. For example, `abs(x)^3` at zero admits a second-order solution. A third-order request raises `ModelError` and identifies the equation. Previous versions could return a spurious zero cubic coefficient. [Higher-order DSGE guide](docs/dsge_higher_order.md)
 
 Macro Monitor masks macOS mounted-volume paths in connector error messages before exporting reports. The displayed error still identifies the failed operation.
+
+Source builds (`python -m pip install .`) now declare PEP 639 SPDX license metadata (`license = "MIT"` and `license-files = ["LICENSE"]` with `setuptools>=77.0.3`), removing the `setuptools` deprecation warnings emitted during local builds; atomic JSON writers in the policy briefs preserve standard `umask` file permissions instead of leaving `0600` temporary-file modes; and optional `arch` volatility callers use uppercase `"AR"` / `"GARCH"` model literals compatible with `arch` 8.0 type stubs.
 
 ## 7.0.0rc1 (2026-12-03)
 

@@ -717,13 +717,19 @@ covered by the Pyodide promise.**
 
 ### From PyPI (users)
 
+Use a fresh virtual environment so resolving `pandas`, `numpy` and `scipy` does
+not conflict with packages in a shared Python installation (such as `numba` or
+Jupyter widgets that cap `numpy` or `pandas`):
+
 ```bash
-pip install puremacro
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install puremacro
 ```
 
 This pulls the five base dependencies (numpy, scipy, pandas, matplotlib,
 requests): everything the estimators and the `fetch` layer need to import.
-Every one of them ships with Pyodide, so the same install works in the browser.
+Every one of them ships with Pyodide, so `%pip install puremacro` works in the browser.
 Reading parquet or Excel files needs the optional file-format engines:
 
 ```bash

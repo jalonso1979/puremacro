@@ -16,14 +16,13 @@ aparte del paquete.
 
 ## 1. Instalación
 
-Necesita Python 3.11 o posterior. El informe, y la opción `cumulative=True`
-de las proyecciones locales que usa, son posteriores a puremacro 6.1.0
-(véase la sección Unreleased del CHANGELOG). Necesita una versión que los
-incluya, o una copia del código fuente:
+Necesita Python 3.11 o posterior. Instalar en un entorno virtual nuevo evita que
+`pip` actualice `numpy` o `scipy` dentro de una instalación compartida de Python:
 
 ```bash
-python -m pip install puremacro    # una versión posterior a 6.1.0
-python -m pip install .            # o, desde una copia del código fuente
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install puremacro    # o `python -m pip install .` desde una copia del código fuente
 ```
 
 ## 2. Ejecución

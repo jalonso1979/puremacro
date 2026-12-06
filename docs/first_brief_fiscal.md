@@ -15,14 +15,13 @@ the package.
 
 ## 1. Install
 
-You need Python 3.11 or later. The brief, and the `cumulative=True` option of
-the local projections it uses, are new after puremacro 6.1.0 (see the
-Unreleased section of the changelog). You need a release that includes them,
-or a source checkout:
+You need Python 3.11 or later. Installing into a fresh virtual environment keeps
+`pip` from upgrading `numpy` or `scipy` inside a shared Python installation:
 
 ```bash
-python -m pip install puremacro    # a release after 6.1.0
-python -m pip install .            # or, from a source checkout
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install puremacro    # or `python -m pip install .` from a source checkout
 ```
 
 ## 2. Run

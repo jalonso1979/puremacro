@@ -5,8 +5,8 @@ import hashlib
 import json
 import os
 import platform
+import secrets
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -69,14 +69,27 @@ def sha256(path: str | Path) -> str:
 def write_json_atomic(path: str | Path, obj: Any) -> None:
     """Write UTF-8 JSON to a temp file beside ``path`` and ``os.replace`` it into place."""
     target = Path(path)
-    tmp_name: str | None = None
+    tmp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent,
-                                         delete=False, suffix=".tmp") as handle:
-            tmp_name = handle.name
+        for _ in range(16):
+            candidate = target.parent / f".{target.name}.{secrets.token_hex(8)}.tmp"
+            try:
+                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+                tmp_path = candidate
+                break
+            except FileExistsError:
+                continue
+        else:  # pragma: no cover
+            raise FileExistsError(f"could not create temporary file beside {target}")
+        try:
+            handle = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:  # pragma: no cover
+            os.close(fd)
+            raise
+        with handle:
             json.dump(obj, handle, ensure_ascii=False, indent=2)
-        os.replace(tmp_name, target)
+        os.replace(tmp_path, target)
     except BaseException:
-        if tmp_name is not None and os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
         raise
