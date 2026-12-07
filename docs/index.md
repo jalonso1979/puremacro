@@ -24,12 +24,10 @@ python -m pip install puremacro
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-**Version guide:** this checkout contains the proposed **7.0.0** build. To try it, run `python -m pip install .` from the repository root in a fresh environment. [PyPI](https://pypi.org/project/puremacro/)
+**Status checked 2026-12-06:** **7.0.0** is published on [PyPI](https://pypi.org/project/puremacro/7.0.0/). Install with `python -m pip install puremacro==7.0.0` and match the documentation to your installed version.
+See the [recommended tests and next milestones](research_reliability.md) and [7.0.0 upgrade notes](1.0_path.md).
 
-**6.7.0** is the stable version that pip installs by default. To reproduce it, run `python -m pip install puremacro==6.7.0`. [Stable release](https://pypi.org/project/puremacro/6.7.0/)
-See the [recommended tests and next milestones](research_reliability.md).
-
-To test **7.0.0rc1**, run `python -m pip install puremacro==7.0.0rc1` in a fresh environment. This release candidate adds VAR forecasts conditional on a quarterly average and prediction intervals for changes in the yield-curve slope. [PyPI prerelease](https://pypi.org/project/puremacro/7.0.0rc1/) · [Development roadmap](1.0_path.md)
+In 7.0.0, [VAR scenarios](var_scenarios.md) (`LinearPathCondition`, `conditional_forecast`, `structural_scenario`) add exact linear restrictions across forecast paths and horizons; [dynamic Nelson–Siegel/Svensson yield curves](yield_curve.md) (`forecast_dns_contrast`, `DNSResult.forecast_contrast`) add Gaussian prediction intervals for yield spreads and averages with factor-identification guards; [higher-order DSGE perturbations](dsge_higher_order.md) reject undefined derivatives at switching steady states; [Macro Monitor](macro_monitor.md) redacts mounted-volume paths in connector diagnostics; and source builds adopt PEP 639 SPDX license metadata.
 
 In 6.7.0, [VAR scenarios](var_scenarios.md) (`conditional_forecast`, `structural_scenario`) add conditional and structural counterfactual paths; the [ARRW sign/zero sampler](var_arrw.md) (`sign_zero_arrw`) adds importance-weighted sign/zero identification; [weak-IV-robust proxy-SVAR AR sets](proxy_svar_robust.md) (`proxy_svar_ar_set`) add Anderson–Rubin confidence sets; [Bayesian local projections](bayesian_lp.md) (`bayesian_lp`) add hierarchical BLP shrinkage; [dynamic Nelson–Siegel/Svensson yield curves](yield_curve.md) (`fit_dns`, `forecast_dns`) add yield-curve estimation and forecasting; the [offline local CI harness](local_ci.md) (`tools/local_ci.py`) speeds up local qualification; the [MCP server](mcp_server.md) adds `var_conditional_forecast` and `proxy_svar_ar_set`; and DSGE SMC prior sampling and BVAR log marginal likelihood scaling are fixed.
 
