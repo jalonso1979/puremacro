@@ -3411,6 +3411,7 @@ def fig_lp_epu_indpro(refresh: bool = False) -> None:
     from puremacro.uncertainty.lp_long import derive_innovation_shock
 
     epu = serie_epu_usa(refresh=refresh)
+    epu = epu.loc["1985-01-01":"2019-12-31"]  # innovación AR(2) con la muestra de la LP
     panel = pd.DataFrame({"code": "USA", "date": epu.index,
                           "variable": "epu_m", "value": epu.values})
     choque = derive_innovation_shock(panel, "epu_m")
@@ -5927,7 +5928,7 @@ def fig_eficiencia_matching(refresh: bool = False) -> None:
                 textcoords="offset points", color=TEXTO, ha="right",
                 va="top", arrowprops={**FLECHA, "shrinkB": 3})
     # Esquina superior izquierda, por encima del arranque de la serie.
-    ax.annotate("0 = media 2001–19", xy=(0.02, 0.97),
+    ax.annotate("0 = media dic. 2000–19", xy=(0.02, 0.97),
                 xycoords="axes fraction", color=NOTA, ha="left", va="top")
     ax.set_ylabel("puntos log")
     ax.set_xlim(res.index.min(), res.index.max())
@@ -6648,29 +6649,29 @@ def datos_rz_paper(*, refresh: bool = False) -> pd.DataFrame:
     return out
 
 
-def _rz_hac(X, e, L):
+def _rz_hac(X, e, L, pos):
+    """Bartlett HAC con rezagos de calendario: pos es el trimestre de cada fila."""
     XtXi = np.linalg.inv(X.T @ X)
     u = X * e[:, None]
-    S = u.T @ u
-    for l in range(1, L + 1):
-        G = u[l:].T @ u[:-l]
-        S += (1 - l / (L + 1)) * (G + G.T)
+    K = np.clip(1 - np.abs(pos[:, None] - pos[None, :]) / (L + 1), 0, None)
+    S = u.T @ K @ u
     return XtXi @ S @ XtXi
 
 
 def _rz_regimen(t: pd.DataFrame, h: int, rejilla: np.ndarray) -> tuple:
     """2SLS de un paso dentro del régimen, F efectivo HAC y conjunto AR HAC 90 %."""
+    pos = (t.index.year * 4 + (t.index.month - 1) // 3).to_numpy()
     W = np.column_stack([np.ones(len(t))] + [t[c].to_numpy() for c in _RZ_CTL])
     X1 = np.column_stack([t["news"].to_numpy(), W])
     ols = lambda v: np.linalg.lstsq(X1, v, rcond=None)[0]
     b1 = ols(t["wg"].to_numpy())
-    F = b1[0] ** 2 / _rz_hac(X1, t["wg"].to_numpy() - X1 @ b1, h + 1)[0, 0]
+    F = b1[0] ** 2 / _rz_hac(X1, t["wg"].to_numpy() - X1 @ b1, h + 1, pos)[0, 0]
     m = ols(t["wy"].to_numpy())[0] / b1[0]
     ok = []
     for b0 in rejilla:
         w = t["wy"].to_numpy() - b0 * t["wg"].to_numpy()
         bb = ols(w)
-        ok.append(bb[0] ** 2 / _rz_hac(X1, w - X1 @ bb, h + 1)[0, 0] <= 2.7055)
+        ok.append(bb[0] ** 2 / _rz_hac(X1, w - X1 @ bb, h + 1, pos)[0, 0] <= 2.7055)
     ok = np.flatnonzero(ok)
     lo = rejilla[ok[0]] if ok.size else np.nan
     hi = rejilla[ok[-1]] if ok.size else np.nan
@@ -6687,7 +6688,7 @@ def fig_rz_regimenes(refresh: bool = False) -> None:
     efectivo de la primera etapa es < 10. Sustituye a fig_rz_multiplicadores
     (que mostraba un solo régimen y bandas sin la incertidumbre del
     denominador). Cifras de control a h = 8: completa 0.62 / 0.59 (F 270 / 8.2);
-    sin 1941T3–1945T4: 1.07 / 0.49 (F 43 / 7.0). Origen y verificación:
+    sin 1941T3–1945T4: 1.07 / 0.49 (F 42 / 7.1), con rezagos HAC de calendario. Origen y verificación:
     reviews/2026-11-03-slides05-revision/.
     """
     d = datos_rz_paper(refresh=refresh)
@@ -9724,10 +9725,10 @@ def fig_prudencia(refresh: bool = False) -> None:
                          textcoords="offset points", color=NOTA,
                          ha="left", va=va, zorder=8)
         t.set_path_effects(_halo(FONDO))
-    ax1.annotate(r"$u'(c)=c^{-\sigma}$", xy=(cc[-1], up_crra(cc[-1])),
+    ax1.annotate(r"$u'(c)=c^{-\gamma}$", xy=(cc[-1], up_crra(cc[-1])),
                  xytext=(0, -8), textcoords="offset points", color=TINTA,
                  ha="right", va="top")
-    ax1.set_title("A. CRRA ($\\sigma=2$): $u'''>0$")
+    ax1.set_title("A. CRRA ($\\gamma=2$): $u'''>0$")
     ax1.set_ylabel("Utilidad marginal  $u'(c)$")
 
     # --- panel derecho: cuadrática (u''' = 0) -------------------------------
@@ -10754,7 +10755,7 @@ def fig_a6_equilibrio_r(refresh: bool = False) -> None:
 
     ax2.text(11.05, r_m - 0.14, f"Tasa mundial\n$r^* = {r_m:.2f}\\%$",
              color=TINTA, ha="right", va="top")
-    ax2.text(7.40, 5.15, "País menos\nasegurado\n(ahorra neto)", color=TEXTO, ha="left", va="center")
+    ax2.text(7.40, 5.15, "País menos\nasegurado\n(acreedor neto)", color=TEXTO, ha="left", va="center")
     ax2.annotate("País más asegurado (deuda)",
                  xy=(1.75, 8.83), xytext=(0.35, 9.58),
                  textcoords="data", color=NOTA, ha="left", va="center",
@@ -11048,7 +11049,7 @@ def fig_inflacion_2021_eua_mex(refresh: bool = False) -> None:
     k_mx, v_mx = _panel(ax2, infl_mx, core_mx, tiie)
     _despegue(ax2, tiie, ini_mx)
     t = pd.Timestamp("2018-07-01")
-    ax2.annotate("subyacente", xy=(t, float(core_mx.asof(t))),
+    ax2.annotate("sin alim. ni energía", xy=(t, float(core_mx.asof(t))),
                  xytext=(pd.Timestamp("2016-01-01"), 1.4), textcoords="data",
                  color=S2["color"], ha="left", va="bottom", arrowprops=FLECHA)
     ax2.annotate("interbancaria 3 m", xy=(0.98, 0.86), xycoords="axes fraction",
@@ -11906,8 +11907,8 @@ def fig_b2_merz_andolfatto_irfs(refresh: bool = False) -> None:
 def fig_b2_enoe_flujos(refresh: bool = False) -> None:
     """B2-EN. Flujos laborales 4×4 en México (ENOE) y márgenes de ajuste cíclico.
 
-    Lee ``data_curso/b2_labor_dmp_enoe.json`` (calculado sobre los 231 meses de la ENOE).
-    Panel A: matriz de transición Markov mensual entre Formal, Informal, Desempleo e Inactivo.
+    Lee ``data_curso/b2_labor_dmp_enoe.json`` (media de 228 matrices completas de la ENOE).
+    Panel A: matriz de transición Markov a tres meses entre Formal, Informal, Desempleo e Inactivo.
     Panel B: volatilidad cíclica del desempleo frente a informalidad e inactividad.
     """
     import json
@@ -11936,7 +11937,7 @@ def fig_b2_enoe_flujos(refresh: bool = False) -> None:
         left += vals
     ax1.set_yticks(ypos, [lbl for _, lbl in orig], fontsize=6.5)
     ax1.set_xlim(0.0, 100.0)
-    ax1.set_xlabel("Destino mensual (%)")
+    ax1.set_xlabel("Destino a tres meses (%)")
     ax1.set_title("A. Matriz ENOE (F | I | U | N)")
     ax1.grid(axis="y", visible=False)
 
@@ -12048,7 +12049,7 @@ def fig_b2_shimer_mecanismos(refresh: bool = False) -> None:
     """B2-SM. Respuesta de tensión laboral θ(A) y rol del excedente fundamental A−b.
 
     Lee ``data_curso/b2_labor_dmp_enoe.json`` (generado por ``scripts/ciclos_dmp_b2.py``).
-    Panel A: sensibilidad θ(A) bajo Shimer, Nash (b=0.71), Hall-Milgrom, HM y salario rígido.
+    Panel A: sensibilidad θ(A) bajo Shimer, Nash (b=0.71), Hall-Milgrom, Hagedorn-Manovskii y salario rígido.
     Panel B: elasticidad ε(θ,A) en función de b bajo Nash frente a Hall-Milgrom y límite CRK.
     """
     import json
@@ -12076,7 +12077,7 @@ def fig_b2_shimer_mecanismos(refresh: bool = False) -> None:
     ax1.annotate(f"Hall rígido (ε={dc['hall_rigido']['elasticidad_theta_A']:.0f})",
                  xy=(da[-4], hr[-4]), xytext=(-1.2, 2.75), ha="right", va="center",
                  fontsize=6.2, color=TEXTO, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
-    ax1.annotate(f"HM (ε={dc['hagedorn_manovskii']['elasticidad_theta_A']:.1f})",
+    ax1.annotate(f"Hagedorn–Manovskii (ε={dc['hagedorn_manovskii']['elasticidad_theta_A']:.1f})",
                  xy=(da[-1], hm_alt[-1]), xytext=(-0.4, 2.28), ha="right", va="center",
                  fontsize=6.2, color=TINTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax1.annotate(f"Hall–Milgrom (ε={dc['hall_milgrom']['elasticidad_theta_A']:.1f})",
@@ -12118,7 +12119,7 @@ def fig_b2_shimer_mecanismos(refresh: bool = False) -> None:
                  ha="right", va="center", fontsize=6.1, color=TEXTO, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax2.annotate("Nash flexible", xy=(0.85, 7.1), xytext=(0.74, 1.5),
                  ha="left", va="center", fontsize=6.1, color=TINTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
-    ax2.annotate("HM (b=0.96)", xy=(0.955, dc["hagedorn_manovskii"]["elasticidad_theta_A"]),
+    ax2.annotate("Hagedorn–Manovskii\n(b=0.96)", xy=(0.955, dc["hagedorn_manovskii"]["elasticidad_theta_A"]),
                  xytext=(0.79, 23.8), ha="center", va="center", fontsize=6.2, color=TINTA,
                  arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax2.annotate("Costo procíclico\n(rango empírico)", xy=(0.42, 24.5), xytext=(0.42, 24.5),
@@ -12174,9 +12175,9 @@ def fig_b1_labor_institutions(refresh: bool = False) -> None:
     puntos = [
         ("EUA", float(us.sd_y), float(us.corr_H_prod), True, (-6, 5, "right", "bottom")),
         ("RBC div.", float(rbc.sd_y), float(rbc.corr_H_prod), False, (-4, -8, "left", "top")),
-        ("Hansen–R.", float(hr.sd_y), float(hr.corr_H_prod), False, (-6, -7, "right", "top")),
+        ("Hansen–R.", float(hr.sd_y), float(hr.corr_H_prod), False, (6, 0, "left", "center")),
         ("Cho–Cooley", float(cc.sd_y), float(cc.corr_H_prod), False, (4, 6, "left", "bottom")),
-        ("Hoarding + κ", float(lh.sd_y), float(lh.corr_H_prod), False, (-6, 5, "right", "bottom")),
+        ("Hoarding + κ", float(lh.sd_y), float(lh.corr_H_prod), False, (-6, -7, "right", "top")),
     ]
     ax2.axhline(0.0, color=SPINE, lw=0.8, ls=":", zorder=1)
     ax2.axvline(float(us.sd_y), color=SPINE, lw=0.8, ls="--", zorder=1)
@@ -12471,7 +12472,6 @@ def fig_b1_soe_impulse_fevd(refresh: bool = False) -> None:
     from matplotlib.ticker import MaxNLocator
     from puremacro.dsge import load_mod
 
-    m_ric = load_mod(BASE / "modelos/b1_soe_completo.mod", params={"omega": 0.0})
     m_tnk = load_mod(BASE / "modelos/b1_soe_completo.mod")
     fv = m_tnk.fevd(horizons=(1,))
     vars_f = ["y", "c", "i", "tby"]
@@ -12480,14 +12480,11 @@ def fig_b1_soe_impulse_fevd(refresh: bool = False) -> None:
 
     H = 10
     ir_tau = m_tnk.irf("e_tau", H, size=0.005)
-    ir_ric = m_ric.irf("e_tau", H, size=0.005)
     ir_g = m_tnk.irf("e_g", H, size=0.0012)
     t = np.arange(len(ir_tau))
     ss = m_tnk.steady_state
-    ss_r = m_ric.steady_state
     c_tau = 100.0 * ir_tau["c"].to_numpy() / float(ss["c"])
     y_tau = 100.0 * ir_tau["y"].to_numpy() / float(ss["y"])
-    c_ric = 100.0 * ir_ric["c"].to_numpy() / float(ss_r["c"])
     i_g = 100.0 * ir_g["i"].to_numpy() / float(ss["i"])
     c_g = 100.0 * ir_g["c"].to_numpy() / float(ss["c"])
 
@@ -12515,15 +12512,12 @@ def fig_b1_soe_impulse_fevd(refresh: bool = False) -> None:
     ax2.axhline(0.0, color=SPINE, lw=0.8, ls=":", zorder=1)
     ax2.plot(t, c_tau, **S1, zorder=4)
     ax2.plot(t, y_tau, **S2, zorder=3)
-    ax2.plot(t, c_ric, color=NOTA, lw=1.0, ls=":", zorder=2)
     ax2.plot(t, i_g, **S3, zorder=3)
     ax2.plot(t, c_g, color=TEXTO, lw=1.1, ls=(0, (3, 1.5, 1, 1.5)), zorder=3)
     ax2.annotate(menos(f"c (eτ): {c_tau[0]:+.2f}%"), xy=(1.0, c_tau[1]), xytext=(2.8, 0.39),
                  ha="left", va="bottom", color=TINTA, arrowprops=FLECHA).set_path_effects(halo)
     ax2.annotate(menos(f"y (eτ): {y_tau[0]:+.2f}%"), xy=(2.0, y_tau[2]), xytext=(4.0, 0.17),
                  ha="left", va="bottom", color=TEXTO, arrowprops=FLECHA).set_path_effects(halo)
-    ax2.annotate("Ricard. ω=0", xy=(6.5, 0.0), xytext=(5.6, 0.07),
-                 ha="left", va="bottom", color=NOTA).set_path_effects(halo)
     ax2.annotate(menos(f"c (eg): {c_g[0]:+.2f}%"), xy=(5.0, c_g[5]), xytext=(5.5, -0.04),
                  ha="left", va="top", color=NOTA, arrowprops=FLECHA).set_path_effects(halo)
     ax2.annotate(menos(f"i (eg): {i_g[0]:+.2f}%"), xy=(2.5, i_g[2]), xytext=(3.8, -0.40),
@@ -12533,7 +12527,7 @@ def fig_b1_soe_impulse_fevd(refresh: bool = False) -> None:
     ax2.xaxis.set_major_locator(MaxNLocator(4))
     ax2.set_xlabel("Trimestres")
     ax2.set_ylabel("Desviación (% EE)")
-    ax2.set_title("B. Política fiscal (HtM)")
+    ax2.set_title("B. Política fiscal")
 
     guardar(fig, "fig_b1_soe_impulse_fevd.pdf")
 
@@ -12590,15 +12584,15 @@ def fig_b1_trabajo_comparado(refresh: bool = False) -> None:
     ax2.plot(t, h_lh, **S3, zorder=3)
     ax2.plot(t, s_lh, **S4, zorder=3)
     ax2.plot(t, pr_lh, color=NOTA, lw=1.1, ls=(0, (10, 3)), zorder=2)
-    ax2.annotate("y (+1.81%)", xy=(0.8, y_lh[1]), xytext=(2.4, 1.66), color=TINTA, ha="left",
+    ax2.annotate("y (+1.25%)", xy=(0.8, y_lh[1]), xytext=(2.4, 1.66), color=TINTA, ha="left",
                  arrowprops=FLECHA).set_path_effects(halo)
-    ax2.annotate("e activo (0→+1.28%)", xy=(1.0, e_act_lh[1]), xytext=(2.8, 1.22), color=TEXTO, ha="left",
+    ax2.annotate("e activo (0→+0.60%)", xy=(1.0, e_act_lh[1]), xytext=(2.6, 0.80), color=TEXTO, ha="left",
                  arrowprops=FLECHA).set_path_effects(halo)
-    ax2.annotate("Y/H (+1.09%)", xy=(0.3, pr_lh[0]), xytext=(2.2, 0.62), color=NOTA, ha="left",
+    ax2.annotate("Y/H (+0.94%)", xy=(4.0, pr_lh[4]), xytext=(5.0, 0.42), color=NOTA, ha="left",
                  arrowprops=FLECHA).set_path_effects(halo)
-    ax2.annotate("h (+0.72%)", xy=(0.05, h_lh[0]), xytext=(2.5, 0.18), color=TEXTO, ha="left",
+    ax2.annotate("h (+0.30%)", xy=(0.05, h_lh[0]), xytext=(2.5, 0.18), color=TEXTO, ha="left",
                  arrowprops=FLECHA).set_path_effects(halo)
-    ax2.annotate("s (+0.58%)", xy=(1.5, s_lh[1]), xytext=(3.8, -0.32), color=NOTA, ha="left",
+    ax2.annotate("s (+0.36%)", xy=(1.5, s_lh[1]), xytext=(3.8, -0.27), color=NOTA, ha="left",
                  arrowprops=FLECHA).set_path_effects(halo)
     ax2.set_xlim(-0.3, H + 0.3)
     ax2.set_ylim(-0.38, 2.02)
@@ -13567,12 +13561,18 @@ def fig_a2_diagrama_fases_tvc(refresh: bool = False) -> None:
     ax1.annotate("Consumo alto:\nagota k en T finito", xy=(float(up_k[iu]), float(up_c[iu])),
                  xytext=(0.65, 1.15), ha="left", va="top", fontsize=5.9, color=TEXTO,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
-    ax1.annotate("Senda de silla:\nconverge a e.e.", xy=(2.55, float(np.interp(2.55, sk, sc))),
-                 xytext=(2.45, 0.90), ha="center", va="bottom", fontsize=5.9, color=TINTA,
+    ax1.annotate("Senda de silla:\nconverge a e.e.", xy=(4.75, float(np.interp(4.75, sk, sc))),
+                 xytext=(4.75, 1.06), ha="center", va="bottom", fontsize=5.9, color=TINTA,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
     ax1.annotate("Consumo bajo:\nviola TVC (c → 0)", xy=(float(dn_k[idn]), float(dn_c[idn])),
                  xytext=(2.55, 0.16), ha="left", va="bottom", fontsize=5.9, color=NOTA,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
+    ax1.annotate("Δk = 0", xy=(5.25, float(np.interp(5.25, kk, c_dk0))),
+                 xytext=(0, -5), textcoords="offset points", ha="center", va="top",
+                 fontsize=5.9, color=TEXTO).set_path_effects(halo)
+    ax1.annotate("Δc = 0", xy=(4.55, float(np.interp(4.55, kk[m_dc], c_dc0[m_dc]))),
+                 xytext=(5, 2), textcoords="offset points", ha="left", va="bottom",
+                 fontsize=5.9, color=TEXTO).set_path_effects(halo)
     ax1.set_xlim(0.45, 5.8)
     ax1.set_ylim(0.05, 1.32)
     ax1.set_xlabel("Capital heredado  k")
@@ -13633,7 +13633,7 @@ def fig_a2_dos_capitales_irf(refresh: bool = False) -> None:
 
     ax1.text(34.5, pq["ke"][35] - 0.55, f"Ke bajo ΔQ (+{pq['ke'][35]:.1f}%)", ha="right", va="top", fontsize=6.0, color=TINTA).set_path_effects(halo)
     ax1.text(34.5, pq["y"][35] + 0.35, f"Y y Ks bajo ΔQ (+{pq['y'][35]:.1f}%)", ha="right", va="bottom", fontsize=5.9, color=TEXTO).set_path_effects(halo)
-    ax1.annotate("En ΔA neutro:\nKe y Ks suben igual", xy=(12, pa["ke"][12]),
+    ax1.annotate("En ΔA neutro: Ke y Ks\nconvergen al mismo +2.3%", xy=(12, pa["ke"][12]),
                  xytext=(14, 6.6), ha="left", va="center", fontsize=5.8, color=NOTA,
                  arrowprops={**FLECHA, "shrinkB": 2}).set_path_effects(halo)
     ax1.set_xlim(0, 35)
@@ -13722,7 +13722,7 @@ def fig_a2_intangibles_equipo(refresh: bool = False) -> None:
             ha = "left" if dx >= 0 else "right"
             ax2.annotate(cc, xy=(rx, ry), xytext=(dx, dy), textcoords="offset points",
                          ha=ha, va="center", fontsize=6.1, color=TINTA, zorder=5).set_path_effects(halo)
-    ax2.text(1.9, 8.6, "Arriba de 45°:\nintangible > equipo", ha="left", va="top",
+    ax2.text(0.4, 11.6, "Arriba de 45°:\nintangible > equipo", ha="left", va="top",
              fontsize=5.9, color=TINTA).set_path_effects(halo)
     ax2.text(12.2, 0.35, f"Crece en {di['n_ipp_rising']}/{di['n_ipp_total']} países", ha="right", va="bottom",
              fontsize=5.9, color=NOTA).set_path_effects(halo)
@@ -13955,28 +13955,33 @@ def fig_a3_garch_dcc_aq(refresh: bool = False) -> None:
     import matplotlib.dates as mdates
 
     gd = _cargar_a3_resumen()["garch_dcc"]
-    halo = _halo(FONDO)
     fechas = pd.to_datetime(gd["dates"])
-    sa = np.asarray(gd["sigma_a"], dtype=float)
-    sq = np.asarray(gd["sigma_q"], dtype=float)
-    rc = np.asarray(gd["dcc_rho"], dtype=float)
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=LAMINA["ancha"], sharex=True, layout="constrained")
-    ini, fin = fechas[0], fechas[-1]
-    sombrear_recesiones(ax1, desde=ini, hasta=fin, refresh=refresh)
-    sombrear_recesiones(ax2, desde=ini, hasta=fin, refresh=refresh)
-
-    ax1.plot(fechas, sa, **S1, label="PTF ajustada")
-    ax1.plot(fechas, sq, **S2, label="Equipo ajustado")
-    ax1.legend(frameon=False, fontsize=6, loc="upper left")
-    ax1.set(ylabel="Desviación estándar, pts log", title="A. Volatilidad GARCH(1,1)")
-    ax2.axhline(0.0, color=SPINE, ls=":", lw=0.8)
-    ax2.plot(fechas, rc, **S1)
-    ax2.set(ylim=(-0.2, 0.4), ylabel="Correlación condicional", title="B. Correlación DCC")
-    for ax in (ax1, ax2):
-        ax.xaxis.set_major_locator(mdates.YearLocator(5))
+    raiz = Path(__file__).resolve().parent
+    archivo = raiz / "reviews/2026-12-02-slides1-5/datos3/garch_dcc_tfp_equipo.csv"
+    if not archivo.exists():
+        archivo = raiz / "outputs/slides3/garch_dcc_tfp_equipo.csv"
+    d = pd.read_csv(archivo, parse_dates=["date"]).set_index("date").loc[fechas]
+    np.testing.assert_allclose(d.sigma_a, gd["sigma_a"], atol=6e-6)
+    np.testing.assert_allclose(d.dcc_rho_aq, gd["dcc_rho"], atol=6e-6)
+    movil = (d.eps_a / d.sigma_a).rolling(12).corr(d.eps_q / d.sigma_q)
+    fig, (vol, corr) = plt.subplots(
+        1, 2, figsize=LAMINA["ancha_baja"], sharex=True, layout="constrained",
+        gridspec_kw={"width_ratios": [1.2, 1], "wspace": .08},
+    )
+    for ax in (vol, corr):
+        sombrear_recesiones(ax, desde=fechas[0], hasta=fechas[-1], refresh=refresh)
+        ax.xaxis.set_major_locator(mdates.YearLocator(10))
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
-
+    equipo = vol.twinx()
+    _estilo_twinx(equipo)
+    vol.plot(fechas, d.sigma_a, **S1)
+    equipo.plot(fechas, d.sigma_q, **S2)
+    vol.set(title="A. Volatilidad GARCH(1,1)", ylabel="PTF (puntos log.)")
+    equipo.set_ylabel("Equipo (puntos log.)")
+    corr.plot(fechas, d.dcc_rho_aq, **S1)
+    corr.plot(fechas, movil, **S2)
+    corr.set(title="B. Correlación DCC", ylim=(-1, 1), yticks=[-1, -.5, 0, .5, 1])
+    corr.axhline(0, color=SPINE, lw=.5)
     guardar(fig, "fig_a3_garch_dcc_aq.pdf")
 
 

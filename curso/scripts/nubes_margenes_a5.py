@@ -20,7 +20,7 @@ from scripts.tecnologia_comparada_a5 import raiz_maxima
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "notebooks/data_curso"
-OUT = ROOT / "reviews/2026-11-29-slides05-1504"
+OUT = ROOT / ("reviews/2026-11-29-slides05-1504" if (ROOT/"Slides05mav.tex").exists() else "outputs/slides5")
 MARKED = pd.Timestamp("1974-10-01")
 
 
@@ -131,93 +131,17 @@ def clouds(changes):
         columns=["v_p", "v_x", "v_l", "equipo", "neutral", "otro"],
     )
     fisher.to_csv(OUT / "nube_fisher.csv", index_label="trimestre", float_format="%.8f")
-    fig = plt.figure(figsize=_nbstyle.LAMINA["ancha"], layout="constrained")
-    ax = fig.add_subplot(121, projection="3d", proj_type="ortho", computed_zorder=False)
-    lim = int(np.ceil(np.abs(eps).max()))
-    for vec in ([[-lim, lim], [0, 0], [0, 0]], [[0, 0], [-lim, lim], [0, 0]], [[0, 0], [0, 0], [-lim, lim]]):
-        ax.plot(*vec, color=".55", lw=0.65, ls="--", zorder=1)
-    ax.scatter(
-        *eps.T,
-        s=13,
-        facecolor=".38",
-        edgecolors=".18",
-        linewidths=0.25,
-        alpha=0.76,
-        depthshade=False,
-        zorder=3,
-    )
-    ax.scatter(
-        *eps[index],
-        s=48,
-        facecolor="white",
-        edgecolors=".04",
-        linewidths=1.5,
-        depthshade=False,
-        zorder=6,
-    )
-    ax.text(
-        eps[index, 0] - 0.15,
-        eps[index, 1] + 0.45,
-        eps[index, 2] + 0.65,
-        "1974T4",
-        fontsize=6.5,
-        color=".06",
-        bbox=dict(facecolor="white", edgecolor="none", pad=0.35),
-        zorder=7,
-    )
-    ax.set(xlim=(-lim, lim), ylim=(-lim, lim), zlim=(-lim, lim))
-    ax.set_box_aspect((1, 1, 1), zoom=1.12)
-    # An isometric view gives each structural axis the same projected length.
-    ax.view_init(elev=np.degrees(np.arcsin(1 / np.sqrt(3))), azim=-45)
-    for axis, label in zip((ax.xaxis, ax.yaxis, ax.zaxis), ("I", "N", "O")):
-        axis.set_ticks([-3, 0, 3])
-        axis.set_tick_params(labelsize=6.5, pad=-1)
-        axis.set_pane_color((1, 1, 1, 1))
-        axis.line.set_color(".45")
-        axis.line.set_linewidth(0.6)
-        axis.set_label_text(label)
-        axis.labelpad = -6
-    ax.set_title("Tres choques por trimestre", pad=2)
-    face = fig.add_subplot(122)
-    face.axhline(0, color=".50", lw=0.75, zorder=1)
-    face.axvline(0, color=".50", lw=0.75, zorder=1)
-    face.scatter(
-        *eps[:, :2].T,
-        s=14,
-        facecolor=".34",
-        edgecolors=".16",
-        linewidths=0.25,
-        alpha=0.80,
-        zorder=3,
-    )
-    face.scatter(
-        *eps[index, :2],
-        s=46,
-        facecolors="white",
-        edgecolors=".05",
-        linewidths=1.4,
-        zorder=5,
-    )
-    face.annotate(
-        "1974T4",
-        eps[index, :2],
-        xytext=(5, 5),
-        textcoords="offset points",
-        fontsize=6.5,
-        color=".08",
-        bbox=dict(facecolor="white", edgecolor="none", pad=0.4),
-        zorder=6,
-    )
-    face.set_title("Vista del plano tecnológico")
-    face.set(
-        xlim=(-lim, lim),
-        ylim=(-lim, lim),
-        xticks=[-3, 0, 3],
-        yticks=[-3, 0, 3],
-        aspect="equal",
-        xlabel="Equipo (I)",
-        ylabel="Neutral (N)",
-    )
+    fig, axes = plt.subplots(1, 3, figsize=_nbstyle.LAMINA["ancha_baja"], sharex=True, sharey=True,
+                             layout="constrained")
+    limite = int(np.ceil(np.abs(eps).max()))
+    nombres = ["Equipo (I)", "Neutral (N)", "Otro (O)"]
+    for ax, (x, y) in zip(axes, [(0, 1), (0, 2), (1, 2)]):
+        ax.axhline(0, color=".68", lw=.65)
+        ax.axvline(0, color=".68", lw=.65)
+        ax.scatter(eps[:, x], eps[:, y], s=8, color=".48", alpha=.58, edgecolors="none")
+        ax.scatter(eps[index, x], eps[index, y], s=52, facecolors="white", edgecolors=".05", linewidths=1.2)
+        ax.set(xlim=(-limite, limite), ylim=(-limite, limite), xticks=[-4,-2,0,2,4],
+               yticks=[-4,-2,0,2,4], xlabel=nombres[x], ylabel=nombres[y], aspect="equal")
     save(fig, "nube_fisher")
     print("1974T4", gali.loc[MARKED].to_dict(), fisher.loc[MARKED].to_dict())
 

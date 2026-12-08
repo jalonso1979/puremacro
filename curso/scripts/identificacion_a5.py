@@ -255,7 +255,7 @@ def monetaria():
     axes[0].set_ylabel("Puntos base")
     axes[0].set_xticks(pd.to_datetime(["1992","2000","2008"]),["1992","2000","2008"])
     for ax,cols,mult,titu,ylabel in [(axes[1],[("logip","Prod. industrial"),("logcpi","IPC")],1,"Actividad y precios","Respuesta (%)"),
-                                      (axes[2],[("gs1","Tasa a un año"),("ebp","Prima de crédito")],100,"Mercado de crédito","Puntos base")]:
+                                      (axes[2],[("gs1","Tasa a un año"),("ebp","Prima excedente\nde bonos")],100,"Mercado de crédito","Puntos base")]:
         for i,(col,label) in enumerate(cols):
             ax.plot(mult*respuesta[col],label=label,**ESTILOS[i])
         ax.set_title(titu,loc="left")

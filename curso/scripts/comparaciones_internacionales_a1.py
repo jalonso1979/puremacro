@@ -16,9 +16,31 @@ DATA = ROOT / "notebooks" / "data_curso"
 OUT = ROOT / "reviews" / "2026-12-02-slides1-5" / "datos1"
 
 
-def capital():
-    """K del fin del año; K0 justo antes del primer flujo. Unidades en miles de millones."""
+def calibrar_capital(y, inv, dep, years, inicio, fin):
+    """Los flujos arrancan el primer año; sólo los momentos se restringen a W."""
+    window = (years >= inicio) & (years <= fin)
+    if not window.any():
+        raise ValueError("La ventana no contiene observaciones.")
 
+    def residuos(params, window):
+        b, delta = params
+        k = b * y[0]
+        cocientes = []
+        for produccion, inversion in zip(y, inv):
+            cocientes.append(k / produccion)
+            k = (1 - delta) * k + inversion
+        ky = np.asarray(cocientes)[window].mean()
+        return [delta * ky - (dep / y)[window].mean(), b - ky]
+
+    solucion, info, estado, mensaje = fsolve(residuos, [1.4, .06], args=(window,),
+                                              xtol=1e-11, full_output=True)
+    if estado != 1 or np.max(np.abs(info["fvec"])) >= 1e-10:
+        raise RuntimeError(mensaje)
+    return solucion
+
+
+def datos_capital():
+    """Flujos de inversión y producto y acervo de la BEA, en miles de millones."""
     def anual(code, quarterly=False):
         s = pd.read_csv(DATA / f"{code}.csv", index_col=0, parse_dates=[0])[
             code
@@ -30,9 +52,13 @@ def capital():
     d["GDPA"] = anual("GDPA")
     d["Kbea"] = anual("K1PTOTL1ES000") / 1000
     d["dep"] = anual("M1PTOTL1ES000") / 1000 / (d.GPDI / d.GPDIC1)
-    d = d.dropna()
+    return d.dropna()
+
+
+def capital():
+    """K del fin del año; K0 justo antes del primer flujo."""
+    d = datos_capital()
     y, inv = d.GDPC1.to_numpy(), d.GPDIC1.to_numpy()
-    win = (d.index >= 1960) & (d.index <= 2000)
 
     def inventario(k0, delta):
         k = [k0]
@@ -40,16 +66,7 @@ def capital():
             k.append((1 - delta) * k[-1] + i)
         return np.asarray(k)
 
-    def residuos(params):
-        k0_y, delta = params
-        k_lag = inventario(k0_y * y[0], delta)[:-1]
-        ky = (k_lag / y)[win].mean()
-        return [delta * ky - (d.dep / d.GDPC1)[win].mean(), k0_y - ky]
-
-    solucion, info, estado, mensaje = fsolve(residuos, [1.4, 0.06], xtol=1e-11, full_output=True)
-    if estado != 1 or np.max(np.abs(info["fvec"])) >= 1e-10:
-        raise RuntimeError(mensaje)
-    k0_y, delta = solucion
+    k0_y, delta = calibrar_capital(y, inv, d.dep.to_numpy(), d.index, 1960, 2000)
     g = (inv[-1] / inv[0]) ** (1 / (len(inv) - 1)) - 1
     d["Hall"] = inventario(inv[0] / (g + delta), delta)[1:] / y
     d["Kehoe"] = inventario(k0_y * y[0], delta)[1:] / y
@@ -66,8 +83,6 @@ def capital():
         "BEA min/max",
         d.BEA.min(),
         d.BEA.max(),
-        "momentos",
-        residuos(solucion),
     )
     fig, ax = plt.subplots(figsize=LAMINA["ancha_baja"], layout="constrained")
     for c, style in [("BEA", "-"), ("Hall", "--"), ("Kehoe", ":")]:
@@ -138,7 +153,18 @@ def grafica_participacion_anual():
 def momentos():
     d = momentos_paises()
     d.to_csv(OUT / "gasto.csv", index=False)
-    fig, axs = plt.subplots(1, 4, figsize=LAMINA["ancha_baja"], layout="constrained")
+    grafica_gasto(d)
+    m = margenes(2019)
+    m["em"] = m.code.isin(EMERGENTES)
+    m = m.sort_values(["em", "sh_ext"])
+    m.to_csv(OUT / "margenes.csv", index=False)
+    grafica_margenes(m)
+
+
+def grafica_gasto(d):
+    etiquetas = {"sy": {"LVA", "TUR", "AUS", "IDN"}, "sc_sy": {"BGR"},
+                 "stb": {"IRL", "ISL", "SAU", "BGR"}, "rho": {"CAN", "SAU", "KOR"}}
+    fig, axs = plt.subplots(1, 4, figsize=(5.5, 2.1), layout="constrained")
     for a, (key, title) in zip(
         axs,
         [
@@ -149,21 +175,24 @@ def momentos():
         ],
     ):
         for idx, (em, g) in enumerate(d.groupby("em", sort=True)):
-            v = g[key].sort_values().to_numpy()
+            orden = g.sort_values(key)
+            v = orden[key].to_numpy()
             jitter = np.tile(
                 np.array([0.0, 0.12, -0.12, 0.06, -0.06]), len(v) // 5 + 1
             )[: len(v)]
-            a.scatter(idx + jitter, v, s=9, c=".55", alpha=0.75)
+            a.scatter(idx + jitter, v, s=8, c=".65", linewidths=0)
             med = np.median(v)
             a.plot([idx - 0.22, idx + 0.22], [med, med], color="black", lw=2)
+            for cc, x, y in zip(orden.code, idx + jitter, v):
+                if cc in etiquetas[key]:
+                    a.scatter(x, y, s=13, c="black", linewidths=0, zorder=3)
+                    a.annotate(cc, (x, y), (4 if idx == 0 else -4, 2),
+                               textcoords="offset points", ha="left" if idx == 0 else "right",
+                               va="bottom", fontsize=7, zorder=4)
         a.set_xticks([0, 1], ["Av.", "Em."])
-        a.set(xlim=(-0.35, 1.35), title=title)
+        a.set(xlim=(-0.36, 1.36), title=title)
+        a.margins(y=.13)
     guardar(fig, "fig_a1_gasto_paises.pdf")
-    m = margenes(2019)
-    m["em"] = m.code.isin(EMERGENTES)
-    m = m.sort_values(["em", "sh_ext"])
-    m.to_csv(OUT / "margenes.csv", index=False)
-    grafica_margenes(m)
 
 
 def grafica_margenes(m):

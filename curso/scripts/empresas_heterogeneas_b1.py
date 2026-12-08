@@ -154,19 +154,17 @@ def resolver_empresas(
     ik_exp = prob_adj * ik_adj
     ik_medio_pct = 100.0 * float(np.sum(mu * ik_exp))
 
-    # Autocorrelación anual exacta de I/K considerando realizaciones de costo fijo independientes
-    ik_next_exp = np.zeros_like(ik_adj)
+    # Autocorrelación anual exacta de I/K. La I/K de hoy y el capital de mañana dependen del mismo
+    # sorteo xi: E[x_t x_{t+1} | k, z] = prob_adj * ik_adj * E[x_{t+1} | ajusta hoy] (sin ajuste, x_t = 0).
+    ik_next_adj = np.zeros_like(ik_adj)
     for i in range(n_k):
         for z_idx in range(n_z):
-            j = best_j[i, z_idx]
-            e_adj = float(P_z[z_idx] @ ik_exp[j, :])
-            e_inacc = float(w_lo[i] * (P_z[z_idx] @ ik_exp[idx_lo[i], :]) + w_hi[i] * (P_z[z_idx] @ ik_exp[idx_hi[i], :]))
-            ik_next_exp[i, z_idx] = prob_adj[i, z_idx] * e_adj + (1.0 - prob_adj[i, z_idx]) * e_inacc
+            ik_next_adj[i, z_idx] = float(P_z[z_idx] @ ik_exp[best_j[i, z_idx], :])
 
     e_ik = float(np.sum(mu * ik_exp))
     e_ik2 = float(np.sum(mu * prob_adj * (ik_adj ** 2)))
     var_ik = e_ik2 - e_ik ** 2
-    cov_ik = float(np.sum(mu * (ik_exp - e_ik) * (ik_next_exp - e_ik)))
+    cov_ik = float(np.sum(mu * prob_adj * ik_adj * ik_next_adj)) - e_ik ** 2
     corr_ik_1 = cov_ik / var_ik if var_ik > 1e-14 else np.nan
 
     k_agg = float(np.sum(mu * k_grid[:, None]))

@@ -36,7 +36,7 @@ def participacion_anual():
     return p
 
 
-def estimaciones_horas():
+def estimaciones_horas(output_dir=OUT):
     # Mismas cuentas nacionales y mismos países en los dos contrastes.
     datos = panel_anual("t01_blocks/y_oecd_ana.csv.gz", ["hours", "emp"]).dropna()
     pwt = pd.read_csv(DATA / "t01_pwt110.csv.gz").set_index(["code", "year"])
@@ -46,21 +46,22 @@ def estimaciones_horas():
     p["horas"] = 1000 * p.hours / p.emp
     p["log_ppa"] = np.log(p.rgdpe / p["pop"])
     p["log_real"] = np.log(p.rgdpna / p["pop"])
-    corte = smf.ols("horas ~ log_ppa", data=p[p.year == 2019]).fit(cov_type="HC1")
-    panel = smf.ols("horas ~ log_real + C(code) + C(year)", data=p).fit(
+    p["log_horas"] = np.log(p.horas)
+    corte = smf.ols("log_horas ~ log_ppa", data=p[p.year == 2019]).fit(cov_type="HC1")
+    panel = smf.ols("log_horas ~ log_real + C(code) + C(year)", data=p).fit(
         cov_type="cluster", cov_kwds={"groups": p.code}
     )
-    p.to_csv(OUT / "horas_panel.csv", index=False)
+    p.to_csv(output_dir / "horas_panel.csv", index=False)
     return [("Horas entre países", corte, ["log_ppa"]), ("Horas dentro del país", panel, ["log_real"])]
 
 
-def estimaciones_klems():
+def estimaciones_klems(output_dir=OUT):
     panel = alinear_grupos_educativos(pd.read_csv(DATA / "korv_panel_klems.csv"))
     cols = ["dlog_ls_lu", "dlog_ws_wu", "dlog_pk_pc"]
     panel = panel.dropna(subset=cols)
     medias = 100 * panel.groupby("code")[cols].mean()
     medias = medias.join(panel.groupby("code").year.agg(["min", "max", "count"]))
-    medias.to_csv(OUT / "klems_regresion.csv")
+    medias.to_csv(output_dir / "klems_regresion.csv")
     ajuste = smf.ols("dlog_ws_wu ~ dlog_ls_lu + dlog_pk_pc", data=medias).fit(cov_type="HC1")
 
     # Edición marzo de 2008. Cada columna es un porcentaje del total (rama TOT).
@@ -69,7 +70,7 @@ def estimaciones_klems():
     prima = antiguo.LABHS / (100 - antiguo.LABHS) / oferta
     niveles = pd.DataFrame({"oferta": oferta, "prima": prima})
     anual = 100 * np.log(niveles.xs(2005, level="year") / niveles.xs(1995, level="year")) / 10
-    anual.to_csv(OUT / "klems_pacifico.csv")
+    anual.to_csv(output_dir / "klems_pacifico.csv")
     return [("Prima salarial", ajuste, ["dlog_ls_lu", "dlog_pk_pc"])]
 
 
@@ -92,9 +93,9 @@ def muestra_consumo():
     return pd.DataFrame(filas, columns=["code", "inicio", "fin", "apertura10", "log2_relativo", "compras", "servicios"])
 
 
-def estimaciones_consumo():
+def estimaciones_consumo(output_dir=OUT):
     p = muestra_consumo()
-    p.to_csv(OUT / "consumo_regresion.csv", index=False)
+    p.to_csv(output_dir / "consumo_regresion.csv", index=False)
     return [(var, smf.ols(f"{var} ~ apertura10 + log2_relativo", p).fit(cov_type="HC1"),
              ["apertura10", "log2_relativo"]) for var in ["compras", "servicios"]]
 
@@ -116,15 +117,19 @@ def precios_y_tasas():
 def tabla_inflacion(pi, tipos):
     picos = []
     for cc in "USA DEU GBR JPN MEX CHL BRA CAN AUS KOR SWE CHE NOR POL COL".split():
-        pre, repunte, i = pi[cc].loc["2001":"2019"], pi[cc].loc["2021":"2023"], tipos[cc].loc["2021":]
-        assert pre.count() == 228 and repunte.count() == 36 and i.count() > 0
-        picos.append((cc, pre.mean(), pre.std(), repunte.max(), i.max(), i.last_valid_index().strftime("%Y-%m")))
-    return pd.DataFrame(picos, columns=["code", "media_pi", "sd_pi", "pico_pi", "pico_i", "fin_i"])
+        pre = pi[cc].loc["2001":"2019"]
+        repunte, i = pi[cc].loc["2021":].dropna(), tipos[cc].loc["2021":].dropna()
+        assert pre.count() == 228 and len(repunte) >= 36 and len(i) >= 36
+        picos.append((cc, pre.mean(), pre.std(), repunte.max(), i.max(), i.index[-1].strftime("%Y-%m"),
+                      repunte.index[-1].strftime("%Y-%m"), repunte.idxmax().strftime("%Y-%m"),
+                      i.idxmax().strftime("%Y-%m"), len(repunte), len(i)))
+    return pd.DataFrame(picos, columns=["code", "media_pi", "sd_pi", "pico_pi", "pico_i", "fin_i",
+                                        "fin_pi", "mes_pico_pi", "mes_pico_i", "meses_pi", "meses_i"])
 
 
-def comparaciones_nominales():
+def comparaciones_nominales(output_dir=OUT):
     pi, tipos = precios_y_tasas()
-    tabla_inflacion(pi, tipos).to_csv(OUT / "inflacion.csv", index=False)
+    tabla_inflacion(pi, tipos).to_csv(output_dir / "inflacion.csv", index=False)
     q = pd.read_csv(DATA / "qna_gasto.csv", parse_dates=["date"])
     q = q.set_index(["date", "code"])
     y = (q.gdp / q.gdp_defl).unstack().asfreq("QS")
@@ -132,7 +137,6 @@ def comparaciones_nominales():
     crecimiento = 100 * y.pct_change(4, fill_method=None)
     rend = pd.read_csv(DATA / "t01_blocks/m_rates.csv.gz", parse_dates=["date"])
     bonos = rend.query('variable == "yield_10y"').pivot(index="date", columns="code", values="value")
-    spread = bonos.sub(bonos["DEU"], axis=0)
     foco = "USA GBR MEX DEU ESP ITA PRT GRC IRL FRA".split()
     episodios = []
     for nombre, a, b in [("Gran Recesión", "2007", "2009"), ("Deuda europea", "2010", "2013")]:
@@ -141,12 +145,16 @@ def comparaciones_nominales():
             datos = [crecimiento[cc].loc[a:b], pi[cc].loc[a:b], tipos[cc].loc[a:b]]
             if [z.count() for z in datos] != [4*n, 12*n, 12*n]:
                 continue
-            max_spread = np.nan
-            if cc in EURO_2001 and cc in spread and spread[cc].loc[a:b].count() == 12*n:
-                max_spread = spread[cc].loc[a:b].max()
-            episodios.append((nombre, cc, datos[0].min(), datos[1].max(), datos[2].min(), max_spread))
-    pd.DataFrame(episodios, columns=["episodio", "code", "min_g", "max_pi", "min_i", "max_spread"]).to_csv(
-        OUT / "crisis.csv", index=False
+            referencia = "USA" if cc in ("USA", "MEX") else "DEU" if cc in EURO_2001 else None
+            diferencial = pd.Series(dtype=float)
+            if referencia and cc in bonos:
+                diferencial = (bonos[cc] - bonos[referencia]).loc[a:b].dropna()
+            mes = diferencial.idxmax().strftime("%Y-%m") if not diferencial.empty else None
+            episodios.append((nombre, cc, datos[0].min(), datos[1].max(), datos[2].min(),
+                              diferencial.max(), referencia, len(diferencial), 12*n, mes))
+    pd.DataFrame(episodios, columns=["episodio", "code", "min_g", "max_pi", "min_i", "max_spread",
+                                     "referencia", "meses_observados", "meses_ventana", "mes_max_spread"]).to_csv(
+        output_dir / "crisis.csv", index=False
     )
 
     def trimestre_completo(valores):
@@ -163,21 +171,24 @@ def comparaciones_nominales():
         momentos.append((k, len(cubiertos), len(fechas), z.std().median(), z.corrwith(pib).median(),
                          z.mean(axis=1).std(), z.mean(axis=1).corr(pib.mean(axis=1))))
     pd.DataFrame(momentos, columns=["variable","paises","trimestres","sd_mediana","rho_mediana",
-                                    "sd_comun","rho_comun"]).to_csv(OUT / "momentos_globales.csv", index=False)
-    pd.concat(ciclos, axis=1).rename_axis("date").stack(level="code").to_csv(OUT / "ciclos_globales.csv")
+                                    "sd_comun","rho_comun"]).to_csv(output_dir / "momentos_globales.csv", index=False)
+    pd.concat(ciclos, axis=1).rename_axis("date").stack(level="code").to_csv(output_dir / "ciclos_globales.csv")
+
+
+def tabla_regresiones(estimaciones):
+    filas = []
+    for nombre, fit, variables in estimaciones:
+        for var in variables:
+            filas.append((nombre, var, int(fit.nobs), fit.params[var], fit.bse[var], fit.rsquared))
+    return pd.DataFrame(filas, columns=["modelo", "variable", "n", "beta", "ee", "r2"])
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     bloque_kaldor_cy(OUT)
     participacion_anual().to_csv(OUT / "participacion_ocde_2019.csv")
-    filas = []
-    for nombre, fit, variables in estimaciones_horas() + estimaciones_klems() + estimaciones_consumo():
-        for var in variables:
-            filas.append((nombre, var, int(fit.nobs), fit.params[var], fit.bse[var], fit.rsquared))
-    pd.DataFrame(filas, columns=["modelo", "variable", "n", "beta", "ee", "r2"]).to_csv(
-        OUT / "regresiones.csv", index=False
-    )
+    tabla_regresiones(estimaciones_horas() + estimaciones_klems() + estimaciones_consumo()).to_csv(
+        OUT / "regresiones.csv", index=False)
     comparaciones_nominales()
 
 

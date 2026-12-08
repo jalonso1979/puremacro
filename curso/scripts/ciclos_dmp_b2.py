@@ -165,8 +165,8 @@ def _cps_fujita_ramey() -> dict:
             du = du_f + du_s
             tag = "hp1600" if lam < 2000 else "shimer1e5"
             res[tag] = {
-                "cuota_hallazgo": round(float(np.cov(du, du_f)[0, 1] / np.var(du)), 3),
-                "cuota_separacion": round(float(np.cov(du, du_s)[0, 1] / np.var(du)), 3),
+                "cuota_hallazgo": round(float(np.cov(du, du_f, ddof=0)[0, 1] / np.var(du)), 3),
+                "cuota_separacion": round(float(np.cov(du, du_s, ddof=0)[0, 1] / np.var(du)), 3),
             }
         return res
 

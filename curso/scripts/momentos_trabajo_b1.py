@@ -116,7 +116,7 @@ def momentos_rbc_hamilton(n_sim=100_000, seed=42):
         H_y=c_sim["l"].std() / sy,
         E_y=np.nan,
         h_y=c_sim["l"].std() / sy,
-        corr_H_prod=c_sim["l"].corr(c_sim["y"] - c_sim["l"]),
+        corr_H_prod=c_sim["l"].corr(hamilton(df_sim["y"] - df_sim["l"])),
     )
 
 

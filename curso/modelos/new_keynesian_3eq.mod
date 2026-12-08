@@ -29,7 +29,7 @@ varexo eps_i eps_rn eps_u;
 parameters beta sigma kappa phi_pi phi_y rho_i rho_rn rho_u;
 beta   = 0.99;      // Factor de descuento trimestral
 sigma  = 1.0;       // Aversión relativa al riesgo / elasticidad intertemporal
-kappa  = 0.1275;    // Pendiente de la curva de Phillips neokeynesiana (theta_calvo=0.75)
+kappa  = 0.1275;    // Pendiente de la curva de Phillips neokeynesiana (Gali 2008, cap. 3: theta=2/3, Theta=1/4)
 phi_pi = 1.5;       // Respuesta a la inflación en la regla de Taylor (Principio de Taylor > 1)
 phi_y  = 0.125;     // Respuesta a la brecha de producto (0.5 anualizado / 4)
 rho_i  = 0.75;      // Suavizamiento de la tasa de interés de política

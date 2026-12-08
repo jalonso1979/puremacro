@@ -18,7 +18,7 @@ R = np.diag(np.square([.20, .25, .50, .30]))
 FORMA, ESCALA = 3., 2 * .006**2  # s² ~ IG(a,b), con E[s²] = .006².
 
 
-def datos_espana():
+def datos_espana(fin="2019-10-01"):
     def espana(nombre):
         d = pd.read_csv(DATA / nombre, parse_dates=["date"])
         return d.loc[d.code.eq("ESP")].set_index("date").sort_index()
@@ -28,9 +28,10 @@ def datos_espana():
     poblacion = demo.loc[demo.variable.eq("pop"), "value"]
     cantidades = pd.DataFrame({v: gasto[k] / gasto[k + "_defl"] for v, k in
                               zip(OBS[:3], ["gdp", "cons_hh", "inv"])}).assign(horas=horas)
-    por_persona = cantidades.reindex(pd.date_range("1995-01-01", "2019-10-01", freq="QS")).div(
-        poblacion, axis=0).loc["1995":"2019"]
-    assert por_persona.shape == (100, 4) and (por_persona > 0).all().all()
+    fechas = pd.date_range("1995-01-01", fin, freq="QS")
+    por_persona = cantidades.reindex(fechas).div(poblacion.reindex(fechas), axis=0)
+    if por_persona.isna().any().any() or not (por_persona > 0).all().all():
+        raise ValueError("Faltan cantidades españolas o población en la ventana solicitada.")
     crecimientos = np.log(por_persona).diff().iloc[1:]
     return crecimientos, por_persona.index
 
@@ -196,7 +197,7 @@ def raiz_cov(cov):
     return vectores * np.sqrt(np.maximum(valores,0))[:,None,:]
 
 
-def trayectorias(obs, ajuste, fechas, n_draws=12000):
+def trayectorias(obs, ajuste, fechas, n_draws=12000, periodo=("2007-10-01", "2009-04-01")):
     """Extracciones conjuntas hacia atrás; mantienen la covarianza entre dos fechas."""
     _, T, H, a, b, p, _ = ajuste
     rng = np.random.default_rng(200903)
@@ -226,14 +227,17 @@ def trayectorias(obs, ajuste, fechas, n_draws=12000):
         return pd.DataFrame(q.transpose(1,2,0).reshape(len(index),-1), index=index,
                             columns=pd.MultiIndex.from_product([etiquetas,["p05","p50","p95"]]))
     estados = tabla(muestras, ESTADOS[1:], fechas)
-    t0,t1 = fechas.get_indexer(pd.to_datetime(["2007-10-01","2009-04-01"]))
+    t0,t1 = fechas.get_indexer(pd.to_datetime(periodo))
+    if not 0 <= t0 < t1:
+        raise ValueError("El episodio debe estar dentro de la muestra y en orden.")
+    etiqueta = " a ".join(str(fechas[j].to_period("Q")).replace("Q", "T") for j in (t0,t1))
     cambios = np.column_stack([muestras[t1]-muestras[t0], productos[t1]-productos[t0]])
-    episodio = tabla(cambios[None], [*ESTADOS[1:],"PIB_ciclico"], ["2007T4 a 2009T2"]).stack(level=0)
+    episodio = tabla(cambios[None], [*ESTADOS[1:],"PIB_ciclico"], [etiqueta]).stack(level=0)
     muestras -= muestras[t0].copy()
     relativos = tabla(muestras, ESTADOS[1:], fechas)
     np.testing.assert_allclose(relativos.iloc[t0], 0, atol=1e-12)
     np.testing.assert_allclose(relativos.loc[fechas[t1],"trabajo"].to_numpy(),
-                               episodio.loc[("2007T4 a 2009T2","trabajo")].to_numpy())
+                               episodio.loc[(etiqueta,"trabajo")].to_numpy())
     return estados, relativos, episodio, 100*np.quantile(escala,[.05,.5,.95])
 
 

@@ -248,7 +248,7 @@ def paises():
             nums = ["$" + f"{0. if abs(x)<.05 else x:.1f}" + "$"
                     for x in [r.A_09,r.L_09,r.X_09,r.A_20,r.L_20,r.X_20]]
             nombre = r.pais + (r"\textsuperscript{*}" if r.horas_aproximadas else "")
-            cuerpo.append([nombre, *nums, str(r.nX_20)])
+            cuerpo.append([nombre, *nums])
         tablas[f"paises_{j+1}"] = cuerpo
     return tablas
 

@@ -488,8 +488,9 @@ def bloque_transiciones_e_irfs(lin_2k: dsge.LinearModel, meta2: dict) -> dict:
 
     # Experimento C: IRFs locales ante un impulso del 1% en e_a frente a un impulso del 1% en e_q
     H = 35
-    irf_a = lin_2k.irf("e_a", horizon=H, size=0.01)
-    irf_q = lin_2k.irf("e_q", horizon=H, size=0.01)
+    # Una fila extra (H + 1) para fechar la inversión del último horizonte; _irf_completa recorta a 0..H.
+    irf_a = lin_2k.irf("e_a", horizon=H + 1, size=0.01)
+    irf_q = lin_2k.irf("e_q", horizon=H + 1, size=0.01)
 
     def _pct_dev(df_path: pd.DataFrame, n_keep: int = 41) -> dict:
         out = {}
@@ -503,18 +504,22 @@ def bloque_transiciones_e_irfs(lin_2k: dsge.LinearModel, meta2: dict) -> dict:
     a_s, a_e, a_l = 0.17, 0.16, 0.67
 
     def _irf_completa(irf_df: pd.DataFrame) -> dict:
-        ks_t = irf_df["ks"].to_numpy()  # elección para fin de t
+        # Timing de Klein (dsge.build): la fila h trae los estados al INICIO de h (ks, ke instalados
+        # en h-1; a, q fechados en h-1) y los controles c, l de h. La PTF y q de h están en la fila h+1.
+        n = H + 1
+        ks_t = irf_df["ks"].to_numpy()  # acervo en uso en h (elegido en h-1)
         ke_t = irf_df["ke"].to_numpy()
-        ks_prev = np.r_[0.0, ks_t[:-1]]
-        ke_prev = np.r_[0.0, ke_t[:-1]]
-        a_t = irf_df["a"].to_numpy()
-        q_t = irf_df["q"].to_numpy()
-        c_t = irf_df["c"].to_numpy()
-        l_t = irf_df["l"].to_numpy()
-        y_t = a_t + a_s * ks_prev + a_e * ke_prev + a_l * l_t
+        ks_next = ks_t[1:]  # acervo elegido en h
+        ke_next = ke_t[1:]
+        a_t = irf_df["a"].to_numpy()[1:]  # PTF de h
+        q_t = irf_df["q"].to_numpy()[1:]
+        ks_t, ke_t = ks_t[:n], ke_t[:n]
+        c_t = irf_df["c"].to_numpy()[:n]
+        l_t = irf_df["l"].to_numpy()[:n]
+        y_t = a_t + a_s * ks_t + a_e * ke_t + a_l * l_t
         gy, ge, ds_p, de_p = meta2["g_y"], meta2["g_e"], 0.03, 0.125
-        is_t = ((1.0 + gy) * ks_t - (1.0 - ds_p) * ks_prev) / (gy + ds_p)
-        ie_t = ((1.0 + ge) * ke_t - (1.0 - de_p) * ke_prev) / (ge + de_p) - q_t
+        is_t = ((1.0 + gy) * ks_next - (1.0 - ds_p) * ks_t) / (gy + ds_p)
+        ie_t = ((1.0 + ge) * ke_next - (1.0 - de_p) * ke_t) / (ge + de_p) - q_t
         return {
             "y": (100.0 * y_t).tolist(),
             "c": (100.0 * c_t).tolist(),

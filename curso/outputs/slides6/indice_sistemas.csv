@@ -9,7 +9,7 @@ CIA consumo,a4_rbc_cia,21,9,7,2.843823e-15,4.440892e-16,"y,c,i,k,l,w,rk,m,pi,i_n
 CIA consumo e inversión,a4_rbc_cia,21,9,7,3.330669e-15,4.440892e-16,"y,c,i,k,l,w,rk,m,pi,i_nom,lam1,lam2,Gamma,a,q,tau,ghat,g,zeta,theta,d","k,m,Gamma,a,q,tau,ghat,zeta,theta","e_a,e_m,e_q,e_tau,e_g,e_zeta,e_theta","{""Gamma_ss"": 1.0065240733777687, ""beta"": 0.9971270168060186, ""cash_i"": 1}"
 Cho-Cooley,b1_cho_cooley,10,2,1,1.841495e-15,1.110223e-16,"y,c,k,i,n,h,l,w,rk,a","k,a",e_a,{}
 Cho-Cooley con semana del capital,b1_cho_cooley,10,2,1,2.199571e-15,2.220446e-16,"y,c,k,i,n,h,l,w,rk,a","k,a",e_a,"{""psi"": 0.33}"
-Labor hoarding,b1_labor_hoarding,13,3,1,3.552714e-15,3.552714e-15,"y,c,k,i,n,h,s,l,w,rk,prod_obs,kl_eff,a","k,n,a",e_a,"{""sigma_s"": 1.5}"
+Labor hoarding,b1_labor_hoarding,13,3,1,3.552714e-15,1.776357e-15,"y,c,k,i,n,h,s,l,w,rk,prod_obs,kl_eff,a","k,n,a",e_a,"{""sigma_s"": 1.5}"
 Hogar y mercado,b1_home_prod_ces,15,4,2,4.462246e-15,3.469447e-16,"ym,cm,ch,c,km,kd,im,id,itot,l_m,l_d,w,rk,a_m,a_h","km,kd,a_m,a_h","e_m,e_h",{}
 Utilización,b1_var_util,10,2,1,1.411663e-15,2.220446e-16,"y,c,k,i,l,u,w,rk,deltau,a","k,a",e_a,{}
 Capital instalado,b1_cap_adj,13,3,2,1.776357e-15,2.220446e-16,"y,c,k,i,l,w,rk,u,deltau,q,z_i,a,xi","k,z_i,a","e_a,e_i",{}

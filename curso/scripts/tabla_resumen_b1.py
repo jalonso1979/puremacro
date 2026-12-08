@@ -17,16 +17,21 @@ from scripts.momentos_tendencia_b1 import momentos_niveles
 from scripts.momentos_trabajo_b1 import momentos_datos
 
 
-def _momentos_modelo(m, sigmas=None, prod_var="w"):
+def _momentos_modelo(m, sigmas=None, prod_var=None):
+    """prod_var=None: Y/H = y/l (log y - log l); si no, la productividad medida del modelo."""
     kw = {"hp_filter": 1600, "lags": 0}
     if sigmas is not None:
         kw["sigma"] = sigmas
     cov = m.theoretical_moments(**kw).covariance
     ss = m.steady_state
-    cols = ["y", "c", "l", prod_var] + (["tby"] if "tby" in cov else [])
+    cols = ["y", "c", "l", prod_var or "l"] + (["tby"] if "tby" in cov else [])
     sub = cov.loc[cols, cols]
-    scales = np.r_[ss[["y", "c", "l", prod_var]].to_numpy(), 1.0] if "tby" in cols else ss[cols].to_numpy()
+    scales = np.r_[ss[cols[:4]].to_numpy(), 1.0] if "tby" in cols else ss[cols].to_numpy()
     lcov = sub.to_numpy() / np.outer(scales, scales)
+    if prod_var is None:
+        # Con capital de trabajo w no es proporcional a y/l: se usa log(Y/H) = log y - log l.
+        lcov[3, :] = lcov[0, :] - lcov[2, :]
+        lcov[:, 3] = lcov[:, 0] - lcov[:, 2]
     sd = np.sqrt(np.maximum(0.0, np.diag(lcov)))
     corr_hl = lcov[2, 3] / (sd[2] * sd[3])
     corr_tby = (lcov[4, 0] / (sd[4] * sd[0])) if "tby" in cols else np.nan
@@ -36,6 +41,30 @@ def _momentos_modelo(m, sigmas=None, prod_var="w"):
         C_Y=sd[1] / sd[0],
         corr_TBY_Y=corr_tby,
     )
+
+
+def _horas_niveles(modelo, desviaciones, n_frecuencias=8192):
+    """sigma_H/sigma_Y y corr(H, Y/H) HP(1600) con log Y y log(Y/H) en niveles (log Gamma_{t-1}),
+    por la misma integración espectral que momentos_niveles; las horas no tienen tendencia."""
+    frecuencias = 2 * np.pi * np.fft.rfftfreq(n_frecuencias)
+    rezago = np.exp(-1j * frecuencias)
+    componente = 1600 * (2 - 2 * np.cos(frecuencias)) ** 2
+    hp = componente / (1 + componente)
+    tendencia_hp = np.zeros_like(rezago)
+    tendencia_hp[1:] = hp[1:] * rezago[1:] / (1 - rezago[1:])
+    ponderacion = np.full(len(frecuencias), 2.0 / n_frecuencias)
+    ponderacion[[0, -1]] /= 2
+    covarianza = np.zeros((3, 3))
+    for choque, desviacion in desviaciones.items():
+        impulso = modelo.irf(choque, n_frecuencias - 1, size=desviacion)
+        y = impulso.y.to_numpy() / modelo.steady_state.y
+        l = impulso.l.to_numpy() / modelo.steady_state.l
+        tendencia = np.fft.rfft(impulso.g.to_numpy()) * tendencia_hp
+        respuesta = np.column_stack([np.fft.rfft(y) * hp + tendencia, np.fft.rfft(l) * hp,
+                                     np.fft.rfft(y - l) * hp + tendencia])
+        covarianza += np.einsum("f,fi,fj->ij", ponderacion, respuesta, respuesta.conj()).real
+    sd = np.sqrt(np.diag(covarianza))
+    return sd[1] / sd[0], covarianza[1, 2] / (sd[1] * sd[2])
 
 
 def construir_tabla():
@@ -74,15 +103,10 @@ def construir_tabla():
 
     m_ag = load_mod(ROOT / "modelos/b1_soe_ag.mod")
     ag_niv = momentos_niveles(m_ag, {"e_z": 0.004, "e_g": 0.006})
-    cov_ag = m_ag.theoretical_moments(hp_filter=1600, lags=0).covariance
-    ss_ag = m_ag.steady_state
-    sd_l_ag = np.sqrt(cov_ag.loc["l", "l"]) / ss_ag.l
-    sd_y_ag = np.sqrt(cov_ag.loc["y", "y"]) / ss_ag.y
-    sd_w_ag = np.sqrt(cov_ag.loc["w", "w"]) / ss_ag.w
-    corr_lw_ag = cov_ag.loc["l", "w"] / (np.sqrt(cov_ag.loc["l", "l"] * cov_ag.loc["w", "w"]))
+    h_y_ag, corr_hp_ag = _horas_niveles(m_ag, {"e_z": 0.004, "e_g": 0.006})
     filas["SOE tendencia AG emergente (niveles)"] = dict(
-        H_Y=sd_l_ag / sd_y_ag,
-        corr_H_prod=corr_lw_ag,
+        H_Y=h_y_ag,
+        corr_H_prod=corr_hp_ag,
         C_Y=ag_niv["sigma_c_sobre_y"],
         corr_TBY_Y=ag_niv["corr_tby_y"],
     )

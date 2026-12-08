@@ -303,12 +303,12 @@
       "p_UE_medio": 0.2529,
       "p_EU_medio": 0.0136,
       "hp1600": {
-        "cuota_hallazgo": 0.586,
-        "cuota_separacion": 0.423
+        "cuota_hallazgo": 0.581,
+        "cuota_separacion": 0.419
       },
       "shimer1e5": {
-        "cuota_hallazgo": 0.609,
-        "cuota_separacion": 0.399
+        "cuota_hallazgo": 0.604,
+        "cuota_separacion": 0.396
       }
     },
     "completa": {
@@ -316,12 +316,12 @@
       "p_UE_medio": 0.2555,
       "p_EU_medio": 0.0134,
       "hp1600": {
-        "cuota_hallazgo": 0.255,
-        "cuota_separacion": 0.752
+        "cuota_hallazgo": 0.253,
+        "cuota_separacion": 0.747
       },
       "shimer1e5": {
-        "cuota_hallazgo": 0.431,
-        "cuota_separacion": 0.576
+        "cuota_hallazgo": 0.428,
+        "cuota_separacion": 0.572
       }
     }
   },

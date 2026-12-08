@@ -84,7 +84,7 @@ model;
     psi_s * (s / s_ss)^sigma_s = ((1 - alpha) * y / (n(-1) * s)) / c;
 
     [name='Margen intensivo (jornada y semana laboral del capital)']
-    psi_h * (h / h_ss)^sigma_h = d_wk * ((1 - alpha) * y / (n(-1) * h)) * h / c;
+    psi_h * (h / h_ss)^sigma_h = d_wk * ((1 - alpha) * y / (n(-1) * h)) * h_ss / c;
 
     [name='Margen extensivo predeterminado (empleo elegido antes de a_{t+1})']
     psi_e * (n / n_ss)^sigma_e
