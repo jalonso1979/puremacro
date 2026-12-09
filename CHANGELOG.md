@@ -427,6 +427,11 @@ which a result was wrong and the condition under which it stands.
   no longer treats rows on either side of missing data as consecutive.
   `spillover_index` reports missing rows and failed windows.
 
+**Documentation**
+
+- The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show calls that run: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13` (the tables named a removed argument order and `unit_root`, `sa.stl_sa` and `sa.x11_sa`, which do not exist).
+- The `vfi.Model` deprecation warning, docstring, `dp` guides and notebook 21 no longer say the class will be removed in 6.0; it is still present and still deprecated in favour of `puremacro.dp`. The warning text changed accordingly.
+
 ### Changed defaults
 
 Each entry says how to recover the earlier computation. Most corrections that
@@ -444,9 +449,8 @@ appear only under Fixed have no such switch.
 - **`.mod` files without shock variances**: the `stoch_simul` command uses zero
   variances with a warning, as Dynare does, and `calib_smoother` and
   `shock_decomposition` stop with an explanation. In Python, first-order
-  responses still use a unit innovation, and other uses warn, `extended_path`
-  included. Pass
-  `shock_cov=np.eye(n)` or `sigma=1.0` for unit variances.
+  responses still use a unit innovation, and other uses warn, including
+  `extended_path`. Pass `shock_cov=np.eye(n)` or `sigma=1.0` for unit variances.
 - **Measurement error in the `shocks` block**: `var y; stderr s;` for an
   observed variable is used by the smoother, forecast, estimation,
   identification and shock decomposition. Pass `measurement_error={}` to ignore
@@ -1550,7 +1554,6 @@ incidence analysis on Mexican ENIGH 2022 microdata.
   are revealed, with one distribution per history and explicit firm valuation
   and terminal closures. Deterministic paths reduce to the existing published
   one-asset model; this does not certify stationary stochastic HANK.
->>>>>>> origin/main
 
 - `calibrate_one_asset_hank` and `solve_one_asset_hank`: the published ABRS
   one-asset equilibrium with endogenous labor, debt revaluation, asset/labor
