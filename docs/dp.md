@@ -432,7 +432,7 @@ not linear in the control.
 
 ## Porting from vfi.Model
 
-`vfi.Model` is deprecated and will be removed in 6.0. A `vfi.Model` took Python
+`vfi.Model` is deprecated and will be removed in a future major release. A `vfi.Model` took Python
 functions for the utility and the budget; `dp` takes expressions. Each lambda
 becomes its expression string, the budget becomes a local for `c`, and
 `c > 0` replaces the `-1e10` penalty. This is the precautionary-savings model of
