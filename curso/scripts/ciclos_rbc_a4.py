@@ -174,20 +174,28 @@ def _simular_momentos_klein(
 
 
 def series_eeuu(*, por_persona: bool = True) -> pd.DataFrame:
-    """Logaritmos trimestrales. La opción por persona usa la población civil de 16 años o más."""
+    """Logaritmos trimestrales. La opción por persona usa la población civil de 16 años o más.
+
+    Las horas l (HOANBS) y el empleo e_ena (PRS85006013, un índice) cubren el mismo sector
+    empresarial no agrícola del BLS: h_ena = l - e_ena es la jornada por ocupado y coincide
+    con PRS85006023 salvo redondeo. e es el empleo civil de toda la economía (CE16OV), así
+    que h_e = log(HOANBS/CE16OV) mezcla coberturas y no sirve para separar los dos márgenes.
+    """
     series = {}
-    for code in ("GDPC1", "PCECC96", "GPDIC1", "CNP16OV", "HOANBS", "CE16OV", "OPHNFB"):
+    for code in ("GDPC1", "PCECC96", "GPDIC1", "CNP16OV", "HOANBS", "CE16OV", "PRS85006013", "OPHNFB"):
         s = pd.read_csv(DATA / f"{code}.csv", index_col=0, parse_dates=[0])[code]
         series[code] = s.resample("QS").mean()
     d = pd.DataFrame(series).loc["1948":"2019"].dropna()
 
-    cantidades = d[["GDPC1", "PCECC96", "GPDIC1", "HOANBS", "CE16OV"]]
+    cantidades = d[["GDPC1", "PCECC96", "GPDIC1", "HOANBS", "CE16OV", "PRS85006013"]]
     if por_persona:
         cantidades = cantidades.div(d["CNP16OV"], axis=0)
     niveles = np.log(cantidades).rename(
-        columns={"GDPC1": "y", "PCECC96": "c", "GPDIC1": "i", "HOANBS": "l", "CE16OV": "e"}
+        columns={"GDPC1": "y", "PCECC96": "c", "GPDIC1": "i", "HOANBS": "l", "CE16OV": "e",
+                 "PRS85006013": "e_ena"}
     )
     niveles["h_e"] = np.log(d["HOANBS"] / d["CE16OV"])
+    niveles["h_ena"] = np.log(d["HOANBS"] / d["PRS85006013"])
     niveles["prod"] = np.log(d["OPHNFB"])
     return niveles
 

@@ -13,7 +13,7 @@ El original del iPad tiene 79 páginas y contiene escritura en seis. El mazo rev
 
 ## Qué se mide en los ciclos de EE. UU.
 
-PIB, consumo e inversión reales proceden de GDPC1, PCECC96 y GPDIC1. Para el ciclo agregado se usan sus niveles publicados. Las horas empresariales no agrícolas (HOANBS) y el empleo civil (CE16OV) tienen coberturas distintas. El cociente se rotula como aproximación a horas por ocupado. La productividad es el índice OPHNFB. La ventana 1948T1–2019T4 da 288 observaciones HP, 277 residuos de Hamilton (8,4) y 287 primeras diferencias. La desviación del PIB agregado es 1.578 %, 3.244 % y 0.929 %, respectivamente. Para contrastar el hogar representativo se dividen las cantidades por la población civil no institucionalizada de 16 años o más (CNP16OV). [Cifras de las tres transformaciones](momentos_pib_agregado.csv) · [PIB real de la BEA vía FRED](https://fred.stlouisfed.org/series/GDPC1)
+PIB, consumo e inversión reales proceden de GDPC1, PCECC96 y GPDIC1. Para el ciclo agregado se usan sus niveles publicados. Las horas (HOANBS) y el empleo (PRS85006013) cubren el mismo sector empresarial no agrícola. Su cociente es la jornada por ocupado y coincide con PRS85006023 salvo redondeo. La productividad es el índice OPHNFB. La ventana 1948T1–2019T4 da 288 observaciones HP, 277 residuos de Hamilton (8,4) y 287 primeras diferencias. La desviación del PIB agregado es 1.578 %, 3.244 % y 0.929 %, respectivamente. Para contrastar el hogar representativo se dividen las cantidades por la población civil no institucionalizada de 16 años o más (CNP16OV). [Cifras de las tres transformaciones](momentos_pib_agregado.csv) · [PIB real de la BEA vía FRED](https://fred.stlouisfed.org/series/GDPC1)
 
 ## Dinero, precios y cantidades
 

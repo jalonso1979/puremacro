@@ -26,14 +26,19 @@ def hamilton(serie):
 
 
 def momentos_datos():
-    """Momentos de EUA 1948T1–2019T4 desagregando horas totales H, empleo E y jornada h=H/E."""
+    """Momentos de EUA 1948T1–2019T4 desagregando horas totales H, empleo E y jornada h=H/E.
+
+    H (HOANBS) y E (PRS85006013) cubren el mismo sector empresarial no agrícola del BLS:
+    h=H/E es la jornada media por ocupado y coincide con PRS85006023 salvo redondeo.
+    """
     series = {}
-    for code in ("GDPC1", "PCECC96", "GPDIC1", "CNP16OV", "HOANBS", "CE16OV", "OPHNFB"):
+    for code in ("GDPC1", "PCECC96", "GPDIC1", "CNP16OV", "HOANBS", "PRS85006013", "PRS85006023", "OPHNFB"):
         s = pd.read_csv(DATA / f"{code}.csv", index_col=0, parse_dates=[0])[code]
         series[code] = s.resample("QS").mean()
     d = pd.DataFrame(series).loc["1948":"2019"]
-    x = np.log(d[["GDPC1", "PCECC96", "GPDIC1", "HOANBS", "CE16OV"]].div(d.CNP16OV, axis=0))
-    x["jornada"] = np.log(d.HOANBS / d.CE16OV)
+    x = np.log(d[["GDPC1", "PCECC96", "GPDIC1", "HOANBS", "PRS85006013"]].div(d.CNP16OV, axis=0))
+    x["jornada"] = np.log(d.HOANBS / d.PRS85006013)
+    np.testing.assert_allclose(x.jornada.diff().iloc[1:], np.log(d.PRS85006023).diff().iloc[1:], atol=5e-5)
     x["OPHNFB"] = np.log(d.OPHNFB)
     rows = []
     for name, filt in (
@@ -51,7 +56,7 @@ def momentos_datos():
                 c_y=c.PCECC96.std() / sy,
                 i_y=c.GPDIC1.std() / sy,
                 H_y=c.HOANBS.std() / sy,
-                E_y=c.CE16OV.std() / sy,
+                E_y=c.PRS85006013.std() / sy,
                 h_y=c.jornada.std() / sy,
                 corr_H_prod=c.HOANBS.corr(c.OPHNFB),
             )

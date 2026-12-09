@@ -29,6 +29,12 @@ RAIZ = Path(__file__).resolve().parent.parent
 DATA = RAIZ / "data_curso"
 SALIDA_DEF = DATA / "b2_labor_dmp_enoe.json"
 
+# Eficiencia mensual del emparejamiento. Con theta(1)=1, p(1)=q(1)=A_M=.45: la tasa
+# mensual de hallazgo de Shimer (2005) que acompaña a s=.034 (u*=7.0%), la misma
+# p=.45 del DMP dinámico (sistemas_lineales_b2.dmp). Con phi=.5, p y q son
+# probabilidades (<=1) mientras A_M**2 <= theta <= 1/A_M**2; main() lo comprueba.
+A_M = 0.45
+
 
 def _solucion_dmp_estacionaria(
     gamma: float,
@@ -36,7 +42,7 @@ def _solucion_dmp_estacionaria(
     beta: float = 0.99 ** (1.0 / 3.0),
     s: float = 0.034,
     phi: float = 0.5,
-    A_m: float = 1.0,
+    A_m: float = A_M,
     a_grid: list[float] | None = None,
 ) -> dict:
     """Calibra kappa para theta_ss=1 en A=1 y calcula respuesta en A=1.02 y malla."""
@@ -70,7 +76,7 @@ def _shimer_mecanismos_avanzados(
     beta: float = 0.99 ** (1.0 / 3.0),
     s: float = 0.034,
     phi: float = 0.5,
-    A_m: float = 1.0,
+    A_m: float = A_M,
 ) -> dict:
     """Calcula salario rígido Hall (2005), Hall-Milgrom (2008) y curva de excedente."""
     r = 1.0 / beta - 1.0
@@ -185,10 +191,12 @@ def _beveridge_equilibrio(
     beta: float = 0.99 ** (1.0 / 3.0),
     s: float = 0.034,
     phi: float = 0.5,
+    A_m: float = A_M,
 ) -> dict:
     """Lugar geométrico teórico (u,v) en DMP y comparación internacional beveridge_uv.csv."""
     gamma, b = 0.50, 0.71
-    kap = (1.0 - gamma) * (1.0 - b) / ((1.0 - beta * (1.0 - s)) / 1.0 + gamma)
+    am_baja = 0.8 * A_m  # caída de 20% en la eficiencia del emparejamiento
+    kap = (1.0 - gamma) * (1.0 - b) / ((1.0 - beta * (1.0 - s)) / A_m + gamma)
 
     def _theta_eq(A_val: float, A_m: float) -> float:
         return float(brentq(
@@ -199,11 +207,13 @@ def _beveridge_equilibrio(
     def _u_bev(th: float, A_m: float) -> float:
         return s / (s + A_m * (th ** (1.0 - phi)))
 
-    th_base = _theta_eq(1.00, 1.00)
-    th_recesion = _theta_eq(0.92, 1.00)
-    th_desajuste = _theta_eq(1.00, 0.80)
+    th_base = _theta_eq(1.00, A_m)
+    th_recesion = _theta_eq(0.92, A_m)
+    th_desajuste = _theta_eq(1.00, am_baja)
 
-    u_grid = np.linspace(0.015, 0.085, 80)
+    # Sobre la curva p = s(1-u)/u: p <= 1 exige u >= s/(1+s) = 3.3% y, con phi=.5,
+    # q = A_m^2/p <= 1 exige u <= s/(s+A_m^2) = 14.4%. La malla queda dentro.
+    u_grid = np.linspace(0.045, 0.13, 86)
 
     def _v_curva(u_arr: np.ndarray, A_m: float) -> list[float]:
         # De s(1-u) = A_m * theta^(1-phi) * u  =>  theta = [s(1-u)/(A_m u)]^(1/(1-phi)), v = theta * u
@@ -211,10 +221,12 @@ def _beveridge_equilibrio(
         return [round(float(100.0 * x), 3) for x in vals]
 
     eq_pts = {}
-    for nombre, th_v, am_v in [("base", th_base, 1.00), ("recesion_A", th_recesion, 1.00), ("eficiencia_Am", th_desajuste, 0.80)]:
+    for nombre, th_v, am_v in [("base", th_base, A_m), ("recesion_A", th_recesion, A_m), ("eficiencia_Am", th_desajuste, am_baja)]:
         uv = _u_bev(th_v, am_v)
         vv = th_v * uv
-        eq_pts[nombre] = {"theta": round(th_v, 3), "u_pct": round(100.0 * uv, 2), "v_pct": round(100.0 * vv, 2)}
+        eq_pts[nombre] = {"A_m": round(am_v, 4), "theta": round(th_v, 3),
+                          "p": round(am_v * th_v ** (1.0 - phi), 4), "q": round(am_v * th_v ** (-phi), 4),
+                          "u_pct": round(100.0 * uv, 2), "v_pct": round(100.0 * vv, 2)}
 
     bev = pd.read_csv(DATA / "beveridge_uv.csv", parse_dates=["date"])
     paises_uv = {}
@@ -230,9 +242,12 @@ def _beveridge_equilibrio(
         }
 
     return {
+        "A_m_base": A_m,
+        "A_m_baja": round(am_baja, 4),
+        "kappa": round(kap, 4),
         "u_grid_pct": [round(float(100.0 * u), 2) for u in u_grid],
-        "v_curva_Am100_pct": _v_curva(u_grid, 1.00),
-        "v_curva_Am080_pct": _v_curva(u_grid, 0.80),
+        "v_curva_Am_base_pct": _v_curva(u_grid, A_m),
+        "v_curva_Am_baja_pct": _v_curva(u_grid, am_baja),
         "equilibrios": eq_pts,
         "paises_uv": paises_uv,
     }
@@ -349,8 +364,31 @@ def _enoe_mex() -> dict:
     }
 
 
+def _comprobar_probabilidades(dmp: dict, bev: dict, phi: float = 0.5) -> dict:
+    """p = A_m theta^(1-phi) y q = A_m theta^(-phi) deben ser <= 1 en todo punto mostrado."""
+    am = dmp["A_m"]
+    thetas = [1.0]
+    for clave in ("shimer", "hagedorn_manovskii", "nash_b71", "hall_rigido", "hall_milgrom"):
+        thetas += dmp[clave]["theta_grid"] + [1.02 ** dmp[clave]["elasticidad_theta_A"]]
+    ce = dmp["curva_excedente"]
+    thetas += [1.02 ** e for e in ce["elast_gamma_050"] + ce["elast_gamma_072"]]
+    pares = [(am, th) for th in thetas]
+    u = np.array(bev["u_grid_pct"])
+    for clave, am_c in (("v_curva_Am_base_pct", bev["A_m_base"]), ("v_curva_Am_baja_pct", bev["A_m_baja"])):
+        pares += [(am_c, th) for th in np.array(bev[clave]) / u]
+    pares += [(e["A_m"], e["theta"]) for e in bev["equilibrios"].values()]
+    a, th = np.array(pares).T
+    cotas = {"p_max": round(float(np.max(a * th ** (1.0 - phi))), 4),
+             "q_max": round(float(np.max(a * th ** (-phi))), 4)}
+    if max(cotas.values()) > 1.0:
+        raise ValueError(f"p o q mayor que 1 en un punto mostrado: {cotas}")
+    return cotas
+
+
 def main(salida: Path = SALIDA_DEF) -> dict:
-    a_grid = [round(float(x), 4) for x in np.linspace(0.96, 1.04, 25)]
+    # Malla de A a +/-2.5%: con A_M=.45, el salario rígido y Hagedorn-Manovskii
+    # llevarían q por encima de 1 bajo A=.9725.
+    a_grid = [round(float(x), 4) for x in np.linspace(0.975, 1.025, 21)]
     dmp_shimer = _solucion_dmp_estacionaria(gamma=0.72, b=0.40, a_grid=a_grid)
     dmp_hm = _solucion_dmp_estacionaria(gamma=0.052, b=0.955, a_grid=a_grid)
     mec_shimer = _shimer_mecanismos_avanzados(a_grid)
@@ -359,12 +397,15 @@ def main(salida: Path = SALIDA_DEF) -> dict:
     ma_rbc = _irfs_ma_vs_rbc(21)
     enoe = _enoe_mex()
 
+    dmp_comp = {
+        "A_m": A_M,
+        "shimer": dmp_shimer,
+        "hagedorn_manovskii": dmp_hm,
+        **mec_shimer,
+    }
+    dmp_comp["cotas_pq"] = _comprobar_probabilidades(dmp_comp, bev_eq)
     out = {
-        "dmp_comparativa": {
-            "shimer": dmp_shimer,
-            "hagedorn_manovskii": dmp_hm,
-            **mec_shimer,
-        },
+        "dmp_comparativa": dmp_comp,
         "cps_fujita_ramey": cps_decomp,
         "beveridge_equilibrio": bev_eq,
         "merz_andolfatto": ma_rbc,
@@ -381,6 +422,7 @@ def main(salida: Path = SALIDA_DEF) -> dict:
     )
     print(f"CPS pre-COVID HP1600={cps_decomp['pre_covid']['hp1600']} | completa HP1600={cps_decomp['completa']['hp1600']}")
     print(f"Beveridge equilibrios: {bev_eq['equilibrios']}")
+    print(f"A_m={A_M}: p, q <= 1 en todos los puntos mostrados {dmp_comp['cotas_pq']}")
     print(f"Merz-Andolfatto momentos: {ma_rbc['momentos']}")
     print(f"ENOE tasas={enoe['tasas_derivadas']}  vols={enoe['volatilidad_ciclo_pp']}")
     return out

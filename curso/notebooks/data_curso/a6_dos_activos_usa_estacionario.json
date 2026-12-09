@@ -1,0 +1,365 @@
+{
+  "calibracion": {
+    "beta": 0.915667795771066,
+    "psi": 11.565581684410029,
+    "alpha": 0.42381685972213745,
+    "delta": 0.04700671136379242,
+    "rho": 0.911714,
+    "sigma": 0.138349,
+    "acceso": 0.25,
+    "objetivo_liquido": 0.21491968975833595,
+    "presupuesto": 0.0031940112112952995
+  },
+  "fuentes": {
+    "preferencias_tecnologia": "Mismos parámetros de scripts.aiyagari_usa_a6 (PWT 11.0, SCF 2022, NLSY97).",
+    "cartera": "SCF 2022: a6_usa_liquidez_scf.json. El diferencial se elige por aproximación a b/(b+k). Acceso anual 0.25 es un supuesto."
+  },
+  "interpretacion": "Cada régimen tiene precios y distribución invariantes propios. Se gasta 0.32% del producto base de un activo por año. CEV en % de consumo permanente: cev_estacionario_pct integra cada valor bajo su distribución; grupos_base_comun integra las dos funciones bajo los mismos estados iniciales sin política. Se mantiene la jornada de la política base al reescalar consumo.",
+  "umbrales_cartera": "Escasa liquidez si b ≤ wL/24 y patrimonio ilíquido significativo si k ≥ wL/12, con salario anual medio del equilibrio base.",
+  "malla": [
+    105,
+    55,
+    7
+  ],
+  "estados_productividad": [
+    0.41419762142116395,
+    0.5452832689599384,
+    0.7178550238590139,
+    0.9450424478684772,
+    1.2441303586232875,
+    1.6378738888811557,
+    2.156229736928202
+  ],
+  "probabilidades": [
+    0.015625,
+    0.09375,
+    0.234375,
+    0.3125,
+    0.234375,
+    0.09375,
+    0.015625
+  ],
+  "elegibilidad": [
+    1.0,
+    1.0,
+    0.3866666666666667,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "regimenes": {
+    "Base": {
+      "r": 0.0821217068024985,
+      "w": 1.3810969890223195,
+      "tau": 0.0,
+      "pago": 0.0,
+      "spread": 0.00063,
+      "umbral_horas": 0.0,
+      "C": 0.8449683945266617,
+      "H": 0.4220046647278483,
+      "horas_semana": 33.760373178227866,
+      "L": 0.4170414142390142,
+      "Y": 0.9996381382509143,
+      "K": 3.280947004262145,
+      "b": 0.7035157066762538,
+      "k": 2.5774312975858913,
+      "capital_producto": 3.2821346832593643,
+      "fraccion_liquida": 0.21442458709706227,
+      "masa_cobro": 0.0,
+      "gasto": 0.0,
+      "costo_liquidez": 0.00044321489520603993,
+      "residuo_K_L": 5.563747239152203e-10,
+      "residuo_bienes": -2.036093190750654e-13,
+      "residuo_gobierno": 0.0,
+      "error_bellman": 8.302691867356771e-11,
+      "distancia_estacionaria": 2.9742111929846815e-13,
+      "masa_bordes": [
+        2.1556616872600993e-09,
+        1.43e-322
+      ],
+      "cev_estacionario_pct": 0.0,
+      "utilidad_anual_invariante": -1.6051107933511508,
+      "masa_elegible": 0.20000000000014795,
+      "fraccion_elegible_cumple_piso_en_base": 1.0000000000007396,
+      "ingreso_laboral_medio": 0.5759746415031124,
+      "grupos_base_comun": {
+        "Todos": {
+          "fraccion": 1.000000000000742,
+          "cev_por_ciento": 0.0,
+          "cambio_consumo_estados_comunes_pct": 0.0
+        },
+        "Q1_patrimonio": {
+          "fraccion": 0.19999999999999993,
+          "cev_por_ciento": 0.0,
+          "cambio_consumo_estados_comunes_pct": 0.0
+        },
+        "Q2_Q5_patrimonio": {
+          "fraccion": 0.8000000000007422,
+          "cev_por_ciento": 0.0,
+          "cambio_consumo_estados_comunes_pct": 0.0
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.012324746317012253,
+          "cev_por_ciento": 0.0,
+          "cambio_consumo_estados_comunes_pct": 0.0
+        },
+        "pobres_al_dia": {
+          "fraccion": 0.08464169528204314,
+          "cev_por_ciento": 0.0,
+          "cambio_consumo_estados_comunes_pct": 0.0
+        },
+        "con_liquidez": {
+          "fraccion": 0.9030335584016868,
+          "cev_por_ciento": 0.0,
+          "cambio_consumo_estados_comunes_pct": 0.0
+        }
+      },
+      "promedios_invariantes_vs_base_pct": {
+        "C": 0.0,
+        "H": 0.0,
+        "L": 0.0,
+        "Y": 0.0,
+        "K": 0.0,
+        "b": 0.0,
+        "k": 0.0,
+        "w": 0.0
+      },
+      "Q1_riqueza_propia_media_consumo": 0.5717333304656936
+    },
+    "Libre": {
+      "r": 0.08241625309207179,
+      "w": 1.3787843126409858,
+      "tau": 0.003786595086952354,
+      "pago": 0.01597005605644865,
+      "spread": 0.00063,
+      "umbral_horas": 0.0,
+      "C": 0.84350482107346,
+      "H": 0.42127387717424575,
+      "horas_semana": 33.70191017393966,
+      "L": 0.4168378879503769,
+      "Y": 0.997477191963015,
+      "K": 3.2664037091099054,
+      "b": 0.6817056138932551,
+      "k": 2.58469809521665,
+      "capital_producto": 3.2746650604428247,
+      "fraccion_liquida": 0.208702191952574,
+      "masa_cobro": 0.20000000000041598,
+      "gasto": 0.0031940112112963737,
+      "costo_liquidez": 0.00042947453675275075,
+      "residuo_K_L": 1.6981971384651975e-12,
+      "residuo_bienes": 1.0518686616167727e-12,
+      "residuo_gobierno": 1.014379552577438e-15,
+      "error_bellman": 1.539532945571409e-10,
+      "distancia_estacionaria": 2.977123118960031e-13,
+      "masa_bordes": [
+        2.1800065044566704e-09,
+        1.24e-322
+      ],
+      "cev_estacionario_pct": 0.15203796879829046,
+      "utilidad_anual_invariante": -1.6031637029072099,
+      "masa_elegible": 0.2000000000004155,
+      "fraccion_elegible_cumple_piso_en_base": 1.0000000000007396,
+      "ingreso_laboral_medio": 0.5747295408203806,
+      "grupos_base_comun": {
+        "Todos": {
+          "fraccion": 1.000000000000742,
+          "cev_por_ciento": 0.3231551628168002,
+          "cambio_consumo_estados_comunes_pct": -0.05757412382056959
+        },
+        "Q1_patrimonio": {
+          "fraccion": 0.19999999999999993,
+          "cev_por_ciento": 0.7522070485597648,
+          "cambio_consumo_estados_comunes_pct": 0.25050159185220355
+        },
+        "Q2_Q5_patrimonio": {
+          "fraccion": 0.8000000000007422,
+          "cev_por_ciento": 0.17222779233385044,
+          "cambio_consumo_estados_comunes_pct": -0.10578981412994182
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.012324746317012253,
+          "cev_por_ciento": 0.6021137019217069,
+          "cambio_consumo_estados_comunes_pct": 0.20729660907357061
+        },
+        "pobres_al_dia": {
+          "fraccion": 0.08464169528204314,
+          "cev_por_ciento": 1.126634226677753,
+          "cambio_consumo_estados_comunes_pct": 0.5943313342211987
+        },
+        "con_liquidez": {
+          "fraccion": 0.9030335584016868,
+          "cev_por_ciento": 0.21072163640626504,
+          "cambio_consumo_estados_comunes_pct": -0.09575991147837692
+        }
+      },
+      "promedios_invariantes_vs_base_pct": {
+        "C": -0.17321043753613097,
+        "H": -0.17317049186502675,
+        "L": -0.04880241666374019,
+        "Y": -0.2161728534767926,
+        "K": -0.4432651650071451,
+        "b": -3.100157192799591,
+        "k": 0.28193952783786,
+        "w": -0.16745213404388837
+      },
+      "Q1_riqueza_propia_media_consumo": 0.5728433223480137
+    },
+    "20 horas": {
+      "r": 0.08242614360866442,
+      "w": 1.3787068142207612,
+      "tau": 0.0037864471032186273,
+      "pago": 0.015994840916178456,
+      "spread": 0.00063,
+      "umbral_horas": 20.0,
+      "C": 0.8435377873314307,
+      "H": 0.4213505191048746,
+      "horas_semana": 33.70804152838997,
+      "L": 0.4168716699769316,
+      "Y": 0.9975019605323682,
+      "K": 3.2662352118366442,
+      "b": 0.6812656362301679,
+      "k": 2.5849695756064763,
+      "capital_producto": 3.2744148293136686,
+      "fraccion_liquida": 0.20857825356891058,
+      "masa_cobro": 0.19969008932534502,
+      "gasto": 0.003194011211296359,
+      "costo_liquidez": 0.0004291973508250058,
+      "residuo_K_L": 3.3018032752346703e-13,
+      "residuo_bienes": 1.0519584877667632e-12,
+      "residuo_gobierno": 1.8735013540549517e-16,
+      "error_bellman": 1.5418066823258414e-10,
+      "distancia_estacionaria": 2.998040941465093e-13,
+      "masa_bordes": [
+        2.073889837810439e-09,
+        1.2e-322
+      ],
+      "cev_estacionario_pct": 0.1649848854469682,
+      "utilidad_anual_invariante": -1.6029981699325233,
+      "masa_elegible": 0.20000000000041496,
+      "fraccion_elegible_cumple_piso_en_base": 0.9712586680368827,
+      "ingreso_laboral_medio": 0.5747438120527839,
+      "grupos_base_comun": {
+        "Todos": {
+          "fraccion": 1.000000000000742,
+          "cev_por_ciento": 0.32178868732196286,
+          "cambio_consumo_estados_comunes_pct": -0.04980551498692254
+        },
+        "Q1_patrimonio": {
+          "fraccion": 0.19999999999999993,
+          "cev_por_ciento": 0.7490678491157313,
+          "cambio_consumo_estados_comunes_pct": 0.24627758192861116
+        },
+        "Q2_Q5_patrimonio": {
+          "fraccion": 0.8000000000007422,
+          "cev_por_ciento": 0.17148134386084155,
+          "cambio_consumo_estados_comunes_pct": -0.0961442888027575
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.012324746317012253,
+          "cev_por_ciento": 0.6001387489796507,
+          "cambio_consumo_estados_comunes_pct": 0.23097186023863792
+        },
+        "pobres_al_dia": {
+          "fraccion": 0.08464169528204314,
+          "cev_por_ciento": 1.1238291509287546,
+          "cambio_consumo_estados_comunes_pct": 0.5914719607047036
+        },
+        "con_liquidez": {
+          "fraccion": 0.9030335584016868,
+          "cev_por_ciento": 0.20955625662300398,
+          "cambio_consumo_estados_comunes_pct": -0.08761863790216484
+        }
+      },
+      "promedios_invariantes_vs_base_pct": {
+        "C": -0.1693089593052144,
+        "H": -0.15500909768274562,
+        "L": -0.04070201574400967,
+        "Y": -0.21369509993725,
+        "K": -0.4484007942337831,
+        "b": -3.1626970421465006,
+        "k": 0.2924725104271664,
+        "w": -0.17306350101090606
+      },
+      "Q1_riqueza_propia_media_consumo": 0.5729015945013195
+    },
+    "40 horas": {
+      "r": 0.0827193840679907,
+      "w": 1.376413750858916,
+      "tau": 0.0037790769257236598,
+      "pago": 0.025008366030330353,
+      "spread": 0.00063,
+      "umbral_horas": 40.0,
+      "C": 0.8451829042048085,
+      "H": 0.42335896390082844,
+      "horas_semana": 33.86871711206628,
+      "L": 0.41820436293509244,
+      "Y": 0.9990265170471184,
+      "K": 3.2638327687640363,
+      "b": 0.6691554606979813,
+      "k": 2.594677308066055,
+      "capital_producto": 3.267013150372764,
+      "fraccion_liquida": 0.20502136846655297,
+      "masa_cobro": 0.1277177088428204,
+      "gasto": 0.0031940112112964127,
+      "costo_liquidez": 0.0004215679402397282,
+      "residuo_K_L": 4.1966430330830034e-14,
+      "residuo_bienes": 1.0917960871319188e-12,
+      "residuo_gobierno": 8.933825901280557e-17,
+      "error_bellman": 2.4868995751603507e-13,
+      "distancia_estacionaria": 2.9718584168192785e-13,
+      "masa_bordes": [
+        2.5715056282890093e-09,
+        1e-322
+      ],
+      "cev_estacionario_pct": -0.08736332446227463,
+      "utilidad_anual_invariante": -1.606232301995507,
+      "masa_elegible": 0.2000000000004357,
+      "fraccion_elegible_cumple_piso_en_base": 0.38139077323452486,
+      "ingreso_laboral_medio": 0.575622235813054,
+      "grupos_base_comun": {
+        "Todos": {
+          "fraccion": 1.000000000000742,
+          "cev_por_ciento": 0.3915670824535614,
+          "cambio_consumo_estados_comunes_pct": 0.1231693760485042
+        },
+        "Q1_patrimonio": {
+          "fraccion": 0.19999999999999993,
+          "cev_por_ciento": 1.3024700326490661,
+          "cambio_consumo_estados_comunes_pct": 0.5026882999307869
+        },
+        "Q2_Q5_patrimonio": {
+          "fraccion": 0.8000000000007422,
+          "cev_por_ciento": 0.07319478962876318,
+          "cambio_consumo_estados_comunes_pct": 0.06377239676862434
+        },
+        "ricos_al_dia": {
+          "fraccion": 0.012324746317012253,
+          "cev_por_ciento": 0.6073353706882071,
+          "cambio_consumo_estados_comunes_pct": 0.5995995640903695
+        },
+        "pobres_al_dia": {
+          "fraccion": 0.08464169528204314,
+          "cev_por_ciento": 1.8927682199972549,
+          "cambio_consumo_estados_comunes_pct": 0.9943509108370607
+        },
+        "con_liquidez": {
+          "fraccion": 0.9030335584016868,
+          "cev_por_ciento": 0.1874494973996687,
+          "cambio_consumo_estados_comunes_pct": 0.07062627667844268
+        }
+      },
+      "promedios_invariantes_vs_base_pct": {
+        "C": 0.02538671026468542,
+        "H": 0.320920427231175,
+        "L": 0.2788568848013151,
+        "Y": -0.0611842606231483,
+        "K": -0.5216248685479097,
+        "b": -4.884076595902442,
+        "k": 0.6691162048166666,
+        "w": -0.33909553062734243
+      },
+      "Q1_riqueza_propia_media_consumo": 0.5750590170858724
+    }
+  }
+}

@@ -26,10 +26,18 @@
 var y_gap pi i rn u;
 varexo eps_i eps_rn eps_u;
 
-parameters beta sigma kappa phi_pi phi_y rho_i rho_rn rho_u;
+parameters beta sigma theta_calvo varphi alpha kappa phi_pi phi_y rho_i rho_rn rho_u;
 beta   = 0.99;      // Factor de descuento trimestral
 sigma  = 1.0;       // Aversión relativa al riesgo / elasticidad intertemporal
-kappa  = 0.1275;    // Pendiente de la curva de Phillips neokeynesiana (theta_calvo=0.75)
+theta_calvo = 0.75; // Probabilidad de NO reoptimizar el precio (Calvo; duración media de 4 trimestres)
+varphi = 0.5;       // Inversa de la elasticidad de Frisch: nu*lbar/(1-lbar) con nu=1 y lbar=1/3
+alpha  = 0.33;      // Participación del capital
+// Pendiente de la curva de Phillips neokeynesiana, fórmula del Mazo 8 («De Calvo a la NKPC»):
+//   kappa = lambda*(sigma+(varphi+alpha)/(1-alpha)),  lambda = (1-theta)(1-beta*theta)/theta = .08583,
+//   de modo que kappa = .08583*2.2388 = .19216.
+// kappa se evalúa al cargar el .mod: si cambia theta_calvo, varphi o alpha con
+// load_mod(..., params=...), pase también el kappa correspondiente.
+kappa  = (1-theta_calvo)*(1-beta*theta_calvo)/theta_calvo*(sigma+(varphi+alpha)/(1-alpha));
 phi_pi = 1.5;       // Respuesta a la inflación en la regla de Taylor (Principio de Taylor > 1)
 phi_y  = 0.125;     // Respuesta a la brecha de producto (0.5 anualizado / 4)
 rho_i  = 0.75;      // Suavizamiento de la tasa de interés de política

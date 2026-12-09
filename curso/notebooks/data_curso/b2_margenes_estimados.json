@@ -1,0 +1,81 @@
+{
+  "fuentes": {
+    "oecd": [
+      "data_curso/oecd_ana_actividad.csv",
+      "data_curso/qna_renta.csv"
+    ],
+    "hall": [
+      "data_curso/quarterly_tfp.xlsx",
+      "data_curso/rz2018.csv"
+    ]
+  },
+  "alpha_supuesto": 0.3333333333333333,
+  "gollin_paises": [
+    {
+      "pais": "USA",
+      "n_anios": 10,
+      "self_emp_pct": 6.36,
+      "ls_crudo": 0.5485,
+      "ls_gollin": 0.5857,
+      "M_crudo": 1.216,
+      "M_gollin": 1.138
+    },
+    {
+      "pais": "DEU",
+      "n_anios": 10,
+      "self_emp_pct": 10.22,
+      "ls_crudo": 0.578,
+      "ls_gollin": 0.6437,
+      "M_crudo": 1.153,
+      "M_gollin": 1.036
+    },
+    {
+      "pais": "GBR",
+      "n_anios": 10,
+      "self_emp_pct": 14.87,
+      "ls_crudo": 0.5431,
+      "ls_gollin": 0.638,
+      "M_crudo": 1.227,
+      "M_gollin": 1.045
+    },
+    {
+      "pais": "MEX",
+      "n_anios": 10,
+      "self_emp_pct": 32.42,
+      "ls_crudo": 0.2658,
+      "ls_gollin": 0.3933,
+      "M_crudo": 2.508,
+      "M_gollin": 1.695
+    }
+  ],
+  "hall_eeuu": {
+    "muestra": "1979Q2–2015Q4",
+    "n_obs": 147,
+    "estimaciones": [
+      {
+        "especificacion": "MCO sin utilización",
+        "M": 1.1903340333156005,
+        "ee": 0.14627150511523898,
+        "F": null
+      },
+      {
+        "especificacion": "MCO con utilización",
+        "M": 0.7713156350194574,
+        "ee": 0.1443203201221963,
+        "F": null
+      },
+      {
+        "especificacion": "Hall IV (defensa)",
+        "M": 1.9311296237225943,
+        "ee": 0.5632872936939266,
+        "F": 1.62
+      },
+      {
+        "especificacion": "Hall IV + utilización",
+        "M": 1.8106478985360632,
+        "ee": 0.6211384480074283,
+        "F": 1.75
+      }
+    ]
+  }
+}

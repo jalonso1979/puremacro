@@ -154,9 +154,13 @@ def modelos_reales(datos_ma):
 
 
 def precios_y_nk(datos_nk):
-    beta, sigma, kappa, fx, fp, ri = 0.99, 1.0, 0.1275, 0.125, 1.5, 0.75
+    beta, sigma, fx, fp, ri = 0.99, 1.0, 0.125, 1.5, 0.75
     theta, rc = 0.75, 0.8
     pendiente = (1 - theta) * (1 - beta * theta) / theta
+    # Pendiente de Phillips de la lámina de la NKPC, igual que en new_keynesian_3eq.mod:
+    # varphi = nu*lbar/(1-lbar) = .5 (inversa de Frisch) y alpha = .33.
+    varphi, alpha = 0.5, 0.33
+    kappa = pendiente * (sigma + (varphi + alpha) / (1 - alpha))
     precios = sistema(
         [], ["inflacion"], ["costo_marginal"], ["Phillips"], [[beta]], [[1]], [[-pendiente]], [[rc]]
     )

@@ -22,7 +22,7 @@ Obra del gobierno federal de EUA. Cite a BEA y a FRED (Federal Reserve Bank of S
 
 Obra del gobierno federal de EUA. Cite a BLS y a FRED. Incluye CPS, JOLTS, LAUS y productividad.
 
-`AKUR.csv`, `ALUR.csv`, `ARUR.csv`, `AWHI.csv`, `AZUR.csv`, `CAUR.csv`, `CE16OV.csv`, `CLF16OV.csv`, `CNP16OV.csv`, `COUR.csv`, `CPIAUCSL.csv`, `CPILFESL.csv`, `CTUR.csv`, `DCUR.csv`, `DEUR.csv`, `FLUR.csv`, `GAUR.csv`, `HIUR.csv`, `HOANBS.csv`, `IAUR.csv`, `IDUR.csv`, `ILUR.csv`, `INUR.csv`, `JTSHIL.csv`, `JTSJOL.csv`, `KSUR.csv`, `KYUR.csv`, `LAUR.csv`, `LEU0252916700Q.csv`, `LEU0252917300Q.csv`, `LEU0252918500Q.csv`, `LNS12027660.csv`, `LNS12027662.csv`, `LNS15000000.csv`, `LNS17000000.csv`, `LNS17100000.csv`, `LNS17200000.csv`, `LNS17400000.csv`, `LNS17500000.csv`, `LNS17600000.csv`, `LNS17800000.csv`, `LNS17900000.csv`, `LNU02027660.csv`, `LNU02027662.csv`, `MAUR.csv`, `MDUR.csv`, `MEUR.csv`, `MIUR.csv`, `MNUR.csv`, `MOUR.csv`, `MSUR.csv`, `MTUR.csv`, `NCUR.csv`, `NDUR.csv`, `NEUR.csv`, `NHUR.csv`, `NJUR.csv`, `NMUR.csv`, `NVUR.csv`, `NYUR.csv`, `OHUR.csv`, `OKUR.csv`, `OPHNFB.csv`, `ORUR.csv`, `OUTNFB.csv`, `PAUR.csv`, `PRS85006173.csv`, `RIUR.csv`, `SCUR.csv`, `SDUR.csv`, `TNUR.csv`, `TXUR.csv`, `UEMPLT5.csv`, `UNEMPLOY.csv`, `UNRATE.csv`, `USPRIV.csv`, `UTUR.csv`, `VAUR.csv`, `VTUR.csv`, `WAUR.csv`, `WIUR.csv`, `WVUR.csv`, `WYUR.csv`
+`AKUR.csv`, `ALUR.csv`, `ARUR.csv`, `AWHI.csv`, `AZUR.csv`, `CAUR.csv`, `CE16OV.csv`, `CLF16OV.csv`, `CNP16OV.csv`, `COUR.csv`, `CPIAUCSL.csv`, `CPILFESL.csv`, `CTUR.csv`, `DCUR.csv`, `DEUR.csv`, `FLUR.csv`, `GAUR.csv`, `HIUR.csv`, `HOANBS.csv`, `IAUR.csv`, `IDUR.csv`, `ILUR.csv`, `INUR.csv`, `JTSHIL.csv`, `JTSJOL.csv`, `KSUR.csv`, `KYUR.csv`, `LAUR.csv`, `LEU0252916700Q.csv`, `LEU0252917300Q.csv`, `LEU0252918500Q.csv`, `LNS12027660.csv`, `LNS12027662.csv`, `LNS15000000.csv`, `LNS17000000.csv`, `LNS17100000.csv`, `LNS17200000.csv`, `LNS17400000.csv`, `LNS17500000.csv`, `LNS17600000.csv`, `LNS17800000.csv`, `LNS17900000.csv`, `LNU02027660.csv`, `LNU02027662.csv`, `MAUR.csv`, `MDUR.csv`, `MEUR.csv`, `MIUR.csv`, `MNUR.csv`, `MOUR.csv`, `MSUR.csv`, `MTUR.csv`, `NCUR.csv`, `NDUR.csv`, `NEUR.csv`, `NHUR.csv`, `NJUR.csv`, `NMUR.csv`, `NVUR.csv`, `NYUR.csv`, `OHUR.csv`, `OKUR.csv`, `OPHNFB.csv`, `ORUR.csv`, `OUTNFB.csv`, `PAUR.csv`, `PRS85006013.csv`, `PRS85006023.csv`, `PRS85006173.csv`, `RIUR.csv`, `SCUR.csv`, `SDUR.csv`, `TNUR.csv`, `TXUR.csv`, `UEMPLT5.csv`, `UNEMPLOY.csv`, `UNRATE.csv`, `USPRIV.csv`, `UTUR.csv`, `VAUR.csv`, `VTUR.csv`, `WAUR.csv`, `WIUR.csv`, `WVUR.csv`, `WYUR.csv`
 
 ### Board of Governors of the Federal Reserve System, vía FRED
 
@@ -213,6 +213,12 @@ Tasa de la facilidad de depósito, por fecha efectiva de cada cambio.
 Cite al Banco de México.
 
 `banxico_comunicados.csv`, `banxico_stance_monthly.csv`
+
+### OCDE, Eurostat, ABS, MHLW (e-Stat) y OIT: horas y ocupados de seis países
+
+Cite a cada editor: OCDE (cuentas trimestrales, DF_QNA_BY_ACTIVITY_EMPDC), Eurostat (namq_10_a10_e), Australian Bureau of Statistics (Labour Force, Australia, 6202.0; CC BY 4.0), Ministerio de Salud, Trabajo y Bienestar de Japón (Encuesta Mensual del Trabajo, vía e-Stat) y OIT (ILOSTAT).
+
+`horas_por_ocupado_insumos.csv`
 
 ### Salidas numéricas y paneles derivados del curso
 

@@ -15,7 +15,7 @@
 // Parametrizaciones B1 (vía load_mod(..., params={...})):
 //   - Defecto Basu-Kimball / CEE: psi_u = 1.0      (omega = 2.0)
 //   - Costo puro sin intercepto:  psi_u = 0.404040 (delta_0 = 0, r^k_ss/delta - 1)
-//   - Examen computacional MAV:   psi_u = 0.33
+//   - Calibración alternativa:    psi_u = 0.33
 //
 // Referencias: Burnside, Eichenbaum y Rebelo (1995); Basu y Kimball (1997).
 // ==============================================================================

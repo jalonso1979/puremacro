@@ -875,6 +875,14 @@ def ejecutar_todo() -> dict:
 
 
 if __name__ == "__main__":
+    import sys
+    if "--solo-korv" in sys.argv:
+        # Sólo el bloque que lee korv_panel_klems.csv; los demás (con tiempos de cómputo) quedan igual.
+        resumen = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+        resumen["korv_e_intangibles"] = bloque_korv_e_intangibles()
+        OUT_JSON.write_text(json.dumps(resumen, indent=2, allow_nan=False), encoding="utf-8")
+        print(f"[ok] {OUT_JSON} (bloque korv_e_intangibles)")
+        sys.exit(0)
     res = ejecutar_todo()
     m2 = res["scb_y_matrices"]["dos_capitales"]
     print(f"[ok] {OUT_JSON}")

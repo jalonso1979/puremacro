@@ -1,0 +1,50 @@
+{
+  "fuente": "SCF 2022, medias con WGT por imputación y promedio de las cinco estimaciones.",
+  "hogares_y_horas": "Quintiles del patrimonio de todas las familias. Trabajo de persona de referencia y pareja elegibles (25–64), horas habituales en todos los empleos, cero si no trabajan.",
+  "liquidez_neta": "LIQ + NMMF + STOCKS + BOND − CCBAL; véase scripts/liquidez_scf_a6.py.",
+  "sin_ingreso_positivo_n_por_imputacion": [
+    39,
+    39,
+    40,
+    40,
+    39
+  ],
+  "con_ingreso_negativo_n_por_imputacion": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "medios": {
+    "ingreso_no_positivo_pct": 0.3907405580607459,
+    "horas_adulto_Q1": 30.61691808030796,
+    "horas_adulto_Q5": 35.73718923695204,
+    "diferencia_horas": 5.1202711566440815,
+    "contrib_empleo_horas": 2.813529528604722,
+    "contrib_jornada_horas": 2.306741628039359
+  },
+  "saldos_por_muestra": {
+    "referencia_25_64": {
+      "familias": 3111.0,
+      "patrimonio_cero_pct": 0.3818060532434494,
+      "patrimonio_no_positivo_pct": 8.788641745647482,
+      "liquidez_neta_cero_pct": 1.7654731757761155,
+      "liquidez_neta_no_positivo_pct": 19.826077947907883
+    },
+    "referencia_25_64_salarios_positivos": {
+      "familias": 2581.0,
+      "patrimonio_cero_pct": 0.19414837377435648,
+      "patrimonio_no_positivo_pct": 8.104584099369003,
+      "liquidez_neta_cero_pct": 1.4594564677775135,
+      "liquidez_neta_no_positivo_pct": 19.008742617890093
+    },
+    "todas_las_familias": {
+      "familias": 4595.0,
+      "patrimonio_cero_pct": 0.33215284632826714,
+      "patrimonio_no_positivo_pct": 7.875073074527535,
+      "liquidez_neta_cero_pct": 1.3587958065123362,
+      "liquidez_neta_no_positivo_pct": 17.30648758284313
+    }
+  }
+}

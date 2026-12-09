@@ -1,0 +1,41 @@
+{
+  "ventana": "2005T1–2019T4",
+  "fuente": "INEGI, SDEMT, https://www.inegi.org.mx/programas/enoe/15ymas/#microdatos",
+  "muestra": "Edad 25–64, cinco entrevistas seguidas con ingreso por hora observado; POS_OCU=1.",
+  "modelo": "Tipo fijo, componente AR(1) y error transitorio clásico independientes. Primeras diferencias, instrumentos colapsados de niveles, ponderación de la visita 1, constante por visita final.",
+  "inferencia": "EE y Wald conjunto de primera etapa agrupados por entidad y UPM. Prueba de Anderson–Rubin conjunta (dos momentos, crítico chi-cuadrada de 2 grados de libertad) invertida buscando todos los ceros de su polinomio característico en [0,1]. Se condiciona en la depuración salarial; no se corrige selección.",
+  "especificaciones": {
+    "sin_recorte": {
+      "personas": 230836,
+      "ecuaciones": 461672,
+      "upm": 41152,
+      "rho_trimestral_iv": 0.11186136352736537,
+      "ee_cluster": 0.2527968150607809,
+      "primera_etapa_F": 9.610746454745486,
+      "primera_etapa_R2": 0.0001094087323001642,
+      "AR95_rho_trimestral": [
+        [
+          0.7594499274112103,
+          1.0
+        ]
+      ],
+      "instrumentos": "y[t-3] en entrevistas 4 y 5; y[t-4] sólo en entrevista 5"
+    },
+    "winsor_1_99": {
+      "personas": 230836,
+      "ecuaciones": 461672,
+      "upm": 41152,
+      "rho_trimestral_iv": 0.16077966622954495,
+      "ee_cluster": 0.23266540895339663,
+      "primera_etapa_F": 11.888822846246066,
+      "primera_etapa_R2": 0.00012418203002662604,
+      "AR95_rho_trimestral": [
+        [
+          0.7028093873902048,
+          0.9457239488164438
+        ]
+      ],
+      "instrumentos": "y[t-3] en entrevistas 4 y 5; y[t-4] sólo en entrevista 5"
+    }
+  }
+}

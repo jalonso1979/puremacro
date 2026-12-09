@@ -166,8 +166,12 @@ def cunas_precios():
                 "q": np.log(g.cons_hh_defl / g.inv_equip_defl),
             }
         )
-        base = cols[["A", "H", "S", "Y"]].apply(hp)
-        datos = cols.dropna()
+        # Si la serie de horas usada no cubre toda la muestra no hay PTF ni factor
+        # laboral (Corea del Sur: la serie de la OIT empieza en 2000): esas columnas quedan vacías.
+        horas = bool(cols[["A", "H", "S"]].notna().all(axis=None))
+        base = cols[["A", "H", "S", "Y"]].apply(hp) if horas else \
+            cols[["Y"]].apply(hp).reindex(columns=["A", "H", "S", "Y"])
+        datos = cols.dropna() if horas else cols.iloc[:0]
         rqH = rqS = np.nan
         if len(datos) >= 20:
             assert len(pd.date_range(datos.index[0], datos.index[-1], freq="QS")) == len(datos)

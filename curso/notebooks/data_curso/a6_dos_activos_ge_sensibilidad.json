@@ -1,0 +1,213 @@
+{
+  "descripcion": "Sensibilidad de la solución de equilibrio general de dos activos. Cada malla parte de su estacionario y equipara el gasto de los tres programas al de la oferta condicionada local. Los cambios de consumo se miden en el año 0. El CEV es el cambio equivalente en el consumo permanente del Q1 inicial, en puntos base.",
+  "orden_programas": [
+    "Universal",
+    "Q1 libre",
+    "Q1 completa"
+  ],
+  "unidades": "b y k en bienes por hogar. Cada residuo del solucionador es el máximo de los errores de log(K/L) y del error fiscal normalizado. Cada residuo de bienes se expresa en bienes por hogar. L1 mide la distancia entre la distribución terminal y la estacionaria inicial.",
+  "referencia": {
+    "nodos": [
+      105,
+      55,
+      7
+    ],
+    "T": 115
+  },
+  "mallas_con_tres_programas": [
+    {
+      "nodos": [
+        65,
+        34,
+        7
+      ],
+      "T": 100,
+      "b": 0.9476607437294675,
+      "k": 5.189361119806649,
+      "fraccion_ricos_al_dia": 0.12734132919183125,
+      "pmc_ricos_al_dia": 0.26531151706062406,
+      "consumo_impacto_por_peso": [
+        -0.3885326933801069,
+        -0.2068184070898059,
+        0.2916484793070884
+      ],
+      "CEV_Q1_pb": [
+        2.073954997344502,
+        16.55124111317206,
+        15.705808851332225
+      ],
+      "max_residuo_solucionador": 1.3252919294327775e-08,
+      "max_residuo_bienes": 9.69571749970255e-09,
+      "max_L1_terminal": 3.938107664516102e-07
+    },
+    {
+      "nodos": [
+        75,
+        39,
+        7
+      ],
+      "T": 70,
+      "b": 0.9455628996332901,
+      "k": 5.190984281329086,
+      "fraccion_ricos_al_dia": 0.12371158112858077,
+      "pmc_ricos_al_dia": 0.2691476605307159,
+      "consumo_impacto_por_peso": [
+        -0.38550230126329255,
+        -0.20495609822011293,
+        0.36035436512982677
+      ],
+      "CEV_Q1_pb": [
+        2.1261263558004044,
+        16.870087474797447,
+        15.888872274064315
+      ],
+      "max_residuo_solucionador": 8.427319877473625e-09,
+      "max_residuo_bienes": 4.203731893831497e-09,
+      "max_L1_terminal": 5.669610212704434e-06
+    },
+    {
+      "nodos": [
+        105,
+        55,
+        7
+      ],
+      "T": 70,
+      "b": 0.9354467372030435,
+      "k": 5.204009784007648,
+      "fraccion_ricos_al_dia": 0.13110948294771219,
+      "pmc_ricos_al_dia": 0.2699890156496777,
+      "consumo_impacto_por_peso": [
+        -0.38684466393117134,
+        -0.19532213486345393,
+        0.3280163255760399
+      ],
+      "CEV_Q1_pb": [
+        2.103726146813802,
+        16.763875342109426,
+        15.705569563492249
+      ],
+      "max_residuo_solucionador": 1.4809846283353467e-08,
+      "max_residuo_bienes": 1.4809834764789587e-08,
+      "max_L1_terminal": 6.614932684766573e-06
+    },
+    {
+      "nodos": [
+        105,
+        55,
+        7
+      ],
+      "T": 115,
+      "b": 0.9354467372030435,
+      "k": 5.204009784007648,
+      "fraccion_ricos_al_dia": 0.13110948294771219,
+      "pmc_ricos_al_dia": 0.2699890156496777,
+      "consumo_impacto_por_peso": [
+        -0.3868460665940592,
+        -0.1953206881266743,
+        0.3280151465379025
+      ],
+      "CEV_Q1_pb": [
+        2.1037133223310014,
+        16.76387966930942,
+        15.705563232663625
+      ],
+      "max_residuo_solucionador": 9.062413823196745e-09,
+      "max_residuo_bienes": 1.1059632171878109e-08,
+      "max_L1_terminal": 3.8666497165372995e-07
+    },
+    {
+      "nodos": [
+        115,
+        59,
+        7
+      ],
+      "T": 80,
+      "b": 0.9338567753179214,
+      "k": 5.20615696514615,
+      "fraccion_ricos_al_dia": 0.13184222193413636,
+      "pmc_ricos_al_dia": 0.2645682764019044,
+      "consumo_impacto_por_peso": [
+        -0.3873725541483426,
+        -0.20277879264950127,
+        0.3454194002601583
+      ],
+      "CEV_Q1_pb": [
+        2.084853066072051,
+        16.56887668301074,
+        15.604577084331085
+      ],
+      "max_residuo_solucionador": 1.3948129045293297e-08,
+      "max_residuo_bienes": 1.7022498948610076e-08,
+      "max_L1_terminal": 3.7298787797440984e-06
+    }
+  ],
+  "mallas_descartadas": [
+    {
+      "nodos": [
+        50,
+        26,
+        7
+      ],
+      "T": 80,
+      "programas_convergidos": [
+        "Q1 completa"
+      ],
+      "diagnostico": "Universal: residuo del solucionador y residuo de bienes 5.588748633499405e-07, 3.9018321337791484e-08"
+    },
+    {
+      "nodos": [
+        120,
+        61,
+        7
+      ],
+      "T": 80,
+      "programas_convergidos": [],
+      "diagnostico": "Q1 completa: residuo del solucionador y residuo de bienes 2.2515229650320913e-05, 1.0120087753917595e-10"
+    },
+    {
+      "nodos": [
+        125,
+        62,
+        7
+      ],
+      "T": 115,
+      "programas_convergidos": [],
+      "diagnostico": "Equilibrio estacionario: exceso de K/L 8.60153075e-05, residuo de recursos -2.82937562e-11"
+    },
+    {
+      "nodos": [
+        135,
+        67,
+        7
+      ],
+      "T": 115,
+      "programas_convergidos": [
+        "Q1 completa",
+        "Universal"
+      ],
+      "diagnostico": "Q1 libre: residuo del solucionador y residuo de bienes 1.438797683447539e-06, 4.2885139883708234e-13"
+    },
+    {
+      "nodos": [
+        135,
+        69,
+        7
+      ],
+      "T": 115,
+      "programas_convergidos": [],
+      "diagnostico": "Q1 completa: residuo del solucionador y residuo de bienes 1.6582361961063874e-06, 1.3618631864407982e-06"
+    },
+    {
+      "nodos": [
+        165,
+        83,
+        7
+      ],
+      "T": 80,
+      "programas_convergidos": [
+        "Q1 completa"
+      ],
+      "diagnostico": "Universal: residuo del solucionador y residuo de bienes 1.9511338071705414e-06, 2.6563713866056826e-07"
+    }
+  ]
+}

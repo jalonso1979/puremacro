@@ -15,10 +15,10 @@
 //     - e_tau = 0.01 => recorte tributario de suma alzada de 1% del PIB.
 //     - e_g   = 0.01 => expansión de gasto público de 1% del PIB.
 //
-// Experimentos clave B1 (vía load_mod(..., params={...})):
-//   - Equivalencia ricardiana: varphi_h = 0.0 => e_tau tiene dC = dY = dTB = 0.
-//   - TANK-SOE (defecto): varphi_h = 0.4, phi_g = 1.0 => e_tau=0.01 genera
-//     dC/y = +0.137 (+0.236% de c_ss), dY = -0.190%, dTB/y = -0.265, dTBY = -0.264 pp.
+// Parámetros de los experimentos fiscales (vía load_mod(..., params={...})):
+//   - varphi_h: fracción de hogares HtM (0 = todos ricardianos; 0.4 por omisión).
+//   - phi_g: parte del gasto adicional que se cobra en impuestos del mismo trimestre
+//     (1 por omisión; 0 = financiado con deuda). phi_b: respuesta de los impuestos a la deuda.
 //
 // Referencias: Galí, López-Salido y Vallés (2007); Mankiw (2000).
 // ==============================================================================

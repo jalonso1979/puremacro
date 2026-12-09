@@ -1,0 +1,123 @@
+{
+  "resumen_sha256": "9b952cdba0ed32c93de900a3498cab47198ee091f98341beaa3b854d750ed0b2",
+  "malla": [
+    105,
+    55,
+    7
+  ],
+  "max_error": 1.0943888323344808e-08,
+  "tolerancia": 2e-06,
+  "verificado": true,
+  "hogares": {
+    "dual_value": 7.105427357601002e-15,
+    "household_budget": 7.993605777301127e-15,
+    "hours_optimality": 4.440892098500626e-16,
+    "dual_states": 8232
+  },
+  "regimenes": {
+    "Base": {
+      "errores": {
+        "Bellman": 8.302691867356771e-11,
+        "invariancia": 2.974192985375891e-13,
+        "masa": 7.420730696594546e-13,
+        "elegibilidad": 1.4843681839238343e-13,
+        "salario": 3.2566416230395134e-10,
+        "renta": 4.139516507351004e-11,
+        "log_K_L": 5.563747239152203e-10,
+        "bienes": 2.036093190750654e-13,
+        "recaudacion": 0.0,
+        "gasto": 0.0,
+        "agregados": 0.0,
+        "bienestar_invariante_pct": 0.0,
+        "bienestar_pct": 0.0
+      },
+      "cev_por_ciento": {
+        "Todos": 0.0,
+        "Q1_patrimonio": 0.0,
+        "Q2_Q5_patrimonio": 0.0,
+        "pobres_al_dia": 0.0,
+        "ricos_al_dia": 0.0,
+        "con_liquidez": 0.0
+      },
+      "cev_estacionario_pct": 0.0
+    },
+    "Libre": {
+      "errores": {
+        "Bellman": 1.539532945571409e-10,
+        "invariancia": 2.977293422147046e-13,
+        "masa": 2.0798918143327683e-12,
+        "elegibilidad": 4.1597281175143053e-13,
+        "salario": 9.92317339409965e-13,
+        "renta": 1.266209359584991e-13,
+        "log_K_L": 1.6981971384651975e-12,
+        "bienes": 1.0519796839192352e-12,
+        "recaudacion": 1.014379552577438e-15,
+        "gasto": 1.0737938316296436e-15,
+        "agregados": 1.1102230246251565e-16,
+        "bienestar_invariante_pct": 1.0931827609805822e-08,
+        "bienestar_pct": 2.7466917629226373e-13
+      },
+      "cev_por_ciento": {
+        "Todos": 0.3231551628169093,
+        "Q1_patrimonio": 0.7522070485599606,
+        "Q2_Q5_patrimonio": 0.1722277923339133,
+        "pobres_al_dia": 1.1266342266780276,
+        "ricos_al_dia": 0.6021137019219076,
+        "con_liquidez": 0.21072163640633887
+      },
+      "cev_estacionario_pct": 0.15203795786646285
+    },
+    "20 horas": {
+      "errores": {
+        "Bellman": 1.5418066823258414e-10,
+        "invariancia": 2.9981579230220085e-13,
+        "masa": 2.077005234468743e-12,
+        "elegibilidad": 4.1541770023911795e-13,
+        "salario": 1.929567616798522e-13,
+        "renta": 2.463307335887066e-14,
+        "log_K_L": 3.3018032752346703e-13,
+        "bienes": 1.0519584877667632e-12,
+        "recaudacion": 1.8691645453650096e-16,
+        "gasto": 1.0599160438218291e-15,
+        "agregados": 5.551115123125783e-17,
+        "bienestar_invariante_pct": 1.0943888323344808e-08,
+        "bienestar_pct": 2.7400304247748863e-13
+      },
+      "cev_por_ciento": {
+        "Todos": 0.32178868732207155,
+        "Q1_patrimonio": 0.7490678491159262,
+        "Q2_Q5_patrimonio": 0.17148134386090413,
+        "pobres_al_dia": 1.1238291509290286,
+        "ricos_al_dia": 0.6001387489798509,
+        "con_liquidez": 0.2095562566230774
+      },
+      "cev_estacionario_pct": 0.1649848745030799
+    },
+    "40 horas": {
+      "errores": {
+        "Bellman": 2.5579538487363607e-13,
+        "invariancia": 2.972062075949517e-13,
+        "masa": 2.1809221095736575e-12,
+        "elegibilidad": 4.3615111522399275e-13,
+        "salario": 2.4424906541753444e-14,
+        "renta": 3.1086244689504383e-15,
+        "log_K_L": 4.1966430330830034e-14,
+        "bienes": 1.0917960871319188e-12,
+        "recaudacion": 9.020562075079397e-17,
+        "gasto": 1.1123914289701275e-15,
+        "agregados": 2.7755575615628914e-17,
+        "bienestar_invariante_pct": 9.532138828260983e-10,
+        "bienestar_pct": 4.651834473179406e-13
+      },
+      "cev_por_ciento": {
+        "Todos": 0.3915670824536937,
+        "Q1_patrimonio": 1.3024700326494065,
+        "Q2_Q5_patrimonio": 0.07319478962878986,
+        "pobres_al_dia": 1.89276821999772,
+        "ricos_al_dia": 0.6073353706884097,
+        "con_liquidez": 0.18744949739973435
+      },
+      "cev_estacionario_pct": -0.08736332541548851
+    }
+  }
+}

@@ -54,11 +54,16 @@ def tablas_del_mazo(tablas, actualizar):
 
 def agregados():
     niveles = series_eeuu(por_persona=False)
+    # Empleo y jornada del mismo sector empresarial no agrícola que las horas (H = E·h).
+    # La jornada implícita reproduce el índice PRS85006023 salvo redondeo.
+    jornada = pd.read_csv(DATA / "PRS85006023.csv", index_col=0, parse_dates=[0]).PRS85006023
+    np.testing.assert_allclose(niveles.h_ena.diff().iloc[1:],
+                               np.log(jornada).diff().reindex(niveles.index).iloc[1:], atol=5e-5)
     resultados = {}
     for etiqueta, filtro in [("HP", hp), ("Hamilton", hamilton_cycle), ("dlog", lambda x: x.diff())]:
         x = niveles.apply(filtro).dropna()
         sy = x.y.std()
-        for v in ["y", "c", "i", "l", "e", "h_e"]:
+        for v in ["y", "c", "i", "l", "e_ena", "h_ena"]:
             resultados[etiqueta, v] = (len(x), 100*sy if v == "y" else x[v].std()/sy, x[v].corr(x.y))
         resultados[etiqueta, "rho1_y"] = (len(x), x.y.autocorr(), np.nan)
         resultados[etiqueta, "rho_prod_l"] = (len(x), x["prod"].corr(x.l), np.nan)
@@ -66,9 +71,9 @@ def agregados():
     df.index = pd.MultiIndex.from_tuples(df.index, names=["filtro", "serie"])
     df.to_csv(OUT / "momentos_pib_agregado.csv")
     nombres = ["PIB real agregado ($\\sigma_y$ en \\%)", "Consumo real", "Inversión real",
-               "Horas trabajadas", "Empleo", "Horas por ocupado (proxy)"]
+               "Horas trabajadas", "Empleo", "Horas por ocupado"]
     cuerpo = []
-    for v, nombre in zip(["y", "c", "i", "l", "e", "h_e"], nombres):
+    for v, nombre in zip(["y", "c", "i", "l", "e_ena", "h_ena"], nombres):
         valores = [f"{n:.3f}" for f in ["HP", "Hamilton", "dlog"] for n in resultados[f, v][1:]]
         cuerpo.append([nombre, *valores])
     for v, lab in [("rho1_y", r"\midrule $\rho_1(y)$"), ("rho_prod_l", r"$\rho(\mathrm{productividad},l)$")]:
@@ -223,8 +228,11 @@ def impulsos():
 def paises():
     d = pd.read_csv(DATA / "wedges_bca_slim.csv", parse_dates=["date"])
     assert set(d.code) == set(PAISES)
-    amplio = pd.read_csv(DATA / "wedges_panel_BGP_clean_nu2.csv", usecols=["code","use_hours"])
-    cobertura = amplio.groupby("code").use_hours
+    # Sin horas privadas de las cuentas trimestrales, las horas por ocupado vienen de
+    # otra fuente (scripts/horas_por_ocupado_a4.py). Sin horas en la serie usada no hay
+    # eficiencia ni trabajo: Nueva Zelanda (serie de la OCDE desde 2009) queda vacía (---).
+    amplio = pd.read_csv(DATA / "wedges_panel_BGP_clean_nu2.csv", usecols=["code","use_privH"])
+    cobertura = amplio.groupby("code").use_privH
     assert cobertura.nunique().eq(1).all()
     horas = cobertura.first()
     d = d.set_index(["code", d.date.dt.year, d.date.dt.quarter])[["cunaA", "cunaL", "cunaX"]]
@@ -234,10 +242,11 @@ def paises():
         fila = [code, pais, int(horas[code] == 0)]
         for base, fin in [(2006, 2009), (2019, 2020)]:
             cambios = d.xs((code, fin), level=("code", "year")) - d.xs((code, base), level=("code", "year"))
-            assert (cambios.count().iloc[:2] == 4).all() and cambios.cunaX.count() >= 2
-            fila.extend([*cambios.mean(), cambios.cunaX.count()])
+            n = cambios.count()
+            assert n.iloc[:2].isin([0, 4]).all() and n.cunaX >= 2
+            fila.extend([*cambios.mean().where(n > 0), n.cunaX])
         filas_paises.append(fila)
-    cols = ["code", "pais", "horas_aproximadas", "A_09","L_09","X_09","nX_09",
+    cols = ["code", "pais", "horas_otra_fuente", "A_09","L_09","X_09","nX_09",
             "A_20","L_20","X_20","nX_20"]
     df = pd.DataFrame(filas_paises, columns=cols)
     df.to_csv(OUT / "cunas_dos_crisis_33_paises.csv", index=False)
@@ -245,9 +254,9 @@ def paises():
     for j in range(3):
         cuerpo = []
         for r in df.iloc[11*j:11*(j+1)].itertuples():
-            nums = ["$" + f"{0. if abs(x)<.05 else x:.1f}" + "$"
+            nums = ["---" if np.isnan(x) else "$" + f"{0. if abs(x)<.05 else x:.1f}" + "$"
                     for x in [r.A_09,r.L_09,r.X_09,r.A_20,r.L_20,r.X_20]]
-            nombre = r.pais + (r"\textsuperscript{*}" if r.horas_aproximadas else "")
+            nombre = r.pais + (r"\textsuperscript{*}" if r.horas_otra_fuente else "")
             cuerpo.append([nombre, *nums])
         tablas[f"paises_{j+1}"] = cuerpo
     return tablas

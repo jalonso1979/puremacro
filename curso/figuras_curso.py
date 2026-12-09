@@ -455,10 +455,10 @@ _FICHAS = {
     "klems_labor_share.csv": (
         "EU KLEMS via puremacro.klems", "national_accounts.csv (cache local)"),
     # Panel de momentos KORV (Krusell-Ohanian-Rios-Rull-Violante 2000) que
-    # leen el bloque 05 de Slides02 y las notas de Slides04/Slides07; copiado
-    # al paquete congelado el 12-oct-2026 tal cual, sin recalcular.
+    # leen los Mazos 1 y 2; reconstruido el 8-dic-2026 desde EU-KLEMS 2023 con
+    # scripts/construir_panel_korv.py (deflactor del consumo, EUA y 2008).
     "korv_panel_klems.csv": (
-        "EU KLEMS 2023 via puremacro.klems (precomputado offline)",
+        "EU KLEMS 2023 via puremacro.klems + OCDE (scripts/construir_panel_korv.py)",
         "load_klems_panel, industria TOT -> momentos KORV anuales "
         "(dlog_ls_lu, dlog_ws_wu, dlog_ke_lu, ...); 25 economias, 1996-2021"),
     "ilostat_urate_mex_usa.csv": (
@@ -536,6 +536,13 @@ _FICHAS = {
         "Contabilidad del ciclo economico del proyecto (panel crudo)",
         "panel BGP limpio, nu=2; origen de wedges_bca_slim.csv y "
         "wedges_bca_curso.csv"),
+    # Horas por ocupado de los siete paises que el panel llenaba con 480 horas
+    # fijas (AUS, CHE, GBR, JPN, KOR, NZL, USA); EUA usa PRS85006023. Las aplica
+    # scripts/horas_por_ocupado_a4.py, que reescribe los cuatro wedges_*.csv.
+    "horas_por_ocupado_insumos.csv": (
+        "Horas y ocupados de seis países; fuentes en dataflow_id",
+        "OCDE DF_QNA_BY_ACTIVITY_EMPDC GBR+NZL; Eurostat namq_10_a10_e CH; ABS 6202.0 "
+        "A84426277X y A84423043C; e-Stat 000032189777; OIT DF_HOW_TEMP_SEX_NB KOR"),
     "enoe_stocks_monthly.parquet": (
         "ENOE/INEGI procesada (parquet del proyecto)", "stocks mensuales"),
     "enoe_stocks_monthly.csv": (
@@ -5937,15 +5944,15 @@ def fig_eficiencia_matching(refresh: bool = False) -> None:
 
 
 
-# ranura: tercio  usos: Slides08mav.tex (marco 48, «Mini-proyecto: ¿está la IA moviendo ya el mercado laboral?») y Slides05mav.tex (marco 45, también «tercio»)
+# ranura: media  usos: Slides08mav.tex (marco 52, «Ejercicio aplicado: exposición a la IA y desempleo estatal»; su ejercicio es el marco 53)
 def fig_ia_event_study(refresh: bool = False) -> None:
     """30. Event study estatal de IA: LP de panel alrededor de nov. 2022.
 
     x_{s,t} = z(exposición IA 2019) × 1{t = nov. 2022}: los β_h de
     panel_lp (FE de estado y de mes, EE cluster por estado) son el cambio
     diferencial del desempleo desde oct. 2022 por +1 d.e. de exposición;
-    h < 0 son las pre-tendencias. Es la figura del proyecto final: los
-    alumnos la reconstruyen con lp.panel_lp.
+    h < 0 son las pre-tendencias. Los alumnos la reconstruyen con
+    lp.panel_lp en el ejercicio que la sigue en Slides08.
 
     DIBUJO: ranura «media», sin título ni nota de fuente; el evento, la
     banda y las pre-tendencias en NOTA. NO cabe en «tercio» (1,75 in): la
@@ -10838,6 +10845,10 @@ def fig_a6_ks_irfs(refresh: bool = False) -> None:
 # OJO notación: el panel usa desutilidad del trabajo psi·h^{1+nu}/(1+nu)
 # (nu = inversa de la elasticidad de Frisch), no la curvatura del ocio del
 # modelo de A4. Se declara en el pie de la figura.
+# El constructor ponía H = 480·EMP donde no había horas trimestrales en toda la
+# muestra (AUS, CHE, GBR, JPN, KOR, NZL, USA): ahí -logS se reducía a log(C/Y).
+# Desde el 8-dic-2026 esos siete usan horas por ocupado observadas
+# (scripts/horas_por_ocupado_a4.py); EUA, las del sector empresarial no agrícola.
 PANEL_CUNAS = (DATA / "wedges_panel_BGP_clean_nu2.csv").resolve()
 AGREGADOS_UE = ("EA20", "EU27", "EU27_2020")
 
@@ -11744,12 +11755,12 @@ def fig_b2_nk_3eq_irfs(refresh: bool = False) -> None:
 
     fig, axes = plt.subplots(1, 3, figsize=LAMINA["ancha"], layout="constrained")
     specs = [
-        (axes[0], "monetario", "A. Choque monetario", (-0.78, 0.90),
+        (axes[0], "monetario", "A. Choque monetario", (-0.92, 0.90),
          {"i": (1.0, 3.6, 0.45), "y": (2.0, 4.5, -0.05), "pi": (1.0, 4.0, -0.58)}),
         (axes[1], "demanda", "B. Demanda (+rⁿ)", (-0.25, 0.90),
-         {"y": (0.0, 2.8, 0.68), "pi": (0.0, 5.2, 0.44), "i": (1.0, 5.5, 0.12)}),
-        (axes[2], "oferta", "C. Costos (+u)", (-0.98, 2.85),
-         {"pi": (0.0, 3.6, 2.15), "i": (1.0, 5.0, 1.15), "y": (2.0, 5.0, -0.74)}),
+         {"y": (0.0, 2.8, 0.76), "pi": (3.0, 5.0, -0.17), "i": (1.0, 5.5, 0.12)}),
+        (axes[2], "oferta", "C. Costos (+u)", (-0.85, 2.50),
+         {"pi": (0.0, 3.6, 2.15), "i": (1.0, 5.0, 1.15), "y": (2.0, 5.0, -0.70)}),
     ]
     for ax, clave, titulo, ylim, pos in specs:
         y = np.array(d[clave]["y_gap"][:13])
@@ -11979,13 +11990,13 @@ def fig_b2_beveridge_equilibrio(refresh: bool = False) -> None:
 
     # Panel A: equilibrio DMP teórico en (u, v)
     ug = np.array(be["u_grid_pct"])
-    v_100 = np.array(be["v_curva_Am100_pct"])
-    v_080 = np.array(be["v_curva_Am080_pct"])
+    v_base = np.array(be["v_curva_Am_base_pct"])
+    v_baja = np.array(be["v_curva_Am_baja_pct"])
     eq = be["equilibrios"]
 
-    ax1.plot(ug, v_100, **S1, zorder=4)
-    ax1.plot(ug, v_080, **S2, zorder=3)
-    u_ray = np.linspace(0.0, 6.6, 50)
+    ax1.plot(ug, v_base, **S1, zorder=4)
+    ax1.plot(ug, v_baja, **S2, zorder=3)
+    u_ray = np.linspace(0.0, 11.4, 50)
     for key, ls, col in [("base", ":", NOTA), ("recesion_A", "--", SPINE), ("eficiencia_Am", "-.", SPINE)]:
         th = float(eq[key]["theta"])
         ax1.plot(u_ray, th * u_ray, color=col, lw=0.85, ls=ls, zorder=1)
@@ -12007,12 +12018,12 @@ def fig_b2_beveridge_equilibrio(refresh: bool = False) -> None:
     ax1.annotate("", xy=(eq["eficiencia_Am"]["u_pct"], eq["eficiencia_Am"]["v_pct"]),
                  xytext=(eq["base"]["u_pct"], eq["base"]["v_pct"]),
                  arrowprops={**FLECHA, "color": TINTA, "lw": 1.0, "shrinkA": 4, "shrinkB": 4}, zorder=5)
-    ax1.annotate("BC ($A_m$=1.0)", xy=(5.6, 1.8), xytext=(5.5, 1.35), ha="center", va="top",
+    ax1.annotate(f"BC ($A_m$={be['A_m_base']:.2f})", xy=(10.5, 4.35), xytext=(10.5, 3.9), ha="center", va="top",
                  fontsize=6.3, color=TINTA).set_path_effects(halo)
-    ax1.annotate("BC' ($A_m$=0.8)", xy=(5.5, 3.0), xytext=(5.4, 3.65), ha="center", va="bottom",
+    ax1.annotate(f"BC' ($A_m$={be['A_m_baja']:.2f})", xy=(10.3, 6.95), xytext=(10.3, 7.45), ha="center", va="bottom",
                  fontsize=6.3, color=TEXTO).set_path_effects(halo)
-    ax1.set_xlim(1.8, 6.8)
-    ax1.set_ylim(0.6, 5.8)
+    ax1.set_xlim(4.9, 11.7)
+    ax1.set_ylim(3.0, 11.6)
     ax1.set_xlabel("Tasa de desempleo u (%)")
     ax1.set_ylabel("Tasa de vacantes v (%)")
     ax1.set_title("A. Equilibrio (u, v) en DMP")
@@ -12075,22 +12086,22 @@ def fig_b2_shimer_mecanismos(refresh: bool = False) -> None:
     ax1.plot(da, sh, **S3, zorder=2)
 
     ax1.annotate(f"Hall rígido (ε={dc['hall_rigido']['elasticidad_theta_A']:.0f})",
-                 xy=(da[-4], hr[-4]), xytext=(-1.2, 2.75), ha="right", va="center",
+                 xy=(da[-4], hr[-4]), xytext=(-2.55, 2.22), ha="left", va="center",
                  fontsize=6.2, color=TEXTO, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax1.annotate(f"Hagedorn–Manovskii (ε={dc['hagedorn_manovskii']['elasticidad_theta_A']:.1f})",
-                 xy=(da[-1], hm_alt[-1]), xytext=(-0.4, 2.28), ha="right", va="center",
+                 xy=(da[-1], hm_alt[-1]), xytext=(-2.55, 1.9), ha="left", va="center",
                  fontsize=6.2, color=TINTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax1.annotate(f"Hall–Milgrom (ε={dc['hall_milgrom']['elasticidad_theta_A']:.1f})",
-                 xy=(da[-1], hm_cr[-1]), xytext=(-0.2, 1.78), ha="right", va="center",
+                 xy=(da[-1], hm_cr[-1]), xytext=(-2.55, 1.52), ha="left", va="center",
                  fontsize=6.2, color=TINTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax1.annotate(f"Nash b=0.71 ({dc['nash_b71']['elasticidad_theta_A']:.1f})",
-                 xy=(da[-1], n71[-1]), xytext=(1.5, 0.72), ha="center", va="top",
+                 xy=(da[-1], n71[-1]), xytext=(0.9, 0.66), ha="center", va="top",
                  fontsize=6.1, color=NOTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
-    ax1.annotate(f"Shimer base ({dc['shimer']['elasticidad_theta_A']:.1f})",
-                 xy=(da[-2], sh[-2]), xytext=(2.4, 0.34), ha="center", va="top",
+    ax1.annotate(f"Shimer base ({dc['shimer']['elasticidad_theta_A']:.2f})",
+                 xy=(da[-2], sh[-2]), xytext=(2.0, 0.37), ha="center", va="top",
                  fontsize=6.1, color=NOTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
-    ax1.set_xlim(-4.1, 4.2)
-    ax1.set_ylim(0.1, 3.05)
+    ax1.set_xlim(-2.65, 2.7)
+    ax1.set_ylim(0.15, 2.4)
     ax1.set_xlabel("Choque de productividad ΔA (% EE)")
     ax1.set_ylabel("Tensión relativa θ / θ₀")
     ax1.set_title("A. Respuesta θ(A) por mecanismo")
@@ -12099,7 +12110,7 @@ def fig_b2_shimer_mecanismos(refresh: bool = False) -> None:
     ce = dc["curva_excedente"]
     bg = np.array(ce["b_grid"])
     eg50 = np.array(ce["elast_gamma_050"])
-    cota_ls = np.minimum(2.0 / (1.0 - bg), 28.0)
+    cota_ls = np.minimum(2.0 / (1.0 - bg), 31.0)
 
     ax2.axvspan(0.40, 0.74, color=BARRA_COLORES[2], alpha=0.35, zorder=1)
     ax2.plot(bg, cota_ls, **S2, zorder=2)
@@ -12117,15 +12128,15 @@ def fig_b2_shimer_mecanismos(refresh: bool = False) -> None:
                  ha="left", va="center", fontsize=6.2, color=TINTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax2.annotate("Cota 1/[φ(1−b)]", xy=(0.81, 10.5), xytext=(0.64, 10.8),
                  ha="right", va="center", fontsize=6.1, color=TEXTO, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
-    ax2.annotate("Nash flexible", xy=(0.85, 7.1), xytext=(0.74, 1.5),
+    ax2.annotate("Nash flexible", xy=(0.85, float(np.interp(0.85, bg, eg50))), xytext=(0.74, 1.5),
                  ha="left", va="center", fontsize=6.1, color=TINTA, arrowprops=FLECHA, zorder=6).set_path_effects(halo)
     ax2.annotate("Hagedorn–Manovskii\n(b=0.96)", xy=(0.955, dc["hagedorn_manovskii"]["elasticidad_theta_A"]),
-                 xytext=(0.79, 23.8), ha="center", va="center", fontsize=6.2, color=TINTA,
+                 xytext=(0.775, 26.4), ha="center", va="center", fontsize=6.2, color=TINTA,
                  arrowprops=FLECHA, zorder=6).set_path_effects(halo)
-    ax2.annotate("Costo procíclico\n(rango empírico)", xy=(0.42, 24.5), xytext=(0.42, 24.5),
+    ax2.annotate("Costo procíclico\n(rango empírico)", xy=(0.42, 27.3), xytext=(0.42, 27.3),
                  ha="left", va="top", fontsize=6.0, color=NOTA).set_path_effects(halo)
     ax2.set_xlim(0.38, 0.98)
-    ax2.set_ylim(0.0, 26.5)
+    ax2.set_ylim(0.0, 29.5)
     ax2.set_xlabel("Valor de no empleo b (A = 1)")
     ax2.set_ylabel("Elasticidad ε(θ, A)")
     ax2.set_title("B. Excedente fundamental A − b")
@@ -13757,7 +13768,7 @@ def fig_a2_korv_internacional(refresh: bool = False) -> None:
     ax1.scatter(x1, y1, s=16, color=NOTA, alpha=0.58, edgecolors="none", zorder=3)
     for cc, (dx, dy) in [
         ("DEU", (-4, 5)), ("SWE", (4, 4)), ("DNK", (-5, 4)),
-        ("FRA", (4, 3)), ("ESP", (4, -5)), ("GBR", (-5, 4)),
+        ("FRA", (3, 7)), ("ESP", (-5, -4)), ("GBR", (-5, 4)),
         ("NLD", (-5, -5)), ("ITA", (4, -4)), ("POL", (4, 4)), ("JPN", (-4, -5)),
     ]:
         if cc in df.index:
@@ -13787,19 +13798,22 @@ def fig_a2_korv_internacional(refresh: bool = False) -> None:
     ax2.plot(xg2, a2 + b2 * xg2, **{**S1, "linewidth": 1.3}, zorder=2)
     ax2.scatter(x2, y2, s=16, color=NOTA, alpha=0.58, edgecolors="none", zorder=3)
     for cc, (dx, dy) in [
-        ("USA", (5, 3)), ("GBR", (4, -5)), ("FRA", (-4, 4)),
-        ("DEU", (4, -5)), ("ESP", (4, 4)), ("IRL", (-5, 4)),
-        ("POL", (-5, -5)), ("ITA", (-5, 3)), ("GRC", (-5, 4)),
+        ("USA", (-5, 3)), ("GBR", (4, -5)), ("FRA", (5, 2)),
+        ("DEU", (-4, -5)), ("ESP", (-5, 4)), ("IRL", (-5, 4)),
+        ("POL", (-5, -1)), ("ITA", (14, -13)), ("GRC", (5, 0)),
     ]:
         if cc in df.index:
             rx, ry = float(df.loc[cc, "ann_pk_pc"]), float(df.loc[cc, "ann_ke_lu"])
             ax2.scatter([rx], [ry], s=24, color=TINTA, zorder=4)
             ha = "left" if dx >= 0 else "right"
+            # En el cúmulo central la etiqueta se aleja y una flecha la une a su punto.
+            flecha = {**FLECHA, "shrinkA": 1, "shrinkB": 3} if max(abs(dx), abs(dy)) > 8 else None
             ax2.annotate(cc, xy=(rx, ry), xytext=(dx, dy), textcoords="offset points",
-                         ha=ha, va="center", fontsize=6.0, color=TINTA, zorder=5).set_path_effects(halo)
-    ax2.text(-2.15, -1.75, "Cada punto es una media anual por país", ha="left", va="bottom",
+                         ha=ha, va="center", fontsize=6.0, color=TINTA, zorder=5,
+                         arrowprops=flecha).set_path_effects(halo)
+    ax2.text(-1.85, -1.75, "Cada punto es una media anual por país", ha="left", va="bottom",
              fontsize=5.8, color=TINTA).set_path_effects(halo)
-    ax2.set_xlim(-2.3, 2.1)
+    ax2.set_xlim(-1.9, 0.5)
     ax2.set_ylim(-2.1, 8.6)
     ax2.set_xlabel("Precio relativo, 100 × Δ log($P_K/P_C$)")
     ax2.set_ylabel("Inversión, 100 × Δ log($I_e/L_u$)")

@@ -74,7 +74,9 @@ def proyecciones(trabajo=False):
     )
 
 
-def varianza():
+def varianza(horas="diferencias"):
+    """FEVD del bloque de Fisher con agregados. horas="niveles": log-niveles, caso base de Fisher (2006)."""
+    assert horas in ("diferencias", "niveles"), horas
     us = pd.read_csv(DATA / "gali1999.csv", index_col="date", parse_dates=True)
     for c in ["PERIC", "GDPC1", "PCECC96", "GPDIC1"]:
         s = pd.read_csv(DATA / f"{c}.csv", index_col=0, parse_dates=True).iloc[:, 0]
@@ -95,6 +97,8 @@ def varianza():
         }
     )
     d = (100 * np.log(niveles)).diff().loc["1955":"2007"]
+    if horas == "niveles":
+        d["horas"] = 100 * np.log(niveles.horas).loc["1955":"2007"]
     assert len(d) == 212 and d.notna().all().all()
     core, B, _ = largo_plazo(d.iloc[:, :3])
     B[:, 0] *= -1
@@ -124,6 +128,8 @@ def varianza():
     np.testing.assert_allclose(
         accumulated[:, :3, :3], (core.ma_rep(19) @ B).cumsum(axis=0), atol=1e-12
     )
+    if horas == "niveles":
+        accumulated[:, 2, :] = np.asarray(ma)[:, 2, :]  # las horas ya son un nivel
     s = np.cumsum(accumulated**2, axis=0)
     s = 100 * s / s.sum(axis=2, keepdims=True)
     rows = [
@@ -152,6 +158,7 @@ if __name__ == "__main__":
         (proyecciones(), "epu_paises_lp"),
         (proyecciones(True), "epu_paises_trabajo_lp"),
         (varianza(), "fisher_agregados_fevd"),
+        (varianza("niveles"), "fisher_agregados_fevd_niveles"),
     ]:
         d.to_csv(OUT / f"{nombre}.csv", index=False)
         print(d.round(2).to_string(index=False))

@@ -1,0 +1,1011 @@
+{
+  "ventana": "2023T1–2026T1",
+  "fuente": "INEGI, SDEMT trimestral, https://www.inegi.org.mx/programas/enoe/15ymas/#microdatos",
+  "metodo_original": "Pensions/scripts/build_enoe_risk_and_transitions.py, modelo agrupado. Datos de referencia históricos en Pensions/data/processed/enoe_risk_annual.json, SHA-256 0155bc9716c4b8b756eb595e2b94a9811bcaf9829b485458e8ed6a286a6bd54d.",
+  "variables": "Ingreso laboral positivo mensual y su valor por hora (ingocup/(hrsocup*52/12)); incluye cuenta propia salvo en hora_subordinados (pos_ocu=1).",
+  "control_salud": "La réplica conserva la codificación original del indicador IMSSISSSTE ∈ {1,2,3,5}. Según INEGI, 1–3 indican acceso, 4 sin acceso y 5 no especificado. La sensibilidad reestima el proceso con una categoría propia para no especificado. Diccionario INEGI, SDEMT, variable 102.",
+  "estimacion": "Ecuación salarial ponderada a edades 20–84, recorte por trimestre y edad quinquenal (p1–p99). Autocovarianzas respecto de la media residual conjunta por edad de origen 25–59 y rezago 0–4. FAC del origen pondera los pares válidos; el número de pares pondera el ajuste de los 35 momentos.",
+  "interpretacion": "Tipo individual fijo + AR(1) con varianza inicial a los 25 años + residuo i.i.d. (error de medición y movimientos genuinos de corta duración). Las cohortes entran como edades representativas en años cumplidos 27,32,…,57. En la raíz unitaria sólo se identifica la suma de las varianzas iniciales. El ingreso de quienes no trabajan o no responden se desconoce.",
+  "inferencia": "Percentiles del remuestreo simple de UPM con repetición. Recorte y regresión salarial fijos; se reestiman los 35 momentos y sus ponderadores en cada réplica. No se ajusta por estratos ni por selección. Los percentiles en la frontera son diagnósticos descriptivos.",
+  "especificaciones": {
+    "hora_ocupados": {
+      "resultado": "hora",
+      "solo_subordinados": false,
+      "personas_20_84": 635009,
+      "personas_origen_25_59": 492785,
+      "observaciones_20_84": 1378638,
+      "pct_salud_desconocida_ponderado": 0.18991114463777797,
+      "n_upm": 45823,
+      "ajuste": {
+        "rho_trimestral": 1.0,
+        "rho_anual": 1.0,
+        "sigma_anual": 0.04431952540004674,
+        "sd_inicial_total": 0.32908692317855925,
+        "sigma_ruido": 0.43113206877480176,
+        "var_tipo_fijo": null,
+        "var_estado_25": null,
+        "sse": 0.000108059318625504
+      },
+      "rejilla_pensiones": {
+        "rho_trimestral": 0.9999,
+        "rho_anual": 0.9996000599960001,
+        "sigma_anual": 0.04555225421280827,
+        "sd_inicial_total": 0.3289343584749229,
+        "sigma_ruido": 0.43110344215923957,
+        "var_tipo_fijo": 0.0,
+        "var_estado_25": 0.10819781218530909,
+        "sse": 0.00010843045093147413
+      },
+      "dado_rho_anual_995": {
+        "rho_trimestral": 0.9987476493904754,
+        "rho_anual": 0.9949999999999998,
+        "sigma_anual": 0.0578729677007675,
+        "sd_inicial_total": 0.32718009827620587,
+        "sigma_ruido": 0.4307724144027731,
+        "var_tipo_fijo": 0.0,
+        "var_estado_25": 0.10704681670802774,
+        "sse": 0.0001131301608688586
+      },
+      "sensibilidad_persistencia": {
+        "0.9": {
+          "rho_trimestral": 0.9740037464252967,
+          "rho_anual": 0.8999999999999999,
+          "sigma_anual": 0.14436417709688878,
+          "sd_inicial_total": 0.2964820841727544,
+          "sigma_ruido": 0.4257251985152843,
+          "var_tipo_fijo": 0.044772457734842744,
+          "var_estado_25": 0.04312916850057748,
+          "sse": 0.0002470105763384524
+        },
+        "0.96": {
+          "rho_trimestral": 0.989846400767953,
+          "rho_anual": 0.9599999999999997,
+          "sigma_anual": 0.1142461825823912,
+          "sd_inicial_total": 0.31508342541943213,
+          "sigma_ruido": 0.42813069932932774,
+          "var_tipo_fijo": 0.0,
+          "var_estado_25": 0.09927756497404286,
+          "sse": 0.0001656259788476539
+        },
+        "0.99": {
+          "rho_trimestral": 0.9974905699336811,
+          "rho_anual": 0.9900000000000001,
+          "sigma_anual": 0.06880705006380271,
+          "sd_inicial_total": 0.3252878642087313,
+          "sigma_ruido": 0.43040870664383113,
+          "var_tipo_fijo": 0.0,
+          "var_estado_25": 0.10581219460147799,
+          "sse": 0.00011907246450999105
+        },
+        "1.0": {
+          "rho_trimestral": 1.0,
+          "rho_anual": 1.0,
+          "sigma_anual": 0.04431952540004674,
+          "sd_inicial_total": 0.32908692317855925,
+          "sigma_ruido": 0.43113206877480176,
+          "var_tipo_fijo": null,
+          "var_estado_25": null,
+          "sse": 0.000108059318625504
+        }
+      },
+      "momentos": [
+        {
+          "edad": 25,
+          "rezago": 0,
+          "n": 168430,
+          "autocov": 0.28513933884507303
+        },
+        {
+          "edad": 25,
+          "rezago": 1,
+          "n": 71520,
+          "autocov": 0.12923453969249632
+        },
+        {
+          "edad": 25,
+          "rezago": 2,
+          "n": 45176,
+          "autocov": 0.12713684552372134
+        },
+        {
+          "edad": 25,
+          "rezago": 3,
+          "n": 25572,
+          "autocov": 0.11481340530931942
+        },
+        {
+          "edad": 25,
+          "rezago": 4,
+          "n": 10965,
+          "autocov": 0.12537098283646392
+        },
+        {
+          "edad": 30,
+          "rezago": 0,
+          "n": 176643,
+          "autocov": 0.30623233125636357
+        },
+        {
+          "edad": 30,
+          "rezago": 1,
+          "n": 79051,
+          "autocov": 0.13604811987918464
+        },
+        {
+          "edad": 30,
+          "rezago": 2,
+          "n": 50780,
+          "autocov": 0.1329437318192854
+        },
+        {
+          "edad": 30,
+          "rezago": 3,
+          "n": 29131,
+          "autocov": 0.13286563274566843
+        },
+        {
+          "edad": 30,
+          "rezago": 4,
+          "n": 12771,
+          "autocov": 0.12839571555960785
+        },
+        {
+          "edad": 35,
+          "rezago": 0,
+          "n": 169432,
+          "autocov": 0.31649312914734967
+        },
+        {
+          "edad": 35,
+          "rezago": 1,
+          "n": 76929,
+          "autocov": 0.13867344306837767
+        },
+        {
+          "edad": 35,
+          "rezago": 2,
+          "n": 49903,
+          "autocov": 0.1381096495207803
+        },
+        {
+          "edad": 35,
+          "rezago": 3,
+          "n": 29087,
+          "autocov": 0.12941999773996946
+        },
+        {
+          "edad": 35,
+          "rezago": 4,
+          "n": 12875,
+          "autocov": 0.12912259762447514
+        },
+        {
+          "edad": 40,
+          "rezago": 0,
+          "n": 164340,
+          "autocov": 0.32214665860255715
+        },
+        {
+          "edad": 40,
+          "rezago": 1,
+          "n": 74229,
+          "autocov": 0.1385099206751227
+        },
+        {
+          "edad": 40,
+          "rezago": 2,
+          "n": 48878,
+          "autocov": 0.1335369693351204
+        },
+        {
+          "edad": 40,
+          "rezago": 3,
+          "n": 28578,
+          "autocov": 0.13457025428420993
+        },
+        {
+          "edad": 40,
+          "rezago": 4,
+          "n": 12671,
+          "autocov": 0.13054607319727948
+        },
+        {
+          "edad": 45,
+          "rezago": 0,
+          "n": 154479,
+          "autocov": 0.33545786462859434
+        },
+        {
+          "edad": 45,
+          "rezago": 1,
+          "n": 70356,
+          "autocov": 0.14086674401671975
+        },
+        {
+          "edad": 45,
+          "rezago": 2,
+          "n": 46132,
+          "autocov": 0.14012337634124036
+        },
+        {
+          "edad": 45,
+          "rezago": 3,
+          "n": 27355,
+          "autocov": 0.13846114816250485
+        },
+        {
+          "edad": 45,
+          "rezago": 4,
+          "n": 12249,
+          "autocov": 0.1359510769587844
+        },
+        {
+          "edad": 50,
+          "rezago": 0,
+          "n": 144751,
+          "autocov": 0.3543124400947844
+        },
+        {
+          "edad": 50,
+          "rezago": 1,
+          "n": 64311,
+          "autocov": 0.1541048078678051
+        },
+        {
+          "edad": 50,
+          "rezago": 2,
+          "n": 42337,
+          "autocov": 0.15002317917067015
+        },
+        {
+          "edad": 50,
+          "rezago": 3,
+          "n": 24782,
+          "autocov": 0.14242164079598468
+        },
+        {
+          "edad": 50,
+          "rezago": 4,
+          "n": 10995,
+          "autocov": 0.1500140276584485
+        },
+        {
+          "edad": 55,
+          "rezago": 0,
+          "n": 108178,
+          "autocov": 0.3834052394347127
+        },
+        {
+          "edad": 55,
+          "rezago": 1,
+          "n": 47109,
+          "autocov": 0.16392404387950688
+        },
+        {
+          "edad": 55,
+          "rezago": 2,
+          "n": 30853,
+          "autocov": 0.16798000947241046
+        },
+        {
+          "edad": 55,
+          "rezago": 3,
+          "n": 18121,
+          "autocov": 0.16593173485872867
+        },
+        {
+          "edad": 55,
+          "rezago": 4,
+          "n": 7984,
+          "autocov": 0.16939304081917095
+        }
+      ],
+      "bootstrap_rho_fijo_995": {
+        "sigma_anual": [
+          0.056028911454935354,
+          0.05983063297827792
+        ],
+        "sigma_ruido": [
+          0.4280395530081778,
+          0.4335310864654135
+        ],
+        "var_55_59_menos_25_29": [
+          0.09046097804200003,
+          0.10678019145310909
+        ]
+      },
+      "bootstrap_rho_estimado": {
+        "rho_anual": [
+          1.0,
+          1.0
+        ],
+        "sigma_anual": [
+          0.0420045565971903,
+          0.046761734605731846
+        ],
+        "sigma_ruido": [
+          0.42840454666709216,
+          0.43388940946041593
+        ]
+      },
+      "replicas_raiz_unitaria": 299,
+      "replicas": 299,
+      "sensibilidad_salud_desconocida_separada": {
+        "rho_trimestral": 1.0,
+        "rho_anual": 1.0,
+        "sigma_anual": 0.044328844193083514,
+        "sd_inicial_total": 0.3290241689944833,
+        "sigma_ruido": 0.431105832061028,
+        "var_tipo_fijo": null,
+        "var_estado_25": null,
+        "sse": 0.000108045530426655
+      }
+    },
+    "mensual_ocupados": {
+      "resultado": "mensual",
+      "solo_subordinados": false,
+      "personas_20_84": 644467,
+      "personas_origen_25_59": 499899,
+      "observaciones_20_84": 1429742,
+      "pct_salud_desconocida_ponderado": 0.18960185943963076,
+      "n_upm": 45832,
+      "ajuste": {
+        "rho_trimestral": 1.0,
+        "rho_anual": 1.0,
+        "sigma_anual": 0.05875555800681818,
+        "sd_inicial_total": 0.31943116446965925,
+        "sigma_ruido": 0.429594157655428,
+        "var_tipo_fijo": null,
+        "var_estado_25": null,
+        "sse": 0.00015786815573902273
+      },
+      "rejilla_pensiones": {
+        "rho_trimestral": 0.9999,
+        "rho_anual": 0.9996000599960001,
+        "sigma_anual": 0.059810456547059,
+        "sd_inicial_total": 0.3191039684860355,
+        "sigma_ruido": 0.42956312111377215,
+        "var_tipo_fijo": 0.0,
+        "var_estado_25": 0.10182734270353674,
+        "sse": 0.00015847845635684658
+      },
+      "dado_rho_anual_995": {
+        "rho_trimestral": 0.9987476493904754,
+        "rho_anual": 0.9949999999999998,
+        "sigma_anual": 0.07082110845152834,
+        "sd_inicial_total": 0.315320719568073,
+        "sigma_ruido": 0.42920355588447295,
+        "var_tipo_fijo": 0.0,
+        "var_estado_25": 0.09942715618892735,
+        "sse": 0.0001671136697875234
+      },
+      "sensibilidad_persistencia": {
+        "0.9": {
+          "rho_trimestral": 0.9740037464252967,
+          "rho_anual": 0.8999999999999999,
+          "sigma_anual": 0.1776832731211734,
+          "sd_inicial_total": 0.2519190043003869,
+          "sigma_ruido": 0.42149968075139865,
+          "var_tipo_fijo": 0.01607716368942928,
+          "var_estado_25": 0.047386021038269076,
+          "sse": 0.0005744204543068832
+        },
+        "0.96": {
+          "rho_trimestral": 0.989846400767953,
+          "rho_anual": 0.9599999999999997,
+          "sigma_anual": 0.1263005185731944,
+          "sd_inicial_total": 0.2881171682431374,
+          "sigma_ruido": 0.4262797776004463,
+          "var_tipo_fijo": 0.0,
+          "var_estado_25": 0.08301150263644431,
+          "sse": 0.000305928568286092
+        },
+        "0.99": {
+          "rho_trimestral": 0.9974905699336811,
+          "rho_anual": 0.9900000000000001,
+          "sigma_anual": 0.08110805048102697,
+          "sd_inicial_total": 0.31119510093570446,
+          "sigma_ruido": 0.4288069202637771,
+          "var_tipo_fijo": 0.0,
+          "var_estado_25": 0.09684239084638328,
+          "sse": 0.00017973653420927464
+        },
+        "1.0": {
+          "rho_trimestral": 1.0,
+          "rho_anual": 1.0,
+          "sigma_anual": 0.05875555800681818,
+          "sd_inicial_total": 0.31943116446965925,
+          "sigma_ruido": 0.429594157655428,
+          "var_tipo_fijo": null,
+          "var_estado_25": null,
+          "sse": 0.00015786815573902273
+        }
+      },
+      "momentos": [
+        {
+          "edad": 25,
+          "rezago": 0,
+          "n": 173531,
+          "autocov": 0.2786528499471383
+        },
+        {
+          "edad": 25,
+          "rezago": 1,
+          "n": 75834,
+          "autocov": 0.12947198261811968
+        },
+        {
+          "edad": 25,
+          "rezago": 2,
+          "n": 47999,
+          "autocov": 0.12499359440505643
+        },
+        {
+          "edad": 25,
+          "rezago": 3,
+          "n": 27102,
+          "autocov": 0.12055675562158477
+        },
+        {
+          "edad": 25,
+          "rezago": 4,
+          "n": 11575,
+          "autocov": 0.12121724550427772
+        },
+        {
+          "edad": 30,
+          "rezago": 0,
+          "n": 182680,
+          "autocov": 0.3056329706136894
+        },
+        {
+          "edad": 30,
+          "rezago": 1,
+          "n": 84558,
+          "autocov": 0.1400867030690737
+        },
+        {
+          "edad": 30,
+          "rezago": 2,
+          "n": 54368,
+          "autocov": 0.1371945437395286
+        },
+        {
+          "edad": 30,
+          "rezago": 3,
+          "n": 31208,
+          "autocov": 0.13656970686707082
+        },
+        {
+          "edad": 30,
+          "rezago": 4,
+          "n": 13579,
+          "autocov": 0.12552716957032276
+        },
+        {
+          "edad": 35,
+          "rezago": 0,
+          "n": 175851,
+          "autocov": 0.32347941733582414
+        },
+        {
+          "edad": 35,
+          "rezago": 1,
+          "n": 82637,
+          "autocov": 0.15430691631463084
+        },
+        {
+          "edad": 35,
+          "rezago": 2,
+          "n": 53794,
+          "autocov": 0.1522418274415402
+        },
+        {
+          "edad": 35,
+          "rezago": 3,
+          "n": 31329,
+          "autocov": 0.14497959165999205
+        },
+        {
+          "edad": 35,
+          "rezago": 4,
+          "n": 13831,
+          "autocov": 0.14805207567614925
+        },
+        {
+          "edad": 40,
+          "rezago": 0,
+          "n": 170567,
+          "autocov": 0.34115453357047143
+        },
+        {
+          "edad": 40,
+          "rezago": 1,
+          "n": 79871,
+          "autocov": 0.15876574672735783
+        },
+        {
+          "edad": 40,
+          "rezago": 2,
+          "n": 52702,
+          "autocov": 0.1545216701092329
+        },
+        {
+          "edad": 40,
+          "rezago": 3,
+          "n": 30822,
+          "autocov": 0.14446780226469716
+        },
+        {
+          "edad": 40,
+          "rezago": 4,
+          "n": 13583,
+          "autocov": 0.14566851681009313
+        },
+        {
+          "edad": 45,
+          "rezago": 0,
+          "n": 160787,
+          "autocov": 0.36549159941999526
+        },
+        {
+          "edad": 45,
+          "rezago": 1,
+          "n": 76076,
+          "autocov": 0.17200417612982638
+        },
+        {
+          "edad": 45,
+          "rezago": 2,
+          "n": 50017,
+          "autocov": 0.16834322579199457
+        },
+        {
+          "edad": 45,
+          "rezago": 3,
+          "n": 29594,
+          "autocov": 0.1579114346307118
+        },
+        {
+          "edad": 45,
+          "rezago": 4,
+          "n": 13212,
+          "autocov": 0.16329138809134436
+        },
+        {
+          "edad": 50,
+          "rezago": 0,
+          "n": 150985,
+          "autocov": 0.38477411558129904
+        },
+        {
+          "edad": 50,
+          "rezago": 1,
+          "n": 69799,
+          "autocov": 0.18525322811959272
+        },
+        {
+          "edad": 50,
+          "rezago": 2,
+          "n": 46109,
+          "autocov": 0.1754717298996787
+        },
+        {
+          "edad": 50,
+          "rezago": 3,
+          "n": 26976,
+          "autocov": 0.17569098559591442
+        },
+        {
+          "edad": 50,
+          "rezago": 4,
+          "n": 11908,
+          "autocov": 0.18033991246825495
+        },
+        {
+          "edad": 55,
+          "rezago": 0,
+          "n": 113077,
+          "autocov": 0.4305217258329421
+        },
+        {
+          "edad": 55,
+          "rezago": 1,
+          "n": 51308,
+          "autocov": 0.20369074580485663
+        },
+        {
+          "edad": 55,
+          "rezago": 2,
+          "n": 33685,
+          "autocov": 0.20254305581634643
+        },
+        {
+          "edad": 55,
+          "rezago": 3,
+          "n": 19744,
+          "autocov": 0.19539325642911298
+        },
+        {
+          "edad": 55,
+          "rezago": 4,
+          "n": 8670,
+          "autocov": 0.21302872911051124
+        }
+      ],
+      "bootstrap_rho_fijo_995": {
+        "sigma_anual": [
+          0.06922859033089887,
+          0.07260709880697946
+        ],
+        "sigma_ruido": [
+          0.42639065489364225,
+          0.4321717400184823
+        ],
+        "var_55_59_menos_25_29": [
+          0.14264867921948968,
+          0.1614487176272851
+        ]
+      },
+      "bootstrap_rho_estimado": {
+        "rho_anual": [
+          1.0,
+          1.0
+        ],
+        "sigma_anual": [
+          0.057063396914672174,
+          0.06073819590631376
+        ],
+        "sigma_ruido": [
+          0.42678587700384535,
+          0.43255758267294164
+        ]
+      },
+      "replicas_raiz_unitaria": 297,
+      "replicas": 299,
+      "sensibilidad_salud_desconocida_separada": {
+        "rho_trimestral": 1.0,
+        "rho_anual": 1.0,
+        "sigma_anual": 0.058759593162882325,
+        "sd_inicial_total": 0.3194233673002036,
+        "sigma_ruido": 0.4295265896276742,
+        "var_tipo_fijo": null,
+        "var_estado_25": null,
+        "sse": 0.00015800957322540914
+      }
+    },
+    "hora_subordinados": {
+      "resultado": "hora",
+      "solo_subordinados": true,
+      "personas_20_84": 484076,
+      "personas_origen_25_59": 383034,
+      "observaciones_20_84": 1017214,
+      "pct_salud_desconocida_ponderado": 0.24602455119501643,
+      "n_upm": 45477,
+      "ajuste": {
+        "rho_trimestral": 0.965,
+        "rho_anual": 0.8671800006249999,
+        "sigma_anual": 0.10748732087874684,
+        "sd_inicial_total": 0.30696903883755594,
+        "sigma_ruido": 0.3298634386226238,
+        "var_tipo_fijo": 0.06247317148051212,
+        "var_estado_25": 0.031756819324340796,
+        "sse": 1.0909976418507097e-05
+      },
+      "rejilla_pensiones": {
+        "rho_trimestral": 0.965,
+        "rho_anual": 0.8671800006249999,
+        "sigma_anual": 0.10748732087874684,
+        "sd_inicial_total": 0.30696903883755594,
+        "sigma_ruido": 0.3298634386226238,
+        "var_tipo_fijo": 0.06247317148051212,
+        "var_estado_25": 0.031756819324340796,
+        "sse": 1.0909976418507097e-05
+      },
+      "dado_rho_anual_995": {
+        "rho_trimestral": 0.9987476493904754,
+        "rho_anual": 0.9949999999999998,
+        "sigma_anual": 0.03678335333361349,
+        "sd_inicial_total": 0.3157361011759347,
+        "sigma_ruido": 0.3337341709910474,
+        "var_tipo_fijo": 0.0,
+        "var_estado_25": 0.09968928558578007,
+        "sse": 1.1697713751779592e-05
+      },
+      "sensibilidad_persistencia": {
+        "0.9": {
+          "rho_trimestral": 0.9740037464252967,
+          "rho_anual": 0.8999999999999999,
+          "sigma_anual": 0.10803966549778879,
+          "sd_inicial_total": 0.3106160589422995,
+          "sigma_ruido": 0.3299047376103573,
+          "var_tipo_fijo": 0.0479077271160686,
+          "var_estado_25": 0.04857460895677746,
+          "sse": 1.0946047761613757e-05
+        },
+        "0.96": {
+          "rho_trimestral": 0.989846400767953,
+          "rho_anual": 0.9599999999999997,
+          "sigma_anual": 0.0931226614672548,
+          "sd_inicial_total": 0.31537995471388647,
+          "sigma_ruido": 0.33112249474474165,
+          "var_tipo_fijo": 0.0,
+          "var_estado_25": 0.09946451583533307,
+          "sse": 1.117927802313667e-05
+        },
+        "0.99": {
+          "rho_trimestral": 0.9974905699336811,
+          "rho_anual": 0.9900000000000001,
+          "sigma_anual": 0.048968298062200974,
+          "sd_inicial_total": 0.31570869235234067,
+          "sigma_ruido": 0.3333693006747256,
+          "var_tipo_fijo": 0.0,
+          "var_estado_25": 0.09967197842682489,
+          "sse": 1.1602756330789219e-05
+        },
+        "1.0": {
+          "rho_trimestral": 1.0,
+          "rho_anual": 1.0,
+          "sigma_anual": 0.0175610850816114,
+          "sd_inicial_total": 0.3157524695904649,
+          "sigma_ruido": 0.33409644390774007,
+          "var_tipo_fijo": null,
+          "var_estado_25": null,
+          "sse": 1.1799577129186106e-05
+        }
+      },
+      "momentos": [
+        {
+          "edad": 25,
+          "rezago": 0,
+          "n": 141679,
+          "autocov": 0.20870240566199283
+        },
+        {
+          "edad": 25,
+          "rezago": 1,
+          "n": 58297,
+          "autocov": 0.10245164531113639
+        },
+        {
+          "edad": 25,
+          "rezago": 2,
+          "n": 36519,
+          "autocov": 0.09759074122274188
+        },
+        {
+          "edad": 25,
+          "rezago": 3,
+          "n": 20439,
+          "autocov": 0.09121272399384847
+        },
+        {
+          "edad": 25,
+          "rezago": 4,
+          "n": 8632,
+          "autocov": 0.10230410370014723
+        },
+        {
+          "edad": 30,
+          "rezago": 0,
+          "n": 140282,
+          "autocov": 0.21481825061485013
+        },
+        {
+          "edad": 30,
+          "rezago": 1,
+          "n": 60571,
+          "autocov": 0.10699816495695384
+        },
+        {
+          "edad": 30,
+          "rezago": 2,
+          "n": 38623,
+          "autocov": 0.10489215040524587
+        },
+        {
+          "edad": 30,
+          "rezago": 3,
+          "n": 21937,
+          "autocov": 0.10319927260610663
+        },
+        {
+          "edad": 30,
+          "rezago": 4,
+          "n": 9522,
+          "autocov": 0.10189125728435193
+        },
+        {
+          "edad": 35,
+          "rezago": 0,
+          "n": 129702,
+          "autocov": 0.2196243978341031
+        },
+        {
+          "edad": 35,
+          "rezago": 1,
+          "n": 56859,
+          "autocov": 0.10630312934746015
+        },
+        {
+          "edad": 35,
+          "rezago": 2,
+          "n": 36713,
+          "autocov": 0.10647057113201348
+        },
+        {
+          "edad": 35,
+          "rezago": 3,
+          "n": 21306,
+          "autocov": 0.10259834036734004
+        },
+        {
+          "edad": 35,
+          "rezago": 4,
+          "n": 9351,
+          "autocov": 0.10129989935404181
+        },
+        {
+          "edad": 40,
+          "rezago": 0,
+          "n": 122944,
+          "autocov": 0.2149700998327996
+        },
+        {
+          "edad": 40,
+          "rezago": 1,
+          "n": 53573,
+          "autocov": 0.10359401964829815
+        },
+        {
+          "edad": 40,
+          "rezago": 2,
+          "n": 34897,
+          "autocov": 0.10408825260414317
+        },
+        {
+          "edad": 40,
+          "rezago": 3,
+          "n": 20431,
+          "autocov": 0.10163782714505633
+        },
+        {
+          "edad": 40,
+          "rezago": 4,
+          "n": 9057,
+          "autocov": 0.10617912757719283
+        },
+        {
+          "edad": 45,
+          "rezago": 0,
+          "n": 110841,
+          "autocov": 0.21501847789578027
+        },
+        {
+          "edad": 45,
+          "rezago": 1,
+          "n": 48687,
+          "autocov": 0.10376158594230556
+        },
+        {
+          "edad": 45,
+          "rezago": 2,
+          "n": 31575,
+          "autocov": 0.10211442205035835
+        },
+        {
+          "edad": 45,
+          "rezago": 3,
+          "n": 18600,
+          "autocov": 0.10214139826926802
+        },
+        {
+          "edad": 45,
+          "rezago": 4,
+          "n": 8221,
+          "autocov": 0.10241823155400546
+        },
+        {
+          "edad": 50,
+          "rezago": 0,
+          "n": 99360,
+          "autocov": 0.2171034751481363
+        },
+        {
+          "edad": 50,
+          "rezago": 1,
+          "n": 42779,
+          "autocov": 0.10807534156152805
+        },
+        {
+          "edad": 50,
+          "rezago": 2,
+          "n": 27891,
+          "autocov": 0.10607896371229833
+        },
+        {
+          "edad": 50,
+          "rezago": 3,
+          "n": 16297,
+          "autocov": 0.09996343049229547
+        },
+        {
+          "edad": 50,
+          "rezago": 4,
+          "n": 7252,
+          "autocov": 0.10561443097231442
+        },
+        {
+          "edad": 55,
+          "rezago": 0,
+          "n": 69949,
+          "autocov": 0.22781936807017247
+        },
+        {
+          "edad": 55,
+          "rezago": 1,
+          "n": 29638,
+          "autocov": 0.1123323545144582
+        },
+        {
+          "edad": 55,
+          "rezago": 2,
+          "n": 19088,
+          "autocov": 0.11535961459865271
+        },
+        {
+          "edad": 55,
+          "rezago": 3,
+          "n": 11141,
+          "autocov": 0.10860423578854904
+        },
+        {
+          "edad": 55,
+          "rezago": 4,
+          "n": 4867,
+          "autocov": 0.11103786178343628
+        }
+      ],
+      "bootstrap_rho_fijo_995": {
+        "sigma_anual": [
+          0.03458312284362716,
+          0.038500775718189106
+        ],
+        "sigma_ruido": [
+          0.3315478182452286,
+          0.33582576719017954
+        ],
+        "var_55_59_menos_25_29": [
+          0.013015989431943546,
+          0.0254577894057601
+        ]
+      },
+      "bootstrap_rho_estimado": {
+        "rho_anual": [
+          0.6933164306640625,
+          1.0
+        ],
+        "sigma_anual": [
+          0.015387921851134473,
+          0.1348994583986868
+        ],
+        "sigma_ruido": [
+          0.32648912968431215,
+          0.3353318536540219
+        ]
+      },
+      "replicas_raiz_unitaria": 63,
+      "replicas": 299,
+      "sensibilidad_salud_desconocida_separada": {
+        "rho_trimestral": 0.9675,
+        "rho_anual": 0.8762013031640626,
+        "sigma_anual": 0.1071192370112613,
+        "sd_inicial_total": 0.30795467137050175,
+        "sigma_ruido": 0.32987421499183156,
+        "var_tipo_fijo": 0.0596597350883052,
+        "var_estado_25": 0.03517634453060853,
+        "sse": 1.0980894586629043e-05
+      }
+    }
+  }
+}

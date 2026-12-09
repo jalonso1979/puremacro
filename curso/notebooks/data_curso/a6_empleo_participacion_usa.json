@@ -1,0 +1,418 @@
+{
+  "objetivos_scf_2022": {
+    "empleo": 0.7920914033235936,
+    "horas_ocupados": 42.63111293698267
+  },
+  "interpretacion": "Un adulto por hogar. b equivale al porcentaje indicado del ingreso laboral de una persona de productividad uno a la jornada media de un ocupado. Es una hipótesis de escala. No se presuponen horas de trabajo positivo para los no ocupados.",
+  "referencia": {
+    "nodos_activos": 600,
+    "nodos_z": 25,
+    "beta": 0.915667795771066,
+    "alpha": 0.42381685972213745,
+    "delta": 0.04700671136379242,
+    "rho": 0.911714,
+    "sigma": 0.138349,
+    "horas_disponibles": 80,
+    "fraccion_ingreso_casa": 0.25,
+    "casa": 0.18626571302461206,
+    "psi": 6.739282594839418,
+    "F": 0.19368798375878135,
+    "r": 0.07998426408290098,
+    "w": 1.3981579194515528,
+    "K": 3.423414117063157,
+    "L": 0.4227254414581849,
+    "Y": 1.025779621812246,
+    "K_sobre_Y": 3.3373777800489037,
+    "C": 0.9035824255511061,
+    "produccion_domestica": 0.03872624300392069,
+    "empleo": 0.7920914033233608,
+    "horas_entre_ocupados": 42.63111293697998,
+    "tasa_hogar_sin_empleo_sin_activos": 3.8739144486978225e-05,
+    "fraccion_sin_activos": 0.07605444596939316,
+    "residuos": {
+      "capital": 5.509814826609727e-12,
+      "salario": -9.536815781530095e-13,
+      "retorno": 1.1775302954930567e-13,
+      "bienes": -1.4459516917142423e-11,
+      "masa": -1.6064927166326015e-13,
+      "productividad_media": -1.6076029396572267e-13,
+      "masa_tope": 0.0,
+      "bellman": 9.667378009226013e-11,
+      "distribucion": 9.709594239737385e-14
+    },
+    "empleo_por_quintil_pct": [
+      98.73555366199528,
+      90.713763858875,
+      82.41699489307818,
+      71.36178439187353,
+      52.81760485590077
+    ],
+    "horas_ocupados_por_quintil": [
+      49.52783291746242,
+      45.00405573770985,
+      41.640214029743774,
+      38.0967458800616,
+      33.33567810054814
+    ],
+    "umbrales_horas_sin_programa": {
+      "todos": {
+        "masa": 0.9999999999998394,
+        "empleo": 0.792091403323488,
+        "fraccion_al_menos_20_h": 0.7920871570759533,
+        "fraccion_al_menos_40_h": 0.543561428885095
+      },
+      "quinto_de_menor_productividad": {
+        "masa": 0.20000000000000012,
+        "empleo": 0.7161197849049817,
+        "fraccion_al_menos_20_h": 0.7161197849049817,
+        "fraccion_al_menos_40_h": 0.6143747924263264
+      }
+    }
+  },
+  "sensibilidad": [
+    {
+      "nodos_activos": 350,
+      "nodos_z": 15,
+      "beta": 0.915667795771066,
+      "alpha": 0.42381685972213745,
+      "delta": 0.04700671136379242,
+      "rho": 0.911714,
+      "sigma": 0.138349,
+      "horas_disponibles": 80,
+      "fraccion_ingreso_casa": 0.25,
+      "casa": 0.18624219252731097,
+      "psi": 6.73758014740254,
+      "F": 0.19361669684638558,
+      "r": 0.08000606794662256,
+      "w": 1.3979813686036433,
+      "K": 3.4225972305642007,
+      "L": 0.4227505171471503,
+      "Y": 1.0257109332533594,
+      "K_sobre_Y": 3.3368048634407894,
+      "C": 0.9035472460232985,
+      "produccion_domestica": 0.0387213528902885,
+      "empleo": 0.7920914033236034,
+      "horas_entre_ocupados": 42.6311129369829,
+      "tasa_hogar_sin_empleo_sin_activos": 1.2354659521248707e-05,
+      "fraccion_sin_activos": 0.06909418693352362,
+      "residuos": {
+        "capital": -1.8252066524837574e-13,
+        "salario": 3.175237850427948e-14,
+        "retorno": -3.899658373995862e-15,
+        "bienes": -1.1297240920526974e-11,
+        "masa": -7.505107646466058e-14,
+        "productividad_media": -7.505107646466058e-14,
+        "masa_tope": 0.0,
+        "bellman": 9.636780262667344e-11,
+        "distribucion": 9.747758156208874e-14
+      },
+      "empleo_por_quintil_pct": [
+        98.76391133354893,
+        90.71219534189841,
+        82.42371642379211,
+        71.25689149928692,
+        52.88898706329513
+      ],
+      "horas_ocupados_por_quintil": [
+        49.54370196116577,
+        45.00787584280342,
+        41.628649544811424,
+        38.082063687726134,
+        33.337347436520794
+      ],
+      "umbrales_horas_sin_programa": {
+        "todos": {
+          "masa": 0.999999999999925,
+          "empleo": 0.7920914033236628,
+          "fraccion_al_menos_20_h": 0.792088197477402,
+          "fraccion_al_menos_40_h": 0.5411635117369509
+        },
+        "quinto_de_menor_productividad": {
+          "masa": 0.20000000000000018,
+          "empleo": 0.7142357242376719,
+          "fraccion_al_menos_20_h": 0.7142357242376719,
+          "fraccion_al_menos_40_h": 0.6145120827712081
+        }
+      }
+    },
+    {
+      "nodos_activos": 480,
+      "nodos_z": 25,
+      "beta": 0.915667795771066,
+      "alpha": 0.42381685972213745,
+      "delta": 0.04700671136379242,
+      "rho": 0.911714,
+      "sigma": 0.138349,
+      "horas_disponibles": 80,
+      "fraccion_ingreso_casa": 0.25,
+      "casa": 0.18626808805223177,
+      "psi": 6.740285664595161,
+      "F": 0.19366562329864057,
+      "r": 0.07998206275677268,
+      "w": 1.3981757470142397,
+      "K": 3.4234722189870324,
+      "L": 0.42271989806645666,
+      "Y": 1.0257792495818252,
+      "K_sobre_Y": 3.3374356328446533,
+      "C": 0.903579815928569,
+      "produccion_domestica": 0.03872673679243156,
+      "empleo": 0.7920914033241586,
+      "horas_entre_ocupados": 42.63111293698939,
+      "tasa_hogar_sin_empleo_sin_activos": 3.872226164695517e-05,
+      "fraccion_sin_activos": 0.07612407505227382,
+      "residuos": {
+        "capital": -1.2653877945467684e-11,
+        "salario": 2.190470027585434e-12,
+        "retorno": -2.704364510108803e-13,
+        "bienes": -1.4197587550057733e-11,
+        "masa": -1.602051824534101e-13,
+        "productividad_media": -1.603162047558726e-13,
+        "masa_tope": 0.0,
+        "bellman": 9.670064748945606e-11,
+        "distribucion": 9.540979117872439e-14
+      },
+      "empleo_por_quintil_pct": [
+        98.74185409812254,
+        90.72110939511406,
+        82.45713736650127,
+        71.33633054532358,
+        52.78927025706028
+      ],
+      "horas_ocupados_por_quintil": [
+        49.52727801033096,
+        45.00417153056522,
+        41.63976001808711,
+        38.09420604305618,
+        33.33308290672136
+      ],
+      "umbrales_horas_sin_programa": {
+        "todos": {
+          "masa": 0.9999999999998398,
+          "empleo": 0.7920914033242855,
+          "fraccion_al_menos_20_h": 0.7920871942588203,
+          "fraccion_al_menos_40_h": 0.5437540051019808
+        },
+        "quinto_de_menor_productividad": {
+          "masa": 0.2,
+          "empleo": 0.7161712025286856,
+          "fraccion_al_menos_20_h": 0.7161712025286856,
+          "fraccion_al_menos_40_h": 0.6147227794287561
+        }
+      }
+    },
+    {
+      "nodos_activos": 330,
+      "nodos_z": 35,
+      "beta": 0.915667795771066,
+      "alpha": 0.42381685972213745,
+      "delta": 0.04700671136379242,
+      "rho": 0.911714,
+      "sigma": 0.138349,
+      "horas_disponibles": 80,
+      "fraccion_ingreso_casa": 0.25,
+      "casa": 0.18625960293852564,
+      "psi": 6.74333183139723,
+      "F": 0.19369734372830805,
+      "r": 0.07998992760231186,
+      "w": 1.398112055587981,
+      "K": 3.422953219060132,
+      "L": 0.42270124545282783,
+      "Y": 1.0256872613384966,
+      "K_sobre_Y": 3.3372289469533456,
+      "C": 0.9035104600396638,
+      "produccion_domestica": 0.03872497266460361,
+      "empleo": 0.7920914033227878,
+      "horas_entre_ocupados": 42.631112936974375,
+      "tasa_hogar_sin_empleo_sin_activos": 5.729500174497687e-05,
+      "fraccion_sin_activos": 0.07854753576964267,
+      "residuos": {
+        "capital": 1.8627321907160876e-11,
+        "salario": -3.2243097081163796e-12,
+        "retorno": 3.98209243357428e-13,
+        "bienes": -1.6687456971808956e-11,
+        "masa": -8.004708007547379e-14,
+        "productividad_media": -7.971401316808624e-14,
+        "masa_tope": 1.1141855807484015e-99,
+        "bellman": 9.694911540236717e-11,
+        "distribucion": 9.619388618986591e-14
+      },
+      "empleo_por_quintil_pct": [
+        98.73779585988636,
+        90.74692814305985,
+        82.47341766545331,
+        71.38415459647408,
+        52.703405396541456
+      ],
+      "horas_ocupados_por_quintil": [
+        49.52043929704135,
+        45.00668522732614,
+        41.64523893011463,
+        38.09368539505628,
+        33.32234140434439
+      ],
+      "umbrales_horas_sin_programa": {
+        "todos": {
+          "masa": 0.99999999999992,
+          "empleo": 0.7920914033228512,
+          "fraccion_al_menos_20_h": 0.7920860514846899,
+          "fraccion_al_menos_40_h": 0.5452515280124972
+        },
+        "quinto_de_menor_productividad": {
+          "masa": 0.19999999999999996,
+          "empleo": 0.7149047156664216,
+          "fraccion_al_menos_20_h": 0.7149047156664216,
+          "fraccion_al_menos_40_h": 0.6155640451415846
+        }
+      }
+    },
+    {
+      "nodos_activos": 230,
+      "nodos_z": 15,
+      "beta": 0.915667795771066,
+      "alpha": 0.42381685972213745,
+      "delta": 0.04700671136379242,
+      "rho": 0.911714,
+      "sigma": 0.138349,
+      "horas_disponibles": 80,
+      "fraccion_ingreso_casa": 0.15,
+      "casa": 0.11174297736002399,
+      "psi": 6.9781243825330685,
+      "F": 0.28687487009623114,
+      "r": 0.08000968108572643,
+      "w": 1.3979521172742546,
+      "K": 3.3891988635025707,
+      "L": 0.418645904064102,
+      "Y": 1.0157307409107115,
+      "K_sobre_Y": 3.336709943881181,
+      "C": 0.8796479738035415,
+      "produccion_domestica": 0.02323232561137497,
+      "empleo": 0.7920914033235137,
+      "horas_entre_ocupados": 42.63111293698118,
+      "tasa_hogar_sin_empleo_sin_activos": 7.717722544950035e-10,
+      "fraccion_sin_activos": 0.06471180406931952,
+      "residuos": {
+        "capital": 1.2012613126444194e-12,
+        "salario": -2.0983215165415459e-13,
+        "retorno": 2.5979218776228663e-14,
+        "bienes": -1.2613826649854332e-11,
+        "masa": -3.752553823233029e-14,
+        "productividad_media": -3.752553823233029e-14,
+        "masa_tope": 2.0522689471612187e-298,
+        "bellman": 1.0084821866485072e-10,
+        "distribucion": 9.66657309753316e-14
+      },
+      "empleo_por_quintil_pct": [
+        98.20061166233883,
+        89.81840006066703,
+        82.21003648801253,
+        71.88910572878387,
+        53.9275477219647
+      ],
+      "horas_ocupados_por_quintil": [
+        49.29985066714228,
+        45.00557821180233,
+        41.805929554009126,
+        38.35383691846916,
+        33.49261298713983
+      ],
+      "umbrales_horas_sin_programa": {
+        "todos": {
+          "masa": 0.9999999999999625,
+          "empleo": 0.7920914033235434,
+          "fraccion_al_menos_20_h": 0.7920657735456733,
+          "fraccion_al_menos_40_h": 0.5506179564576598
+        },
+        "quinto_de_menor_productividad": {
+          "masa": 0.2,
+          "empleo": 0.776328559622941,
+          "fraccion_al_menos_20_h": 0.7762740642178351,
+          "fraccion_al_menos_40_h": 0.6280794597230873
+        }
+      }
+    },
+    {
+      "nodos_activos": 230,
+      "nodos_z": 15,
+      "beta": 0.915667795771066,
+      "alpha": 0.42381685972213745,
+      "delta": 0.04700671136379242,
+      "rho": 0.911714,
+      "sigma": 0.138349,
+      "horas_disponibles": 80,
+      "fraccion_ingreso_casa": 0.35,
+      "casa": 0.26094634407467093,
+      "psi": 6.41706217910241,
+      "F": 0.10154953660963911,
+      "r": 0.07986892848265949,
+      "w": 1.399092693962885,
+      "K": 3.491013565520262,
+      "L": 0.43039340717035907,
+      "Y": 1.0450848513398692,
+      "K_sobre_Y": 3.3404116048993986,
+      "C": 0.9352367725122298,
+      "produccion_domestica": 0.05425298820439701,
+      "empleo": 0.7920914033236186,
+      "horas_entre_ocupados": 42.63111293698301,
+      "tasa_hogar_sin_empleo_sin_activos": 0.005914127718841929,
+      "fraccion_sin_activos": 0.09290210546950359,
+      "residuos": {
+        "capital": -1.8562928971732617e-13,
+        "salario": 3.1530333899354446e-14,
+        "retorno": -3.8719027983802334e-15,
+        "bienes": -9.45848954714279e-12,
+        "masa": -4.063416270128073e-14,
+        "productividad_media": -4.0967229608668276e-14,
+        "masa_tope": 0.0,
+        "bellman": 9.048073401629608e-11,
+        "distribucion": 9.716186188946097e-14
+      },
+      "empleo_por_quintil_pct": [
+        98.67722934713498,
+        90.84485672686246,
+        82.02530339423382,
+        70.88454054595265,
+        53.613771647636355
+      ],
+      "horas_ocupados_por_quintil": [
+        49.903735902974596,
+        45.076441792537345,
+        41.49307168116665,
+        37.86790085991299,
+        33.14098494602879
+      ],
+      "umbrales_horas_sin_programa": {
+        "todos": {
+          "masa": 0.9999999999999594,
+          "empleo": 0.7920914033236508,
+          "fraccion_al_menos_20_h": 0.7920904995654736,
+          "fraccion_al_menos_40_h": 0.5306414646596523
+        },
+        "quinto_de_menor_productividad": {
+          "masa": 0.20000000000000004,
+          "empleo": 0.6069433560362236,
+          "fraccion_al_menos_20_h": 0.6069433560362236,
+          "fraccion_al_menos_40_h": 0.5760348949868268
+        }
+      }
+    }
+  ],
+  "umbrales_scf_2022": {
+    "fuente": "https://www.federalreserve.gov/econres/files/codebk2022.txt",
+    "poblacion": "Personas de referencia y parejas asalariadas de 25–64. Quintiles ponderados de salario por hora del empleo principal por imputación con empates fraccionales; promedio de cinco imputaciones. Jornada usual en todos los empleos. Falta el salario de oferta de los no ocupados.",
+    "conversion": "Pago positivo por hora, semana, quincena de dos semanas, mes, trimestre, año, semestre, bimestre o dos veces al mes. Los pagos semanales o bisemanales se convierten a pago semanal y se dividen por horas usuales del empleo principal. Las otras frecuencias periódicas se anualizan y se dividen por horas semanales multiplicadas por semanas usuales trabajadas al año. En el subconjunto directo el salario por hora se observa sin usar la jornada.",
+    "asalariados": {
+      "individuos_primera_imputacion": 3111,
+      "casos_con_peso_Q1_primera_imputacion": 649,
+      "salario_corte_promedio_dolares_hora": 17.058803418803418,
+      "fraccion_al_menos_20_h": 0.9350958471767843,
+      "fraccion_al_menos_40_h": 0.659765580129253
+    },
+    "solo_pago_declarado_por_hora": {
+      "individuos_primera_imputacion": 276,
+      "casos_con_peso_Q1_primera_imputacion": 78,
+      "salario_corte_promedio_dolares_hora": 15.0,
+      "fraccion_al_menos_20_h": 0.7870156488946543,
+      "fraccion_al_menos_40_h": 0.31821311462058316
+    }
+  }
+}
