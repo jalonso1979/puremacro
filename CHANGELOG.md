@@ -9,6 +9,13 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## Unreleased
+
+### Fixed
+
+- The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show calls that run: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13` (the tables named a removed argument order and `unit_root`, `sa.stl_sa` and `sa.x11_sa`, which do not exist).
+- The `vfi.Model` deprecation warning, docstring, `dp` guides and notebook 21 no longer say the class will be removed in 6.0; it is still present and still deprecated in favour of `puremacro.dp`. The warning text changed accordingly.
+
 ## 7.0.0 (2026-12-06)
 
 **The proposed 7.0.0 build carries forward the conditional VAR forecasts and

@@ -451,7 +451,7 @@ lanzan el mismo error ante una restricción presupuestaria que no tiene la forma
 
 ## Migrar desde vfi.Model
 
-`vfi.Model` está obsoleto y se eliminará en la versión 6.0. Un `vfi.Model`
+`vfi.Model` está obsoleto y se eliminará en una futura versión mayor. Un `vfi.Model`
 recibía funciones de Python para la utilidad y la restricción presupuestaria;
 `dp` recibe expresiones. Cada lambda se convierte en su expresión como cadena,
 la restricción presupuestaria pasa a ser un local para `c`, y `c > 0` sustituye
