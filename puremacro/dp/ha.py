@@ -1,8 +1,8 @@
 """Declarative incomplete markets with aggregate capital or zero net bonds.
 
-Prices clear the market for beginning-of-period assets. A production economy
-can also solve a deterministic transition following a date-zero announcement.
-All reported interest rates are net of depreciation.
+In production the firm rents inherited capital. In exchange, households
+contract the return on newly issued bonds. Both economies support perfect
+foresight after a date-zero announcement, with idiosyncratic income risk.
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ class HASteadyState:
         """Show prices, allocations and separate accuracy checks."""
         return (
             f"{self.economy} steady state, r={self.r:.6f}, w={self.w:.6f}\n"
-            f"Assets={self.K:.6f}, labor/endowment={self.L:.6f}, consumption={self.C:.6f}\n"
+            f"Assets={self.K:.6f}, efficiency={self.L:.6f}, consumption={self.C:.6f}\n"
             f"At borrowing limit {self.constrained_share:.3%}, market error {self.residual:.3g}, "
             f"maximum Euler error {self.euler_max:.3g}"
         )
@@ -66,7 +66,13 @@ class HASteadyState:
 
 @dataclass(frozen=True)
 class HATransition:
-    """Perfect-foresight path with T policies and T+1 joint distributions."""
+    """Perfect-foresight path with T policies and T+1 joint distributions.
+
+    In exchange, r is the inherited return and r_next prices today's bonds.
+    asset_grids[t] holds their dated asset coordinates. The Euler equation
+    at T-1 uses continuation_consumption at T, with the last contracted rate.
+    In production the grid is fixed and the continuation is terminal.consumption.
+    """
     initial: HASteadyState
     terminal: HASteadyState
     path: pd.DataFrame
@@ -78,9 +84,28 @@ class HATransition:
     tail_error: float
     terminal_capital_gap: float
     terminal_total_variation: float
+    asset_grids: np.ndarray | None = None
+    continuation_consumption: np.ndarray | None = None
+
+    @property
+    def terminal_rate_gap(self) -> float:
+        """Deviation of the last contracted bond return from its stationary value."""
+        if self.initial.economy != "Huggett":
+            return 0.
+        return abs(float(self.path.r_next.iloc[-1])-self.terminal.r)
 
     def summary(self) -> str:
         """Report initial equilibrium, impact and terminal checks."""
+        if self.initial.economy == "Huggett":
+            return (
+                f"{self.initial.summary()}\n{len(self.path)} exchange dates, "
+                f"{self.iterations} Broyden iterations\n"
+                f"Inherited r={self.initial.r:.6f}, first new return={self.path.r_next.iloc[0]:.6f}, "
+                f"consumption={self.path.C.iloc[0]:.6f}\n"
+                f"Maximum bond market error {self.residual:.3g}, "
+                f"terminal return gap {self.terminal_rate_gap:.3g}, "
+                f"terminal total variation {self.terminal_total_variation:.3g}"
+            )
         return (
             f"{self.initial.summary()}\n{len(self.path)} transition dates, "
             f"{self.iterations} Broyden iterations\n"
@@ -113,10 +138,11 @@ class HAModel:
     """One liquid asset and CRRA households with a common earnings chain.
 
     Supply alpha and delta for a production economy. Omit both for zero
-    net bonds in an exchange economy. For a transition, productivity_path
-    contains exactly the announced levels for dates 0 through T-1. At T,
-    productivity switches to terminal_productivity (defaulting to its
-    pre-announcement value).
+    net bonds in an exchange economy. Supply productivity_path in production
+    or endowment_path in exchange. These are announced levels for dates
+    0 through T-1. At T the scale switches to terminal_productivity or
+    terminal_endowment, defaulting to the corresponding initial level.
+    An exchange household receives endowment times individual efficiency.
     """
     beta: float
     gamma: float
@@ -135,9 +161,12 @@ class HAModel:
     productivity_path: np.ndarray | None = None
     terminal_productivity: float | None = None
     tail_tol: float = .001
+    endowment: float = 1.
+    endowment_path: np.ndarray | None = None
+    terminal_endowment: float | None = None
 
     def __post_init__(self):
-        for name in ("beta", "gamma", "productivity", "tol", "egm_tol", "euler_tol", "tail_tol"):
+        for name in ("beta", "gamma", "productivity", "endowment", "tol", "egm_tol", "euler_tol", "tail_tol"):
             object.__setattr__(self, name, _scalar(getattr(self, name), name))
         for name in ("max_iter", "egm_max_iter"):
             value = _scalar(getattr(self, name), name)
@@ -164,9 +193,13 @@ class HAModel:
         if self.alpha is None:
             if self.delta is not None or self.productivity != 1 or a[0] >= 0:
                 raise ModelSpecError("Huggett requires a negative borrowing limit and no firm")
-            if self.productivity_path is not None:
-                raise ModelSpecError("transitions require a production economy")
+            if self.productivity_path is not None or self.terminal_productivity is not None:
+                raise ModelSpecError("productivity paths require a production economy")
+            if self.endowment <= 0.:
+                raise ModelSpecError("require a positive endowment")
         else:
+            if self.endowment != 1. or self.endowment_path is not None or self.terminal_endowment is not None:
+                raise ModelSpecError("endowment paths require a Huggett exchange economy")
             alpha, delta = _scalar(self.alpha, "alpha"), _scalar(self.delta, "delta")
             if not 0 < alpha < 1 or not 0 <= delta <= 1:
                 raise ModelSpecError("require 0 < alpha < 1 and 0 <= delta <= 1")
@@ -180,18 +213,22 @@ class HAModel:
         lo, hi = self._bounds
         if not lower < lo < hi < 1./self.beta-1.:
             raise ModelSpecError(f"stationary bracket must satisfy {lower:g} < lo < hi < 1/beta-1")
-        if self.productivity_path is None:
-            if self.terminal_productivity is not None:
-                raise ModelSpecError("terminal_productivity requires a transition")
+        name = "endowment" if self.alpha is None else "productivity"
+        levels = getattr(self, name + "_path")
+        final = getattr(self, "terminal_" + name)
+        if levels is None:
+            if final is not None:
+                raise ModelSpecError(f"terminal_{name} requires a transition")
         else:
-            path = _array(self.productivity_path, 1, "productivity_path")
-            terminal = (self.productivity if self.terminal_productivity is None
-                        else _scalar(self.terminal_productivity, "terminal_productivity"))
-            if np.min(path) <= 0 or terminal <= 0:
-                raise ModelSpecError("productivity must remain positive at every date")
+            path = _array(levels, 1, name + "_path")
+            if final is not None:
+                final = _scalar(final, "terminal_" + name)
+                object.__setattr__(self, "terminal_" + name, final)
+            if np.min(path) <= 0 or (final is not None and final <= 0):
+                raise ModelSpecError(f"{name} must remain positive at every date")
             if len(path) > 1500 or len(a)*len(z)*(len(path)+1) > 3_000_000:
                 raise ModelSpecError("transition too large for the Broyden and policy arrays")
-            object.__setattr__(self, "productivity_path", path)
+            object.__setattr__(self, name + "_path", path)
 
     @property
     def _bounds(self) -> tuple[float, float]:
@@ -217,17 +254,24 @@ class HAModel:
                    if self.alpha is not None else "Zero net bond supply, unit endowment price")
         path = ("" if self.productivity_path is None else
                 f"\n{len(self.productivity_path)} announced productivity dates, nonlinear Broyden solve")
+        if self.endowment_path is not None:
+            path = (f"\n{len(self.endowment_path)} announced endowment dates, "
+                    "inherited impact return, nonlinear Broyden solve for new bond returns")
         return (f"{self.economy} with {len(a)} asset nodes [{a[0]:g}, {a[-1]:g}] and "
                 f"{len(self.efficiency)} earnings levels\n"
                 f"CRRA saving by EGM, beta={self.beta:g}, gamma={self.gamma:g}\n{details}{path}")
 
     def steady_state(self) -> HASteadyState:
         """Solve the pre-announcement stationary economy."""
-        return _stationary(self, self.productivity)
+        return _stationary(self, self.endowment if self.alpha is None else self.productivity)
 
     def solve(self) -> HASteadyState | HATransition:
         """Solve the steady state and any declared transition."""
         initial = self.steady_state()
+        if self.endowment_path is not None:
+            final = self.endowment if self.terminal_endowment is None else self.terminal_endowment
+            terminal = initial if self.endowment == final else _stationary(self, final)
+            return _bond_transition(self, initial, terminal, self.endowment_path, final)
         if self.productivity_path is None:
             return initial
         terminal = initial
@@ -277,9 +321,9 @@ def _invariant(m, saving):
     return mu, error
 
 
-def _audit(m, mu, c, saving, next_c, next_r):
+def _audit(m, mu, c, saving, next_c, next_r, *, next_grid=None):
     """Relative Euler violations at the actual continuous choices, including corners."""
-    a = m.assets
+    a = m.assets if next_grid is None else next_grid
     if np.any(c <= 1.e-10) or not np.isfinite(c).all():
         raise RuntimeError("nonpositive or unresolved consumption near the borrowing limit")
     if np.any(saving >= a[-1]):
@@ -296,14 +340,15 @@ def _audit(m, mu, c, saving, next_c, next_r):
     return float(np.sum(mu*constrained)), maximum, float(np.sum(mu*errors))
 
 
-def _stationary(m, productivity):
+def _stationary(m, scale):
     a, z, L = m.assets, m.efficiency, m.labor
 
     def evaluate(r):
-        w, demand = _prices(m, L, productivity, r)
-        if not np.isfinite(w+demand) or w*z.min()+r*a[0] <= 1.e-10:
+        w, demand = _prices(m, L, scale, r)
+        income = (scale if m.alpha is None else w)*z
+        if not np.isfinite(w+demand) or income.min()+r*a[0] <= 1.e-10:
             raise ValueError("infeasible prices at borrowing limit. Check bracket and borrowing limit")
-        sol = solve_egm(a, z, w*z, m.P, beta=m.beta, r=r, gamma=m.gamma,
+        sol = solve_egm(a, z, income, m.P, beta=m.beta, r=r, gamma=m.gamma,
                         tol=m.egm_tol, max_iter=m.egm_max_iter)
         mu, error = _invariant(m, sol.aprime)
         capital = float(np.sum(a[:, None]*mu))
@@ -322,14 +367,158 @@ def _stationary(m, productivity):
     share, worst, mean = _audit(m, mu, sol.c, sol.aprime, sol.c, r)
     C = float(np.sum(mu*sol.c))
     if m.alpha is None:
-        Y, resource = L, L-C
+        Y, resource = scale*L, scale*L-C
     else:
-        Y = productivity*K**m.alpha*L**(1.-m.alpha)
+        Y = scale*K**m.alpha*L**(1.-m.alpha)
         resource = Y-C-m.delta*K
     if not np.isfinite(resource) or abs(resource) > max(m.tol, 1.e-9):
         raise RuntimeError("stationary goods market did not clear")
     return HASteadyState(m.economy, r, w, K, L, Y, C, sol.aprime, sol.c, mu,
                          share, abs(excess), error, resource, worst, mean, sol.n_iter)
+
+
+def _bond_rates(m, evaluate, scales, r, budget):
+    """Broyden's inverse update for cleared new positions at each date."""
+    # Representative-agent preconditioner only. The trial excess b[t+1]
+    # changes spending by about b[t]-b[t+1]. Differencing these changes
+    # in the log Euler equation gives a tridiagonal inverse Jacobian.
+    slope = m.gamma/(m.labor*scales[:-1])
+    B0 = np.diag(slope + np.r_[slope[1:], 0.])
+    B0 -= np.diag(slope[1:], k=1) + np.diag(slope[1:], k=-1)
+    # At the borrowing limit E*z + r*a_min must stay positive. Short
+    # rates can exceed 1/beta-1 during the adjustment.
+    ceiling = (scales[1:]*m.efficiency.min()-1.e-9)/(-m.assets[0])
+    r = np.clip(r, -1.+1.e-9, ceiling)
+    result = evaluate(r)
+    gap = result[0]
+    B = B0.copy()
+    def loss(g):
+        # A single trade imbalance persists in every later bond stock.
+        # Measure the descent in the B0 metric so that one early shock
+        # cannot dominate the line search just because T is large.
+        change = np.diff(g, prepend=0.)
+        return float(np.sqrt(np.dot(slope, change**2)))
+
+    merit = loss(gap)
+    for it in range(budget+1):
+        # Market clearing implies C=Y. Check both to the requested
+        # tolerance, including repayment on small inherited imbalances.
+        goods = np.r_[0., (1.+r[:-1])*gap[:-1]]-gap
+        if max(abs(gap).max(), abs(goods).max()) <= m.tol*.9:
+            return r, result, it
+        if it == budget or not np.isfinite(merit):
+            break
+        # Backtrack first with the secant approximation, then retry
+        # with the original positive-definite preconditioner.
+        for attempt in range(2):
+            if attempt:
+                B = B0.copy()
+            step = -B @ gap
+            for k in range(12):
+                candidate = np.clip(r+step*2.**(-k), -1.+1.e-9, ceiling)
+                trial = evaluate(candidate)
+                cost = loss(trial[0])
+                if cost < merit:
+                    break
+            if cost < merit:
+                break
+        else:
+            break
+        dr, dh = candidate-r, trial[0]-gap
+        B += np.outer(dr-B @ dh, dh)/np.dot(dh, dh)
+        r, result, gap, merit = candidate, trial, trial[0], cost
+    raise RuntimeError(f"bond transition did not clear in {it} iterations (market error {abs(gap).max():.3g})")
+
+
+def _bond_transition(m, initial, terminal, levels, final):
+    """Solve endowment changes with outstanding debt priced before the news."""
+    a, z, T = m.assets, m.efficiency, len(levels)
+    scales = np.r_[levels, final]
+    incomes = scales[:, None]*z
+    if incomes[0].min()+initial.r*a[0] <= 1.e-10:
+        raise RuntimeError("initial repayment makes the borrowing limit infeasible")
+    grids = np.tile(a, (T+1, 1))
+
+    def evaluate(new):
+        rates = np.r_[initial.r, new]
+        c = np.empty((T+1, len(a), len(z)))
+        saving = np.empty_like(c)
+        mu = np.empty_like(c)
+        nxt, rate = terminal.consumption, terminal.r
+        # The interest on B_T is contracted at T-1. Recompute date-T
+        # consumption at that return, holding the T+1 continuation fixed.
+        for t in reversed(range(T+1)):
+            future = grids[t+1] if t < T else a
+            rhs = m.beta*(1.+rate)*(nxt**(-m.gamma) @ m.P.T)
+            inv = rhs**(-1./m.gamma)
+            assets = grids[t]
+            cash = (1.+rates[t])*assets[:, None]+incomes[t]
+            # Invert EGM on tomorrow's grid, evaluate on today's grid.
+            # A clamped upper extrapolation is only a trial. A violation
+            # triggers regridding before any path can be returned.
+            resources = inv+future[:, None]
+            for j in range(len(z)):
+                c[t, :, j] = np.interp(cash[:, j], resources[:, j], inv[:, j])
+            saving[t] = np.maximum(cash-c[t], a[0])
+            c[t] = cash-saving[t]
+            nxt, rate = c[t], rates[t]
+        mu[0] = initial.distribution
+        for t in range(T):
+            mu[t+1] = lottery_push(mu[t], saving[t], grids[t+1], m.P)
+        holdings = (mu.sum(axis=2)*grids).sum(axis=1)
+        return holdings[1:], mu, saving, c
+
+    # Guess the Euler-implied return without individual risk. The full
+    # incomplete-market problem and distribution are solved in evaluate.
+    new = (1.+terminal.r)*(scales[1:]/scales[:-1])**m.gamma-1.
+    count = 0
+    for _ in range(5):
+        new, (gap, mu, saving, c), steps = _bond_rates(m, evaluate, scales, new, m.max_iter-count)
+        count += steps
+        rates = np.r_[initial.r, new]
+        if np.all(saving[:-1].max(axis=(1, 2)) < grids[1:, -1]):
+            break
+        # A high temporary return can push an upper state outside *any*
+        # constant asset grid. Carry an upper envelope forward using the
+        # old top consumption, then recompute decisions on the new grids.
+        # Keep the first and final stationary grids fixed.
+        top = a[-1]
+        for t in range(T):
+            required = ((1.+rates[t])*top+incomes[t]-c[t, -1]).max()
+            if required >= grids[t+1, -1]:
+                if t == T-1:
+                    raise RuntimeError("terminal asset grid too small. Increase periods")
+                stretch = required-grids[t+1, -1]+.1*(a[-1]-a[-2])
+                grids[t+1] += stretch*np.maximum(0., 2.*a/a[-1]-1.)
+            top = grids[t+1, -1]
+    else:
+        raise RuntimeError("bond saving reaches the numerical upper boundary after refinement")
+    if not np.isfinite(mu).all() or mu.min() < 0 or np.max(abs(mu.sum(axis=(1, 2))-1.)) > 1.e-10:
+        raise RuntimeError("forward distribution lost mass")
+    asset_gap = abs(float(gap[-1]-terminal.K))
+    tv = float(.5*np.sum(abs(mu[-1]-terminal.distribution)))
+    tail = max(asset_gap, tv, abs(new[-1]-terminal.r))
+    if not np.isfinite(tail) or tail > m.tail_tol:
+        raise RuntimeError(f"terminal discrepancy {tail:.3g} exceeds tail_tol. Increase periods")
+    checks = np.array([_audit(m, mu[t], c[t], saving[t], c[t+1], new[t],
+                              next_grid=grids[t+1]) for t in range(T)])
+    _audit(m, mu[-1], c[-1], saving[-1], terminal.consumption, terminal.r)
+    C = (mu[:-1]*c[:-1]).sum(axis=(1, 2))
+    Y = levels*initial.L
+    lending = (mu[:-1]*np.maximum(0., saving[:-1])).sum(axis=(1, 2))
+    borrowing = (mu[:-1]*np.maximum(0., -saving[:-1])).sum(axis=(1, 2))
+    path = pd.DataFrame(dict(endowment=levels, r=rates[:-1], r_next=new, w=1., L=initial.L,
+                             B=np.r_[initial.K, gap[:-1]], B_next=gap, lending=lending,
+                             borrowing=borrowing, C=C, Y=Y, constrained_share=checks[:, 0],
+                             euler_max=checks[:, 1], euler_mean=checks[:, 2],
+                             market_residual=gap, resource_residual=Y-C),
+                        index=pd.RangeIndex(T, name="date"))
+    if not np.isfinite(path.to_numpy()).all() or max(abs(Y-C)) > m.tol:
+        raise RuntimeError("nonfinite transition or goods market discrepancy")
+    if max(abs(lending-borrowing-gap)) > 1.e-10:
+        raise RuntimeError("lottery did not preserve aggregate bond positions")
+    return HATransition(initial, terminal, path, mu, saving[:-1], c[:-1], count,
+                        float(max(abs(gap))), tail, asset_gap, tv, grids, c[-1])
 
 
 def _transition(m, initial, terminal):

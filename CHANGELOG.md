@@ -14,14 +14,20 @@ but not published; their additions are included in 6.0.1, published on
 - Load a model with `puremacro.load`, then solve, compare paired shock paths
   or estimate a stationary Bellman problem. Dynare comparisons use explicit
   recursive companions and report binding dates and off-grid accuracy.
-- [Heterogeneous households](docs/dp_ha.md) support Aiyagari transitions and
-  stationary Huggett equilibria. [Structural estimation](docs/dp_estimation.md)
+- [Heterogeneous households](docs/dp_ha.md) support nonlinear transitions in
+  Aiyagari and Huggett economies. [Structural estimation](docs/dp_estimation.md)
   covers exact moments, SMM and indirect inference.
 - [Adaptive global policies](docs/dsge_adaptive.md) and [two-asset EGM checks](docs/dp_portfolio.md)
   report errors on additional states separately from iteration convergence.
 - The KORV course script accepts `MAV_KLEMS_ROOT` for a split KLEMS archive.
 
-- [A 12-chapter dynamic models course with two extensions](docs/dynamic_models.md) include runnable
+- Couple [household decisions and market equations](docs/dp_economy.md)
+  with declared unknowns, policy inputs, independent checks and welfare by
+  initial state. Explore 21 payroll tax reforms in English or Spanish.
+- Sparse global policies resolve fixed complementarity bounds and probe
+  joint refinements. Portfolio refinement checks both dates and supports
+  explicit upper-grid extensions. Both earlier strategies remain available.
+- [A 13-chapter dynamic models course with two extensions](docs/dynamic_models.md) includes runnable
   notebooks in English and Spanish. Model training and search with controlled
   categorical probabilities, solve a pension reform across overlapping
   generations, and differentiate a stationary equilibrium with respect to

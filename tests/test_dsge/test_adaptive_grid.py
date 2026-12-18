@@ -152,3 +152,125 @@ def test_sparse_knot_jacobian_averages_slopes_after_domain_scaling(lo, hi, knot)
     slopes = r.result.jacobian(points)[:, 0, 0]
     # At a kink average -1 and +5. At a boundary use the interior slope.
     np.testing.assert_allclose(slopes, [-1.0, -1.0, 2.0, 5.0, 5.0], atol=1e-9, rtol=0)
+
+
+def test_sparse_shutdown_refines_independently_of_holdouts():
+    # Freeze the original failure and the original tolerance before changing
+    # the algorithm. A new random sample must induce the very same grid.
+    source = files("puremacro.dsge").joinpath("_references/recursive_capacity.pm")
+    k, a = np.meshgrid(np.linspace(0.0001, 0.299, 41), np.linspace(-0.149, 0.148, 51))
+    test = np.column_stack([k.ravel(), a.ravel()])
+    random = np.random.default_rng(98173).uniform([0, -0.15], [0.3, 0.15], (1200, 2))
+
+    def fit(points, **options):
+        return solve_local_global(
+            source,
+            points=points,
+            adaptive=True,
+            method="sparse",
+            project_bounds=True,
+            audit_tol=0.003,
+            audit_quadrature_order=5,
+            tol=1e-7,
+            max_nodes=190,
+            batch_size=10,
+            **options,
+        )
+
+    r = fit(test, strict=True)
+    check = fit(random, strict=True)
+    assert r.passed and check.passed
+    assert r.global_solution([0.05, -0.14])[0] == pytest.approx(0.0, abs=1e-12)
+    assert r.global_solution([0.0, -0.14 * 0.45])[0] > 0.0
+    pd.testing.assert_frame_equal(r.refinement.history, check.refinement.history)
+    pd.testing.assert_frame_equal(r.global_solution.to_frame(), check.global_solution.to_frame())
+    old = fit(test, sparse_strategy="frontier")
+    assert old.refinement.probes.passed and not old.passed
+    assert len(old.global_solution.policy.values) == 22
+    assert (~old.global_audit.diagnostics.passed).sum() == 149
+
+
+def test_missing_joint_surplus_inserts_zero_surplus_parents_first():
+    # Each one-dimensional split along a coarse row or column sees zero.
+    # One joint interaction, its two axis ancestors and no other terms
+    # are required to reproduce this piecewise bilinear function.
+    def tent(s):
+        return np.prod(np.maximum(1 - np.abs(4 * s - 1), 0))
+
+    p = simple(2, tent)
+    x = np.random.default_rng(42).uniform(0, 0.5, size=(50, 2))
+    old = solve_adaptive_grid(p, [0.0], x, method="sparse", sparse_strategy="frontier")
+    assert old.probes.passed and not old.accepted
+    r = solve_adaptive_grid(p, [0.0], x, method="sparse", batch_size=1, strict=True, audit_tol=1e-8)
+    assert r.history.nodes.tolist() == [17, 18, 19, 20]
+    np.testing.assert_allclose(r(x)[:, 0], [tent(s) for s in x], atol=1e-9)
+    limited = solve_adaptive_grid(p, [0.0], x, method="sparse", max_nodes=19)
+    assert not limited.accepted and limited.stop_reason == "node budget"
+    assert limited.history.nodes.iloc[-1] == 19
+
+
+@pytest.mark.parametrize("batched", [True, False])
+def test_sparse_normal_map_preserves_kkt_signs_values_jacobians_and_unpaired_control(batched):
+    # Equation 1 constrains control 0. Equation 0 remains an equality.
+    def residual(s, x, n, y, e):
+        return np.stack(
+            [x[..., 1] - s[..., 1], 3 * (x[..., 0] - (s[..., 0] + s[..., 1] - 0.5))], axis=-1
+        )
+
+    p = EquilibriumProblem(
+        ("a", "b"),
+        ("x", "y"),
+        [(0.0, 1.0)] * 2,
+        lambda s, x, e: s,
+        residual,
+        control_bounds=[(0.0, 1.0), (-np.inf, np.inf)],
+        complementarity={1: 0},
+        residual_scale=[1.0, 3.0],
+        batched=batched,
+    )
+    states = np.array([[0.1, 0.1], [0.2, 0.5], [0.9, 0.9], [0.25, 0.25], [0.75, 0.75]])
+    r = solve_adaptive_grid(p, [0.25, 0.25], states, method="sparse", audit_tol=1e-8, strict=True)
+    np.testing.assert_allclose(r(states)[:, 0], [0.0, 0.2, 1.0, 0.0, 1.0], atol=1e-9)
+    np.testing.assert_allclose(r(states)[:, 1], states[:, 1], atol=1e-9)
+    np.testing.assert_allclose(r.result.jacobian(states)[:3, 0], [[0, 0], [1, 1], [0, 0]], atol=1e-7)
+    np.testing.assert_allclose(r.result.jacobian(states)[:, 1], np.tile([0.0, 1.0], (5, 1)), atol=1e-7)
+    # Surface slopes average the derivative from operation and the zero
+    # derivative from the binding side. Supply the exact linear initial rule.
+    exact = solve_adaptive_grid(
+        p,
+        lambda s: [np.clip(s.sum() - 0.5, 0, 1), s[1]],
+        states,
+        method="sparse",
+        tol=1e-12,
+        audit_tol=1e-9,
+        strict=True,
+    )
+    np.testing.assert_allclose(exact.result.jacobian(states[-2:])[:, 0], 0.5, atol=1e-6)
+    np.testing.assert_allclose(r(r.result.audit.points), r.result.policy.values, atol=1e-10)
+    assert r.result.audit.max_residual > 1.0
+    assert r.audit.residuals.iloc[0, 1] > 0.89 and r.audit.residuals.iloc[2, 1] < -0.89
+    assert r.audit.max_kkt_residual < 1e-8
+    with pytest.raises(ValueError, match="outside"):
+        r.result.jacobian([1.01, 0.3])
+    with pytest.raises(ValueError, match="bounds"):
+        solve_adaptive_grid(p, [-0.01, 0.5], states, method="sparse")
+
+
+def test_sparse_strategy_does_not_relax_callback_bounds_or_state_domain():
+    p = replace(
+        simple(2, lambda s: s[0] - 0.5),
+        control_bounds=lambda s: [(0.0, 0.9 + 0.1 * s[1])],
+        complementarity={0: 0},
+    )
+    r = solve_adaptive_grid(p, [0.0], [[0.25, 0.1], [0.75, 0.4]], method="sparse", strict=True)
+    np.testing.assert_allclose(r([[0.25, 0.1], [0.75, 0.4]])[:, 0], [0.0, 0.25], atol=1e-8)
+    for options in (
+        dict(method="sparse", sparse_strategy="typo"),
+        dict(method="simplicial", sparse_strategy="frontier"),
+    ):
+        with pytest.raises(ValueError, match="sparse_strategy"):
+            solve_adaptive_grid(p, [0.0], [[0.25, 0.1]], **options)
+    q = replace(p, control_bounds=[(0.0, 1.0)], transition=lambda s, x, e: [s[0] + 2, s[1]])
+    with pytest.warns(RuntimeWarning):
+        bad = solve_adaptive_grid(q, [0.0], [[0.25, 0.1]], method="sparse", max_iter=2)
+    assert not bad.accepted and bad.audit.diagnostics.next_state_outside_mass.iloc[0] == 1.0

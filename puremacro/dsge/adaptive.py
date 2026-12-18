@@ -25,6 +25,7 @@ from .global_solution import (
     TimeIterationResult,
     _Basis,
     _integer,
+    _expected,
     _iterate_on_grid,
     _points,
     _positive,
@@ -59,27 +60,171 @@ def _coordinates(keys: list[Node]) -> np.ndarray:
     return np.array([[i / (1 << l) for l, i in key] for key in keys], dtype=float)
 
 
-def _frontier(keys: list[Node]) -> list[Node]:
-    """Admissible children with ancestors present in every coordinate."""
-    existing = set(keys)
-    candidates = set()
-    for key in keys:
-        for d, (l, i) in enumerate(key):
-            if l >= 26:
-                continue
+def _children(key: Node):
+    for d, (l, i) in enumerate(key):
+        if l < 26:
             for j in ((1,) if l == 0 else (2 * i - 1, 2 * i + 1)):
-                candidates.add(key[:d] + ((l + 1, j),) + key[d + 1 :])
+                yield key[:d] + ((l + 1, j),) + key[d + 1 :]
 
-    def eligible(key: Node) -> bool:
-        for d, (l, i) in enumerate(key):
-            if not l:
-                continue
+
+def _parents(key: Node):
+    for d, (l, i) in enumerate(key):
+        if l:
             for parent in ((0, 1) if l == 1 else (2 * (i // 4) + 1,)):
-                if key[:d] + ((l - 1, parent),) + key[d + 1 :] not in existing:
-                    return False
-        return True
+                yield key[:d] + ((l - 1, parent),) + key[d + 1 :]
 
-    return [key for key in sorted(candidates - existing) if eligible(key)]
+
+def _frontier(keys: list[Node], joint: bool) -> list[Node]:
+    """Look past an admissible frontier to detect missing mixed surpluses."""
+    existing = set(keys)
+    new = {child for key in keys for child in _children(key)} - existing
+    if not joint:
+        return [key for key in sorted(new) if all(p in existing for p in _parents(key))]
+    # In low dimension test a second split to cover e.g. a thin diagonal
+    # binding region. In higher dimension bound probe growth by O(n*d).
+    if len(keys[0]) <= 3:
+        new |= {child for key in new for child in _children(key)} - existing
+    return sorted(new, key=lambda k: (sum(l for l, _ in k), k))
+
+
+def _complete(keys, candidates, priority, allowance):
+    """Insert only downward-closed increments, even within a partial batch."""
+    known = set(keys)
+    additions = []
+
+    def visit(key):
+        if key in known or len(additions) == allowance:
+            return
+        for parent in _parents(key):
+            visit(parent)
+            if len(additions) == allowance:
+                return
+        known.add(key)
+        additions.append(key)
+
+    for i in priority:
+        visit(candidates[i])
+        if len(additions) == allowance:
+            break
+    return additions
+
+
+@dataclass(kw_only=True)
+class _NormalPolicy(EquilibriumPolicy):
+    """Sparse coefficients describe z. Public node values and calls return x = P(z)."""
+
+    lower: np.ndarray
+    upper: np.ndarray
+
+    def __call__(self, states):
+        return np.clip(super().__call__(states), self.lower, self.upper)
+
+    def jacobian(self, states):
+        points, single = _points(states, self._basis.dimension)
+        z = super().__call__(points)
+        jac = super().jacobian(points)
+        jac[(z < self.lower) | (z > self.upper)] = 0.0
+        # At a switching point use the two projected one-sided slopes,
+        # including the case in which a sparse knot and switch coincide.
+        atol = 32 * np.finfo(float).eps * np.maximum(1.0, np.abs(z))
+        at_switch = (np.abs(z - self.lower) <= atol) | (np.abs(z - self.upper) <= atol)
+        if at_switch.any():
+            for j, (lo, hi) in enumerate(self._basis.domain):
+                left, right = points.copy(), points.copy()
+                h = (hi - lo) * 1e-7
+                left[:, j] = np.maximum(lo, points[:, j] - h)
+                right[:, j] = np.minimum(hi, points[:, j] + h)
+                if self.extrapolation == "allow":
+                    outside = (points[:, j] < lo) | (points[:, j] > hi)
+                    left[outside, j] = points[outside, j] - h
+                    right[outside, j] = points[outside, j] + h
+                diff = right[:, j] - left[:, j]
+                if np.any(diff <= 0.0):
+                    raise ValueError("switching derivative unresolved at grid precision")
+                slope = (self(right) - self(left)) / diff[:, None]
+                jac[:, :, j][at_switch] = slope[at_switch]
+        return jac[0] if single else jac
+
+
+def _normal_system(problem, slopes):
+    """For fixed complementarity bounds solve F(P(z)) + m*(z-P(z)) = 0.
+
+    Each positive m preserves the economic KKT conditions. Interpolate
+    signed coordinates through the switching surface at every iteration.
+    Other controls retain their bounds.
+    """
+    lo, hi = problem.bounds(np.mean(problem.domain, axis=1))
+    lower = np.full(problem.n_controls, -np.inf)
+    upper = np.full(problem.n_controls, np.inf)
+    bounds = np.column_stack([lo, hi])
+    for j in problem.complementarity.values():
+        lower[j], upper[j] = bounds[j]
+        bounds[j] = (-np.inf, np.inf)
+
+    lower.setflags(write=False)
+    upper.setflags(write=False)
+
+    def project(z):
+        return np.clip(z, lower, upper)
+
+    def transition(s, z, e):
+        return problem.transition(s, project(z), e)
+
+    def residual(s, z, n, w, e):
+        x = project(z)
+        raw = np.array(problem.residual(s, x, n, project(w), e), dtype=float, copy=True)
+        if raw.shape != z.shape:
+            raise ValueError("residual shape must match controls")
+        for i, j in problem.complementarity.items():
+            raw[..., i] += slopes[i] * (z[..., j] - x[..., j])
+        return raw
+
+    def admissible(s, z):
+        return problem.admissible(s, project(z))
+
+    # Use finite differences of the full normal map. The original analytical
+    # Jacobian is for x, and would be incorrect in the active region.
+    proxy = replace(
+        problem,
+        transition=transition,
+        residual=residual,
+        control_bounds=bounds,
+        complementarity={},
+        transition_jacobian=None,
+        residual_jacobian=None,
+        admissible=admissible if problem.admissible is not None else None,
+    )
+    return proxy, lower, upper
+
+
+def _normal_slopes(problem, policy, nodes, counters):
+    """Estimate positive own slopes of E[F] at interior nodes, including continuation."""
+    slopes = problem.residual_scale.copy()
+    for i, j in problem.complementarity.items():
+        positive = []
+        for s, x in zip(nodes, policy.values):
+            lo, hi = problem.bounds(s)
+            h = 1e-6 * max(1.0, abs(x[j]))
+            if x[j] - h <= lo[j] or x[j] + h >= hi[j]:
+                continue
+            left, right = x.copy(), x.copy()
+            left[j] -= h
+            right[j] += h
+            try:
+                if problem.admissible is not None and not (
+                    problem.admissible(s, left) and problem.admissible(s, right)
+                ):
+                    continue
+                a, outside_a, ok_a = _expected(problem, s, left, policy, counters)
+                b, outside_b, ok_b = _expected(problem, s, right, policy, counters)
+            except (ValueError, ArithmeticError):
+                continue
+            m = (b[i] - a[i]) / (2 * h)
+            if not outside_a and not outside_b and ok_a and ok_b and np.isfinite(m) and m > 0.0:
+                positive.append(m)
+        if positive:
+            slopes[i] = np.median(positive)
+    return slopes
 
 
 class _LocalBasis(_Basis):
@@ -277,6 +422,7 @@ def solve_adaptive_grid(
     points: Any,
     *,
     method: str = "auto",
+    sparse_strategy: str = "auto",
     level: int = 2,
     max_nodes: int = 512,
     batch_size: int = 16,
@@ -294,7 +440,17 @@ def solve_adaptive_grid(
     The initial grid includes dyadic increments whose levels sum to at most
     level. Auto uses simplicial linear interpolation in one to three dimensions
     and hierarchical sparse hats above three. Explicit sparse works in 1–10
-    dimensions. The last audit on points never drives the mesh. Supply a copy
+    dimensions. In multidimensional sparse grids, sparse_strategy="auto"
+    checks children even if a missing parent prevents immediate insertion.
+    It adds a second level of probes through three dimensions. With fixed
+    complementarity bounds the same strategy interpolates signed coordinates
+    z, solving F(x) + m*(z-x) = 0 with x the box projection of z. The first
+    pass uses the declared residual scales for m. Subsequent grids use positive
+    median interior slopes of expected equations when available. Original
+    equations, controls and feasibility are rechecked after the transformation.
+    Callable bounds use direct control interpolation. Use "frontier" to
+    reproduce the single-level eligible-child rule with direct interpolation.
+    The last audit on points never drives the mesh. Supply a copy
     of the same economic problem with higher quadrature as audit_problem to
     independently test integration. A failed test is returned or, with strict,
     raises. Convergence over this finite sample gives no uniform error bound.
@@ -324,14 +480,28 @@ def solve_adaptive_grid(
         for k in ["state_names", "control_names", "domain", "equation_names"]
     ):
         raise ValueError("audit problem requires the same states, controls, domains and equations")
+    if sparse_strategy not in ("auto", "frontier") or (sparse_strategy != "auto" and method != "sparse"):
+        raise ValueError("sparse_strategy must be auto, or frontier with method='sparse'")
+    joint = method == "sparse" and problem.n_states > 1 and sparse_strategy == "auto"
+    normal = joint and bool(problem.complementarity) and not callable(problem.control_bounds)
+    slopes = problem.residual_scale
     keys = _initial(problem.n_states, level, max_nodes)
     unit = _coordinates(keys)
     initial = initial_policy
     rows = []
     for step in range(1, max_rounds + 1):
         basis = _LocalBasis(problem, method, unit, keys)
+        system = problem
+        if normal:
+            system, lower, upper = _normal_system(problem, slopes)
+            if step == 1:
+                initial = np.array(
+                    [initial(s) for s in basis.nodes] if callable(initial) else initial, dtype=float
+                )
+                if np.any(initial < lower) or np.any(initial > upper):
+                    raise ValueError("initial policy violates control bounds")
         result = _iterate_on_grid(
-            problem,
+            system,
             initial,
             basis,
             tol=tol,
@@ -339,9 +509,32 @@ def solve_adaptive_grid(
             inner_max_iter=inner_max_iter,
             damping=damping,
         )
+        if normal:
+            z = result.policy
+            projected = _NormalPolicy(
+                basis, np.clip(z.values, lower, upper), z.coefficients, lower=lower, upper=upper
+            )
+            original = audit_policy(
+                problem,
+                replace(projected, extrapolation="allow"),
+                basis.nodes,
+                tol=tol,
+                require_domain=True,
+            )
+            result = replace(
+                result,
+                policy=projected,
+                audit=original,
+                converged=result.converged and original.passed,
+                message=(
+                    "original KKT check failed at nodes"
+                    if result.converged and not original.passed
+                    else result.message
+                ),
+            )
         evaluator = replace(result.policy, extrapolation="allow")
         if method == "sparse":
-            candidates = _frontier(keys)
+            candidates = _frontier(keys, joint)
             if not candidates:
                 raise RuntimeError("sparse grid exhausted its precision budget")
             trial = _coordinates(candidates)
@@ -362,6 +555,9 @@ def solve_adaptive_grid(
             max_kkt=audit.max_kkt_residual,
             added=0,
         )
+        if normal:
+            for equation, control in problem.complementarity.items():
+                row[f"normal_slope[{problem.control_names[control]}]"] = float(slopes[equation])
         rows.append(row)
         if not result.converged:
             reason = "node solve failed"
@@ -377,14 +573,20 @@ def solve_adaptive_grid(
             break
         score = diag.max_kkt_residual.to_numpy()
         priority = failures[np.argsort(-score[failures], kind="stable")]
-        chosen = priority[: min(batch_size, max_nodes - len(unit))]
+        allowance = min(batch_size, max_nodes - len(unit))
         if method == "sparse":
-            keys.extend(candidates[i] for i in chosen)
-        unit = np.concatenate([unit, trial[chosen]])
-        row["added"] = len(chosen)
+            more = _complete(keys, candidates, priority, allowance)
+            keys.extend(more)
+            new = _coordinates(more)
+        else:
+            new = trial[priority[:allowance]]
+        unit = np.concatenate([unit, new])
+        row["added"] = len(new)
+        if normal and step == 1:
+            slopes = _normal_slopes(problem, evaluator, basis.nodes, result.callback_evaluations)
 
-        # Only warm starts are projected. Returned policies and their test
-        # residuals are never clipped to pass an economic check.
+        # Start the next solve with feasible economic choices. Even for the
+        # normal map, these provide valid initial coordinates with zero slack.
         def warm(s, fn=evaluator):
             return np.clip(fn(s), *problem.bounds(s))
 

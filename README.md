@@ -28,7 +28,7 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | Start with your task | First steps |
 |---|---|
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](docs/first_brief_fiscal.md), or a shock response with the [quickstart](docs/quickstart.md); then explore [data sources](docs/micro_data.md) and [research workflows](docs/research_workflows.md). |
-| **Solve dynamic models** | [12 chapters and two extensions with runnable notebooks](docs/dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. |
+| **Solve dynamic models** | [13 chapters and two extensions with runnable notebooks](docs/dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. |
 | **Simulate policy** | Declare a household model with [dynamic programming](docs/dp.md), study [monetary transmission](docs/monetary_transmission.md), build a [trade counterfactual](docs/trade_accounting.md), or read the [sovereign-risk policy brief](docs/brief_sovereign_risk.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |

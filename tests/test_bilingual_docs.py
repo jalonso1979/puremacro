@@ -31,6 +31,7 @@ _USER_DOCS = [
     "dp_estimation.md",
     "dp_sensitivity.md",
     "dsge_paths.md",
+    "dp_economy.md",
     "dsge_local_global.md",
     "dp_portfolio.md",
     "pension_reform.md",

@@ -155,6 +155,7 @@ nav:
               - 10. Estimating a dynamic program: dp_estimation.md
               - 11. Equilibrium derivatives: dp_sensitivity.md
               - 12. Research application with common shocks: dsge_paths.md
+              - 13. Household decisions and market clearing: dp_economy.md
               - A. From perturbation to a global policy: dsge_local_global.md
               - B. Two-asset EGM: dp_portfolio.md
           - DSGE Sketchpad & Dynare: dsge_build.md
@@ -327,6 +328,7 @@ nav:
               - 10. Estimación de un programa dinámico: es/dp_estimation.md
               - 11. Derivadas de equilibrio: es/dp_sensitivity.md
               - 12. Aplicación de investigación con choques comunes: es/dsge_paths.md
+              - 13. Decisiones de los hogares y equilibrio de mercado: es/dp_economy.md
               - A. De la perturbación a la política global: es/dsge_local_global.md
               - B. EGM con dos activos: es/dp_portfolio.md
           - Cuaderno de bocetos DSGE y Dynare: es/dsge_build.md

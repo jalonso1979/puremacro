@@ -18,8 +18,11 @@ Empiece en el capítulo 1 si es su primer curso de programación dinámica. Si u
 | [10. Estimación de un programa dinámico](dp_estimation.md) | Ajuste historias laborales con momentos exactos, simulación e inferencia indirecta. | [Cuaderno 10](tutorials/dp_estimation.ipynb) |
 | [11. Derivadas de equilibrio](dp_sensitivity.md) | Mida respuestas en cada equilibrio e identifique cambios de política. | [Cuaderno 11](tutorials/dp_sensitivity.ipynb) |
 | [12. Aplicación de investigación con choques comunes](dsge_paths.md) | Compare trayectorias, fechas de activación y sensibilidad numérica. | [Cuaderno 12](tutorials/dsge_paths.ipynb) |
+| [13. Decisiones de los hogares y equilibrio de mercado](dp_economy.md) | Escriba ecuaciones agregadas, equilibre el presupuesto público y mida quién gana. | [Cuaderno 13](tutorials/dp_economy.ipynb) |
 | [A. De la perturbación a la política global](dsge_local_global.md) | Reutilice ecuaciones de Dynare en iteración temporal global. | [Cuaderno A](tutorials/dsge_local_global.ipynb) |
 | [B. EGM con dos activos](dp_portfolio.md) | Evalúe errores de Euler de la cartera fuera de los nodos. | [Cuaderno B](tutorials/dp_portfolio.ipynb) |
+
+[Explore 21 reformas del impuesto a la nómina](../assets/redistribution.html#es) en el experimento interactivo del capítulo 13. Compare la fecha del anuncio con la fecha en que el impuesto alcanza su nuevo nivel.
 
 ## Ejecute la primera comparación
 
@@ -95,6 +98,7 @@ Guarde el bloque JSON como `design.json`. Con estos objetivos ilustrativos la ta
 
 ## ¿Qué archivo conviene escribir?
 
+- **Los precios y las transferencias se ajustan simultáneamente.** Use [ecuaciones de mercado](dp_economy.md) para un hogar con un activo y reglas fiscales propias. Para trayectorias de productividad o dotaciones vea las [transiciones de Aiyagari y Huggett](dp_ha.md).
 - **Conozco el objetivo del hogar.** Declare el pago, las restricciones y la secuencia de decisiones en un [archivo de programación dinámica](dp_modfiles.md) y ejecute `dp.solve_mod`. En Python puede usar [dp.Model](dp.md). `choose assets(+1)` es una decisión. `job(+1) ~ categorical(...)` es un sorteo condicional a esa decisión.
 - **Necesito financiar una reforma de pensiones.** Use `dp.solve_olg` con los [bloques específicos de generaciones traslapadas](olg_reform.md) para la economía de utilidad logarítmica admitida. Un hogar de vida finita toma los precios como dados. Una reforma también requiere impuestos, precios, cohortes existentes y una economía terminal.
 - **Ya tengo las ecuaciones de equilibrio.** Empiece con el [lector de Dynare](dsge_mod_inspection.md) y verifique las [respuestas por nombre](dsge_parity_surface.md). Para iteración global, un [archivo recursivo complementario](dsge_recursive_mod.md) identifica estados heredados, observaciones, controles, dominios y cotas. Dynare recibe únicamente el `.mod` DSGE original. Los archivos de programación dinámica y de generaciones traslapadas usan lectores de PureMacro.

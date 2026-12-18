@@ -20,7 +20,7 @@ python -m pip install puremacro
 |---|---|
 | **Citar el software** | Si utilizó PureMacro 6.7.0, copie o exporte la [referencia de esta versión](https://doi.org/10.5281/zenodo.24791178). |
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](quickstart.md); luego explore las [fuentes de datos](micro_data.md) y los [flujos de investigación](research_workflows.md). |
-| **Resolver modelos dinámicos** | [12 capítulos y dos ampliaciones con cuadernos ejecutables](dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. |
+| **Resolver modelos dinámicos** | [13 capítulos y dos ampliaciones con cuadernos ejecutables](dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. |
 | **Simular políticas** | Declare un modelo de hogares con [programación dinámica](dp.md), estudie la [transmisión monetaria](monetary_transmission.md) o construya un [contrafactual comercial](trade_accounting.md). |
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |

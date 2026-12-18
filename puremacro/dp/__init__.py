@@ -9,6 +9,8 @@ Targets: discrete VFI (infinite and finite horizon), the endogenous grid
 method with an optional discrete choice and taste shocks (``method="egm"``),
 the continuous-time HJB upwind scheme for models declared with ``drift``
 (``method="hjb"``), and scalar-price stationary general equilibrium for each.
+Use ``load_ha`` for Aiyagari and Huggett transitions. With ``load_economy``,
+specify your own named market equations and policy experiments.
 Use ``Model.categorical`` for action-dependent probabilities and optionally
 ``Model.continuous`` for a bounded scalar decision. ``differentiate_mod``
 reports local sensitivities of supported stationary problems. For pension
@@ -28,6 +30,7 @@ from puremacro.dp.olg import OLGModel, OLGSteadyState, OLGTransition, load_olg, 
 from puremacro.dp.sensitivity import DPSensitivity, differentiate_mod
 from puremacro.dp.estimation import DPEstimate, DPSimulation, estimate_mod
 from puremacro.dp.portfolio import PortfolioRefinement, audit_portfolio, refine_portfolio
+from puremacro.dp.economy import Economy, EconomySteadyState, EconomyTransition, load_economy, solve_economy
 from puremacro.dp.ha import HAModel, HASteadyState, HATransition, load_ha, solve_ha
 
 __all__ = ["AR1", "DPSolution", "Jump", "Markov", "Model", "ModelSpecError", "Panel", "crra",
@@ -35,5 +38,6 @@ __all__ = ["AR1", "DPSolution", "Jump", "Markov", "Model", "ModelSpecError", "Pa
            "DPSensitivity", "differentiate_mod",
            "DPEstimate", "DPSimulation", "estimate_mod",
            "PortfolioRefinement", "audit_portfolio", "refine_portfolio",
+           "Economy", "EconomySteadyState", "EconomyTransition", "load_economy", "solve_economy",
            "HAModel", "HASteadyState", "HATransition", "load_ha", "solve_ha",
            "EquilibriumSet", "StationaryEquilibrium", "enumerate_equilibria", "refine_decision", "explain_mod", "load_mod", "solve_mod"]

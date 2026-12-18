@@ -232,3 +232,171 @@ def test_diagnostics_are_binding():
         solve_ha(STATIONARY, params={"amax": 20})
     with pytest.raises(RuntimeError, match="Euler"):
         replace(m, euler_tol=1.e-8).steady_state()
+
+
+BOND_PATH = files("puremacro.dp").joinpath("_examples/huggett_transition.mod")
+
+
+@pytest.fixture(scope="module")
+def recession():
+    return solve_ha(BOND_PATH)
+
+
+def test_huggett_bonds_are_priced_when_issued(recession):
+    m = load_ha(BOND_PATH)
+    s, p = recession, recession.path
+    assert isinstance(s, HATransition)
+    assert "Huggett" in s.summary() and "endowment" in m.explain()
+    assert s.initial is s.terminal
+    assert p.r.iloc[0] == s.initial.r
+    np.testing.assert_allclose(p.r.iloc[1:], p.r_next.iloc[:-1])
+    assert p.r_next.iloc[0] > 1/m.beta-1
+    assert p.r_next.iloc[3] < s.initial.r
+    np.testing.assert_allclose(p.endowment, np.r_[.95, .97, .99, np.ones(77)])
+    np.testing.assert_allclose(p.Y, m.labor*p.endowment)
+    np.testing.assert_allclose(p.C, p.Y, atol=m.tol, rtol=0)
+    assert abs(p.market_residual).max() == pytest.approx(s.residual)
+    assert s.residual <= m.tol
+    np.testing.assert_allclose(p.B_next, 0., atol=m.tol)
+    np.testing.assert_allclose(p.lending, p.borrowing, atol=m.tol, rtol=0)
+    assert p.lending.min() > 0. and p.borrowing.min() > 0.
+    assert s.tail_error <= m.tail_tol
+
+
+def test_exchange_euler_and_joint_flows_on_dated_grids(recession):
+    m = load_ha(BOND_PATH)
+    s, p = recession, recession.path
+    T = len(p)
+    assert s.asset_grids.shape == (T+1, len(m.assets))
+    assert s.continuation_consumption.shape == s.terminal.consumption.shape
+    assert s.asset_grids[:, -1].max() > m.assets[-1]
+    assert (np.diff(s.asset_grids, axis=1) > 0.).all()
+    np.testing.assert_array_equal(s.asset_grids[0], m.assets)
+    np.testing.assert_array_equal(s.asset_grids[-1], m.assets)
+    np.testing.assert_array_equal(s.asset_grids[:, 0], m.assets[0])
+    np.testing.assert_array_equal(s.distributions[0], s.initial.distribution)
+    np.testing.assert_allclose(s.distributions.sum(axis=(1, 2)), 1., atol=1.e-12, rtol=0.)
+    assert s.distributions.min() >= 0.
+    assert s.consumption.min() > 0.
+    assert p.euler_max.max() < 5.e-5
+    assert s.tail_error == pytest.approx(max(
+        .5*abs(s.distributions[-1]-s.terminal.distribution).sum(),
+        abs(p.B_next.iloc[-1]-s.terminal.K), abs(p.r_next.iloc[-1]-s.terminal.r)))
+    for t, row in p.iterrows():
+        here, there = s.asset_grids[t:t+2]
+        mu, c, choice = s.distributions[t], s.consumption[t], s.savings[t]
+        assert choice.min() >= there[0] and choice.max() < there[-1]
+        assert row.B == pytest.approx((mu*here[:, None]).sum())
+        assert row.B_next == pytest.approx((mu*choice).sum())
+        assert row.lending == pytest.approx((mu*np.maximum(0., choice)).sum())
+        assert row.borrowing == pytest.approx((mu*np.maximum(0., -choice)).sum())
+        income = row.endowment*m.efficiency
+        np.testing.assert_allclose(c+choice, (1.+row.r)*here[:, None]+income, atol=1.e-12, rtol=0.)
+        assert row.C == pytest.approx((mu*c).sum())
+        assert row.Y == pytest.approx((mu*income).sum())
+        assert row.constrained_share == pytest.approx(mu[choice <= there[0]+1.e-12].sum())
+        future = replace(m, assets=there)
+        np.testing.assert_allclose(_push(future, mu, choice), s.distributions[t+1], atol=1.e-12)
+        nxt = s.consumption[t+1] if t < T-1 else s.continuation_consumption
+        errors = _euler(future, c, choice, nxt, row.r_next)
+        assert row.euler_max == pytest.approx(errors.max(), abs=1.e-14)
+        assert row.euler_mean == pytest.approx((mu*errors).sum(), abs=1.e-14)
+
+
+def test_huggett_no_news_preserves_stationary_policy_and_distribution():
+    s = solve_ha(BOND_PATH, params={"impact": 1.})
+    assert s.iterations == 0
+    np.testing.assert_allclose(s.path.r_next, s.initial.r, rtol=0., atol=1.e-12)
+    np.testing.assert_allclose(s.path.C, s.initial.C, rtol=0., atol=1.e-10)
+    assert abs(s.savings-s.initial.savings).max() < 5.e-9
+    assert abs(s.distributions-s.initial.distribution).max() < 1.e-9
+    assert abs(s.consumption-s.initial.consumption).max() < 5.e-9
+    assert s.tail_error < 1.e-9
+
+
+def test_huggett_prices_are_nonlinear_and_stable_to_horizon_and_grid(recession):
+    boom = solve_ha(BOND_PATH, params={"impact": 1.05})
+    stress = solve_ha(BOND_PATH, params={"impact": .75})
+    first = recession.path.r_next.iloc[0]
+    assert boom.path.r_next.iloc[0] < 0 < first < stress.path.r_next.iloc[0]
+    assert abs(first+boom.path.r_next.iloc[0]-2.*recession.initial.r) > .001
+    assert stress.residual < 1.e-7 and stress.path.euler_max.max() < .001
+    assert stress.asset_grids.max() > 60.
+    longer = solve_ha(BOND_PATH, params={"T": 120})
+    finer = solve_ha(BOND_PATH, params={"nodes": 400})
+    for other, atol in [(longer, 1.e-6), (finer, 1.e-4)]:
+        np.testing.assert_allclose(recession.path.r_next[:20], other.path.r_next[:20], atol=atol, rtol=0.)
+    assert finer.path.euler_max.max() < recession.path.euler_max.max()/2
+
+
+def test_huggett_terminal_change_and_anticipated_news(recession):
+    source = EXCHANGE.read_text()
+    perm = solve_ha(source + "transition(periods=80, terminal_endowment=.95);")
+    m = replace(load_ha(source), endowment=.95)
+    new = m.steady_state()
+    assert perm.terminal.r == pytest.approx(new.r) and perm.initial.r != perm.terminal.r
+    assert perm.terminal.Y == pytest.approx(.95*perm.initial.Y)
+    assert perm.path.C.iloc[0] == pytest.approx(recession.path.C.iloc[0], abs=1.e-7)
+    assert perm.path.r_next.iloc[0] < recession.path.r_next.iloc[0]
+    np.testing.assert_allclose(perm.path.endowment, .95)
+    np.testing.assert_allclose(perm.terminal.consumption+perm.terminal.savings,
+                               (1.+new.r)*m.assets[:, None]+.95*m.efficiency)
+    news = solve_ha(source + "transition(periods=80,endowment=[1,1,.95]);")
+    np.testing.assert_allclose(news.path.C.iloc[:2], news.initial.C, atol=1.e-7, rtol=0.)
+    assert news.path.r_next.iloc[0] != pytest.approx(news.initial.r)
+    assert news.path.r_next.iloc[1] < 0. < news.path.r_next.iloc[2]
+
+
+def test_huggett_boundary_policy_honors_last_contract():
+    m = load_ha(EXCHANGE.read_text()+"transition(periods=15,endowment=[1.05],tail_tol=.1);")
+    s = m.solve()
+    assert s.terminal_rate_gap > .0001
+    c = s.continuation_consumption
+    assert np.max(abs(c-s.terminal.consumption)) > 1.e-4
+    choice = m.efficiency + (1.+s.path.r_next.iloc[-1])*m.assets[:, None]-c
+    assert _euler(m, c, choice, s.terminal.consumption, s.terminal.r).max() < .0001
+
+
+@pytest.mark.parametrize("declaration", [
+    "transition(periods=5,endowment=0);",
+    "transition(periods=5,endowment=[1,.9,-.1]);",
+    "transition(periods=5,terminal_endowment=[.9]);",
+    "transition(periods=3,endowment=[1,1,1,1]);",
+    "transition(periods=5,productivity=.95);",
+    "transition(periods=5,endowment=.9,terminal_productivity=.9);",
+    "transition(periods=5,endowment=.9,rate=.2);",
+])
+def test_huggett_rejects_bad_paths(declaration):
+    with pytest.raises(ModelSpecError):
+        load_ha(EXCHANGE.read_text()+declaration)
+
+
+def test_huggett_enforces_numerical_and_economic_limits():
+    source = EXCHANGE.read_text()
+    with pytest.raises(RuntimeError, match="terminal discrepancy"):
+        solve_ha(source+"transition(periods=10,endowment=[1.05],tail_tol=.00001);")
+    with pytest.raises(RuntimeError, match="initial repayment"):
+        solve_ha(source+"transition(periods=80,endowment=[.001]);")
+    with pytest.raises(RuntimeError, match="Increase periods"):
+        solve_ha(BOND_PATH, params={"T": 4})
+    with pytest.raises(ModelSpecError, match="Huggett"):
+        replace(load_ha(PRODUCTION), endowment_path=np.ones(80))
+    with pytest.raises(ModelSpecError, match="requires a transition"):
+        replace(load_ha(source), terminal_endowment=.95)
+    with pytest.raises(ModelSpecError, match="production"):
+        replace(load_ha(source), productivity_path=np.ones(80))
+    with pytest.raises(ModelSpecError, match="positive endowment"):
+        replace(load_ha(source), endowment=0.)
+
+
+def test_huggett_reversals_clear_even_with_long_constant_tail():
+    # The unweighted norm of bond stocks stalled on these reversals.
+    # Twelve news dates precede 88 periods at the announced final level.
+    m = load_ha(BOND_PATH)
+    changes = np.random.default_rng(2472).uniform(-.08, .08, (10, 12))
+    for row in changes[[2, 6, 9]]:
+        levels = np.r_[1.+row, np.ones(88)]
+        result = replace(m, endowment_path=levels).solve()
+        assert result.residual <= m.tol
+        np.testing.assert_allclose(result.path.C, m.labor*levels, atol=m.tol, rtol=0.)
+        assert result.tail_error <= m.tail_tol

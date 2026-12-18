@@ -18,8 +18,11 @@ Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try
 | [10. Estimating a dynamic program](dp_estimation.md) | Fit worker histories with exact moments, simulation and indirect inference. | [Notebook 10](tutorials/dp_estimation.ipynb) |
 | [11. Equilibrium derivatives](dp_sensitivity.md) | Measure responses within each equilibrium and test policy switches. | [Notebook 11](tutorials/dp_sensitivity.ipynb) |
 | [12. Research application with common shocks](dsge_paths.md) | Compare shock paths, binding dates and numerical sensitivity. | [Notebook 12](tutorials/dsge_paths.ipynb) |
+| [13. Household decisions and market clearing](dp_economy.md) | Write aggregate equations, balance the government budget and measure who gains. | [Notebook 13](tutorials/dp_economy.ipynb) |
 | [A. From perturbation to a global policy](dsge_local_global.md) | Reuse Dynare equations for global time iteration. | [Notebook A](tutorials/dsge_local_global.ipynb) |
 | [B. Two-asset EGM](dp_portfolio.md) | Evaluate portfolio Euler errors away from grid nodes. | [Notebook B](tutorials/dp_portfolio.ipynb) |
+
+[Explore 21 payroll tax reforms](assets/redistribution.html#en) in the chapter 13 interactive experiment. Compare the announcement date with the date the tax reaches its new level.
 
 ## Run your first comparison
 
@@ -95,6 +98,7 @@ Save the JSON block as `design.json`. With these illustrative targets the separa
 
 ## Which file should I write?
 
+- **Prices and transfers must adjust together.** Use [named market equations](dp_economy.md) for a one-asset household and your own fiscal rules. For a productivity or endowment path with standard market clearing, see the dedicated [Aiyagari and Huggett transitions](dp_ha.md).
 - **I know what the household maximizes.** Declare the payoff, constraints and timing in a [PureMacro DP file](dp_modfiles.md) and call `dp.solve_mod`. For a Python interface use [dp.Model](dp.md). `choose assets(+1)` is a decision. `job(+1) ~ categorical(...)` is a draw conditional on the decision.
 - **I need to finance a pension reform.** Use `dp.solve_olg` with the [dedicated OLG blocks](olg_reform.md) for the supported log-utility economy. A finite-life household alone takes prices as given. A reform also needs taxes, prices, inherited cohorts and a terminal economy.
 - **I already have equilibrium equations.** Start with the [Dynare importer](dsge_mod_inspection.md) and check [named responses](dsge_parity_surface.md). For global time iteration, a [recursive companion](dsge_recursive_mod.md) identifies inherited states, observations, controls, domains and bounds. Only the source DSGE `.mod` goes to Dynare. PureMacro's DP and OLG syntax use their own readers.

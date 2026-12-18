@@ -19,7 +19,7 @@ def load(
     local/global comparisons. A standalone Dynare model supports local solves.
     The direct submodule readers also accept source strings. This convenience
     interface takes a file path and rejects changes to the primary inputs after
-    loading. Supply kind='dynare', 'dp', 'olg' or 'ha' to override detection.
+    loading. Supply kind='dynare', 'dp', 'economy', 'olg' or 'ha' to override detection.
     """
     return DynamicModel(path, params=params, companion=companion, kind=kind)
 
@@ -30,6 +30,8 @@ def _kind(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"(?m)(?://|%).*$", "", text)
     commands = [line.strip() for line in text.split(";")]
+    if "unknowns" in commands:
+        return "economy"
     if "household" in commands:
         return "ha"
     if "olg" in commands:
@@ -99,14 +101,17 @@ class DynamicModel:
                     raise ValueError("companion refers to another source model")
                 self.companion = candidate
                 self._sources[candidate] = sha256(raw.encode("utf8")).hexdigest()
-        elif self.kind in ("dp", "ha", "olg"):
+        elif self.kind in ("dp", "ha", "olg", "economy"):
             from . import dp
 
-            self.spec = {"dp": dp.load_mod, "ha": dp.load_ha, "olg": dp.load_olg}[self.kind](
-                self.path, params=self.params
-            )
+            self.spec = {
+                "economy": dp.load_economy,
+                "dp": dp.load_mod,
+                "ha": dp.load_ha,
+                "olg": dp.load_olg,
+            }[self.kind](self.path, params=self.params)
         else:
-            raise ValueError("kind must be auto, dynare, dp, ha or olg")
+            raise ValueError("kind must be auto, dynare, dp, economy, ha or olg")
 
     def _unchanged(self):
         from hashlib import sha256
@@ -124,6 +129,22 @@ class DynamicModel:
 
             return solve_mod(self.path, params=self.params, **options)
         return self.spec.solve(**options)
+
+    def steady_state(self, **options: Any) -> Any:
+        """Solve a stationary HA, OLG or named-market economy before its intervention."""
+        self._unchanged()
+        if self.kind not in ("ha", "olg", "economy"):
+            raise ValueError("steady_state needs an HA, OLG or named-market economy")
+        return self.spec.steady_state(**options)
+
+    def transition(
+        self, *, periods: int, paths: Mapping[str, Any], terminal: Mapping[str, float] | None = None
+    ) -> Any:
+        """Replace a named-market economy's file paths with a new announced intervention."""
+        self._unchanged()
+        if self.kind != "economy":
+            raise ValueError("transition overrides require an economy with named inputs and unknowns")
+        return self.spec.transition(periods=periods, paths=paths, terminal=terminal)
 
     def estimate(
         self,

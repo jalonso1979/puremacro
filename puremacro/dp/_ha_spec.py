@@ -16,7 +16,6 @@ from .processes import Jump
 
 _RESERVED = {"a", "z", "w", "r", "c", "K", "L", "Y", "true", "false"}
 _SOLVE = {"method", "bracket", "tol", "egm_tol", "egm_max_iter", "euler_tol", "max_iter"}
-_PATH = {"periods", "productivity", "terminal_productivity", "tail_tol"}
 
 
 def _match(text, pattern, bindings):
@@ -68,7 +67,7 @@ def _compile(blocks: dict[str, dict], numbers: _Numbers, options: dict[str, Any]
         gamma = numbers.visit(slots["_gamma"])
     eq = blocks["equilibrium"]
     alpha = delta = None
-    productivity = 1.
+    productivity = endowment = 1.
     if "firm" in blocks:
         firm = blocks["firm"]
         if set(firm) != {"Y", "r", "w"} or set(eq) != {"K", "L"}:
@@ -91,6 +90,10 @@ def _compile(blocks: dict[str, dict], numbers: _Numbers, options: dict[str, Any]
             raise ModelSpecError("without a firm require 0 = aggregate(a)")
         _match(eq["0"], "aggregate(a)", slots)
         _match(hh["c"], "(1+r)*a + _efficiency - a(+1)", slots)
+        if isinstance(slots["_efficiency"], ast.BinOp):
+            slots.pop("_efficiency")
+            _match(hh["c"], "(1+r)*a + _scale*_efficiency - a(+1)", slots)
+            endowment = numbers.visit(slots["_scale"])
     earnings = ast.dump(slots["_efficiency"])
     if earnings == ast.dump(_Numbers._parse("exp(z)")):
         z = np.exp(z)
@@ -100,27 +103,34 @@ def _compile(blocks: dict[str, dict], numbers: _Numbers, options: dict[str, Any]
         raise ModelSpecError(f"use solve(method=egm) with options {sorted(_SOLVE)}")
     if "transition" in blocks:
         spec = blocks["transition"]
-        if "periods" not in spec or set(spec)-_PATH:
-            raise ModelSpecError(f"transition requires periods and accepts only {sorted(_PATH)}")
+        exchange = alpha is None
+        name = "endowment" if exchange else "productivity"
+        terminal = "terminal_" + name
+        allowed = {"periods", name, terminal, "tail_tol"}
+        if exchange and name not in spec and terminal not in spec:
+            raise ModelSpecError("declare an endowment path in exchange. Productivity paths require production")
+        if "periods" not in spec or set(spec)-allowed:
+            raise ModelSpecError(f"transition requires periods and accepts only {sorted(allowed)}")
         periods = spec["periods"]
         if (isinstance(periods, bool) or np.ndim(periods) or not 1 <= periods <= 1500
                 or int(periods) != periods):
             raise ModelSpecError("periods must be an integer in [1,1500]")
         T = int(periods)
-        final = spec.get("terminal_productivity", productivity)
-        path = spec.get("productivity", final)
+        final = spec.get(terminal, endowment if exchange else productivity)
+        path = spec.get(name, final)
         if np.ndim(final) or isinstance(final, (str, bool)) or isinstance(path, (str, bool)):
-            raise ModelSpecError("terminal productivity must be scalar and levels numeric")
+            raise ModelSpecError(f"terminal {name} must be scalar and levels numeric")
         if np.ndim(path) == 0:
             series = np.full(T, path)
         elif np.ndim(path) == 1 and 0 < len(path) <= T:
             series = np.r_[path, np.full(T-len(path), final)]
         else:
-            raise ModelSpecError("productivity must be a scalar or vector of length 1 through periods")
-        options.update(productivity_path=series, terminal_productivity=final,
-                       tail_tol=spec.get("tail_tol", .001))
+            raise ModelSpecError(f"{name} must be a scalar or vector of length 1 through periods")
+        options[name + "_path"] = series
+        options[terminal] = final
+        options["tail_tol"] = spec.get("tail_tol", .001)
     return HAModel(numbers.parameters["beta"], gamma, assets, z, P, alpha, delta,
-                   productivity, **options)
+                   productivity, endowment=endowment, **options)
 
 
 def read_ha(source: str | Path, params: Mapping[str, Any] | None) -> HAModel:

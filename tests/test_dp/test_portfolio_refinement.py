@@ -151,3 +151,51 @@ def test_refinement_reports_caller_overlap(base):
     result = dp.refine_portfolio(src, [[0, 0], midpoint, [3.1, 2.1]], max_rounds=1)
     assert result.audit.on_grid.tolist() == [True, False, False] * 2
     assert result.audit.tested_midpoint.tolist() == [False, True, False] * 2
+
+
+def test_adaptive_portfolio_original_holdout_and_fresh_stress_states():
+    audit_pairs = np.stack(
+        np.meshgrid(np.linspace(0.1, 38, 19), np.linspace(0.05, 9.95, 17)), axis=-1
+    ).reshape(-1, 2)
+    initial = dp.solve_mod(src)
+    # The coarse grid is inaccurate at its artificial upper bound.
+    boundary = dp.audit_portfolio(initial, [[0, 10]])
+    assert boundary.violation.max() > 0.01
+    old = dp.refine_portfolio(src, audit_pairs, strategy="midpoint", max_rounds=4)
+    assert not old.accepted
+    assert old.history.worst.iloc[-1] > 0.02 and old.audit.violation.max() > 0.02
+    r = dp.refine_portfolio(src, audit_pairs, guard_nodes=2, strict=True)
+    assert r.accepted and r.history.cells.max() <= 5000
+    assert not r.audit[["on_grid", "tested_probe", "upper_grid"]].any().any()
+    assert r.audit.violation.max() <= 0.01
+    assert r.history.worst.iloc[-1] <= 0.01
+    assert dp.audit_portfolio(r.solution, [[0, 10]]).next_liquid.max() > 10
+    a, b = [r.solution.grids[name] for name in ("a", "b")]
+    for name, grid in (("a", a), ("b", b)):
+        original = initial.grids[name]
+        assert np.isin(original, grid).all()
+        assert grid[-1] == pytest.approx(original[-1] + 2 * np.diff(original)[-1])
+    centers = np.stack(np.meshgrid((a[1:] + a[:-1]) / 2, (b[1:] + b[:-1]) / 2), axis=-1).reshape(-1, 2)
+    worst = dp.audit_portfolio(r.solution, centers).violation.max()
+    assert worst == pytest.approx(r.history.midpoint_worst.iloc[-1])
+    assert worst <= 0.01
+    # These states have never been supplied to the refiner.
+    x = np.random.default_rng(117).uniform([0, 0], [40, 10], (12000, 2))
+    fresh = np.vstack([x, x / [1, 100], x / [100, 1]])
+    stress = dp.audit_portfolio(r.solution, fresh)
+    assert stress.violation.max() <= 0.01
+    assert not stress.upper_grid.any()
+    assert abs(r.solution.raw.hh_block.budget_residual) < 1e-8
+
+
+def test_refinement_strategy_and_guard_validation():
+    for bad in [-1, True, 1.5, "2"]:
+        with pytest.raises(ValueError, match="guard_nodes"):
+            dp.refine_portfolio(src, pairs, guard_nodes=bad)
+    with pytest.raises(ValueError, match="max_cells"):
+        dp.refine_portfolio(src, pairs, guard_nodes=2, max_cells=390)
+    with pytest.raises(ValueError, match="strategy"):
+        dp.refine_portfolio(src, pairs, strategy="anything")
+    # Guards cannot silently widen the caller's declared test domain.
+    with pytest.raises(ValueError, match="outside"):
+        dp.refine_portfolio(src, [[41, 0]], guard_nodes=2)

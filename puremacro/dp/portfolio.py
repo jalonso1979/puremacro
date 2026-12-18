@@ -130,12 +130,90 @@ class PortfolioRefinement:
     accepted: bool
 
 
+def _probe_axis(grid, adaptive):
+    """Midpoints come first, so the same subset can be reported across methods."""
+    mids = (grid[1:] + grid[:-1]) / 2
+    if not adaptive:
+        return mids
+    # Sample both sides of a potential kink, including the endpoints.
+    interior = [grid[:-1] + t * np.diff(grid) for t in (0.01, 0.25, 0.75, 0.99)]
+    return np.concatenate([mids, *interior, grid])
+
+
+def _priorities(grid, current, future, gap, violation):
+    """Rank both today's interval and the one used in tomorrow's interpolation."""
+    # Cap each component by the actual joint KKT violation. A valid multiplier
+    # alone cannot cause a split. When one choice violates optimality the other
+    # asset's binding constraint can also locate the kink in the policy.
+    error = np.minimum(np.abs(gap), violation)
+    scores = np.zeros(len(grid) - 1)
+    i = np.clip(np.searchsorted(grid, current) - 1, 0, len(scores) - 1)
+    np.maximum.at(scores, i, error)
+    j = np.clip(np.searchsorted(grid, future) - 1, 0, len(scores) - 1)
+    # The linear interpolation remainder is proportional to t*(1-t).
+    # Normalize to unit mean. This is a ranking heuristic, never a change
+    # to the unweighted Euler errors used to accept or reject the solution.
+    t = (future - grid[j]) / (grid[j + 1] - grid[j])
+    np.maximum.at(scores, j, error * 6 * t * (1 - t))
+    return scores
+
+
+def _adaptive_splits(check, a, b, batch_size, limit, audit_tol):
+    scores = [
+        _priorities(
+            grid,
+            check[col].to_numpy(),
+            check["next_" + col].to_numpy(),
+            check["gap_" + col].to_numpy(),
+            check.violation.to_numpy(),
+        )
+        for grid, col in ((a, "illiquid"), (b, "liquid"))
+    ]
+    candidates = sorted(
+        (-score[i], axis, int(i))
+        for axis, score in enumerate(scores)
+        for i in np.flatnonzero(score > audit_tol)
+    )
+    selected: list[set[int]] = [set(), set()]
+    size = [len(a), len(b)]
+    for _, axis, i in candidates:
+        if len(selected[axis]) >= batch_size or (size[axis] + 1) * size[1 - axis] > limit:
+            continue
+        selected[axis].add(i)
+        size[axis] += 1
+    return selected
+
+
+def _midpoint_splits(score, batch_size, limit, audit_tol):
+    """Reproduce the original paired, current-cell bisection experiment."""
+    na, nb = np.array(score.shape) + 1
+    more_a: set[int] = set()
+    more_b: set[int] = set()
+    for idx in np.argsort(-score.ravel(), kind="stable"):
+        if score.ravel()[idx] <= audit_tol:
+            break
+        i, j = map(int, np.unravel_index(idx, score.shape))
+        add_a = more_a | {i}
+        add_b = more_b | {j}
+        if (
+            len(add_a) <= batch_size
+            and len(add_b) <= batch_size
+            and (na + len(add_a)) * (nb + len(add_b)) <= limit
+        ):
+            more_a, more_b = add_a, add_b
+        if len(more_a) == len(more_b) == batch_size:
+            break
+    return more_a, more_b
+
+
 def refine_portfolio(
     source: str | Path | Model,
     points: Any,
     *,
     params: Mapping[str, Any] | None = None,
-    max_rounds: int = 4,
+    strategy: str = "adaptive",
+    guard_nodes: int = 0,
+    max_rounds: int = 12,
     batch_size: int = 2,
     max_cells: int = 5000,
     audit_tol: float = 0.01,
@@ -143,19 +221,36 @@ def refine_portfolio(
     max_iter: int = 2000,
     strict: bool = False,
 ) -> PortfolioRefinement:
-    """Refine intervals with high off-grid Euler violations, then test caller-supplied pairs.
+    """Refine a stationary two-asset EGM policy, then test caller-supplied pairs.
 
-    Supports the stationary two-asset EGM family. Midpoints are added to
-    both axes, respecting a budget that counts every productivity state.
-    Asset limits are unchanged. Expand them separately if top truncation
-    matters. The supplied pairs play no role in selecting the next grid.
-    In the returned audit, on_grid and tested_midpoint flag exact matches
-    with final nodes and with any round's cell centers. Such pairs contribute
-    to the tolerance check but are not independent off-grid observations.
+    The adaptive strategy checks nodes, cell centers and additional interior
+    and edge points. It ranks intervals containing current and next holdings,
+    then bisects up to batch_size intervals on each axis. To reproduce the
+    earlier paired midpoint strategy set strategy="midpoint", max_rounds=4.
+
+    Asset limits stay fixed unless guard_nodes is positive. This explicitly
+    extends each upper grid by that many copies of its final interval before
+    solving. Every added state counts against max_cells, including each
+    productivity state. All extended cells are also tested. Supply points
+    inside the original declared rectangle regardless of any extension.
+
+    Acceptance requires the maximum KKT violation on both the final internal
+    probes and the caller's pairs to be at most audit_tol. Check top_mass and
+    upper_grid separately for truncation. Caller pairs never select intervals.
+    The returned on_grid, tested_midpoint and tested_probe columns identify
+    exact matches with final nodes, any round's centers or any internal probes.
     """
     for name, x in (("max_rounds", max_rounds), ("batch_size", batch_size), ("max_cells", max_cells)):
         if isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < 1:
             raise ValueError(f"{name} must be a positive integer")
+    if (
+        isinstance(guard_nodes, bool)
+        or not isinstance(guard_nodes, (int, np.integer))
+        or guard_nodes < 0
+    ):
+        raise ValueError("guard_nodes must be a nonnegative integer")
+    if strategy not in ("midpoint", "adaptive"):
+        raise ValueError('strategy must be "adaptive" or "midpoint"')
     if isinstance(audit_tol, bool) or not np.isfinite(audit_tol) or audit_tol <= 0:
         raise ValueError("audit_tol must be finite and positive")
     if isinstance(source, Model) and params is not None:
@@ -165,18 +260,27 @@ def refine_portfolio(
     holdout = _check(points, plan).copy()
     a, b = plan.a_grid, plan.b_grid
     n = plan.n_s
-    if len(a) * len(b) * n > max_cells:
-        raise ValueError("initial portfolio grid exceeds max_cells")
+    limit = int(max_cells) // n
+    count = int(guard_nodes)
+    if (len(a) + count) * (len(b) + count) > limit:
+        raise ValueError("initial portfolio grid including guard nodes exceeds max_cells")
+    if count:
+        steps = np.arange(1, count + 1)
+        a = np.r_[a, a[-1] + (a[-1] - a[-2]) * steps]
+        b = np.r_[b, b[-1] + (b[-1] - b[-2]) * steps]
+    adaptive = strategy == "adaptive"
     records = []
-    centers: set[tuple[float, float]] = set()
+    centers, probes = [], []
     for level in range(max_rounds):
         grids = {plan.illiquid_name: a, plan.liquid_name: b}
         m._states = [(name, grids[name]) for name, _ in m._states]
         sol = m.solve(method="egm", tol=tol, max_iter=max_iter, distribution=True)
-        u, v = 0.5 * (a[1:] + a[:-1]), 0.5 * (b[1:] + b[:-1])
-        mids = np.stack(np.meshgrid(u, v, indexing="ij"), axis=-1).reshape(-1, 2)
-        centers.update((x, y) for x, y in mids)
-        check = audit_portfolio(sol, mids)
+        u, v = _probe_axis(a, adaptive), _probe_axis(b, adaptive)
+        mids_a, mids_b = u[: len(a) - 1], v[: len(b) - 1]
+        centers.append((set(mids_a), set(mids_b)))
+        probes.append((set(u), set(v)))
+        test = np.stack(np.meshgrid(u, v, indexing="ij"), axis=-1).reshape(-1, 2)
+        check = audit_portfolio(sol, test)
         score = check.violation.to_numpy().reshape(n, len(u), len(v)).max(axis=0)
         top_mass = float(sol.distribution[-1].sum() + sol.distribution[:-1, -1].sum())
         records.append(
@@ -185,7 +289,9 @@ def refine_portfolio(
                 na=len(a),
                 nb=len(b),
                 cells=len(a) * len(b) * n,
+                probes=len(check),
                 worst=float(score.max()),
+                midpoint_worst=float(score[: len(mids_a), : len(mids_b)].max()),
                 p95=float(np.quantile(score, 0.95)),
                 top_mass=top_mass,
                 iterations=sol.raw.n_iter,
@@ -193,31 +299,21 @@ def refine_portfolio(
         )
         if score.max() <= audit_tol or level + 1 == max_rounds:
             break
-        indices = np.argsort(-score.ravel(), kind="stable")
-        more_a: set[int] = set()
-        more_b: set[int] = set()
-        for idx in indices:
-            if score.ravel()[idx] <= audit_tol:
-                break
-            i, j = map(int, np.unravel_index(idx, score.shape))
-            add_a = more_a | {i}
-            add_b = more_b | {j}
-            if (
-                len(add_a) <= batch_size
-                and len(add_b) <= batch_size
-                and (len(a) + len(add_a)) * (len(b) + len(add_b)) * n <= max_cells
-            ):
-                more_a, more_b = add_a, add_b
-            if len(more_a) == len(more_b) == batch_size:
-                break
+        if adaptive:
+            more_a, more_b = _adaptive_splits(check, a, b, batch_size, limit, audit_tol)
+        else:
+            more_a, more_b = _midpoint_splits(score, batch_size, limit, audit_tol)
         if not more_a and not more_b:
             break
-        a = np.sort(np.r_[a, u[sorted(more_a)]])
-        b = np.sort(np.r_[b, v[sorted(more_b)]])
+        a = np.sort(np.r_[a, mids_a[sorted(more_a)]])
+        b = np.sort(np.r_[b, mids_b[sorted(more_b)]])
     audit = audit_portfolio(sol, holdout)
     audit["on_grid"] = audit.illiquid.isin(a) & audit.liquid.isin(b)
-    audit["tested_midpoint"] = [pair in centers for pair in zip(audit.illiquid, audit.liquid)]
+    for name, rounds in (("tested_midpoint", centers), ("tested_probe", probes)):
+        audit[name] = [
+            any(x in xs and y in ys for xs, ys in rounds) for x, y in zip(audit.illiquid, audit.liquid)
+        ]
     accepted = bool(score.max() <= audit_tol and audit.violation.max() <= audit_tol)
     if strict and not accepted:
-        raise RuntimeError("portfolio policy failed the midpoint or caller-supplied Euler check")
+        raise RuntimeError("portfolio policy failed the internal or caller-supplied Euler check")
     return PortfolioRefinement(sol, pd.DataFrame(records), audit, accepted)

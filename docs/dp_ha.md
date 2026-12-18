@@ -6,7 +6,7 @@
 
 Productivity falls for three periods. When it returns to normal, do wages and consumption recover immediately? We will solve for prices and the wealth distribution together. Then we will remove production and ask who lends when households can only borrow from each other.
 
-Run the Python blocks in order. Both model files ship with PureMacro. For the household problem at given prices see [Consumption and saving](course_consumption.md).
+Run the Python blocks in order. All three model files ship with PureMacro. For the household problem at given prices see [Consumption and saving](course_consumption.md).
 
 ## 1. Read the equations
 
@@ -148,9 +148,89 @@ for debt in (1., .5):
 
 The net rate falls from **2.258% to −0.142%**. With less room to borrow, households collectively want to hold more assets at the old price. The rate falls until desired net holdings again sum to zero. The constrained share rises from 11.59% to 17.84%. For this exchange economy `K` reports mean bonds, `Y` mean endowment, and `w=1` is the price normalization.
 
+## 6. What happens to a loan signed before the recession?
+
+Apply the same three-period shock to endowments. A household brings assets \(a_t\) to market and receives the **previously contracted** return \(r_t\). At date 0 that rate is the initial steady rate. The news affects the rate on a **new** loan \(r_{t+1}\), paid next period. A unit of \(a_{t+1}\) costs one unit of current consumption.
+
+\[
+c_t+a_{t+1}=(1+r_t)a_t+E_t e^{z_t},
+\qquad B_{t+1}=\sum_{a,z}\mu_t(a,z)a_{t+1}(a,z)=0.
+\]
+
+The scale \(E_t\) multiplies every household's endowment. Loans can redistribute consumption among households. They cannot move aggregate endowment across dates in this closed economy without storage. Adding up the budgets gives \(C_t=E_t L\) when both inherited and new net positions clear.
+
+```python
+bond_file = examples.joinpath("huggett_transition.mod")
+print(bond_file.read_text())
+economy = dp.load_ha(bond_file)
+fall = economy.solve()
+q = fall.path
+print(fall.summary())
+print(q.loc[:4, ["endowment", "r", "r_next", "C", "lending", "borrowing"]].round(6))
+np.testing.assert_allclose(q.r.iloc[1:], q.r_next.iloc[:-1])
+np.testing.assert_allclose(q.C, q.endowment*fall.initial.L, rtol=0, atol=economy.tol)
+np.testing.assert_allclose(q.lending, q.borrowing, rtol=0, atol=economy.tol)
+```
+
+At date 0 the inherited rate is 2.258%. The new loan pays 7.358% next period. Households would like to borrow against the recovery. The return rises until lenders supply just as much credit as borrowers demand, about 0.436 units per household. The stationary bound \(1/\beta-1\) limits the long-run rate. A temporary return can exceed it.
+
+### Verify the clearing condition from household choices
+
+The nonlinear solver adjusts all \(T\) new returns. Each trial recomputes policies backward and pushes the joint distribution forward. At date \(T\) it honors the last contract, then uses stationary continuation from \(T+1\). For a check, recover the quantities without using the report's aggregate columns.
+
+```python
+grid = fall.asset_grids
+weights = fall.distributions
+issued = (weights[:-1]*fall.savings).sum(axis=(1, 2))
+inherited = (weights*grid[:, :, None]).sum(axis=(1, 2))
+np.testing.assert_allclose(issued, inherited[1:], atol=1e-11, rtol=0)
+np.testing.assert_allclose(issued, 0., atol=economy.tol, rtol=0)
+np.testing.assert_allclose(weights.sum(axis=(1, 2)), 1., atol=1e-11, rtol=0)
+assert np.all(fall.savings.max(axis=(1, 2)) < grid[1:, -1])
+print(grid[:7, -1].round(3), q.euler_max.max(), fall.tail_error)
+```
+
+Why inspect `asset_grids`? The return spike can send an asset-rich household above the original upper node of 40. The solver extends the upper part of the grid on affected dates, reaching about 41.63 here. It then solves again and checks the full policy. The debt limit stays fixed. Use grid row \(t\) for current assets and row \(t+1\) for the destination of saving. The terminal grid returns to its original coordinates.
+
+### Exercise — change the duration of the shock
+
+Compare the temporary decline, a permanent decline of the same magnitude and a temporary increase. Which paths have identical consumption on impact? Will the new bond rates agree?
+
+```python
+lasting = dp.solve_ha(exchange + "transition(periods=80, terminal_endowment=.95);")
+rise = dp.solve_ha(bond_file, params={"impact": 1.05})
+fig, axes = plt.subplots(1, 2, figsize=(10, 3.5), layout="constrained")
+for result, name in [(fall, "Temporary decline"),
+                     (lasting, "Permanent decline"),
+                     (rise, "Temporary increase")]:
+    x = result.path.iloc[:12]
+    axes[0].plot(x.index, x.C, "o-", label=name)
+    axes[1].plot(x.index, 100*x.r_next, "o-", label=name)
+axes[0].set(xlabel="Date", ylabel="Mean consumption")
+axes[1].set(xlabel="Issue date", ylabel="New loan rate (%)")
+axes[1].axhline(100*fall.initial.r, color=".4", ls="--")
+axes[0].legend(frameon=False, fontsize=9)
+plt.show()
+
+for result in (fall, lasting, rise):
+    print(result.path.C.iloc[0], result.path.r_next.iloc[0], result.terminal.r)
+```
+
+Both declines give consumption of 1.00376 on impact. The permanent loss brings no recovery against which to borrow. Its new rate is just 2.382% and settles near 2.407%. The temporary increase gives a new rate of −2.467%. The two temporary rate responses have different absolute sizes relative to 2.258%.
+
+```python
+for change in ({"T": 120}, {"nodes": 400}):
+    other = dp.solve_ha(bond_file, params=change)
+    print(change, abs(other.path.r_next[:20]-q.r_next[:20]).max(),
+          other.path.euler_max.max())
+```
+
+The first 20 new rates change by less than 0.000001 with 120 dates and by less than one basis point with 400 asset nodes. The finer grid reduces the largest Euler error from about 0.000043 to 0.000014. These comparisons assess this calibration and shock.
+
 ## Scope and troubleshooting
 
 - `load_ha` accepts file paths or text and checks a specific symbolic family. Follow the equation forms printed above, including the matched production share in all three firm equations. Use `log(c)` or `crra(c,gamma)`, `grid(lo,hi,n)` for a linear grid or a numeric vector, and `markov`, `tauchen` or `rouwenhorst` for an irreducible income chain. Positive level shocks use `z` in both wage income and the labor aggregate. Log shocks use `exp(z)` in both. A missing TFP coefficient in production means \(A=1\).
-- Omitting `transition` solves only the steady state. A scalar productivity level lasts through date \(T-1\). A vector specifies levels from date 0 and fills the remaining dates with `terminal_productivity`, defaulting to the original level. A transition block and the equivalent `transition(...)` command accept `periods`, `productivity`, `terminal_productivity` and `tail_tol`. The exchange economy supports stationary analysis only.
+- Omitting `transition` solves only the steady state. A scalar productivity level lasts through date \(T-1\). A vector specifies levels from date 0 and fills the remaining dates with `terminal_productivity`, defaulting to the original level. A transition block and the equivalent `transition(...)` command accept `periods`, `productivity`, `terminal_productivity` and `tail_tol`. In exchange, use `endowment` and `terminal_endowment` in place of the productivity fields. At least one is required. The budget accepts `E*exp(z)`, `E*z` or a unit scale by omission. The same scalar, vector and terminal conventions apply.
 - `solve(method=egm)` accepts `bracket=[lo,hi]` for the stationary net rate, `tol` for clearing, `max_iter` for price solvers, `egm_tol` and `egm_max_iter` for stationary consumption iteration, and `euler_tol` for relative Euler violations. Use a bracket with a change in the market residual's sign and \(-\delta<r<1/\beta-1\) in production or \(-1<r<1/\beta-1\) in exchange. Temporary rates can exceed the stationary upper bound.
+- In exchange, `tail_error` takes the maximum of the last contracted rate gap, the net bond gap and the total variation distance from the final steady state. For the last Euler equation use `continuation_consumption` at the terminal date.
 - If saving reaches the top node, increase `amax` and `nodes` together, even when that node has little mass. If the terminal discrepancy is too large, increase `T`. The solver checks for a unique recurrent class of the joint chain. It does not establish uniqueness of equilibrium or solve for unanticipated future aggregate shocks.

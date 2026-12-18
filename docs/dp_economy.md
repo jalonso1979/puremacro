@@ -1,0 +1,132 @@
+> 🇬🇧 English · 🇪🇸 [Español](es/dp_economy.md)
+
+# 13. Who gains when payroll taxes fund an equal transfer?
+
+[Download the notebook](tutorials/dp_economy.ipynb) · [Dynamic model guide](dynamic_models.md)
+
+[Explore 21 tax reforms](assets/redistribution.html#en)
+
+Start with an economy in which every worker pays 5% of earnings and receives the same per-person transfer. At date 0 the government announces that the rate will reach 8% at date 1 and 12% at date 2. Nobody pays more today. Will consumption change right away? Who values the new insurance enough to accept a lower long-run capital stock?
+
+## From a saving problem to two markets
+
+Households have the preferences and employment risk of [chapter 7](dp_ha.md). Labor supply is fixed. Efficiency is \(e^z\), with \(z\) following a three-state Markov chain. The only way to move wealth across dates is saving in capital. Let \(D_t\) be the common rebate. Given prices, each household solves
+
+\[
+V_t(a,z)=\max_{a'\ge0}\left\{u(c)+\beta\sum_{z'}P_{zz'}V_{t+1}(a',z')\right\},
+\quad c=(1+r_t)a+(1-\tau_t)w_t e^z+D_t-a'.
+\]
+
+Two numbers are unknown on each date. Beginning capital \(K_t\) determines prices through the firm’s marginal products. The rebate determines disposable income. Both have to be consistent with the distribution \(\mu_t\) of assets and efficiency.
+
+\[
+K_t=\int a\,d\mu_t,\qquad D_t=\int\tau_t w_t e^z\,d\mu_t.
+\]
+
+```python
+from importlib.resources import files
+import matplotlib.pyplot as plt
+import numpy as np
+import puremacro as pm
+from puremacro import dp
+
+source = files("puremacro.dp").joinpath("_examples/redistribution.mod")
+text = source.read_text()
+print(text)
+economy = pm.load(source)
+print(economy.spec.explain())
+```
+
+| Block | What the declarations mean |
+|---|---|
+| `inputs` | These levels may vary by date. The grid, preferences and shock law stay fixed. |
+| `unknowns` | Initial numerical guesses. A guess must imply feasible income and a stationary return with `beta*(1+r)<1`. |
+| `model` | Define prices in order. `mean(exp(z))` uses the invariant probabilities of the exogenous chain. |
+| `household` | Define disposable labor income by shock. The supported household has one asset, a common net return, CRRA or log utility and no labor choice. |
+| `aggregates` | Each right side is integrated over the current joint distribution. `a` is inherited wealth and `a(+1)` is today’s saving. |
+| `equilibrium` | Supply one target per unknown. The signed residual is the unknown minus its target. |
+| `checks` | Write independent identities as expressions that must vanish. An unsuccessful check raises an error even if the iteration converged. |
+| `transition`, `terminal` | A short vector starts at date 0. The terminal level fills remaining dates. A scalar applies through the last transition period. Unspecified terminal levels revert to baseline. |
+
+## Check the timing and the fiscal rule
+
+PureMacro solves the two stationary endpoints with damped Newton steps. For a trial path of capital and transfers it works backward on household decisions and pushes the population forward using both neighboring asset nodes. Broyden updates the entire path of unknowns. This is a perfect-foresight experiment after the announcement. Households still face individual risk.
+
+```python
+x = economy.solve()
+p = x.path
+print(x.summary())
+print(x.initial.levels[["K", "C", "r", "w"]])
+print(x.terminal.levels[["K", "C", "r", "w"]])
+print(x.markets.abs().max(), x.checks.abs().max())
+
+mu = x.distributions
+capital = mu.sum(axis=2) @ economy.spec.assets
+np.testing.assert_allclose(capital[:-1], p.K, atol=1e-8, rtol=0)
+np.testing.assert_allclose(capital[1:], p.next_assets, atol=1e-10, rtol=0)
+np.testing.assert_allclose(p.rebate, .64 * p.tau * p.Y, atol=1e-8, rtol=0)
+np.testing.assert_allclose(mu.sum(axis=(1, 2)), 1., atol=1e-11, rtol=0)
+assert p.market_residual.max() < 1e-8 and p.check_residual.max() < 1e-8
+```
+
+The 160 dates imply 161 distributions. The last is inherited by the terminal economy. In this calibration consumption rises on announcement from 1.44444 to 1.44916 while capital is still 4.91590. The steady-state capital stock eventually falls to 4.84287. The transfers reduce exposure to earnings risk and the incentive for precautionary saving.
+
+```python
+fig, ax = plt.subplots(1, 2, figsize=(11, 3.6), layout="constrained")
+for col, label in [("K","Capital"), ("C","Consumption")]:
+    ax[0].plot(100*(p[col]/x.initial.levels[col]-1), label=label)
+ax[0].axhline(0, color="#777", lw=.8)
+ax[0].legend()
+ax[0].set(xlabel="Date", ylabel="Change from baseline (%)")
+a = economy.spec.assets
+for j, z in enumerate(economy.spec.efficiency):
+    ax[1].plot(a[a <= 20], x.cev_percent[a <= 20,j], label=f"z = {z:.2f}")
+ax[1].axhline(0, color="#777", lw=.8)
+ax[1].legend()
+ax[1].set(xlabel="Inherited assets", ylabel="Consumption equivalent (%)")
+plt.show()
+```
+
+## Verify welfare in the other direction
+
+`cev_percent` solves for a permanent percentage increase in baseline consumption that gives each initial household the same utility as the reform. `welfare_percent` makes the comparison before the household knows its initial state. Averaging percentage gains need not give that answer. For \(\gamma=2\), utility is \(1-1/c\). Recover the same welfare change by integrating consumption utility forward and including the value of the terminal population.
+
+```python
+beta = economy.spec.beta
+flow = ((1 - 1/x.consumption) * mu[:-1]).sum(axis=(1, 2))
+new = beta**np.arange(len(p)) @ flow + beta**len(p) * np.sum(mu[-1] * x.terminal.value)
+old = np.sum(mu[0] * (1 - 1/x.initial.consumption)) / (1-beta)
+gain = 100 * ((1 - (1-beta)*old)/(1 - (1-beta)*new) - 1)
+np.testing.assert_allclose(gain, x.welfare_percent, atol=1e-9, rtol=0)
+print(gain, x.winner_share)
+print((mu[0]*x.cev_percent).sum(axis=0)/mu[0].sum(axis=0))
+```
+
+The aggregate equivalent is about +0.486%. Roughly 85% of initial households gain. Average individual gains in the three earnings states are +0.958%, +0.405% and −0.003%. The third estimate is very close to zero. Test the grid before drawing conclusions about that group.
+
+## Exercise — what if the government returns each worker’s own payment?
+
+Keep the government budget and change the incidence rule. With a transfer proportional to efficiency, \(D_t e^z/L\) exactly offsets the tax. Predict consumption and welfare, then change one equation in memory.
+
+```python
+proportional = text.replace("+rebate;", "+rebate*exp(z)/L;")
+neutral = dp.solve_economy(proportional, params={"T": 10})
+print(neutral.welfare_percent, neutral.path.rebate.iloc[[0, -1]])
+assert neutral.path.rebate.iloc[-1] > 2 * neutral.path.rebate.iloc[0]
+assert abs(neutral.welfare_percent) < 1e-7
+```
+
+The rebate more than doubles while the household budget stays the same. This control experiment isolates redistribution. Now check the original result with finer assets and a longer horizon. Then remove the tax entirely and reproduce the independent production solver from chapter 7.
+
+```python
+fine = pm.load(source, params={"nodes": 480, "T": 220}).solve()
+print(fine.welfare_percent, fine.winner_share, fine.terminal_asset_gap)
+print((fine.distributions[0] * fine.cev_percent).sum(axis=0) / fine.distributions[0].sum(axis=0))
+benchmark = pm.load(source, params={"initial_tax": 0}).transition(
+    periods=120, paths={"A": [.95, .97, .99]})
+other = pm.load(source.with_name("aiyagari.mod")).solve()
+for col in ["K", "C", "Y", "r", "w"]:
+    np.testing.assert_allclose(benchmark.path[col], other.path[col], atol=1e-7, rtol=0)
+```
+
+The finer grid gives about +0.4844% and 84.36% gaining. The asset grid and horizon both changed, so vary each separately to attribute the difference. A ten-period horizon works for the neutral reform but fails the original reform’s terminal check. Neither this example nor its slider identifies an optimal real-world tax. Labor supply is fixed, the treasury balances every period and the idiosyncratic shock process is invariant.

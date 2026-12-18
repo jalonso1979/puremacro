@@ -31,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         commands = {stmt.text for stmt in _statements(source, label)}
         olg = "olg" in commands
         ha = "household" in commands
+        coupled_file = "unknowns" in commands
         for item in args.param:
             name, value = item.split("=", 1)
             if name in params:
@@ -38,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
             params[name] = value == "true" if olg and value in ("true", "false") else float(value)
         if args.fit is not None:
             from .estimation import estimate_mod
-            if olg or ha or args.method:
+            if olg or ha or coupled_file or args.method:
                 raise ValueError("--fit requires a stationary Bellman file with its own solver")
             design = json.loads(args.fit.read_text(encoding="utf-8"))
             allowed = {"targets", "bounds", "start", "weight", "covariance", "max_evals"}
@@ -48,6 +49,18 @@ def main(argv: list[str] | None = None) -> int:
                                  "weight, covariance or max_evals")
             fit = estimate_mod(args.file, params=params, equilibrium=args.equilibrium, **design)
             print(fit.summary())
+            return 0
+        if coupled_file:
+            from .economy import load_economy
+            if args.method or args.wrt is not None:
+                raise ValueError("coupled markets use EGM. Omit --method and --wrt.")
+            coupled = load_economy(args.file, params=params)
+            if args.check:
+                print("Validated the household and aggregate equations without solving.")
+            elif args.explain:
+                print(coupled.explain())
+            else:
+                print(coupled.solve().summary())
             return 0
         if ha:
             from .ha import load_ha

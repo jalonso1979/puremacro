@@ -1,0 +1,132 @@
+> 🇬🇧 [English](../dp_economy.md) · 🇪🇸 Español
+
+# 13. ¿Quién gana cuando el impuesto a la nómina financia una transferencia uniforme?
+
+[Descargar el cuaderno](tutorials/dp_economy.ipynb) · [Guía de modelos dinámicos](dynamic_models.md)
+
+[Explore 21 reformas fiscales](../assets/redistribution.html#es)
+
+En la economía inicial cada trabajador paga el 5% de sus ingresos laborales y recibe la misma transferencia por persona. En la fecha 0 el gobierno anuncia que la tasa será de 8% en la fecha 1 y de 12% desde la fecha 2. Hoy nadie paga más. ¿Cambia el consumo de inmediato? ¿Quién valora el nuevo seguro lo suficiente para aceptar una reducción del capital de largo plazo?
+
+## Del ahorro a dos mercados
+
+Los hogares tienen las preferencias y el riesgo laboral del [capítulo 7](dp_ha.md). La oferta laboral es fija. La eficiencia es \(e^z\) y \(z\) sigue una cadena de Markov de tres estados. El ahorro en capital es el único medio de trasladar riqueza entre fechas. Sea \(D_t\) la transferencia común. Dados los precios, cada hogar resuelve
+
+\[
+V_t(a,z)=\max_{a'\ge0}\left\{u(c)+\beta\sum_{z'}P_{zz'}V_{t+1}(a',z')\right\},
+\quad c=(1+r_t)a+(1-\tau_t)w_t e^z+D_t-a'.
+\]
+
+Hay dos incógnitas por fecha. El capital inicial \(K_t\) determina los precios mediante los productos marginales de la empresa. La transferencia determina el ingreso disponible. Ambos deben ser compatibles con la distribución \(\mu_t\) de activos y eficiencia.
+
+\[
+K_t=\int a\,d\mu_t,\qquad D_t=\int\tau_t w_t e^z\,d\mu_t.
+\]
+
+```python
+from importlib.resources import files
+import matplotlib.pyplot as plt
+import numpy as np
+import puremacro as pm
+from puremacro import dp
+
+source = files("puremacro.dp").joinpath("_examples/redistribution.mod")
+text = source.read_text()
+print(text)
+economy = pm.load(source)
+print(economy.spec.explain())
+```
+
+| Bloque | Interpretación de las declaraciones |
+|---|---|
+| `inputs` | Estos niveles pueden variar por fecha. La malla, las preferencias y la ley de los choques son fijas. |
+| `unknowns` | Valores iniciales para el cálculo. Deben implicar ingresos viables y una tasa estacionaria con `beta*(1+r)<1`. |
+| `model` | Defina precios en orden. `mean(exp(z))` usa las probabilidades invariantes de la cadena exógena. |
+| `household` | Defina el ingreso laboral disponible por estado. El hogar admite un activo, un rendimiento neto común, utilidad CRRA o logarítmica y trabajo fijo. |
+| `aggregates` | Cada lado derecho se integra sobre la distribución conjunta actual. `a` es la riqueza heredada y `a(+1)` el ahorro elegido hoy. |
+| `equilibrium` | Escriba un objetivo por incógnita. El residuo con signo es la incógnita menos su objetivo. |
+| `checks` | Escriba identidades independientes como expresiones que deben anularse. Una falla genera un error incluso si la iteración convergió. |
+| `transition`, `terminal` | Un vector corto empieza en la fecha 0. El nivel terminal completa las fechas restantes. Un escalar rige durante toda la transición. Sin nivel terminal explícito se vuelve al valor inicial. |
+
+## Verifique la cronología y la regla fiscal
+
+PureMacro resuelve ambos estados estacionarios con pasos amortiguados de Newton. Para cada trayectoria tentativa de capital y transferencias resuelve las decisiones de atrás hacia delante y propaga la población hacia el futuro usando los dos nodos de activos vecinos. Broyden actualiza la trayectoria completa de incógnitas. Hay previsión perfecta después del anuncio. El riesgo individual persiste.
+
+```python
+x = economy.solve()
+p = x.path
+print(x.summary())
+print(x.initial.levels[["K", "C", "r", "w"]])
+print(x.terminal.levels[["K", "C", "r", "w"]])
+print(x.markets.abs().max(), x.checks.abs().max())
+
+mu = x.distributions
+capital = mu.sum(axis=2) @ economy.spec.assets
+np.testing.assert_allclose(capital[:-1], p.K, atol=1e-8, rtol=0)
+np.testing.assert_allclose(capital[1:], p.next_assets, atol=1e-10, rtol=0)
+np.testing.assert_allclose(p.rebate, .64 * p.tau * p.Y, atol=1e-8, rtol=0)
+np.testing.assert_allclose(mu.sum(axis=(1, 2)), 1., atol=1e-11, rtol=0)
+assert p.market_residual.max() < 1e-8 and p.check_residual.max() < 1e-8
+```
+
+Las 160 fechas implican 161 distribuciones. La última se hereda en la economía terminal. Con esta calibración, al anunciarse la reforma el consumo pasa de 1.44444 a 1.44916 mientras el capital sigue en 4.91590. El capital estacionario termina en 4.84287. Las transferencias reducen la exposición al riesgo laboral y el incentivo al ahorro precautorio.
+
+```python
+fig, ax = plt.subplots(1, 2, figsize=(11, 3.6), layout="constrained")
+for col, label in [("K","Capital"), ("C","Consumo")]:
+    ax[0].plot(100*(p[col]/x.initial.levels[col]-1), label=label)
+ax[0].axhline(0, color="#777", lw=.8)
+ax[0].legend()
+ax[0].set(xlabel="Fecha", ylabel="Cambio respecto al inicio (%)")
+a = economy.spec.assets
+for j, z in enumerate(economy.spec.efficiency):
+    ax[1].plot(a[a <= 20], x.cev_percent[a <= 20,j], label=f"z = {z:.2f}")
+ax[1].axhline(0, color="#777", lw=.8)
+ax[1].legend()
+ax[1].set(xlabel="Activos heredados", ylabel="Equivalente de consumo (%)")
+plt.show()
+```
+
+## Compruebe el bienestar en la dirección opuesta
+
+`cev_percent` calcula el aumento porcentual permanente del consumo base que da a cada hogar inicial la misma utilidad que la reforma. `welfare_percent` hace la comparación antes de observar el estado inicial. Promediar porcentajes individuales puede dar una respuesta distinta. Para \(\gamma=2\), la utilidad es \(1-1/c\). Recupere el mismo cambio integrando la utilidad del consumo hacia delante e incluyendo el valor de la población terminal.
+
+```python
+beta = economy.spec.beta
+flow = ((1 - 1/x.consumption) * mu[:-1]).sum(axis=(1, 2))
+new = beta**np.arange(len(p)) @ flow + beta**len(p) * np.sum(mu[-1] * x.terminal.value)
+old = np.sum(mu[0] * (1 - 1/x.initial.consumption)) / (1-beta)
+gain = 100 * ((1 - (1-beta)*old)/(1 - (1-beta)*new) - 1)
+np.testing.assert_allclose(gain, x.welfare_percent, atol=1e-9, rtol=0)
+print(gain, x.winner_share)
+print((mu[0]*x.cev_percent).sum(axis=0)/mu[0].sum(axis=0))
+```
+
+El equivalente agregado es cercano a +0.486%. Alrededor del 85% de los hogares iniciales gana. Las ganancias individuales medias en los tres estados de ingreso son +0.958%, +0.405% y −0.003%. La tercera estimación está muy cerca de cero. Pruebe la malla antes de sacar conclusiones sobre ese grupo.
+
+## Ejercicio — ¿qué pasa si el gobierno devuelve a cada trabajador su propio pago?
+
+Conserve el presupuesto del gobierno y cambie la incidencia. Una transferencia proporcional a la eficiencia, \(D_t e^z/L\), compensa exactamente el impuesto. Prediga el consumo y el bienestar y luego cambie una ecuación en memoria.
+
+```python
+proportional = text.replace("+rebate;", "+rebate*exp(z)/L;")
+neutral = dp.solve_economy(proportional, params={"T": 10})
+print(neutral.welfare_percent, neutral.path.rebate.iloc[[0, -1]])
+assert neutral.path.rebate.iloc[-1] > 2 * neutral.path.rebate.iloc[0]
+assert abs(neutral.welfare_percent) < 1e-7
+```
+
+La transferencia media supera el doble aunque el presupuesto del hogar queda igual. Esta prueba aísla la redistribución. Ahora verifique el resultado original con una malla más fina y un horizonte más largo. Después elimine el impuesto y reproduzca el algoritmo de producción del capítulo 7.
+
+```python
+fine = pm.load(source, params={"nodes": 480, "T": 220}).solve()
+print(fine.welfare_percent, fine.winner_share, fine.terminal_asset_gap)
+print((fine.distributions[0] * fine.cev_percent).sum(axis=0) / fine.distributions[0].sum(axis=0))
+benchmark = pm.load(source, params={"initial_tax": 0}).transition(
+    periods=120, paths={"A": [.95, .97, .99]})
+other = pm.load(source.with_name("aiyagari.mod")).solve()
+for col in ["K", "C", "Y", "r", "w"]:
+    np.testing.assert_allclose(benchmark.path[col], other.path[col], atol=1e-7, rtol=0)
+```
+
+La malla fina da cerca de +0.4844% y un 84.36% de beneficiados. Cambiaron tanto la malla como el horizonte. Varíe cada uno por separado para atribuir la diferencia. Diez periodos bastan para la reforma neutral, pero fallan la prueba terminal de la reforma original. Ni este ejemplo ni su control interactivo identifican un impuesto óptimo para una economía real. El trabajo es fijo, el presupuesto se equilibra cada periodo y el proceso de choques individuales es invariante.

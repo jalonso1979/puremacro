@@ -25,6 +25,7 @@ LESSONS = (
     "dp_estimation",
     "dp_sensitivity",
     "dsge_paths",
+    "dp_economy",
     "dsge_local_global",
     "dp_portfolio",
 )
@@ -48,7 +49,7 @@ def notebook(guide: Path) -> dict:
                 source,
                 flags=re.M,
             )
-            source = re.sub(r"\]\(([^(): ]+\.md(?:#[^)]*)?)\)", r"](../\1)", source)
+            source = re.sub(r"\]\(([^(): ]+\.(?:md|html)(?:#[^)]*)?)\)", r"](../\1)", source)
             for start, end in [(r"\(", "$"), (r"\)", "$"), (r"\[", "$$"), (r"\]", "$$")]:
                 source = source.replace(start, end)
         source = source.strip()

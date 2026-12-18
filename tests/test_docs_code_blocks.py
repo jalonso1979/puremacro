@@ -83,6 +83,8 @@ PAGES = [
     "docs/es/dp_sensitivity.md",
     "docs/dsge_paths.md",
     "docs/es/dsge_paths.md",
+    "docs/dp_economy.md",
+    "docs/es/dp_economy.md",
     "docs/dsge_local_global.md",
     "docs/es/dsge_local_global.md",
     "docs/dp_portfolio.md",
