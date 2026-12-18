@@ -2,7 +2,7 @@
 
 # How much confidence should I place in a policy?
 
-Start here after installing the candidate in a fresh Python 3.11+ environment. From the directory containing the wheel run `python -m pip install ./puremacro-7.1.0rc1-py3-none-any.whl matplotlib`. The examples below use packaged models and work outside the checkout. Once a stable release containing these features is available, use `python -m pip install "puremacro>=7.1" matplotlib`.
+Start in a fresh Python 3.11 or newer environment. Run `python -m pip install puremacro==7.1.0` or, from the folder containing the downloaded wheel, `python -m pip install ./puremacro-7.1.0-py3-none-any.whl`. The examples use packaged models and work outside the checkout.
 
 ## Diagnose a model before committing to a long solve
 

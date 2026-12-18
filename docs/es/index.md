@@ -18,16 +18,17 @@ python -m pip install puremacro
 
 | Comience por su tarea | Primeros pasos |
 |---|---|
-| **Citar el software** | Si utilizó PureMacro 6.7.0, copie o exporte la [referencia de esta versión](https://doi.org/10.5281/zenodo.24791178). |
+| **Citar el software** | Use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) para 7.1.0. Si utilizó PureMacro 6.7.0, copie o exporte la [referencia de esta versión](https://doi.org/10.5281/zenodo.24791178). |
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](quickstart.md); luego explore las [fuentes de datos](micro_data.md) y los [flujos de investigación](research_workflows.md). |
 | **Resolver modelos dinámicos** | [13 capítulos y tres ampliaciones con cuadernos ejecutables](dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. [Compare cuatro métodos](methods_lab.md) · [Valide su modelo](model_validation.md) |
 | **Simular políticas** | Declare un modelo de hogares con [programación dinámica](dp.md), estudie la [transmisión monetaria](monetary_transmission.md) o construya un [contrafactual comercial](trade_accounting.md). |
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |
 
-**Estado comprobado 2026-12-06:** **7.0.0** está publicada en [PyPI](https://pypi.org/project/puremacro/7.0.0/). Instale con `python -m pip install puremacro==7.0.0` y use la documentación acorde con su versión instalada.
+**Guía de versiones:** Esta documentación corresponde a **7.1.0**. Consulte las versiones disponibles en [PyPI](https://pypi.org/project/puremacro/). Para reproducir los ejemplos con esta versión, use `python -m pip install puremacro==7.1.0` o ejecute `python -m pip install .` desde la raíz del código fuente.
 
-**7.1.0rc1** es una versión candidata local. Ejecute `python -m pip install .` desde la raíz del código de esta versión para probar los nuevos modelos dinámicos.
+**Novedades de 7.1.0.** [Compare cuatro métodos](methods_lab.md) y [compruebe la precisión](model_validation.md) al refinar la malla. Si su archivo de Dynare usa `predetermined_variables`, retire cualquier ajuste manual que compensara el tratamiento anterior de las fechas y [verifique las respuestas](dsge_parity_surface.md).
+
 Consulte las [pruebas recomendadas y próximos hitos](research_reliability.md) y la [guía de actualización a 7.0.0](1.0_path.md).
 
 En 7.0.0, los [escenarios VAR](var_scenarios.md) (`LinearPathCondition`, `conditional_forecast`, `structural_scenario`) incorporan restricciones lineales exactas sobre trayectorias y horizontes; las [curvas de rendimiento dinámicas Nelson–Siegel/Svensson](yield_curve.md) (`forecast_dns_contrast`, `DNSResult.forecast_contrast`) añaden intervalos de predicción gaussianos para diferenciales y medias de tasas con guardas de identificación; las [perturbaciones DSGE de orden superior](dsge_higher_order.md) rechazan derivadas indefinidas en estados estacionarios con cambio de régimen; el [monitor macroeconómico](macro_monitor.md) enmascara rutas de volúmenes montados en diagnósticos de conectores; y las compilaciones desde el código fuente adoptan metadatos de licencia SPDX PEP 639.

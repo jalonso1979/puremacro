@@ -2,7 +2,7 @@
 
 # ¿Cuánta confianza merece una política?
 
-Instale la versión candidata en un entorno nuevo con Python 3.11 o posterior. Desde la carpeta del paquete ejecute `python -m pip install ./puremacro-7.1.0rc1-py3-none-any.whl matplotlib`. Los modelos vienen incluidos y funcionan fuera del repositorio. Cuando se publique una versión estable con estas funciones podrá usar `python -m pip install "puremacro>=7.1" matplotlib`.
+Use un entorno nuevo con Python 3.11 o posterior. Instale `python -m pip install puremacro==7.1.0` o, si descargó el paquete, ejecute `python -m pip install ./puremacro-7.1.0-py3-none-any.whl` desde su carpeta. Los ejemplos usan los modelos incluidos y funcionan fuera del repositorio.
 
 ## Diagnóstico antes de un cálculo costoso
 

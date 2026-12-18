@@ -17,9 +17,9 @@ Requires Python 3.11 or later:
 python -m pip install puremacro
 ```
 
-**Citing PureMacro 6.7.0**
+**Citing PureMacro**
 
-If you used this release in a paper, include the software in your references.
+For 7.1.0, use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) and name the version in your paper. If you used 6.7.0, cite that release as follows.
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 6.7.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
 
@@ -33,9 +33,10 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Status checked 2026-12-06:** **7.0.0** is published on [PyPI](https://pypi.org/project/puremacro/7.0.0/). Install with `python -m pip install puremacro==7.0.0` and match the documentation to your installed version.
+**Version guide:** This documentation covers **7.1.0**. Check [PyPI](https://pypi.org/project/puremacro/) for available releases. To reproduce these examples, use `python -m pip install puremacro==7.1.0` or run `python -m pip install .` from the root of this source tree.
 
-**7.1.0rc1** is a local release candidate. Run `python -m pip install .` from the candidate source tree for the new dynamic model features.
+**New in 7.1.0.** [Compare four solution methods](docs/methods_lab.md) and [check accuracy](docs/model_validation.md) as you refine the grid. If your Dynare file uses `predetermined_variables`, review any manual timing adjustments made for earlier versions and [check the responses](docs/dsge_parity_surface.md).
+
 See the [recommended tests and next milestones](docs/research_reliability.md) and [7.0.0 upgrade notes](docs/1.0_path.md).
 
 In 7.0.0, [VAR scenarios](docs/var_scenarios.md) (`LinearPathCondition`, `conditional_forecast`, `structural_scenario`) add exact linear restrictions across forecast paths and horizons; [dynamic Nelson–Siegel/Svensson yield curves](docs/yield_curve.md) (`forecast_dns_contrast`, `DNSResult.forecast_contrast`) add Gaussian prediction intervals for yield spreads and averages with factor-identification guards; [higher-order DSGE perturbations](docs/dsge_higher_order.md) reject undefined derivatives at switching steady states; [Macro Monitor](docs/macro_monitor.md) redacts mounted-volume paths in connector diagnostics; and source builds adopt PEP 639 SPDX license metadata.
@@ -1198,7 +1199,7 @@ command that rebuilds the file, ships as `puremacro/trade/_datafiles/SOURCES.md`
 
 ## Status
 
-The **7.0.0 source tree** includes `puremacro.trade` and its MRIO modules, restored in
+The **7.1.0 source tree** includes `puremacro.trade` and its MRIO modules, restored in
 5.2.0, plus the additions and fixes listed in the [changelog](CHANGELOG.md).
 For published distributions, check [PyPI](https://pypi.org/project/puremacro/).
 Release 4.8.1 is the last one with the research

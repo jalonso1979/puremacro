@@ -9,7 +9,12 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## 7.1.0rc1 (unreleased)
+## 7.1.0 (2026-12-18)
+
+**Solve and validate dynamic models from a file, compare Dynare policies
+with global solutions and trace the effects of reforms across households.**
+
+### Added
 
 - [Diagnose and validate dynamic models](docs/model_validation.md) from a
   loaded file. Export the checks, calibration and source fingerprints.
@@ -44,6 +49,8 @@ but not published; their additions are included in 6.0.1, published on
   or second-order local rule from the same Dynare equations. Compare both
   policies on independent states, including binding constraints.
 
+### Migration and fixes
+
 - Dynare imports now shift each declared predetermined stock to end-of-period
   timing before building auxiliary variables. Recheck existing analyses that
   used `predetermined_variables` or compensated manually for the old timing.
@@ -62,6 +69,13 @@ but not published; their additions are included in 6.0.1, published on
   recurrent classes. For finite lives, specify the newborn population when
   exogenous shocks have multiple stationary distributions. A [pension example](docs/pension_reform.md)
   compares payroll taxes and cohort welfare under two transition rules.
+
+### Known issues
+
+- The [examples gallery](docs/examples_gallery.md) covers 110 examples.
+  Seven need additional data. The [Romer and Romer replication](docs/research_benchmarks.md)
+  matches the GDP trough but misses the rounding interval for its t statistic.
+  The comparison retains the published target and original tolerance.
 
 ## 7.0.0 (2026-12-06)
 
