@@ -201,6 +201,23 @@ python -m puremacro.examples.bloom2009
 
 There is no linter or formatter. Keep imports grouped (stdlib / third-party / first-party with a blank line between) and the line width loose-ish but not absurd. The existing files are the style guide.
 
+## Rebuild the dynamic model tutorials
+
+Edit the English and Spanish Markdown pages together. The downloadable notebooks are
+generated from the Python blocks. Run the following from the project root in the
+development environment. If Pandoc is already installed, omit `pypandoc_binary`.
+
+```bash
+python -m pip install mkdocs-material pypandoc_binary
+python tools/build_dynamic_tutorials.py
+python -m pytest tests/test_dynamic_tutorials.py tests/test_dynamic_site.py tests/test_docs_code_blocks.py
+python -m mkdocs build --strict
+```
+
+The site build converts equations to MathML and verifies the links in the built
+notebooks in both languages. Source notebooks keep relative paths for offline
+distributions. Previews of the site downloads point to the configured public site.
+
 ## Out of scope
 
 - **Async / threads.** Source connectors are synchronous on purpose; see `narrative/sources/RETRY_POLICY.md` §6.

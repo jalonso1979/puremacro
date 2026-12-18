@@ -2,7 +2,7 @@
 
 # Cómo resolver modelos dinámicos complejos
 
-Empiece en el capítulo 1 si es su primer curso de programación dinámica. Si usa Dynare, pruebe juntos los capítulos 5, 6 y 12. Los capítulos 3, 7 y 9 siguen a un hogar desde el ahorro hasta la transmisión monetaria. Los capítulos 10 y 11 van de los datos al contrafactual. Cada cuaderno es autónomo. Las dos ampliaciones profundizan en la precisión numérica.
+Empiece en el capítulo 1 si es su primer curso de programación dinámica. Si usa Dynare, pruebe juntos los capítulos 5, 6 y 12. Los capítulos 3, 7 y 9 siguen a un hogar desde el ahorro hasta la transmisión monetaria. Los capítulos 10 y 11 van de los datos al contrafactual. Cada cuaderno es autónomo. Las tres ampliaciones profundizan en la precisión numérica.
 
 | Capítulo | Investigación | Ejecución |
 |---|---|---|
@@ -21,6 +21,9 @@ Empiece en el capítulo 1 si es su primer curso de programación dinámica. Si u
 | [13. Decisiones de los hogares y equilibrio de mercado](dp_economy.md) | Escriba ecuaciones agregadas, equilibre el presupuesto público y mida quién gana. | [Cuaderno 13](tutorials/dp_economy.ipynb) |
 | [A. De la perturbación a la política global](dsge_local_global.md) | Reutilice ecuaciones de Dynare en iteración temporal global. | [Cuaderno A](tutorials/dsge_local_global.ipynb) |
 | [B. EGM con dos activos](dp_portfolio.md) | Evalúe errores de Euler de la cartera fuera de los nodos. | [Cuaderno B](tutorials/dp_portfolio.ipynb) |
+| [C. Un modelo, cuatro métodos](methods_lab.md) | Mida el costo de una inversión mínima obligatoria. | [Cuaderno C](tutorials/methods_lab.ipynb) |
+
+**Primera instalación**. [Valide una política desde el paquete instalado](model_validation.md) y aprenda a interpretar un fallo antes de ampliar la malla.
 
 [Explore 21 reformas del impuesto a la nómina](../assets/redistribution.html#es) en el experimento interactivo del capítulo 13. Compare la fecha del anuncio con la fecha en que el impuesto alcanza su nuevo nivel.
 

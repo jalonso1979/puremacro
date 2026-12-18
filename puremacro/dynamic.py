@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Mapping, Sequence
+
+from ._quality import QualityReport, record
 
 
 def load(
@@ -18,8 +22,9 @@ def load(
     Use a .pm recursive companion or a .mod source with a matching .pm for
     local/global comparisons. A standalone Dynare model supports local solves.
     The direct submodule readers also accept source strings. This convenience
-    interface takes a file path and rejects changes to the primary inputs after
-    loading. Supply kind='dynare', 'dp', 'economy', 'olg' or 'ha' to override detection.
+    interface takes a file path. Reload after editing the source, a Dynare
+    include or its companion, or to change the fixed parameter overrides.
+    Supply kind='dynare', 'dp', 'economy', 'olg' or 'ha' to override detection.
     """
     return DynamicModel(path, params=params, companion=companion, kind=kind)
 
@@ -62,18 +67,22 @@ class DynamicModel:
         from .dp.modfile import _read_source
 
         self.path = Path(path).expanduser().resolve()
-        self.params = dict(params or {})
-        self.companion = None
+        self._params = deepcopy(dict(params or {}))
+        self.companion: Path | None = None
+        self._recursive: Any = None
         self.spec: Any
         self._sources: dict[Path, str] = {}
+        raw = None
         if self.path.suffix.lower() == ".pm":
             if companion is not None or kind not in ("auto", "dynare"):
                 raise ValueError("a .pm is itself a recursive Dynare companion")
-            from .dsge.recursive_mod import _parse
             from .dsge.inspection import _read_source as read_companion
+            from .dsge.recursive_mod import _parse
 
             companion = self.path
-            self.path = (companion.parent / _parse(read_companion(companion)[0]).source).resolve()
+            raw = read_companion(companion)[0]
+            self._recursive = _parse(raw)
+            self.path = (companion.parent / self._recursive.source).resolve()
             kind = "dynare"
         if self.path.suffix.lower() != ".mod":
             raise ValueError("expected a .mod model or .pm companion")
@@ -84,10 +93,16 @@ class DynamicModel:
             raise ValueError("a recursive companion requires a Dynare model")
         if self.kind == "dynare":
             from .dsge import read_mod
-            from .dsge.recursive_mod import _parse
             from .dsge.inspection import _read_source as read_companion
+            from .dsge.recursive_mod import _parse
 
             self.spec = read_mod(self.path, params=self.params)
+            self._calibration = dict(self.spec.parameter_values)
+            # The parser records the exact, unnormalised bytes of every active
+            # include, including those introduced by another macro or include.
+            if self.spec.source_hashes[str(self.path)] != digest:
+                raise ValueError(f"{self.path.name} changed while loading, reload the model")
+            self._sources.update({Path(p): h for p, h in self.spec.source_hashes.items()})
             candidate = (
                 self.path.with_suffix(".pm")
                 if companion is None
@@ -96,8 +111,10 @@ class DynamicModel:
             if companion is not None or candidate.is_file():
                 from hashlib import sha256
 
-                raw = read_companion(candidate)[0]
-                if (candidate.parent / _parse(raw).source).resolve() != self.path:
+                if raw is None:
+                    raw = read_companion(candidate)[0]
+                    self._recursive = _parse(raw)
+                if (candidate.parent / self._recursive.source).resolve() != self.path:
                     raise ValueError("companion refers to another source model")
                 self.companion = candidate
                 self._sources[candidate] = sha256(raw.encode("utf8")).hexdigest()
@@ -112,14 +129,69 @@ class DynamicModel:
             }[self.kind](self.path, params=self.params)
         else:
             raise ValueError("kind must be auto, dynare, dp, economy, ha or olg")
+        if self.kind == "dp":
+            self._dp_calibration = deepcopy(self.spec._params)
+        self._loaded = (self.path, self.companion, self.kind)
+
+    @property
+    def params(self) -> Mapping[str, Any]:
+        """Read-only fixed overrides. Reload to change the calibration."""
+        return MappingProxyType(deepcopy(self._params))
+
+    @property
+    def source_hashes(self) -> dict[str, str]:
+        """SHA-256 of the loaded files, labelled by role without disclosing paths.
+
+        Includes are numbered in file order (sorted resolved paths) so
+        changing a calibration does not renumber the remaining sources.
+        """
+        source, companion, _ = self._loaded
+        hashes = {"model": self._sources[source]}
+        if companion is not None:
+            hashes["companion"] = self._sources[companion]
+        includes = sorted(p for p in self._sources if p not in (source, companion))
+        hashes.update({f"include_{i}": self._sources[p] for i, p in enumerate(includes, start=1)})
+        return hashes
 
     def _unchanged(self):
         from hashlib import sha256
 
+        from .dp.modfile import _MAX_SOURCE
+
+        if (self.path, self.companion, self.kind) != self._loaded:
+            raise ValueError("source selection changed since load, reload the model")
+        if self.kind == "dynare" and self.spec.parameter_values != self._calibration:
+            raise ValueError("Dynare calibration changed since load, reload the model with params")
+        if self.kind == "dp":
+            import numpy as np
+
+            if self.spec._params.keys() != self._dp_calibration.keys() or any(
+                not np.array_equal(self.spec._params[k], v) for k, v in self._dp_calibration.items()
+            ):
+                raise ValueError("DP calibration changed since load, reload the model with params")
         for p, digest in self._sources.items():
-            with p.open("rb") as f:
-                if sha256(f.read(4_000_001)).hexdigest() != digest:
-                    raise ValueError(f"{p.name} changed since load, reload the model")
+            try:
+                with p.open("rb") as f:
+                    observed = sha256(f.read(_MAX_SOURCE + 1)).hexdigest()
+            except OSError as exc:
+                raise ValueError(f"{p.name} unavailable since load, reload the model") from exc
+            if observed != digest:
+                raise ValueError(f"{p.name} changed since load, reload the model")
+
+    def diagnose(
+        self, *, method: str | None = None, parameters: Sequence[str] = (),
+        moments: Sequence[str] = (), strict: bool = False,
+    ) -> QualityReport:
+        """Inspect the model before solving for policies. Dynare checks can compute a steady state.
+
+        For Bellman models, optionally check a solver override or a moment design.
+        Counting moments only establishes a necessary condition for identification.
+        """
+        from ._model_checks import diagnose
+
+        self._unchanged()
+        report = diagnose(self, method, parameters, moments)
+        return report.require() if strict else report
 
     def solve(self, **options: Any) -> Any:
         """Solve a household, an economy, or a local Dynare approximation."""
@@ -127,15 +199,17 @@ class DynamicModel:
         if self.kind == "dp":
             from .dp import solve_mod
 
-            return solve_mod(self.path, params=self.params, **options)
-        return self.spec.solve(**options)
+            result = solve_mod(self.path, params=self.params, **options)
+        else:
+            result = self.spec.solve(**options)
+        return record(self, result, "solve", **options)
 
     def steady_state(self, **options: Any) -> Any:
         """Solve a stationary HA, OLG or named-market economy before its intervention."""
         self._unchanged()
         if self.kind not in ("ha", "olg", "economy"):
             raise ValueError("steady_state needs an HA, OLG or named-market economy")
-        return self.spec.steady_state(**options)
+        return record(self, self.spec.steady_state(**options), "steady_state", **options)
 
     def transition(
         self, *, periods: int, paths: Mapping[str, Any], terminal: Mapping[str, float] | None = None
@@ -144,7 +218,8 @@ class DynamicModel:
         self._unchanged()
         if self.kind != "economy":
             raise ValueError("transition overrides require an economy with named inputs and unknowns")
-        return self.spec.transition(periods=periods, paths=paths, terminal=terminal)
+        result = self.spec.transition(periods=periods, paths=paths, terminal=terminal)
+        return record(self, result, "transition", periods=periods, paths=paths, terminal=terminal)
 
     def estimate(
         self,
@@ -162,9 +237,10 @@ class DynamicModel:
         assumed. For panels supply the appropriate covariance of the estimates.
         A simulated fit also needs a DPSimulation experiment.
         """
-        from .dp import DPSimulation, estimate_mod
         import numpy as np
         import pandas as pd
+
+        from .dp import DPSimulation, estimate_mod
 
         self._unchanged()
         if self.kind != "dp":
@@ -197,7 +273,8 @@ class DynamicModel:
         )
         if method is not None and method != inferred:
             raise ValueError(f"requested method does not match {inferred} design")
-        return estimate_mod(self.path, params=self.params, targets=targets, bounds=bounds, **options)
+        result = estimate_mod(self.path, params=self.params, targets=targets, bounds=bounds, **options)
+        return record(self, result, "estimate", targets=targets, bounds=bounds, **options)
 
     def compare(
         self,
@@ -224,7 +301,10 @@ class DynamicModel:
         """
         import numpy as np
         import pandas as pd
-        from .dsge import solve_local_global, simulate_local_global, read_recursive_mod
+
+        from .dsge import simulate_local_global
+        from .dsge.local_global import _solve_loaded
+        from .dsge.recursive_mod import _compile
 
         self._unchanged()
         if self.companion is None:
@@ -275,26 +355,29 @@ class DynamicModel:
 
             shocks = _innovations(shocks, tuple(self.spec.shocks), "innovations")
             baseline = shock_table(baseline, len(shocks), shocks.index)
-        problem = read_recursive_mod(
-            self.companion, params=self.params, quadrature_order=options.get("quadrature_order", 3)
-        )
+        if "base_dir" in options or "params" in options:
+            raise ValueError("set the source path and calibration when calling load")
+        digest = self._sources[self.companion]
+        quadrature = options.pop("quadrature_order", 3)
+        problem = _compile(self._recursive, self.spec, quadrature, digest)
         if adaptive is None:
             adaptive = bool(problem.complementarity) and not ({"orders", "basis"} & options.keys())
         if problem.complementarity:
             options.setdefault("project_bounds", True)
         if points is None:
             points = _audit_grid(problem)
-        result = solve_local_global(
-            self.companion,
+        result: Any = _solve_loaded(
+            self._recursive, self.spec, digest, problem,
             local_order=len(methods) - 1,
             points=points,
             adaptive=adaptive,
-            params=self.params,
             strict=strict,
             **options,
         )
-        if shocks is None:
-            return result
-        return simulate_local_global(
-            result, shocks, baseline=baseline, initial_lags=initial_lags, strict=strict
-        )
+        points = result.global_audit.points.to_numpy()
+        if shocks is not None:
+            result = simulate_local_global(
+                result, shocks, baseline=baseline, initial_lags=initial_lags, strict=strict
+            )
+        return record(self, result, "compare", methods=methods, adaptive=adaptive,
+                      quadrature_order=quadrature, points=points, **options)

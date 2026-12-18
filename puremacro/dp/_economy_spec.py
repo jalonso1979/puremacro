@@ -12,7 +12,7 @@ from scipy.sparse.csgraph import connected_components
 from . import _expr
 from ._expr import ModelSpecError
 from ._ha_spec import _match
-from .modfile import _IDENT, _Numbers, _assignment, _count, _read_source, _statements
+from .modfile import _IDENT, _assignment, _count, _Numbers, _read_source, _statements
 from .processes import Jump
 
 _BLOCKS = (
@@ -157,7 +157,7 @@ def _build(blocks, numbers, options):
     allowed = set(params) | set(inputs) | set(guess)
     macro = {}
     for name, text in blocks["model"].items():
-        mean = re.fullmatch(r"mean\s*\((.*)\)", text, flags=re.S)
+        mean = re.fullmatch(r"mean\s*\((.*)\)", text, flags=re.DOTALL)
         if mean:
             macro[name] = (True, _equation(mean[1], allowed | {"z"}))
         else:
@@ -241,6 +241,15 @@ def read_economy(source, params):
                     key = kind + " " + name
                 else:
                     key, value = _assignment(s)
+                # A false comparison becomes 0.0 in the array compiler, which
+                # would look like exact accounting. Keep comparisons (including
+                # wrapped comparisons) in aggregates, where indicators are useful.
+                if current == "checks" and re.search(r"[=<>]", value):
+                    raise ModelSpecError(
+                        f"accounting check {key!r} requires a signed residual. "
+                        f"Replace the comparison {value!r} with a difference, "
+                        f"for example {key} = (left_side) - (right_side)"
+                    )
                 if key in blocks[current]:
                     raise ModelSpecError(f"duplicate {key!r} in {current}")
                 blocks[current][key] = value

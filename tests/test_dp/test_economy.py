@@ -1,5 +1,6 @@
 """Economic interventions and independent checks for the named equation system."""
 
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -66,6 +67,75 @@ def test_discounted_utility_forward_matches_backward_and_cev(reform):
     implied_value = (1 - (1 - (1 - beta) * x.initial.value) / (1 + x.cev_percent / 100)) / (1 - beta)
     assert np.sum(implied_value * x.distributions[0]) == pytest.approx(v, abs=1e-10)
     assert x.cev_percent.min() < 0 < x.cev_percent.max()
+
+
+@pytest.mark.parametrize("tol", ["1e-8", "1e-6", "1e-5"])
+def test_neutral_transfer_is_unresolved_across_market_tolerances(tol):
+    # Labor income is independent of the tax when the worker's own tax is returned.
+    neutral = TEXT.replace("+rebate;", "+rebate*exp(z)/L;").replace("tol=1e-8", f"tol={tol}")
+    x = dp.solve_economy(neutral, params={"T": 10})
+    assert abs(x.cev_percent).max() < 1e-5
+    assert x.winner_share == x.loser_share == 0
+    assert x.unresolved_share == pytest.approx(1)
+    assert "unresolved 100.00%" in x.summary()
+
+
+def test_welfare_shares_use_initial_mass_and_closed_reporting_band(reform):
+    x = reform
+    assert x.welfare_threshold_percent == 1e-4
+    assert x.welfare_shares() == pytest.approx(
+        {"winners": 0.847379, "losers": 0.152621, "unresolved": 0.0}, abs=1e-5
+    )
+    # Place mass on both boundaries and on both sides of the band.
+    mu = np.array([[0.10, 0.05, 0.20], [0.15, 0.30, 0.20]])
+    cev = np.array([[0.01, 0.0, -0.01], [-0.02, 0.005, 0.03]])
+    result = replace(x, initial=replace(x.initial, distribution=mu), cev_percent=cev.copy())
+    assert result.welfare_shares(threshold_percent=0.01) == pytest.approx(
+        {"winners": 0.20, "losers": 0.15, "unresolved": 0.65}
+    )
+    assert result.welfare_shares(threshold_percent=0.0) == pytest.approx(
+        {"winners": 0.60, "losers": 0.35, "unresolved": 0.05}
+    )
+    np.testing.assert_array_equal(result.cev_percent, cev)
+    assert result.welfare_percent == x.welfare_percent
+
+
+@pytest.mark.parametrize("bad", [True, -1.0, np.inf, np.nan, [0.1], "0.1"])
+def test_invalid_welfare_threshold_rejected(reform, bad):
+    with pytest.raises(ValueError, match="threshold_percent"):
+        reform.welfare_shares(threshold_percent=bad)
+
+
+@pytest.mark.parametrize(
+    "rhs",
+    [
+        "tau*w*L==rebate",
+        "tau*w*L=rebate",
+        "abs(tau*w*L==rebate)",
+        "tau*w*L<rebate",
+        "(tau*w*L!=rebate)",
+        "tau*w*L>=rebate",
+    ],
+)
+def test_accounting_rejects_comparisons_at_the_original_line(rhs):
+    broken = TEXT.replace("treasury=tau*w*L-rebate;", f"treasury={rhs};")
+    line = broken[: broken.index("treasury=")].count("\n") + 1
+    with pytest.raises(dp.ModelSpecError, match=f":{line}: .*treasury.*signed residual"):
+        dp.load_economy(broken)
+
+
+def test_false_accounting_equality_cannot_validate_a_half_rebate(reform):
+    # Indicators remain legitimate as aggregate integrands.
+    low = reform.distributions[:-1, :, 0].sum(axis=1)
+    np.testing.assert_allclose(reform.path.low_share, low)
+    half = TEXT.replace("rebate=revenue;", "rebate=.5*revenue;")
+    comparisons = half.replace("K-C-next_assets;", "K==C+next_assets;").replace(
+        "w*L-rebate;", "w*L==rebate;"
+    )
+    with pytest.raises(dp.ModelSpecError, match="goods.*signed residual"):
+        dp.solve_economy(comparisons)
+    with pytest.raises(RuntimeError, match="accounting check .* fails at date 0"):
+        dp.solve_economy(half)
 
 
 def test_independent_aiyagari_closure():
@@ -192,8 +262,9 @@ def test_no_implicit_coercion_of_inputs(invalid):
 
 def test_shipped_policy_lab_matches_household_solution(reform):
     import json
-    from tools.build_redistribution_lab import DATA, DEST, TEMPLATE
     import re
+
+    from tools.build_redistribution_lab import DATA, DEST, TEMPLATE
 
     page = DEST.read_text(encoding="utf-8")
     match = re.search(DATA, page)
@@ -204,7 +275,12 @@ def test_shipped_policy_lab_matches_household_solution(reform):
         assert row["error"] < 1e-8 and max(row["gap"], row["tv"]) < 0.001
         assert len(row["capital"]) == len(row["consumption"]) == 160
         assert abs(row["capital"][0]) < 1e-6
+        assert row["threshold_percent"] == reform.welfare_threshold_percent
+        assert row["winners"] + row["losers"] + row["unresolved"] == pytest.approx(100, abs=2e-6)
     assert abs(rows[5]["welfare"]) < 1e-6
+    assert rows[5]["unresolved"] == 100 and rows[5]["winners"] == rows[5]["losers"] == 0
+    for name, share in reform.welfare_shares().items():
+        assert rows[12][name] == pytest.approx(100 * share, abs=1e-6)
     assert rows[12]["welfare"] == pytest.approx(reform.welfare_percent, abs=1e-6)
     np.testing.assert_allclose(
         rows[12]["capital"], 100 * (reform.path.K / reform.initial.levels.K - 1.0), atol=1.0e-6

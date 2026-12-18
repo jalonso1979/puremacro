@@ -96,6 +96,8 @@ in a Taylor rule) move that equation's variables at ``h=0`` too.
 """
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 import dataclasses
 import warnings
 from dataclasses import dataclass
@@ -199,7 +201,7 @@ class _Vec:
 
 
 @dataclass(frozen=True)
-class LinearModel:
+class LinearModel(SolutionQuality):
     """A solved first-order approximation of a nonlinear model.
 
     Attributes

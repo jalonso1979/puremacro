@@ -1,0 +1,13 @@
+var y c k;
+parameters alpha beta;
+alpha=.36; beta=.95;
+model;
+  [name='resources'] c+k=y;
+  [name='production'] y=k(-1)^alpha;
+  [name='Euler'] 1/c=beta*alpha*y(+1)/(k*c(+1));
+end;
+steady_state_model;
+  k=(alpha*beta)^(1/(1-alpha));
+  y=k^alpha;
+  c=y-k;
+end;

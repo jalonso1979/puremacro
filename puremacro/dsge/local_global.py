@@ -6,6 +6,8 @@ slopes and curvature through that information map before evaluating policies.
 """
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
@@ -22,7 +24,8 @@ from .global_solution import (
     audit_policy, solve_time_iteration,
 )
 from .pruning import PrunedDSGESolution
-from .recursive_mod import _compile, _read_recursive_inputs
+from .model import NonlinearModel
+from .recursive_mod import _Spec, _compile, _read_recursive_inputs
 
 
 @dataclass(frozen=True)
@@ -133,7 +136,7 @@ def _local_rule(problem: EquilibriumProblem, solution: LinearModel | PrunedDSGES
 
 
 @dataclass(frozen=True)
-class LocalGlobalResult(_PolicyReport):
+class LocalGlobalResult(_PolicyReport, SolutionQuality):
     """Local perturbation, global refinement, and independent pointwise audits.
 
     'passed' requires convergence and audited global accuracy, including
@@ -217,6 +220,19 @@ def solve_local_global(path_or_text: str | Path, *, points: Any,
     refinement field retains node counts and all probe failures.
     'strict=True' raises on global nonconvergence or failed global audit.
     """
+    spec, model, digest = _read_recursive_inputs(path_or_text, params, base_dir)
+    problem = _compile(spec, model, quadrature_order, digest)
+    return _solve_loaded(spec, model, digest, problem, points=points,
+                         local_order=local_order, audit_quadrature_order=audit_quadrature_order,
+                         audit_tol=audit_tol, project_bounds=project_bounds,
+                         strict=strict, adaptive=adaptive, **options)
+
+
+def _solve_loaded(spec: _Spec, model: NonlinearModel, digest: str, problem: EquilibriumProblem, *,
+                  points: Any, local_order: int, audit_quadrature_order: int | None = None,
+                  audit_tol: float = 1e-4, project_bounds: bool = False,
+                  strict: bool, adaptive: bool, **options: Any) -> LocalGlobalResult:
+    """Use the same parsed equations and calibration for every rule and audit."""
     if _integer(local_order, "local_order") not in (1, 2):
         raise ValueError("local_order must be 1 or 2")
     if not all(isinstance(v, bool) for v in (project_bounds, strict, adaptive)):
@@ -225,8 +241,6 @@ def solve_local_global(path_or_text: str | Path, *, points: Any,
         raise ValueError("The perturbation supplies the initial policy. Use solve_recursive_mod "
                          "for another initial_policy.")
     audit_tol = _positive(audit_tol, "audit_tol")
-    spec, model, digest = _read_recursive_inputs(path_or_text, params, base_dir)
-    problem = _compile(spec, model, quadrature_order, digest)
     if isinstance(points, pd.DataFrame):
         if tuple(points.columns) != tuple(problem.state_names):
             raise ValueError(f"Audit columns must follow observe order {problem.state_names}")

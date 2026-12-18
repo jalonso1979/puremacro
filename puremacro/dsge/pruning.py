@@ -58,6 +58,8 @@ Coeurdacier, N., Rey, H. and Winant, P. (2011). The Risky Steady State.
 """
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
@@ -328,7 +330,7 @@ class PrunedSimulationResult:
 
 
 @dataclass(frozen=True)
-class PrunedDSGESolution:
+class PrunedDSGESolution(SolutionQuality):
     """Second-order pruned DSGE state-space solution (Dynare timing).
 
     Attributes
@@ -1493,7 +1495,7 @@ class Order3TheoreticalMomentsResult(TheoreticalMomentsResult):
 
 
 @dataclass(frozen=True, init=False)
-class Order3PrunedSolution:
+class Order3PrunedSolution(SolutionQuality):
     """Third-order pruned DSGE state-space solution (Andreasen et al. 2018).
 
     Decomposes state and control variables into three additive components:

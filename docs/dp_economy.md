@@ -48,6 +48,8 @@ print(economy.spec.explain())
 | `checks` | Write independent identities as expressions that must vanish. An unsuccessful check raises an error even if the iteration converged. |
 | `transition`, `terminal` | A short vector starts at date 0. The terminal level fills remaining dates. A scalar applies through the last transition period. Unspecified terminal levels revert to baseline. |
 
+Write the treasury check as `treasury=tau*w*L-rebate;`. The difference measures unspent revenue in goods. A positive value means the government kept part of the tax. Comparisons such as `treasury=tau*w*L==rebate;` are rejected in `checks` because a false comparison could otherwise count as zero error. Use indicators such as `low_share=z<0;` in `aggregates` to measure population shares.
+
 ## Check the timing and the fiscal rule
 
 PureMacro solves the two stationary endpoints with damped Newton steps. For a trial path of capital and transfers it works backward on household decisions and pushes the population forward using both neighboring asset nodes. Broyden updates the entire path of unknowns. This is a perfect-foresight experiment after the announcement. Households still face individual risk.
@@ -98,9 +100,11 @@ new = beta**np.arange(len(p)) @ flow + beta**len(p) * np.sum(mu[-1] * x.terminal
 old = np.sum(mu[0] * (1 - 1/x.initial.consumption)) / (1-beta)
 gain = 100 * ((1 - (1-beta)*old)/(1 - (1-beta)*new) - 1)
 np.testing.assert_allclose(gain, x.welfare_percent, atol=1e-9, rtol=0)
-print(gain, x.winner_share)
+print(gain, x.welfare_shares())
 print((mu[0]*x.cev_percent).sum(axis=0)/mu[0].sum(axis=0))
 ```
+
+The three fractions in `welfare_shares()` weight households by their **initial** population mass. By default the solver classifies changes above +0.0001% of baseline consumption as gains and below −0.0001% as losses. Both endpoints and everything in between remain unresolved. `winner_share`, `loser_share` and `unresolved_share` use that same convention. `welfare_shares(threshold_percent=0.01)` widens the band to ±0.01%. Changing this reporting threshold leaves welfare and the underlying policies unchanged.
 
 The aggregate equivalent is about +0.486%. Roughly 85% of initial households gain. Average individual gains in the three earnings states are +0.958%, +0.405% and −0.003%. The third estimate is very close to zero. Test the grid before drawing conclusions about that group.
 
@@ -114,6 +118,17 @@ neutral = dp.solve_economy(proportional, params={"T": 10})
 print(neutral.welfare_percent, neutral.path.rebate.iloc[[0, -1]])
 assert neutral.path.rebate.iloc[-1] > 2 * neutral.path.rebate.iloc[0]
 assert abs(neutral.welfare_percent) < 1e-7
+```
+
+Try the neutral case again with a looser market tolerance. When the reporting band is too narrow, numerical differences can make a neutral tax look redistributive. The market tolerance uses the units of each residual. The welfare threshold uses percent of consumption. **The threshold supplies no bound on solver error.** Compare the household values under a tighter solve before interpreting small changes.
+
+```python
+loose = dp.solve_economy(proportional.replace("tol=1e-8", "tol=1e-5"), params={"T": 10})
+for run in (loose, neutral):
+    print(abs(run.cev_percent).max(), run.welfare_shares(threshold_percent=1e-8))
+    print(run.welfare_shares())
+    assert np.isclose(run.unresolved_share, 1.0)
+print(abs(loose.cev_percent - neutral.cev_percent).max())
 ```
 
 The rebate more than doubles while the household budget stays the same. This control experiment isolates redistribution. Now check the original result with finer assets and a longer horizon. Then remove the tax entirely and reproduce the independent production solver from chapter 7.

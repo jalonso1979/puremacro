@@ -6,6 +6,8 @@ themselves with the same weights generally fails to clear the market.
 """
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,7 +36,7 @@ class StationaryEquilibrium:
 
 
 @dataclass(frozen=True)
-class EquilibriumSet:
+class EquilibriumSet(SolutionQuality):
     """Isolated symmetric stationary equilibria inside the model's price bracket."""
     price_name: str
     actions: tuple[float, float]

@@ -6,6 +6,8 @@ foresight after a date-zero announcement, with idiosyncratic income risk.
 """
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality, solve_spec
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +32,7 @@ __all__ = ["HAModel", "HASteadyState", "HATransition", "load_ha", "solve_ha"]
 
 
 @dataclass(frozen=True)
-class HASteadyState:
+class HASteadyState(SolutionQuality):
     """Stationary equilibrium. Arrays are indexed by assets, then efficiency.
 
     K is mean asset holdings, targeting zero in an exchange economy. There
@@ -65,7 +67,7 @@ class HASteadyState:
 
 
 @dataclass(frozen=True)
-class HATransition:
+class HATransition(SolutionQuality):
     """Perfect-foresight path with T policies and T+1 joint distributions.
 
     In exchange, r is the inherited return and r_next prices today's bonds.
@@ -588,4 +590,4 @@ def load_ha(source: str | Path, *, params: Mapping[str, Any] | None = None) -> H
 
 def solve_ha(source: str | Path, *, params: Mapping[str, Any] | None = None) -> HASteadyState | HATransition:
     """Parse and solve a stationary model or a declared nonlinear transition."""
-    return load_ha(source, params=params).solve()
+    return solve_spec(load_ha(source, params=params))

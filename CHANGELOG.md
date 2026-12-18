@@ -9,7 +9,15 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## Unreleased
+## 7.1.0rc1 (unreleased)
+
+- [Diagnose and validate dynamic models](docs/model_validation.md) from a
+  loaded file. Export the checks, calibration and source fingerprints.
+  A changed included Dynare file now requires a reload.
+- Reject Boolean accounting checks. Show the mass of households with welfare
+  changes inside the reporting threshold, alongside winners and losers.
+- [Compare four methods](docs/methods_lab.md) on the same growth model
+  with an exact policy, then impose a binding capital floor.
 
 - Load a model with `puremacro.load`, then solve, compare paired shock paths
   or estimate a stationary Bellman problem. Dynare comparisons use explicit
@@ -27,7 +35,7 @@ but not published; their additions are included in 6.0.1, published on
 - Sparse global policies resolve fixed complementarity bounds and probe
   joint refinements. Portfolio refinement checks both dates and supports
   explicit upper-grid extensions. Both earlier strategies remain available.
-- [A 13-chapter dynamic models course with two extensions](docs/dynamic_models.md) includes runnable
+- [A 13-chapter dynamic models course with three extensions](docs/dynamic_models.md) includes runnable
   notebooks in English and Spanish. Model training and search with controlled
   categorical probabilities, solve a pension reform across overlapping
   generations, and differentiate a stationary equilibrium with respect to

@@ -28,12 +28,14 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | Start with your task | First steps |
 |---|---|
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](docs/first_brief_fiscal.md), or a shock response with the [quickstart](docs/quickstart.md); then explore [data sources](docs/micro_data.md) and [research workflows](docs/research_workflows.md). |
-| **Solve dynamic models** | [13 chapters and two extensions with runnable notebooks](docs/dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. |
+| **Solve dynamic models** | [13 chapters and three extensions with runnable notebooks](docs/dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. [Compare four methods](docs/methods_lab.md) · [Validate a model](docs/model_validation.md) |
 | **Simulate policy** | Declare a household model with [dynamic programming](docs/dp.md), study [monetary transmission](docs/monetary_transmission.md), build a [trade counterfactual](docs/trade_accounting.md), or read the [sovereign-risk policy brief](docs/brief_sovereign_risk.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
 **Status checked 2026-12-06:** **7.0.0** is published on [PyPI](https://pypi.org/project/puremacro/7.0.0/). Install with `python -m pip install puremacro==7.0.0` and match the documentation to your installed version.
+
+**7.1.0rc1** is a local release candidate. Run `python -m pip install .` from the candidate source tree for the new dynamic model features.
 See the [recommended tests and next milestones](docs/research_reliability.md) and [7.0.0 upgrade notes](docs/1.0_path.md).
 
 In 7.0.0, [VAR scenarios](docs/var_scenarios.md) (`LinearPathCondition`, `conditional_forecast`, `structural_scenario`) add exact linear restrictions across forecast paths and horizons; [dynamic Nelson–Siegel/Svensson yield curves](docs/yield_curve.md) (`forecast_dns_contrast`, `DNSResult.forecast_contrast`) add Gaussian prediction intervals for yield spreads and averages with factor-identification guards; [higher-order DSGE perturbations](docs/dsge_higher_order.md) reject undefined derivatives at switching steady states; [Macro Monitor](docs/macro_monitor.md) redacts mounted-volume paths in connector diagnostics; and source builds adopt PEP 639 SPDX license metadata.

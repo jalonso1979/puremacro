@@ -1,6 +1,8 @@
 """Stationary structural minimum distance for declarative dynamic programs."""
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,7 +60,7 @@ def _sample(text, parameters, design, labels):
 
 
 @dataclass(frozen=True)
-class DPEstimate:
+class DPEstimate(SolutionQuality):
     """Local structural fit, moment discrepancies and identification diagnostics.
 
     The objective is the weighted sum of squared residuals. Each column

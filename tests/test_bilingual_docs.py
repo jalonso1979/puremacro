@@ -34,6 +34,8 @@ _USER_DOCS = [
     "dp_economy.md",
     "dsge_local_global.md",
     "dp_portfolio.md",
+    "methods_lab.md",
+    "model_validation.md",
     "pension_reform.md",
     "studies.md",
     "study_workflows.md",

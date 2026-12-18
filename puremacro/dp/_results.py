@@ -1,6 +1,8 @@
 """Result object for puremacro.dp: one solution type whatever the back end."""
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 from collections.abc import Sequence
 from typing import Any
 
@@ -10,7 +12,7 @@ import pandas as pd
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 
 
-class DPSolution:
+class DPSolution(SolutionQuality):
     """Solved dp model: value, policies, distribution, prices and aggregates.
 
     ``raw`` is the underlying ``VFISolution``, ``FiniteHorizonSolution`` or

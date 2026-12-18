@@ -48,6 +48,8 @@ print(economy.spec.explain())
 | `checks` | Escriba identidades independientes como expresiones que deben anularse. Una falla genera un error incluso si la iteración convergió. |
 | `transition`, `terminal` | Un vector corto empieza en la fecha 0. El nivel terminal completa las fechas restantes. Un escalar rige durante toda la transición. Sin nivel terminal explícito se vuelve al valor inicial. |
 
+Escriba la verificación fiscal como `treasury=tau*w*L-rebate;`. La diferencia mide la recaudación sin gastar en unidades del bien. Un valor positivo indica que el gobierno retuvo parte del impuesto. El bloque `checks` rechaza comparaciones como `treasury=tau*w*L==rebate;` porque una comparación falsa podría contarse como un error de cero. En `aggregates` sí puede usar indicadores como `low_share=z<0;` para medir proporciones de la población.
+
 ## Verifique la cronología y la regla fiscal
 
 PureMacro resuelve ambos estados estacionarios con pasos amortiguados de Newton. Para cada trayectoria tentativa de capital y transferencias resuelve las decisiones de atrás hacia delante y propaga la población hacia el futuro usando los dos nodos de activos vecinos. Broyden actualiza la trayectoria completa de incógnitas. Hay previsión perfecta después del anuncio. El riesgo individual persiste.
@@ -98,9 +100,11 @@ new = beta**np.arange(len(p)) @ flow + beta**len(p) * np.sum(mu[-1] * x.terminal
 old = np.sum(mu[0] * (1 - 1/x.initial.consumption)) / (1-beta)
 gain = 100 * ((1 - (1-beta)*old)/(1 - (1-beta)*new) - 1)
 np.testing.assert_allclose(gain, x.welfare_percent, atol=1e-9, rtol=0)
-print(gain, x.winner_share)
+print(gain, x.welfare_shares())
 print((mu[0]*x.cev_percent).sum(axis=0)/mu[0].sum(axis=0))
 ```
+
+Las tres fracciones de `welfare_shares()` ponderan a los hogares por su masa **inicial**. Por defecto, los cambios superiores a +0.0001% del consumo base cuentan como ganancias y los inferiores a −0.0001% como pérdidas. Ambos extremos y todo el intervalo quedan sin clasificar. `winner_share`, `loser_share` y `unresolved_share` usan la misma convención. `welfare_shares(threshold_percent=0.01)` amplía la banda a ±0.01%. Al cambiar el umbral se conservan las políticas y el bienestar calculados.
 
 El equivalente agregado es cercano a +0.486%. Alrededor del 85% de los hogares iniciales gana. Las ganancias individuales medias en los tres estados de ingreso son +0.958%, +0.405% y −0.003%. La tercera estimación está muy cerca de cero. Pruebe la malla antes de sacar conclusiones sobre ese grupo.
 
@@ -114,6 +118,17 @@ neutral = dp.solve_economy(proportional, params={"T": 10})
 print(neutral.welfare_percent, neutral.path.rebate.iloc[[0, -1]])
 assert neutral.path.rebate.iloc[-1] > 2 * neutral.path.rebate.iloc[0]
 assert abs(neutral.welfare_percent) < 1e-7
+```
+
+Repita el caso neutral con una tolerancia de mercado más laxa. Con una banda demasiado estrecha, los errores numéricos pueden hacer que un impuesto neutral parezca redistributivo. La tolerancia de mercado usa las unidades de cada residuo. El umbral de bienestar se expresa como porcentaje del consumo. **El umbral no acota el error numérico.** Antes de interpretar cambios pequeños, compare los valores de cada hogar con una solución de mayor precisión.
+
+```python
+loose = dp.solve_economy(proportional.replace("tol=1e-8", "tol=1e-5"), params={"T": 10})
+for run in (loose, neutral):
+    print(abs(run.cev_percent).max(), run.welfare_shares(threshold_percent=1e-8))
+    print(run.welfare_shares())
+    assert np.isclose(run.unresolved_share, 1.0)
+print(abs(loose.cev_percent - neutral.cev_percent).max())
 ```
 
 La transferencia media supera el doble aunque el presupuesto del hogar queda igual. Esta prueba aísla la redistribución. Ahora verifique el resultado original con una malla más fina y un horizonte más largo. Después elimine el impuesto y reproduzca el algoritmo de producción del capítulo 7.

@@ -28,6 +28,7 @@ LESSONS = (
     "dp_economy",
     "dsge_local_global",
     "dp_portfolio",
+    "methods_lab",
 )
 FENCE = re.compile(r"^```python[ \t]*\n(.*?)^```[ \t]*$", flags=re.M | re.S)
 

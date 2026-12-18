@@ -382,13 +382,16 @@ class Model:
 
             sol = HJBPlan(self).solve(tol=tol, max_iter=max_iter, distribution=distribution,
                                       xtol=xtol, max_evals=max_evals)
-            sol.elapsed = time.perf_counter() - t0
-            return sol
-        if self._drift or self._controls:
-            raise ModelSpecError("a model with drift() or control() is continuous-time; use method='hjb'")
-        sol = self.check().solve(method=method, backend=backend, tol=tol, howard=howard, max_iter=max_iter,
-                                 distribution=distribution, xtol=xtol, max_evals=max_evals, ks=ks)
+        else:
+            if self._drift or self._controls:
+                raise ModelSpecError("a model with drift() or control() is continuous-time; use method='hjb'")
+            sol = self.check().solve(method=method, backend=backend, tol=tol, howard=howard,
+                                     max_iter=max_iter, distribution=distribution, xtol=xtol,
+                                     max_evals=max_evals, ks=ks)
         sol.elapsed = time.perf_counter() - t0
+        sol._provenance = {"settings": dict(
+            method=method, backend=backend, tol=tol, howard=howard, max_iter=max_iter,
+            distribution=distribution, xtol=xtol, max_evals=max_evals, ks=ks)}
         return sol
 
     def _check_grid_solver(self, method, backend):

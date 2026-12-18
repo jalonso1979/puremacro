@@ -70,6 +70,8 @@ def test_no_matlab_sources_are_distributed():
     # Keep an exact allowlist: a new runtime dependency must still fail here.
     development_references = {
         "tools/reference_validation/export_dynare.m",
+        # Octave regeneration of the frozen stock-timing oracle (development only).
+        "tools/reference_validation/export_dynare_stock_irfs.m",
         "tests/fixtures/arellano_2008/original/markovchain.m",
         "tests/fixtures/arellano_2008/original/policies_simulation.m",
         "curso/notebooks/modelos/rbc_mexico_dual/Output/rbc_mexico_dual_results.mat",

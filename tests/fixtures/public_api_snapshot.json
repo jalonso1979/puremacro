@@ -5272,6 +5272,19 @@
       "d2",
       "val"
     ],
+    "puremacro._quality.Check": [
+      "code",
+      "detail",
+      "limit",
+      "location",
+      "status",
+      "value"
+    ],
+    "puremacro._quality.QualityReport": [
+      "checks",
+      "metadata",
+      "subject"
+    ],
     "puremacro.asset_pricing._results.CCAPMResult": [
       "asset_names",
       "coefs",

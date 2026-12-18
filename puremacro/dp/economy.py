@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -16,6 +17,7 @@ from puremacro.vfi.continuous_distribution import build_continuous_transition_ma
 from puremacro.vfi.distribution import lottery_push
 from puremacro.vfi.egm import egm_step, solve_egm
 
+from .._quality import SolutionQuality, solve_spec
 from ._economy_spec import _number, read_economy
 from ._expr import ModelSpecError
 from .ha import _audit, _invariant
@@ -23,7 +25,7 @@ from .modfile import _count
 
 
 @dataclass(frozen=True)
-class EconomySteadyState:
+class EconomySteadyState(SolutionQuality):
     """Equilibrium levels and signed market and accounting residuals."""
 
     levels: pd.Series
@@ -41,7 +43,7 @@ class EconomySteadyState:
 
 
 @dataclass(frozen=True)
-class EconomyTransition:
+class EconomyTransition(SolutionQuality):
     """Date-zero announcement, with T policies and T+1 distributions.
 
     cev_percent is the permanent percentage change in baseline consumption
@@ -63,19 +65,57 @@ class EconomyTransition:
     terminal_asset_gap: float
     iterations: int
 
+    welfare_threshold_percent: ClassVar[float] = 1e-4
+
+    def welfare_shares(self, *, threshold_percent: float | None = None) -> dict[str, float]:
+        """Return fractions of the initial population gaining, losing or unresolved.
+
+        The default reporting threshold is 0.0001% of baseline consumption.
+        Changes exactly on either boundary count as unresolved. A threshold
+        of zero counts every strictly signed change, including roundoff.
+        This convention leaves the underlying CEVs and ex-ante welfare intact.
+        It is independent of market residual units and supplies no bound on
+        numerical error. Check sensitivity to tighter solves and finer grids.
+        """
+        if threshold_percent is None:
+            threshold_percent = self.welfare_threshold_percent
+        threshold = _number(threshold_percent, "threshold_percent")
+        if threshold < 0:
+            raise ValueError("threshold_percent must be nonnegative")
+        mu, cev = self.initial.distribution, self.cev_percent
+        return {
+            "winners": float(mu[cev > threshold].sum()),
+            "losers": float(mu[cev < -threshold].sum()),
+            "unresolved": float(mu[np.abs(cev) <= threshold].sum()),
+        }
+
     @property
     def winner_share(self) -> float:
-        """Initial mass with gains above 1e-8 percentage points."""
-        return float(self.initial.distribution[self.cev_percent > 1.0e-8].sum())
+        """Initial mass gaining more than the default reporting threshold."""
+        return self.welfare_shares()["winners"]
+
+    @property
+    def loser_share(self) -> float:
+        """Initial mass losing more than the default reporting threshold."""
+        return self.welfare_shares()["losers"]
+
+    @property
+    def unresolved_share(self) -> float:
+        """Initial mass whose absolute CEV is within the reporting threshold."""
+        return self.welfare_shares()["unresolved"]
 
     def summary(self) -> str:
+        shares = self.welfare_shares()
         return (
             f"{len(self.path)} periods, {self.iterations} iterations\n"
             f"Maximum market error {self.path.market_residual.max():.3g}, "
             f"accounting error {self.path.check_residual.max():.3g}\n"
             f"Terminal distribution distance {self.terminal_total_variation:.3g}, "
             f"asset gap {self.terminal_asset_gap:.3g}\n"
-            f"Ex-ante welfare {self.welfare_percent:.5g}%, winners {self.winner_share:.2%}\n"
+            f"Ex-ante welfare {self.welfare_percent:.5g}%, winners {shares['winners']:.2%}, "
+            f"losers {shares['losers']:.2%}, unresolved {shares['unresolved']:.2%}\n"
+            f"CEV reporting threshold ±{self.welfare_threshold_percent:g}% of consumption. "
+            "Check sensitivity to tighter solves and finer grids.\n"
             f"{self.path.head().to_string()}"
         )
 
@@ -272,7 +312,7 @@ class Economy:
             date = int(values.check_residual.idxmax())
             check = checks.loc[date].abs().idxmax()
             raise RuntimeError(
-                f"accounting check {check} fails at date {date} ({checks.loc[date,check]:.4g})"
+                f"accounting check {check} fails at date {date} ({checks.loc[date, check]:.4g})"
             )
         if not np.isfinite(mu).all() or mu.min() < 0 or max(abs(mu.sum(axis=(1, 2)) - 1.0)) > 1e-10:
             raise RuntimeError("household distribution lost mass")
@@ -443,4 +483,4 @@ def solve_economy(
     source: str | Path, *, params: Mapping[str, Any] | None = None
 ) -> EconomySteadyState | EconomyTransition:
     """Compile and solve a coupled economy from its text or file."""
-    return load_economy(source, params=params).solve()
+    return solve_spec(load_economy(source, params=params))

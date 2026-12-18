@@ -1,0 +1,13 @@
+use "planner.mod";
+recursive;
+    observe k(-1);
+    choose k;
+    identities production, resources;
+    expect Euler;
+    domain k(-1)=[.05,.4];
+    feasible c>0, k>0;
+    bounds k=[.15,.4];
+    complementarity Euler, k;
+    initial k=.16;
+end;
+solve(method=time_iteration);

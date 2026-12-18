@@ -29,12 +29,14 @@ Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https
 | Comience por su tarea | Primeros pasos |
 |---|---|
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](docs/es/first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](docs/es/quickstart.md); luego explore las [fuentes de datos](docs/es/micro_data.md) y los [flujos de investigación](docs/es/research_workflows.md). |
-| **Resolver modelos dinámicos** | [13 capítulos y dos ampliaciones con cuadernos ejecutables](docs/es/dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. |
+| **Resolver modelos dinámicos** | [13 capítulos y tres ampliaciones con cuadernos ejecutables](docs/es/dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. [Compare cuatro métodos](docs/es/methods_lab.md) · [Valide su modelo](docs/es/model_validation.md) |
 | **Simular políticas** | Declare un modelo de hogares con [programación dinámica](docs/es/dp.md), estudie la [transmisión monetaria](docs/es/monetary_transmission.md), construya un [contrafactual comercial](docs/es/trade_accounting.md) o lea el [informe de política sobre riesgo soberano](docs/es/brief_sovereign_risk.md). |
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
 **Estado comprobado 2026-12-06:** **7.0.0** está publicada en [PyPI](https://pypi.org/project/puremacro/7.0.0/). Instale con `python -m pip install puremacro==7.0.0` y use la documentación acorde con su versión instalada.
+
+**7.1.0rc1** es una versión candidata local. Ejecute `python -m pip install .` desde la raíz del código de esta versión para probar los nuevos modelos dinámicos.
 Consulte las [pruebas recomendadas y próximos hitos](docs/es/research_reliability.md) y la [guía de actualización a 7.0.0](docs/es/1.0_path.md).
 
 En 7.0.0, los [escenarios VAR](docs/es/var_scenarios.md) (`LinearPathCondition`, `conditional_forecast`, `structural_scenario`) incorporan restricciones lineales exactas sobre trayectorias y horizontes; las [curvas de rendimiento dinámicas Nelson–Siegel/Svensson](docs/es/yield_curve.md) (`forecast_dns_contrast`, `DNSResult.forecast_contrast`) añaden intervalos de predicción gaussianos para diferenciales y medias de tasas con guardas de identificación; las [perturbaciones DSGE de orden superior](docs/es/dsge_higher_order.md) rechazan derivadas indefinidas en estados estacionarios con cambio de régimen; el [monitor macroeconómico](docs/es/macro_monitor.md) enmascara rutas de volúmenes montados en diagnósticos de conectores; y las compilaciones desde el código fuente adoptan metadatos de licencia SPDX PEP 639.

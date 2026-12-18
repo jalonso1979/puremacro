@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from importlib.resources import files
 from pathlib import Path
-import re
 
 import numpy as np
 
@@ -19,6 +19,11 @@ from puremacro.dp import load_economy
 DEST = Path(__file__).resolve().parents[1] / "docs/assets/redistribution.html"
 TEMPLATE = Path(__file__).with_name("redistribution_lab.html")
 DATA = r'<script id="solutions" type="application/json">(.+?)</script>'
+
+
+def _relative(x, col):
+    change = 100 * (x.path[col].to_numpy() / x.initial.levels[col] - 1.0)
+    return [round(float(v), 7) for v in change]
 
 
 def solve_scenarios():
@@ -32,27 +37,24 @@ def solve_scenarios():
         x = model.transition(
             periods=model.periods, paths={"tau": [initial_tax, phase]}, terminal={"tau": target}
         )
-        base = x.initial.levels
         mu = x.initial.distribution
         gains = (mu * x.cev_percent).sum(axis=0) / mu.sum(axis=0)
-        winning = float(mu[x.cev_percent > 1.0e-6].sum())
-        losing = float(mu[x.cev_percent < -1.0e-6].sum())
+        shares = x.welfare_shares()
 
-        def relative(col):
-            return [round(float(v), 7) for v in 100 * (x.path[col].to_numpy() / base[col] - 1.0)]
-
-        result = dict(
-            tax=pct,
-            welfare=round(x.welfare_percent, 7),
-            winners=round(100 * winning, 6),
-            losers=round(100 * losing, 6),
-            groups=gains.round(7).tolist(),
-            capital=relative("K"),
-            consumption=relative("C"),
-            error=float(max(x.path.market_residual.max(), x.path.check_residual.max())),
-            gap=x.terminal_asset_gap,
-            tv=x.terminal_total_variation,
-        )
+        result = {
+            "tax": pct,
+            "welfare": round(x.welfare_percent, 7),
+            "winners": round(100 * shares["winners"], 6),
+            "losers": round(100 * shares["losers"], 6),
+            "unresolved": round(100 * shares["unresolved"], 6),
+            "threshold_percent": x.welfare_threshold_percent,
+            "groups": gains.round(7).tolist(),
+            "capital": _relative(x, "K"),
+            "consumption": _relative(x, "C"),
+            "error": float(max(x.path.market_residual.max(), x.path.check_residual.max())),
+            "gap": x.terminal_asset_gap,
+            "tv": x.terminal_total_variation,
+        }
         rows.append(result)
         print(pct, result["welfare"], result["winners"], result["error"], flush=True)
     return rows

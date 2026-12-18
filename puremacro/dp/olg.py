@@ -8,6 +8,8 @@ have been fixed.
 """
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality, solve_spec
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +29,7 @@ __all__ = ["OLGModel", "OLGSteadyState", "OLGTransition", "load_olg", "solve_olg
 
 
 @dataclass(frozen=True)
-class OLGSteadyState:
+class OLGSteadyState(SolutionQuality):
     """Stationary cross-section. Arrays follow ages 0, ..., J-1."""
     retirement_age: int
     capital: float
@@ -43,7 +45,7 @@ class OLGSteadyState:
 
 
 @dataclass(frozen=True)
-class OLGTransition:
+class OLGTransition(SolutionQuality):
     """Equilibrium accounts and remaining-life welfare for each cohort."""
     initial: OLGSteadyState
     terminal: OLGSteadyState
@@ -575,4 +577,4 @@ def load_olg(source: str | Path, *, params: Mapping[str, Any] | None = None) -> 
 def solve_olg(source: str | Path, *, params: Mapping[str, Any] | None = None,
               initial_age: int | None = None, terminal_age: int | None = None) -> OLGTransition:
     """Read a pension model, solve both stationary equilibria and compute the reform path."""
-    return load_olg(source, params=params).solve(initial_age=initial_age, terminal_age=terminal_age)
+    return solve_spec(load_olg(source, params=params), initial_age=initial_age, terminal_age=terminal_age)

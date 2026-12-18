@@ -2,7 +2,7 @@
 
 # Solving complex dynamic models
 
-Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try chapters 5, 6 and 12 together. Chapters 3, 7 and 9 follow a household from a saving decision to monetary transmission. Chapters 10 and 11 move from data to a counterfactual. Each notebook is self-contained. The two extensions go deeper into numerical accuracy.
+Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try chapters 5, 6 and 12 together. Chapters 3, 7 and 9 follow a household from a saving decision to monetary transmission. Chapters 10 and 11 move from data to a counterfactual. Each notebook is self-contained. The three extensions go deeper into numerical accuracy.
 
 | Chapter | Investigation | Run it |
 |---|---|---|
@@ -21,6 +21,9 @@ Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try
 | [13. Household decisions and market clearing](dp_economy.md) | Write aggregate equations, balance the government budget and measure who gains. | [Notebook 13](tutorials/dp_economy.ipynb) |
 | [A. From perturbation to a global policy](dsge_local_global.md) | Reuse Dynare equations for global time iteration. | [Notebook A](tutorials/dsge_local_global.ipynb) |
 | [B. Two-asset EGM](dp_portfolio.md) | Evaluate portfolio Euler errors away from grid nodes. | [Notebook B](tutorials/dp_portfolio.ipynb) |
+| [C. One model, four methods](methods_lab.md) | Price the welfare cost of a minimum investment rule. | [Notebook C](tutorials/methods_lab.ipynb) |
+
+**First installation**. [Validate a policy from the installed wheel](model_validation.md) and learn how to interpret a failed check before expanding the grid.
 
 [Explore 21 payroll tax reforms](assets/redistribution.html#en) in the chapter 13 interactive experiment. Compare the announcement date with the date the tax reaches its new level.
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from puremacro._quality import SolutionQuality
+
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -19,7 +21,7 @@ __all__ = ["LocalGlobalPaths", "simulate_local_global"]
 
 
 @dataclass(frozen=True)
-class LocalGlobalPaths(_PolicyReport):
+class LocalGlobalPaths(_PolicyReport, SolutionQuality):
     """Two innovation paths, evaluated from the same inherited levels.
 
     Levels and responses use the original nonlinear identities for each

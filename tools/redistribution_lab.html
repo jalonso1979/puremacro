@@ -13,14 +13,14 @@ h1,h2,p{margin:0 0 12px}h1{font:normal clamp(34px,5vw,58px)/1.08 Georgia,serif;l
 p{max-width:850px}button{border:1px solid #64857d;border-radius:5px;padding:7px 14px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 button:hover,button:focus-visible{background:#d1e7db}input{accent-color:#075d59;cursor:pointer;width:100%;margin:14px 0 0}
 .slider{background:#123b43;color:white;padding:18px 22px;border-radius:10px;margin:24px 0 10px}output{font-size:1.6em;font-weight:600}
-.slider input{accent-color:#88e1bc}small,.note{font-size:14px}.slider small{color:#d5e9e4}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.slider input{accent-color:#88e1bc}small,.note{font-size:14px}.slider small{color:#d5e9e4}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 section,.metrics div{padding:18px;border-radius:10px;background:#fff;border:1px solid #d9dfd9}
 .metrics strong{font-size:clamp(21px,3.2vw,34px);display:block;line-height:1.15;font-weight:600}
 .metrics span{font-size:14px}section{margin-top:12px}svg{width:100%;display:block;height:auto}text{fill:#405e64;font:15px system-ui}
 table{width:100%;border-collapse:collapse;margin:10px 0 20px}td,th{text-align:right;padding:8px 4px;border-bottom:1px solid #d5dfd7}th:first-child,td:first-child{text-align:left}
 .green{color:#007369}.orange{color:#ae441d}footer{margin-top:22px}code{font-size:14px;overflow-wrap:anywhere}
 strong,td,output{font-variant-numeric:tabular-nums}#date{font-size:1.1em}
-@media(max-width:570px){.metrics{gap:6px}.metrics div{padding:10px}section{padding:12px}body{font-size:16px}text{font-size:20px}.metrics span{font-size:13px}}
+@media(max-width:650px){.metrics{gap:6px;grid-template-columns:repeat(2,1fr)}.metrics div{padding:10px}section{padding:12px}body{font-size:16px}text{font-size:20px}.metrics span{font-size:13px}}
 </style>
 </head>
 <body>
@@ -37,7 +37,9 @@ strong,td,output{font-variant-numeric:tabular-nums}#date{font-size:1.1em}
 <div><strong id="welfare"></strong><span id="wlabel"></span></div>
 <div><strong id="winners"></strong><span id="winlabel"></span></div>
 <div><strong id="losers"></strong><span id="losslabel"></span></div>
+<div><strong id="unresolved"></strong><span id="unresolvedlabel"></span></div>
 </div>
+<p class="note" id="mass" style="margin-top:10px"></p>
 <section>
 <h2 id="chart"></h2>
 <div class="line"><strong class="green" id="capital"></strong><strong class="orange" id="consumption"></strong></div>
@@ -55,7 +57,6 @@ strong,td,output{font-variant-numeric:tabular-nums}#date{font-size:1.1em}
 <h2 id="groups"></h2>
 <table><thead><tr><th scope="col" id="earn"></th><th scope="col" id="avg"></th></tr></thead><tbody id="rows"></tbody></table>
 <p id="meaning"></p>
-<p class="note" id="mass"></p>
 </section>
 <footer>
 <h2 id="verify"></h2>
@@ -92,6 +93,8 @@ function update(){
   el("welfare").textContent=percent(s.welfare,3);
   el("winners").textContent=s.winners.toFixed(2)+"%";
   el("losers").textContent=s.losers.toFixed(2)+"%";
+  put("unresolvedlabel","Unresolved","Sin clasificar");
+  el("unresolved").textContent=s.unresolved.toFixed(2)+"%";
   put("chart","Change from the initial steady state","Cambio respecto al estado estacionario inicial");
   el("capital").textContent=t("Capital  ","Capital  ")+percent(s.capital[date],3);
   el("consumption").textContent=t("Consumption  ","Consumo  ")+percent(s.consumption[date],3);
@@ -112,7 +115,8 @@ function update(){
   const labels=t(["Low","Middle","High"],["Bajo","Medio","Alto"]);
   el("rows").innerHTML=s.groups.map((g,j)=>'<tr><th scope="row">'+labels[j]+'</th><td>'+percent(g,3)+'</td></tr>').join("");
   put("meaning","Welfare is the permanent percentage change in consumption under the old policy that would deliver the same expected utility as the reform. The headline uses utility before observing the initial state. The table averages individual gains within each group.","El bienestar mide el cambio porcentual permanente en el consumo bajo la política anterior que daría la misma utilidad esperada que la reforma. La cifra principal usa la utilidad antes de conocer el estado inicial. La tabla promedia las ganancias individuales de cada grupo.");
-  put("mass","The shares use the initial population. Changes smaller than 0.000001 percentage points count as ties.","Las proporciones usan la población inicial. Las variaciones de hasta 0.000001 puntos porcentuales cuentan como empates.");
+  const band="±"+s.threshold_percent+"%";
+  put("mass","Shares use the initial population. Changes within "+band+" of baseline consumption remain unresolved. Check small gains and losses with tighter tolerances and a finer grid.","Las proporciones usan la población inicial. Los cambios dentro de "+band+" del consumo inicial quedan sin clasificar. Verifique los cambios pequeños con tolerancias más estrictas y una malla más fina.");
   put("verify","Numerical checks","Verificación numérica");
   const rec=s.error.toExponential(2), tail=Math.max(s.tv,s.gap).toExponential(2);
   put("checks","Largest market or accounting error "+rec+". Terminal discrepancy "+tail+".","Mayor error de mercado o contabilidad "+rec+". Discrepancia terminal "+tail+".");
