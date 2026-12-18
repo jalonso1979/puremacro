@@ -1160,15 +1160,25 @@ def solve_time_iteration(problem: EquilibriumProblem, initial_policy: Policy | A
     Returned policies raise on extrapolation by default. For
     constraints with kinks, ``basis='linear'`` avoids polynomial overshoot.
     """
+    max_nodes = _integer(max_nodes, "max_nodes")
+    approximation = _Basis(problem, orders, basis, max_nodes)
+    return _iterate_on_grid(problem, initial_policy, approximation, tol=tol, max_iter=max_iter,
+                            inner_max_iter=inner_max_iter, damping=damping,
+                            extrapolation=extrapolation, require_domain=require_domain, strict=strict)
+
+
+def _iterate_on_grid(problem: EquilibriumProblem, initial_policy: Policy | Any, approximation: _Basis,
+                     *, tol: float, max_iter: int = 200, inner_max_iter: int = 100,
+                     damping: float = 1., extrapolation: str = "raise", require_domain: bool = True,
+                     strict: bool = False) -> TimeIterationResult:
+    """Run identical node solves and economic checks on fixed and locally refined grids."""
     tol = _positive(tol, "tol")
     max_iter = _integer(max_iter, "max_iter")
     inner_max_iter = _integer(inner_max_iter, "inner_max_iter")
-    max_nodes = _integer(max_nodes, "max_nodes")
     if not np.isfinite(damping) or not 0 < damping <= 1:
         raise ValueError("damping must be in (0, 1]")
     if extrapolation not in ("raise", "allow"):
         raise ValueError("extrapolation must be 'raise' or 'allow'")
-    approximation = _Basis(problem, orders, basis, max_nodes)
     values = np.array([initial_policy(s) for s in approximation.nodes] if callable(initial_policy) else initial_policy, dtype=float)
     if values.shape == (problem.n_controls,):
         values = np.tile(values, (len(approximation.nodes), 1))

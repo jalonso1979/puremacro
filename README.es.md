@@ -29,7 +29,7 @@ Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https
 | Comience por su tarea | Primeros pasos |
 |---|---|
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](docs/es/first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](docs/es/quickstart.md); luego explore las [fuentes de datos](docs/es/micro_data.md) y los [flujos de investigación](docs/es/research_workflows.md). |
-| **Resolver modelos dinámicos** | [Cuatro tutoriales con cuadernos ejecutables](docs/es/dynamic_models.md) sobre búsqueda y ahorro, reformas de pensiones, políticas locales y globales y derivadas de equilibrio. |
+| **Resolver modelos dinámicos** | [12 capítulos y dos ampliaciones con cuadernos ejecutables](docs/es/dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. |
 | **Simular políticas** | Declare un modelo de hogares con [programación dinámica](docs/es/dp.md), estudie la [transmisión monetaria](docs/es/monetary_transmission.md), construya un [contrafactual comercial](docs/es/trade_accounting.md) o lea el [informe de política sobre riesgo soberano](docs/es/brief_sovereign_risk.md). |
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |

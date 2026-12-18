@@ -5,8 +5,9 @@
 ``DIR`` contiene los tres archivos de la edición 2023 de EU-KLEMS (LUISS):
 ``national_accounts.csv``, ``capital_accounts.csv`` y ``labour_accounts.csv``. Por
 omisión se usa ``$MAV_KLEMS_CACHE`` (o ``data_curso/euklems_raw``, como en
-``figuras_curso.py``) y, si ahí no están, los originales de
-``/Volumes/BIGDATA/DATA_ORGANIZED/{MacroAccounts,LaborMarkets}/euklems/``.
+``figuras_curso.py``). Si los originales se guardan por separado, defina
+``MAV_KLEMS_ROOT`` como la carpeta que contiene ``MacroAccounts/euklems``
+y ``LaborMarkets/euklems``. No es necesario copiar los archivos.
 
 Escribe ``notebooks/data_curso/korv_panel_klems.csv``. Con ``--congelar`` copia además
 el archivo al paquete ``bundle_2026A`` y reescribe su fila de ``manifest.csv``
@@ -70,12 +71,6 @@ DATA = REPO / "notebooks" / "data_curso"
 BUNDLE = DATA / "bundle_2026A"
 SALIDA = DATA / "korv_panel_klems.csv"
 ARCHIVOS = ("national_accounts.csv", "capital_accounts.csv", "labour_accounts.csv")
-BIGDATA = Path("/Volumes/BIGDATA/DATA_ORGANIZED")
-ORIGINALES = {
-    "national_accounts.csv": BIGDATA / "MacroAccounts" / "euklems" / "national_accounts.csv",
-    "capital_accounts.csv": BIGDATA / "MacroAccounts" / "euklems" / "capital_accounts.csv",
-    "labour_accounts.csv": BIGDATA / "LaborMarkets" / "euklems" / "labour_accounts.csv",
-}
 ECONOMIAS = ("AUT", "BEL", "CZE", "DEU", "DNK", "ESP", "EST", "FIN", "FRA", "GBR", "GRC", "HUN",
              "IRL", "ITA", "JPN", "LTU", "LUX", "LVA", "NLD", "POL", "PRT", "SVK", "SVN", "SWE", "USA")
 MOMENTOS = ["dlog_ls_lu", "dlog_ws_wu", "dlog_ke_lu", "dlog_wu_pk", "dlog_lsushare", "dlog_pk_pc"]
@@ -189,14 +184,21 @@ def _directorio_klems(argumento: str | None, temporal: Path) -> Path:
     for c in candidatos:
         if c and all((Path(c).expanduser() / a).exists() for a in ARCHIVOS):
             return Path(c).expanduser().resolve()
-    if argumento is None and all(p.exists() for p in ORIGINALES.values()):
-        # load_klems_panel quiere los tres archivos juntos: enlaces en un directorio temporal.
-        for nombre, origen in ORIGINALES.items():
-            (temporal / nombre).symlink_to(origen)
-        return temporal
+    raiz = os.environ.get("MAV_KLEMS_ROOT")
+    if argumento is None and raiz:
+        base = Path(raiz).expanduser().resolve()
+        originales = {
+            nombre: base / ("LaborMarkets" if nombre == "labour_accounts.csv" else "MacroAccounts")
+            / "euklems" / nombre for nombre in ARCHIVOS
+        }
+        if all(p.is_file() for p in originales.values()):
+            # El cargador requiere los tres archivos juntos. No se modifican los originales.
+            for nombre, origen in originales.items():
+                (temporal / nombre).symlink_to(origen)
+            return temporal
     raise FileNotFoundError(
         "sin los archivos crudos de EU-KLEMS 2023 (" + ", ".join(ARCHIVOS) + "); "
-        "indique --klems DIR o MAV_KLEMS_CACHE")
+        "indique --klems DIR, MAV_KLEMS_CACHE o MAV_KLEMS_ROOT")
 
 
 def _sha256(ruta: Path) -> str:

@@ -2,14 +2,24 @@
 
 # Solving complex dynamic models
 
-Start with one economic question. Each lesson takes you from a declaration to a policy experiment and an independent check. The lessons use small, illustrative economies so you can see exactly which assumption changes the answer.
+Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try chapters 5, 6 and 12 together. Chapters 3, 7 and 9 follow a household from a saving decision to monetary transmission. Chapters 10 and 11 move from data to a counterfactual. Each notebook is self-contained. The two extensions go deeper into numerical accuracy.
 
-| Question | What you will solve | Download |
+| Chapter | Investigation | Run it |
 |---|---|---|
-| [Why might upward mobility rise when training gets more expensive?](dp_categorical.md) | A discrete training decision, continuous search, job risk and a six-period savings problem. | [Notebook 1](tutorials/dp_categorical.ipynb) |
-| [Who gains from a pension cut?](olg_reform.md) | Retirement, survival and saving across overlapping generations. Compare fixed prices, market clearing and protection for existing retirees. | [Notebook 2](tutorials/olg_reform.ipynb) |
-| [When does a local approximation break down?](dsge_local_global.md) | Reuse equations from two Dynare files. Compare first- and second-order rules with a global policy near a shutdown threshold. | [Notebook 3](tutorials/dsge_local_global.ipynb) |
-| [Why can a higher benefit reduce the payroll tax?](dp_sensitivity.md) | Differentiate three equilibria, separate behavior from changes in population weights, fit moments and compare policy choices. | [Notebook 4](tutorials/dp_sensitivity.ipynb) |
+| [1. Growth and the saving rule](course_growth.md) | Compare two solvers with an analytical optimum. | [Notebook 1](tutorials/course_growth.ipynb) |
+| [2. Persistent productivity risk](course_stochastic.md) | Separate volatility from the frequency of bad years. | [Notebook 2](tutorials/course_stochastic.ipynb) |
+| [3. Consumption and saving](course_consumption.md) | Compare EGM with exhaustive search at a borrowing limit. | [Notebook 3](tutorials/course_consumption.ipynb) |
+| [4. Training and job search](dp_categorical.md) | Combine discrete choices, effort and employment transitions. | [Notebook 4](tutorials/dp_categorical.ipynb) |
+| [5. Real business cycles](course_rbc.md) | Check a local solution against a saved Dynare trajectory. | [Notebook 5](tutorials/course_rbc.ipynb) |
+| [6. Shutdown and reopening](dsge_adaptive.md) | Locate a binding constraint and test two adaptive grids. | [Notebook 6](tutorials/dsge_adaptive.ipynb) |
+| [7. Heterogeneous households in equilibrium](dp_ha.md) | Clear capital or bond markets and trace a productivity recession. | [Notebook 7](tutorials/dp_ha.ipynb) |
+| [8. Pension reform](olg_reform.md) | Separate price effects and cohort welfare under a pension cut. | [Notebook 8](tutorials/olg_reform.ipynb) |
+| [9. Monetary policy in HANK](course_hank.md) | Check nonlinear responses, goods clearing and asset bounds. | [Notebook 9](tutorials/course_hank.ipynb) |
+| [10. Estimating a dynamic program](dp_estimation.md) | Fit worker histories with exact moments, simulation and indirect inference. | [Notebook 10](tutorials/dp_estimation.ipynb) |
+| [11. Equilibrium derivatives](dp_sensitivity.md) | Measure responses within each equilibrium and test policy switches. | [Notebook 11](tutorials/dp_sensitivity.ipynb) |
+| [12. Research application with common shocks](dsge_paths.md) | Compare shock paths, binding dates and numerical sensitivity. | [Notebook 12](tutorials/dsge_paths.ipynb) |
+| [A. From perturbation to a global policy](dsge_local_global.md) | Reuse Dynare equations for global time iteration. | [Notebook A](tutorials/dsge_local_global.ipynb) |
+| [B. Two-asset EGM](dp_portfolio.md) | Evaluate portfolio Euler errors away from grid nodes. | [Notebook B](tutorials/dp_portfolio.ipynb) |
 
 ## Run your first comparison
 
@@ -37,7 +47,51 @@ np.testing.assert_allclose(mu @ fast.raw.transition, mu, atol=1e-10)
 print(fast.aggregates)
 ```
 
-You should find 15.17% unemployed and 39.26% in training. Both methods share a specification, so both could reproduce the same timing error. Lesson 1 also derives the optimal effort independently.
+You should find 15.17% unemployed and 39.26% in training. Both methods share a specification, so both could reproduce the same timing error. Chapter 4 also derives the optimal effort independently.
+
+## One file entry point, different economic experiments
+
+Use `pm.load(path)` to inspect the model family through `.kind`. Set calibration overrides at load time. Reload after editing a file. The solver reads the declarations in each example. For a Dynare file alone, `solve` produces a local approximation. A matching `.pm` file supplies the additional economic choices required by `compare`.
+
+```python
+import puremacro as pm
+from importlib.resources import files
+
+examples = files("puremacro.dp").joinpath("_examples")
+growth = pm.load(examples.joinpath("stochastic_growth.mod"))
+print(growth.kind, growth.solve().aggregates)
+capacity = files("puremacro.dsge").joinpath("_references/recursive_capacity.pm")
+paths = pm.load(capacity).compare(shocks={"e": -.14}, periods=4, audit_tol=.003)
+print(paths.levels.round(5))
+```
+
+The first-order rule asks for negative capacity. The global rule closes the firm on impact. In automatic mode a declared complementarity condition selects adaptive refinement. Smooth models default to Chebyshev approximation. The default test uses 192 deterministic Halton points and face centers. Supply your own `points` for a research comparison.
+
+```python
+jobs = pm.load(examples.joinpath("job_flows.mod"))
+moments = jobs.solve().aggregates
+fit = jobs.estimate(targets={k: moments[k] for k in ("U", "Senior", "Hires")},
+                    bounds={"find": (.35, .70), "sep": (.07, .17)})
+print(fit.params)
+```
+
+This recovery exercise should give 0.55 and 0.12. For observations use `data=table` instead of `targets`. The columns must already represent the named moments. Their means become the targets. For panel uncertainty supply a covariance matrix of the estimates that accounts for dependence. [Chapter 10](dp_estimation.md) builds the moments from histories and distinguishes sampling from simulation error.
+
+From a source checkout, inspect an economy and run a fit from a JSON design. For the capacity CLI use a state CSV with headers `k(-1),a` and an innovation CSV with header `e`. Each shock row is one period.
+
+```bash
+puremacro-dp puremacro/dp/_examples/aiyagari.mod --explain
+puremacro-dp puremacro/dp/_examples/job_flows.mod --fit design.json
+puremacro-dynare local-global puremacro/dsge/_references/recursive_capacity.pm \
+  --points states.csv --innovations shocks.csv --adaptive auto \
+  --audit-tol .003 --project-bounds --format json
+```
+
+```json
+{"targets":{"U":0.17,"Hires":0.094},"bounds":{"find":[0.35,0.70],"sep":[0.07,0.17]}}
+```
+
+Save the JSON block as `design.json`. With these illustrative targets the separation rate reaches its upper bound of 0.17 and the fit leaves a gap in hires. Check units and bounds before interpreting the result. A full-rank moment Jacobian alone cannot establish an interior optimum.
 
 ## Which file should I write?
 

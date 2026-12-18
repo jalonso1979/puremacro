@@ -141,7 +141,22 @@ nav:
           - Fiscal Block and Fiscal Rules in a Sovereign Default Model: sovereign_fiscal_rules.md
           - Sovereign-risk policy brief: brief_sovereign_risk.md
           - Climate Macro (DICE): climate.md
-          - Solving complex dynamic models: dynamic_models.md
+          - Dynamic models course:
+              - Solving complex dynamic models: dynamic_models.md
+              - 1. Growth and the saving rule: course_growth.md
+              - 2. Persistent productivity risk: course_stochastic.md
+              - 3. Consumption and saving: course_consumption.md
+              - 4. Training and job search: dp_categorical.md
+              - 5. Real business cycles: course_rbc.md
+              - 6. Shutdown and reopening: dsge_adaptive.md
+              - 7. Heterogeneous households in equilibrium: dp_ha.md
+              - 8. Pension reform: olg_reform.md
+              - 9. Monetary policy in HANK: course_hank.md
+              - 10. Estimating a dynamic program: dp_estimation.md
+              - 11. Equilibrium derivatives: dp_sensitivity.md
+              - 12. Research application with common shocks: dsge_paths.md
+              - A. From perturbation to a global policy: dsge_local_global.md
+              - B. Two-asset EGM: dp_portfolio.md
           - DSGE Sketchpad & Dynare: dsge_build.md
           - Inspecting and running .mod commands: dsge_mod_inspection.md
           - Choosing a DSGE workflow: dsge_workflows.md
@@ -150,7 +165,6 @@ nav:
           - Robust transitions and announced shocks: dsge_transitions.md
           - Global policies and local accuracy: dsge_global.md
           - Recursive models from Dynare equations: dsge_recursive_mod.md
-          - From perturbation to a global policy: dsge_local_global.md
           - DSGE Higher-Order & Constraints: dsge_higher_order.md
           - DSGE Parity & Surface Area: dsge_parity_surface.md
           - DSGE Gradients, NUTS & HANK Bridge: dsge_v3.md
@@ -161,9 +175,6 @@ nav:
           - Declarative dynamic programming (dp): dp.md
           - Dynamic programming in .mod files: dp_modfiles.md
           - Search equilibria and retirement decisions: dp_decisions.md
-          - Training, search and saving: dp_categorical.md
-          - Pension reforms and overlapping generations: olg_reform.md
-          - Equilibrium derivatives: dp_sensitivity.md
           - Who pays to protect current retirees?: pension_reform.md
           - Continuous Projection Solvers: vfi_continuous_projection.md
           - Splines & Sparse Grids: vfi_splines_and_sparse_grids.md
@@ -302,7 +313,22 @@ nav:
           - Bloque fiscal y reglas fiscales en un modelo de impago soberano: es/sovereign_fiscal_rules.md
           - Informe de política sobre riesgo soberano: es/brief_sovereign_risk.md
           - Macroeconomía del clima (DICE): es/climate.md
-          - Cómo resolver modelos dinámicos: es/dynamic_models.md
+          - Curso de modelos dinámicos:
+              - Cómo resolver modelos dinámicos: es/dynamic_models.md
+              - 1. Crecimiento y regla de ahorro: es/course_growth.md
+              - 2. Riesgo persistente de productividad: es/course_stochastic.md
+              - 3. Consumo y ahorro: es/course_consumption.md
+              - 4. Capacitación y búsqueda de empleo: es/dp_categorical.md
+              - 5. Ciclos económicos reales: es/course_rbc.md
+              - 6. Cierre y reapertura: es/dsge_adaptive.md
+              - 7. Hogares heterogéneos en equilibrio: es/dp_ha.md
+              - 8. Reforma de pensiones: es/olg_reform.md
+              - 9. Política monetaria en HANK: es/course_hank.md
+              - 10. Estimación de un programa dinámico: es/dp_estimation.md
+              - 11. Derivadas de equilibrio: es/dp_sensitivity.md
+              - 12. Aplicación de investigación con choques comunes: es/dsge_paths.md
+              - A. De la perturbación a la política global: es/dsge_local_global.md
+              - B. EGM con dos activos: es/dp_portfolio.md
           - Cuaderno de bocetos DSGE y Dynare: es/dsge_build.md
           - Inspección y ejecución de comandos .mod: es/dsge_mod_inspection.md
           - Elegir un flujo DSGE: es/dsge_workflows.md
@@ -311,7 +337,6 @@ nav:
           - Transiciones robustas y anuncios de choques: es/dsge_transitions.md
           - Políticas globales y precisión local: es/dsge_global.md
           - Modelos recursivos a partir de ecuaciones de Dynare: es/dsge_recursive_mod.md
-          - De la perturbación a la solución global: es/dsge_local_global.md
           - DSGE de orden superior y restricciones: es/dsge_higher_order.md
           - Paridad y superficie operativa DSGE: es/dsge_parity_surface.md
           - DSGE Gradientes, NUTS y Puente HANK: es/dsge_v3.md
@@ -322,9 +347,6 @@ nav:
           - Programación dinámica declarativa (dp): es/dp.md
           - Programación dinámica en archivos .mod: es/dp_modfiles.md
           - Equilibrios de búsqueda y decisiones de jubilación: es/dp_decisions.md
-          - Capacitación, búsqueda y ahorro: es/dp_categorical.md
-          - Reformas de pensiones y generaciones traslapadas: es/olg_reform.md
-          - Derivadas de equilibrio: es/dp_sensitivity.md
           - ¿Quién paga por proteger a los jubilados actuales?: es/pension_reform.md
           - Solucionadores de proyección continua: es/vfi_continuous_projection.md
           - Splines y mallas dispersas: es/vfi_splines_and_sparse_grids.md

@@ -1,6 +1,6 @@
 > 🇬🇧 English · 🇪🇸 [Español](es/olg_reform.md)
 
-# A pension cut when households can postpone retirement
+# 8. A pension cut when households can postpone retirement
 
 [Download the notebook](tutorials/olg_reform.ipynb) · [Dynamic model guide](dynamic_models.md)
 

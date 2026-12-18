@@ -1,6 +1,6 @@
 > 🇬🇧 English · 🇪🇸 [Español](es/dsge_local_global.md)
 
-# When does a local policy need a global solution?
+# A. When does a local policy need a global solution?
 
 [Download the notebook](tutorials/dsge_local_global.ipynb) · [Dynamic model guide](dynamic_models.md)
 
@@ -23,8 +23,8 @@ factor \(\beta=0.95\). Log productivity follows an AR(1) with persistence
 0.5 and innovation standard deviation 0.02. Households know current
 productivity before saving. The exact policy is \(k_t=\alpha\beta y_t\).
 
-Use 8 by 4 Chebyshev nodes to solve and 195 separate states to check the
-result. The solver integrates over three Gauss–Hermite nodes. The audit
+Use Chebyshev degrees 8 and 4, giving 9 by 5 nodes. Check the result
+on 195 separate states. The solver integrates over three Gauss–Hermite nodes. The audit
 uses five nodes for all three policies. `local_order=2` selects the quadratic
 policy as the initial condition and retains the first-order comparison.
 
@@ -126,7 +126,8 @@ interval. Time iteration then solves the constrained problem. The local
 comparison preserves the original negative choices. Piecewise linear
 interpolation helps represent the change in slope near the floor.
 
-Use the same 2,091 test states for both grids. Set `audit_tol=.003`, one
+Each axis has one more node than the specified order. Compare 180 nodes
+with 2,244 nodes using the same 2,091 test states for both grids. Set `audit_tol=.003`, one
 percent of the width of the capacity interval, for this exercise. This is a
 tolerance on the complementarity residual. It gives no direct bound on the
 policy error.
@@ -158,8 +159,8 @@ print(fine.local_policy([0., -.15]), fine.global_solution([0., -.15]))
 
 | Capacity × demand nodes | Node convergence | Worst complementarity residual | Failed test states |
 |---|---|---:|---:|
-| 9 × 17 | Yes | 0.006228 | 23 |
-| 33 × 65 | Yes | 0.001849 | 0 |
+| 10 × 18 | Yes | 0.006228 | 23 |
+| 34 × 66 | Yes | 0.001849 | 0 |
 
 Both grids converge. Only the finer grid meets the stated test. At zero
 inherited capacity and \(a_t=-0.15\), the local rule gives −0.03496 and
@@ -186,8 +187,8 @@ for ax in axes:
     ax.axhline(0, color="#8b939a", linewidth=1)
     for policy, label, color, style in [
         (fine.local_policy, "Local", "#953e54", "--"),
-        (coarse.global_solution, "Global 9 × 17", "#b57317", "-."),
-        (fine.global_solution, "Global 33 × 65", "#006c79", "-"),
+        (coarse.global_solution, "Global 10 × 18", "#b57317", "-."),
+        (fine.global_solution, "Global 34 × 66", "#006c79", "-"),
     ]:
         ax.plot(demand, policy(states)[:, 0], style, color=color, label=label, linewidth=2)
     ax.set_xlabel("Demand shock")

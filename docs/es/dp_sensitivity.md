@@ -1,6 +1,6 @@
 > 🇬🇧 [English](../dp_sensitivity.md) · 🇪🇸 Español
 
-# Diferenciar un programa dinámico resuelto
+# 11. Diferenciar un programa dinámico resuelto
 
 [Descargar el cuaderno](tutorials/dp_sensitivity.ipynb) · [Guía de modelos dinámicos](dynamic_models.md)
 

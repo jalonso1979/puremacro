@@ -1,6 +1,6 @@
 > 🇬🇧 [English](../dsge_local_global.md) · 🇪🇸 Español
 
-# ¿Cuándo conviene pasar de una política local a una solución global?
+# A. ¿Cuándo conviene pasar de una política local a una solución global?
 
 [Descargar el cuaderno](tutorials/dsge_local_global.ipynb) · [Guía de modelos dinámicos](dynamic_models.md)
 
@@ -26,8 +26,8 @@ AR(1) con persistencia 0.5 y desviación estándar de la innovación de 0.02.
 El hogar observa la productividad actual antes de ahorrar. La política
 exacta es \(k_t=\alpha\beta y_t\).
 
-Use una malla de Chebyshev de 8 por 4 nodos para resolver el modelo y otros
-195 estados para comprobar la solución. El cálculo emplea tres nodos de
+Use grados de Chebyshev 8 y 4 para obtener una malla de 9 por 5 nodos.
+Compruebe la solución en otros 195 estados. El cálculo emplea tres nodos de
 Gauss–Hermite. La auditoría emplea cinco nodos para las tres políticas.
 `local_order=2` inicia la iteración con la política cuadrática y conserva
 la comparación de primer orden.
@@ -136,7 +136,8 @@ problema con restricciones. La comparación local conserva las decisiones
 negativas originales. La interpolación lineal por tramos ayuda a representar
 el cambio de pendiente cerca de la cota inferior.
 
-Use los mismos 2,091 estados de prueba en ambas mallas. Fije
+Cada eje tiene un nodo más que el orden especificado. Compare 180 y 2,244
+nodos usando los mismos 2,091 estados de prueba en ambas mallas. Fije
 `audit_tol=.003`, el uno por ciento de la amplitud del intervalo de
 capacidad, para este ejercicio. La tolerancia se aplica al residuo de
 complementariedad. No establece una cota directa del error de la política.
@@ -168,8 +169,8 @@ print(fine.local_policy([0., -.15]), fine.global_solution([0., -.15]))
 
 | Nodos de capacidad × demanda | Convergencia en nodos | Máximo residuo de complementariedad | Estados que fallan |
 |---|---|---:|---:|
-| 9 × 17 | Sí | 0.006228 | 23 |
-| 33 × 65 | Sí | 0.001849 | 0 |
+| 10 × 18 | Sí | 0.006228 | 23 |
+| 34 × 66 | Sí | 0.001849 | 0 |
 
 Ambas mallas convergen. Solo la fina cumple el criterio de prueba. Con
 capacidad heredada nula y \(a_t=-0.15\), la regla local da −0.03496 y la
@@ -198,8 +199,8 @@ for ax in axes:
     ax.axhline(0, color="#8b939a", linewidth=1)
     for policy, label, color, style in [
         (fine.local_policy, "Local", "#953e54", "--"),
-        (coarse.global_solution, "Global 9 × 17", "#b57317", "-."),
-        (fine.global_solution, "Global 33 × 65", "#006c79", "-"),
+        (coarse.global_solution, "Global 10 × 18", "#b57317", "-."),
+        (fine.global_solution, "Global 34 × 66", "#006c79", "-"),
     ]:
         ax.plot(demand, policy(states)[:, 0], style, color=color, label=label, linewidth=2)
     ax.set_xlabel("Choque de demanda")

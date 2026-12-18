@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -10,28 +11,56 @@ from .model import _METHODS
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate or solve a PureMacro DP or OLG .mod file.")
+    parser = argparse.ArgumentParser(description="Check, solve or estimate a PureMacro DP, HA or OLG model.")
     parser.add_argument("file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Validate declarations without solving.")
     mode.add_argument("--explain", action="store_true", help="Show decisions, timing, payoff and solver without solving.")
     mode.add_argument("--wrt", metavar="PARAMS", help="Differentiate a stationary policy in comma-separated parameters.")
-    parser.add_argument("--equilibrium", type=int, help="Zero-based price-sorted branch for --wrt.")
+    mode.add_argument("--fit", type=Path, metavar="FILE", help="JSON with moment targets and parameter bounds.")
+    parser.add_argument("--equilibrium", type=int, help="Zero-based price-sorted branch for --wrt or --fit.")
     parser.add_argument("--method", choices=_METHODS, help="Override the file's solver method.")
     parser.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
                         help="Override a numeric calibration or OLG flag. May be repeated.")
     args = parser.parse_args(argv)
     params: dict[str, float | bool] = {}
     try:
-        if args.equilibrium is not None and args.wrt is None:
-            raise ValueError("--equilibrium requires --wrt")
+        if args.equilibrium is not None and args.wrt is None and args.fit is None:
+            raise ValueError("--equilibrium requires --wrt or --fit")
         source, label, _ = _read_source(args.file)
-        olg = any(stmt.text == "olg" for stmt in _statements(source, label))
+        commands = {stmt.text for stmt in _statements(source, label)}
+        olg = "olg" in commands
+        ha = "household" in commands
         for item in args.param:
             name, value = item.split("=", 1)
             if name in params:
                 raise ValueError(f"duplicate parameter override {name!r}")
             params[name] = value == "true" if olg and value in ("true", "false") else float(value)
+        if args.fit is not None:
+            from .estimation import estimate_mod
+            if olg or ha or args.method:
+                raise ValueError("--fit requires a stationary Bellman file with its own solver")
+            design = json.loads(args.fit.read_text(encoding="utf-8"))
+            allowed = {"targets", "bounds", "start", "weight", "covariance", "max_evals"}
+            if (not isinstance(design, dict) or set(design) - allowed
+                    or not all(isinstance(design.get(k), dict) for k in ("targets", "bounds"))):
+                raise ValueError("provide a JSON object with targets, bounds and optional start, "
+                                 "weight, covariance or max_evals")
+            fit = estimate_mod(args.file, params=params, equilibrium=args.equilibrium, **design)
+            print(fit.summary())
+            return 0
+        if ha:
+            from .ha import load_ha
+            if args.method or args.wrt is not None:
+                raise ValueError("HA uses a dedicated solver. Omit --method and --wrt.")
+            economy_ha = load_ha(args.file, params=params)
+            if args.check:
+                print("Validated HA declarations. No numerical solve was performed.")
+            elif args.explain:
+                print(economy_ha.explain())
+            else:
+                print(economy_ha.solve().summary())
+            return 0
         if olg:
             from .olg import load_olg
             if args.method or args.wrt is not None:

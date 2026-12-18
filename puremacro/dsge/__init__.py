@@ -79,6 +79,8 @@ from .global_solution import (
 )
 from .recursive_mod import read_recursive_mod, solve_recursive_mod
 from .local_global import LocalDecisionRule, LocalGlobalResult, solve_local_global
+from .adaptive import AdaptiveGridResult, solve_adaptive_grid
+from .paths import LocalGlobalPaths, simulate_local_global
 from .local_accuracy import LocalDiagnostics, evaluate_perturbation, diagnose_perturbation
 from .transitions import TransitionResult, ShockAnnouncement, solve_transition, solve_announced_path
 from ._deterministic_execution import PerfectForesightSetup
@@ -228,6 +230,7 @@ from .validation_scorecard import (
 __all__ = [
     "read_recursive_mod", "solve_recursive_mod",
     "LocalDecisionRule", "LocalGlobalResult", "solve_local_global",
+    "AdaptiveGridResult", "solve_adaptive_grid", "LocalGlobalPaths", "simulate_local_global",
     "DSGEWorkbench", "DSGERun", "DSGEComparison", "DSGEAccuracyDashboard",
     "DSGEFailure", "DSGERunControl", "solution_accuracy",
     "NonlinearModel", "read_mod",

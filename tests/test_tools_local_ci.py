@@ -365,7 +365,15 @@ assert "pandas" not in sys.modules
 assert "numpy" not in sys.modules
 assert "puremacro.climate_panel" not in sys.modules
 assert "puremacro.financial_panel" not in sys.modules
-assert {"__version__", "build_climate_panel", "build_financial_panel"} == set(puremacro.__all__)
+assert "puremacro.dynamic" not in sys.modules
+assert {"__version__", "load", "build_climate_panel", "build_financial_panel"} == set(puremacro.__all__)
+assert "load" in dir(puremacro)
+loader = puremacro.load
+from puremacro.dynamic import load
+assert loader is load
+assert "numpy" not in sys.modules
+assert "pandas" not in sys.modules
+assert "puremacro.dp" not in sys.modules and "puremacro.dsge" not in sys.modules
 assert {"build_climate_panel", "build_financial_panel"}.issubset(set(dir(puremacro)))
 
 fn1 = puremacro.build_climate_panel

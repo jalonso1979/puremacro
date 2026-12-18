@@ -26,8 +26,14 @@ from puremacro.dp.modfile import explain_mod, load_mod, solve_mod
 from puremacro.dp.refinement import refine_decision
 from puremacro.dp.olg import OLGModel, OLGSteadyState, OLGTransition, load_olg, solve_olg
 from puremacro.dp.sensitivity import DPSensitivity, differentiate_mod
+from puremacro.dp.estimation import DPEstimate, DPSimulation, estimate_mod
+from puremacro.dp.portfolio import PortfolioRefinement, audit_portfolio, refine_portfolio
+from puremacro.dp.ha import HAModel, HASteadyState, HATransition, load_ha, solve_ha
 
 __all__ = ["AR1", "DPSolution", "Jump", "Markov", "Model", "ModelSpecError", "Panel", "crra",
            "OLGModel", "OLGSteadyState", "OLGTransition", "load_olg", "solve_olg",
            "DPSensitivity", "differentiate_mod",
+           "DPEstimate", "DPSimulation", "estimate_mod",
+           "PortfolioRefinement", "audit_portfolio", "refine_portfolio",
+           "HAModel", "HASteadyState", "HATransition", "load_ha", "solve_ha",
            "EquilibriumSet", "StationaryEquilibrium", "enumerate_equilibria", "refine_decision", "explain_mod", "load_mod", "solve_mod"]

@@ -1,6 +1,6 @@
 > 🇬🇧 [English](../olg_reform.md) · 🇪🇸 Español
 
-# Un recorte de pensiones cuando el hogar puede aplazar la jubilación
+# 8. Un recorte de pensiones cuando el hogar puede aplazar la jubilación
 
 [Descargar el cuaderno](tutorials/olg_reform.ipynb) · [Guía de modelos dinámicos](dynamic_models.md)
 

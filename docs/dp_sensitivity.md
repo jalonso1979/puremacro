@@ -1,6 +1,6 @@
 > 🇬🇧 English · 🇪🇸 [Español](es/dp_sensitivity.md)
 
-# Differentiate a solved dynamic program
+# 11. Differentiate a solved dynamic program
 
 [Download the notebook](tutorials/dp_sensitivity.ipynb) · [Dynamic model guide](dynamic_models.md)
 

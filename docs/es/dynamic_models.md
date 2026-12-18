@@ -2,14 +2,24 @@
 
 # Cómo resolver modelos dinámicos complejos
 
-Empiece con una pregunta económica. Cada lección parte de una declaración del modelo, realiza un experimento de política e incluye una comprobación independiente. Las economías ilustrativas son pequeñas para identificar el supuesto que cambia la respuesta.
+Empiece en el capítulo 1 si es su primer curso de programación dinámica. Si usa Dynare, pruebe juntos los capítulos 5, 6 y 12. Los capítulos 3, 7 y 9 siguen a un hogar desde el ahorro hasta la transmisión monetaria. Los capítulos 10 y 11 van de los datos al contrafactual. Cada cuaderno es autónomo. Las dos ampliaciones profundizan en la precisión numérica.
 
-| Pregunta | Problema que resolverá | Descarga |
+| Capítulo | Investigación | Ejecución |
 |---|---|---|
-| [¿Por qué puede aumentar la movilidad si sube el costo de capacitarse?](dp_categorical.md) | Decisión discreta de capacitación, búsqueda continua, riesgo laboral y ahorro durante seis periodos. | [Cuaderno 1](tutorials/dp_categorical.ipynb) |
-| [¿Quién gana con un recorte de pensiones?](olg_reform.md) | Jubilación, supervivencia y ahorro con generaciones traslapadas. Compare precios fijos, equilibrio de mercado y protección de las pensiones vigentes. | [Cuaderno 2](tutorials/olg_reform.ipynb) |
-| [¿Cuándo falla una aproximación local?](dsge_local_global.md) | Reutilice ecuaciones de dos archivos de Dynare. Compare reglas de primer y segundo orden con una política global cerca del umbral de cierre. | [Cuaderno 3](tutorials/dsge_local_global.ipynb) |
-| [¿Por qué puede bajar el impuesto si aumenta la prestación?](dp_sensitivity.md) | Diferencie tres equilibrios, separe conducta y composición poblacional, ajuste momentos y compare políticas. | [Cuaderno 4](tutorials/dp_sensitivity.ipynb) |
+| [1. Crecimiento y regla de ahorro](course_growth.md) | Compare dos algoritmos con el óptimo analítico. | [Cuaderno 1](tutorials/course_growth.ipynb) |
+| [2. Riesgo persistente de productividad](course_stochastic.md) | Distinga la volatilidad de la frecuencia de años malos. | [Cuaderno 2](tutorials/course_stochastic.ipynb) |
+| [3. Consumo y ahorro](course_consumption.md) | Compare EGM con búsqueda exhaustiva en el límite de endeudamiento. | [Cuaderno 3](tutorials/course_consumption.ipynb) |
+| [4. Capacitación y búsqueda de empleo](dp_categorical.md) | Combine decisiones discretas, esfuerzo y transiciones laborales. | [Cuaderno 4](tutorials/dp_categorical.ipynb) |
+| [5. Ciclos económicos reales](course_rbc.md) | Contraste una solución local con una trayectoria de Dynare. | [Cuaderno 5](tutorials/course_rbc.ipynb) |
+| [6. Cierre y reapertura](dsge_adaptive.md) | Localice una restricción activa y evalúe dos mallas adaptativas. | [Cuaderno 6](tutorials/dsge_adaptive.ipynb) |
+| [7. Hogares heterogéneos en equilibrio](dp_ha.md) | Equilibre el mercado de capital o de bonos y siga una recesión de productividad. | [Cuaderno 7](tutorials/dp_ha.ipynb) |
+| [8. Reforma de pensiones](olg_reform.md) | Separe los efectos de precios y el bienestar por cohorte al recortar pensiones. | [Cuaderno 8](tutorials/olg_reform.ipynb) |
+| [9. Política monetaria en HANK](course_hank.md) | Verifique respuestas no lineales, el mercado de bienes y los límites de activos. | [Cuaderno 9](tutorials/course_hank.ipynb) |
+| [10. Estimación de un programa dinámico](dp_estimation.md) | Ajuste historias laborales con momentos exactos, simulación e inferencia indirecta. | [Cuaderno 10](tutorials/dp_estimation.ipynb) |
+| [11. Derivadas de equilibrio](dp_sensitivity.md) | Mida respuestas en cada equilibrio e identifique cambios de política. | [Cuaderno 11](tutorials/dp_sensitivity.ipynb) |
+| [12. Aplicación de investigación con choques comunes](dsge_paths.md) | Compare trayectorias, fechas de activación y sensibilidad numérica. | [Cuaderno 12](tutorials/dsge_paths.ipynb) |
+| [A. De la perturbación a la política global](dsge_local_global.md) | Reutilice ecuaciones de Dynare en iteración temporal global. | [Cuaderno A](tutorials/dsge_local_global.ipynb) |
+| [B. EGM con dos activos](dp_portfolio.md) | Evalúe errores de Euler de la cartera fuera de los nodos. | [Cuaderno B](tutorials/dp_portfolio.ipynb) |
 
 ## Ejecute la primera comparación
 
@@ -37,7 +47,51 @@ np.testing.assert_allclose(mu @ fast.raw.transition, mu, atol=1e-10)
 print(fast.aggregates)
 ```
 
-Se obtiene un desempleo de 15.17% y una participación en capacitación de 39.26%. Ambos métodos comparten la especificación y podrían reproducir el mismo error de temporalidad. La lección 1 también deriva el esfuerzo óptimo por separado.
+Se obtiene un desempleo de 15.17% y una participación en capacitación de 39.26%. Ambos métodos comparten la especificación y podrían reproducir el mismo error de temporalidad. El capítulo 4 también deriva el esfuerzo óptimo por separado.
+
+## Una interfaz para distintos experimentos económicos
+
+Use `pm.load(path)` para consultar la familia del modelo con `.kind`. Cambie parámetros al cargar el archivo. Si lo edita, cárguelo de nuevo. El algoritmo lee las declaraciones de cada ejemplo. Para un archivo de Dynare por sí solo, `solve` genera una aproximación local. Un archivo `.pm` asociado aporta las decisiones económicas que requiere `compare`.
+
+```python
+import puremacro as pm
+from importlib.resources import files
+
+examples = files("puremacro.dp").joinpath("_examples")
+growth = pm.load(examples.joinpath("stochastic_growth.mod"))
+print(growth.kind, growth.solve().aggregates)
+capacity = files("puremacro.dsge").joinpath("_references/recursive_capacity.pm")
+paths = pm.load(capacity).compare(shocks={"e": -.14}, periods=4, audit_tol=.003)
+print(paths.levels.round(5))
+```
+
+La regla de primer orden pide capacidad negativa. La regla global cierra la empresa al impacto. En modo automático, una condición de complementariedad selecciona refinamiento adaptativo. Para modelos suaves se usa por defecto una aproximación de Chebyshev. La prueba predeterminada incluye 192 puntos deterministas de Halton y centros de las caras. Proporcione sus propios `points` en una investigación.
+
+```python
+jobs = pm.load(examples.joinpath("job_flows.mod"))
+moments = jobs.solve().aggregates
+fit = jobs.estimate(targets={k: moments[k] for k in ("U", "Senior", "Hires")},
+                    bounds={"find": (.35, .70), "sep": (.07, .17)})
+print(fit.params)
+```
+
+Este ejercicio de recuperación debe dar 0.55 y 0.12. Para observaciones use `data=tabla` en lugar de `targets`. Las columnas deben corresponder a los momentos nombrados. Sus medias se convierten en objetivos. Para cuantificar la incertidumbre en un panel, proporcione la matriz de covarianza de los estimadores que contemple la dependencia. El [capítulo 10](dp_estimation.md) construye los momentos con historias laborales y distingue el error muestral del error de simulación.
+
+Desde el repositorio puede inspeccionar una economía y estimar a partir de un diseño JSON. Para el ejemplo de capacidad use un CSV de estados con encabezados `k(-1),a` y otro de innovaciones con encabezado `e`. Cada fila de choques representa un periodo.
+
+```bash
+puremacro-dp puremacro/dp/_examples/aiyagari.mod --explain
+puremacro-dp puremacro/dp/_examples/job_flows.mod --fit design.json
+puremacro-dynare local-global puremacro/dsge/_references/recursive_capacity.pm \
+  --points states.csv --innovations shocks.csv --adaptive auto \
+  --audit-tol .003 --project-bounds --format json
+```
+
+```json
+{"targets":{"U":0.17,"Hires":0.094},"bounds":{"find":[0.35,0.70],"sep":[0.07,0.17]}}
+```
+
+Guarde el bloque JSON como `design.json`. Con estos objetivos ilustrativos la tasa de separación alcanza su cota superior de 0.17 y el ajuste deja una brecha en las contrataciones. Compruebe las unidades y las cotas antes de interpretar el resultado. El rango completo de la matriz de derivadas por sí solo no garantiza un óptimo interior.
 
 ## ¿Qué archivo conviene escribir?
 

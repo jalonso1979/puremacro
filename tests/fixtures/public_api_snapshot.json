@@ -458,9 +458,14 @@
     ],
     "puremacro.dp": [
       "AR1",
+      "DPEstimate",
       "DPSensitivity",
+      "DPSimulation",
       "DPSolution",
       "EquilibriumSet",
+      "HAModel",
+      "HASteadyState",
+      "HATransition",
       "Jump",
       "Markov",
       "Model",
@@ -469,14 +474,20 @@
       "OLGSteadyState",
       "OLGTransition",
       "Panel",
+      "PortfolioRefinement",
       "StationaryEquilibrium",
+      "audit_portfolio",
       "crra",
       "differentiate_mod",
       "enumerate_equilibria",
+      "estimate_mod",
       "explain_mod",
+      "load_ha",
       "load_mod",
       "load_olg",
       "refine_decision",
+      "refine_portfolio",
+      "solve_ha",
       "solve_mod",
       "solve_olg"
     ],
@@ -484,6 +495,18 @@
       "EquilibriumSet",
       "StationaryEquilibrium",
       "enumerate_equilibria"
+    ],
+    "puremacro.dp.estimation": [
+      "DPEstimate",
+      "DPSimulation",
+      "estimate_mod"
+    ],
+    "puremacro.dp.ha": [
+      "HAModel",
+      "HASteadyState",
+      "HATransition",
+      "load_ha",
+      "solve_ha"
     ],
     "puremacro.dp.model": [
       "Model"
@@ -513,6 +536,7 @@
       "differentiate_mod"
     ],
     "puremacro.dsge": [
+      "AdaptiveGridResult",
       "BayesianEstimationResult",
       "BayesianIRFResult",
       "BetaPrior",
@@ -562,6 +586,7 @@
       "LinearModel",
       "LocalDecisionRule",
       "LocalDiagnostics",
+      "LocalGlobalPaths",
       "LocalGlobalResult",
       "MSDSGEResult",
       "ModCompatibilityError",
@@ -712,9 +737,11 @@
       "run_parity_suite",
       "score_irf_against_targets",
       "shock_groups_decomposition",
+      "simulate_local_global",
       "smooth_model",
       "smoother",
       "solution_accuracy",
+      "solve_adaptive_grid",
       "solve_adaptive_time_iteration",
       "solve_announced_path",
       "solve_dynare_2nd_order",
@@ -983,6 +1010,10 @@
       "stratified_resample",
       "systematic_resample",
       "tempered_particle_filter"
+    ],
+    "puremacro.dsge.paths": [
+      "LocalGlobalPaths",
+      "simulate_local_global"
     ],
     "puremacro.dsge.perfect_foresight": [
       "MCPResult",
@@ -5992,6 +6023,16 @@
       "sup_norm",
       "w"
     ],
+    "puremacro.dp._estimation_sim.DPSimulation": [
+      "burn_in",
+      "n_agents",
+      "periods",
+      "record",
+      "replications",
+      "seed",
+      "statistics",
+      "step"
+    ],
     "puremacro.dp._stochastic.BernoulliKernel": [
       "_compiled",
       "_params",
@@ -6022,6 +6063,78 @@
       "distribution",
       "price",
       "values"
+    ],
+    "puremacro.dp.estimation.DPEstimate": [
+      "_fixed",
+      "_simulation",
+      "_text",
+      "active_bounds",
+      "condition_number",
+      "covariance",
+      "diagnostics",
+      "equilibrium",
+      "j_pvalue",
+      "j_stat",
+      "jacobian",
+      "method",
+      "moments",
+      "n_evals",
+      "objective",
+      "params",
+      "rank",
+      "singular_values",
+      "stderr"
+    ],
+    "puremacro.dp.ha.HAModel": [
+      "P",
+      "alpha",
+      "assets",
+      "beta",
+      "bracket",
+      "delta",
+      "efficiency",
+      "egm_max_iter",
+      "egm_tol",
+      "euler_tol",
+      "gamma",
+      "max_iter",
+      "productivity",
+      "productivity_path",
+      "tail_tol",
+      "terminal_productivity",
+      "tol"
+    ],
+    "puremacro.dp.ha.HASteadyState": [
+      "C",
+      "K",
+      "L",
+      "Y",
+      "constrained_share",
+      "consumption",
+      "distribution",
+      "economy",
+      "egm_iterations",
+      "euler_max",
+      "euler_mean",
+      "r",
+      "residual",
+      "resource_residual",
+      "savings",
+      "stationarity_error",
+      "w"
+    ],
+    "puremacro.dp.ha.HATransition": [
+      "consumption",
+      "distributions",
+      "initial",
+      "iterations",
+      "path",
+      "residual",
+      "savings",
+      "tail_error",
+      "terminal",
+      "terminal_capital_gap",
+      "terminal_total_variation"
     ],
     "puremacro.dp.olg.OLGModel": [
       "alpha",
@@ -6066,6 +6179,12 @@
       "residual",
       "tail_error",
       "terminal"
+    ],
+    "puremacro.dp.portfolio.PortfolioRefinement": [
+      "accepted",
+      "audit",
+      "history",
+      "solution"
     ],
     "puremacro.dp.processes.AR1": [
       "m",
@@ -6655,6 +6774,14 @@
       "message",
       "next_step"
     ],
+    "puremacro.dsge.adaptive.AdaptiveGridResult": [
+      "audit",
+      "history",
+      "method",
+      "probes",
+      "result",
+      "stop_reason"
+    ],
     "puremacro.dsge.bayesian.BayesianEstimationResult": [
       "acceptance_rate",
       "chains",
@@ -6952,7 +7079,8 @@
       "local_policy",
       "local_solution",
       "problem",
-      "projected_nodes"
+      "projected_nodes",
+      "refinement"
     ],
     "puremacro.dsge.marginal.HarmonicMeanResult": [
       "by_truncation",
@@ -7112,6 +7240,23 @@
       "h0",
       "rho",
       "sigma_eta"
+    ],
+    "puremacro.dsge.paths.LocalGlobalPaths": [
+      "audit_tol",
+      "baseline",
+      "baseline_innovations",
+      "binding_tol",
+      "constraints",
+      "diagnostics",
+      "initial_lags",
+      "innovations",
+      "kkt_residuals",
+      "levels",
+      "linear_irf",
+      "pruned_irf",
+      "residuals",
+      "source_passed",
+      "states"
     ],
     "puremacro.dsge.perfect_foresight.MCPResult": [
       "_audit_context",

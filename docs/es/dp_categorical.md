@@ -1,6 +1,6 @@
 > 🇬🇧 [English](../dp_categorical.md) · 🇪🇸 Español
 
-# ¿Cómo cambian las perspectivas laborales con la capacitación y el ahorro?
+# 4. ¿Cómo cambian las perspectivas laborales con la capacitación y el ahorro?
 
 [Descargar el cuaderno](tutorials/dp_categorical.ipynb) · [Guía de modelos dinámicos](dynamic_models.md)
 

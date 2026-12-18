@@ -12,7 +12,22 @@ from pathlib import Path
 import re
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
-LESSONS = ("dp_categorical", "olg_reform", "dsge_local_global", "dp_sensitivity")
+LESSONS = (
+    "course_growth",
+    "course_stochastic",
+    "course_consumption",
+    "dp_categorical",
+    "course_rbc",
+    "dsge_adaptive",
+    "dp_ha",
+    "olg_reform",
+    "course_hank",
+    "dp_estimation",
+    "dp_sensitivity",
+    "dsge_paths",
+    "dsge_local_global",
+    "dp_portfolio",
+)
 FENCE = re.compile(r"^```python[ \t]*\n(.*?)^```[ \t]*$", flags=re.M | re.S)
 
 

@@ -10,7 +10,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
@@ -26,7 +26,12 @@ class DynareParser(argparse.ArgumentParser):
             description="Seed time iteration from perturbation and audit both policies on named CSV states.")
         compare.add_argument("model", type=Path, help="PureMacro .pm companion referring to a Dynare model")
         compare.add_argument("--points", type=Path, required=True, help="Audit CSV with headers in observe order")
-        compare.add_argument("--orders", required=True, help="Grid orders in observe order, for example 8,4")
+        grid = compare.add_mutually_exclusive_group(required=True)
+        grid.add_argument("--orders", help="Grid orders in observe order, for example 8,4")
+        grid.add_argument("--adaptive", choices=("auto","sparse","simplicial"), help="Residual-driven refinement")
+        compare.add_argument("--max-nodes", type=int, help="Maximum collocation nodes")
+        compare.add_argument("--innovations", type=Path, help="Replay a CSV with columns in source shock order")
+        compare.add_argument("--baseline", type=Path, help="CSV for the alternative baseline innovations")
         compare.add_argument("--order", type=int, choices=(1, 2), default=1, help="Order of the local seed")
         compare.add_argument("--tol", type=float, default=1.e-8, help="Time-iteration tolerance")
         compare.add_argument("--audit-tol", type=float, default=1.e-4)
@@ -522,21 +527,45 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
 
     if getattr(args, "command", None) == "local-global":
         from .local_global import solve_local_global
+        from .paths import simulate_local_global
         try:
-            orders = tuple(int(token) for token in args.orders.split(","))
-            result = solve_local_global(args.model, points=pd.read_csv(args.points), orders=orders,
+            if args.baseline and not args.innovations:
+                raise ValueError("--baseline requires --innovations")
+            grid_options: dict[str, Any] = {}
+            if args.adaptive:
+                grid_options.update(adaptive=True, method=args.adaptive)
+            else:
+                grid_options["orders"] = tuple(int(token) for token in args.orders.split(","))
+            if args.max_nodes is not None:
+                grid_options["max_nodes"] = args.max_nodes
+            result = solve_local_global(args.model, points=pd.read_csv(args.points),
                                         local_order=args.order, tol=args.tol, audit_tol=args.audit_tol,
                                         quadrature_order=args.quadrature,
                                         audit_quadrature_order=args.audit_quadrature,
-                                        project_bounds=args.project_bounds)
+                                        project_bounds=args.project_bounds, **grid_options)
+            paths = None
+            if args.innovations:
+                paths = simulate_local_global(result, pd.read_csv(args.innovations),
+                                              baseline=pd.read_csv(args.baseline) if args.baseline else None)
+            passed = result.passed if paths is None else paths.passed
             if args.format == "json":
-                print(json.dumps(dict(passed=result.passed, projected_nodes=result.projected_nodes,
-                                      converged=bool(result.global_solution.converged),
-                                      comparison=json.loads(result.comparison.to_json(orient="index",
-                                                                                    double_precision=15)))))
+                payload = dict(passed=passed, projected_nodes=result.projected_nodes,
+                               converged=bool(result.global_solution.converged),
+                               comparison=json.loads(result.comparison.to_json(orient="index",double_precision=15)))
+                if result.refinement is not None:
+                    payload["refinement"] = json.loads(result.refinement.history.to_json(orient="records"))
+                if paths is not None:
+                    for name, frame in (("paths", paths.summary_frame), ("responses", paths.responses),
+                                        ("binding", paths.binding_dates)):
+                        payload[name] = json.loads(frame.reset_index().to_json(orient="records",double_precision=15))
+                print(json.dumps(payload,allow_nan=False))
             else:
                 print(result.summary())
-            return 0 if result.passed else 1
+                if result.refinement is not None:
+                    print(result.refinement.summary())
+                if paths is not None:
+                    print(paths.summary())
+            return 0 if passed else 1
         except (ValueError, ArithmeticError, RuntimeError, OSError) as exc:
             sys.stderr.write(f"Error comparing policies: {exc}\n")
             return 2

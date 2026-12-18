@@ -10,17 +10,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from .dynamic import load as load
     from .climate_panel import build_climate_panel as build_climate_panel
     from .financial_panel import build_financial_panel as build_financial_panel
 
 __version__ = "7.0.0"
 __all__ = [
     "__version__",
+    "load",
     "build_climate_panel",
     "build_financial_panel",
 ]
 
 _LAZY_SUBMODULES: dict[str, str] = {
+    "load": ".dynamic",
     "build_climate_panel": ".climate_panel",
     "build_financial_panel": ".financial_panel",
 }

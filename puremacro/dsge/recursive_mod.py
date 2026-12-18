@@ -12,7 +12,7 @@ import hashlib
 import math
 from pathlib import Path
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import numpy as np
 
@@ -29,6 +29,15 @@ _COORD = rf"{_NAME}(?:\(\s*-1\s*\))?"
 _NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 _Coord = tuple[str, int]
 _Env = dict[str | _Coord, float]
+
+
+@dataclass(kw_only=True)
+class _RecursiveProblem(EquilibriumProblem):
+    """Keep the compiled observation and accounting maps for dated policy replay."""
+
+    variables: tuple[str, ...]
+    observe: Callable[[Mapping[str, float], np.ndarray], np.ndarray]
+    reconstruct: Callable[[np.ndarray, np.ndarray], dict[str, float]]
 
 
 @dataclass
@@ -309,13 +318,19 @@ def _compile(spec: _Spec, model: NonlinearModel, quadrature_order: int,
             return False
         return all(test.eval(env, parameters) for test in spec.feasible)
 
-    def transition(state: np.ndarray, control: np.ndarray, innovation: np.ndarray) -> np.ndarray:
+    def reconstruct(state: np.ndarray, control: np.ndarray) -> dict[str, float]:
         env = current(state, control)
-        following: _Env = {(v, -1): env[v, 0] for v in model.variables}
+        return {v: env[v, 0] for v in model.variables}
+
+    def observe(lags: Mapping[str, float], innovation: np.ndarray) -> np.ndarray:
+        following: _Env = {(v, -1): value for v, value in lags.items()}
         following.update({(e, 0): float(value) for e, value in zip(shocks, innovation)})
         for v, (name, rhs) in laws.items():
             assign(name, (v, 0), rhs, following)
         return np.asarray([following[coord] for coord in states])
+
+    def transition(state: np.ndarray, control: np.ndarray, innovation: np.ndarray) -> np.ndarray:
+        return observe(reconstruct(state, control), innovation)
 
     def residual(state: np.ndarray, control: np.ndarray, next_state: np.ndarray,
                  next_control: np.ndarray, innovation: np.ndarray) -> np.ndarray:
@@ -324,7 +339,8 @@ def _compile(spec: _Spec, model: NonlinearModel, quadrature_order: int,
         env.update({(v, 1): following[v, 0] for v in model.variables})
         return np.asarray([evaluate(row, env) for row in expected_rows])
 
-    return EquilibriumProblem(
+    return _RecursiveProblem(
+        variables=tuple(model.variables), observe=observe, reconstruct=reconstruct,
         state_names=spec.observe, control_names=spec.choose,
         domain=tuple(spec.domain[n] for n in spec.observe),
         transition=transition, residual=residual, admissible=admissible,

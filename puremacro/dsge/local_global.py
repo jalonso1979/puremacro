@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from ._policy_reporting import _PolicyReport
+from .adaptive import AdaptiveGridResult, solve_adaptive_grid
 from ._results import Dynare2ndDR
 from .build import LinearModel, ModelError
 from .global_solution import (
@@ -150,11 +151,13 @@ class LocalGlobalResult(_PolicyReport):
     first_order_policy: LocalDecisionRule
     first_order_audit: PolicyAudit
     projected_nodes: int
+    refinement: AdaptiveGridResult | None = None
 
     @property
     def passed(self) -> bool:
         g = self.global_solution
-        return bool(g.converged and g.audit.passed
+        return bool((self.refinement is None or self.refinement.accepted)
+                    and g.converged and g.audit.passed
                     and (g.audit.diagnostics.next_state_outside_mass == 0).all()
                     and self.global_audit.passed)
 
@@ -194,7 +197,7 @@ def solve_local_global(path_or_text: str | Path, *, points: Any,
                        local_order: int = 1, quadrature_order: int = 3,
                        audit_quadrature_order: int | None = None,
                        audit_tol: float = 1e-4, project_bounds: bool = False,
-                       strict: bool = False, **options: Any) -> LocalGlobalResult:
+                       strict: bool = False, adaptive: bool = False, **options: Any) -> LocalGlobalResult:
     """Initialize time iteration from a perturbation and compare accuracy.
 
     The model and companion are read once. 'points' has one row per test
@@ -208,13 +211,16 @@ def solve_local_global(path_or_text: str | Path, *, points: Any,
     The unconstrained local policy replaces the companion's initial values.
     With 'project_bounds=True' only the starting values for time iteration
     are projected onto the box bounds. Other feasibility conditions are still
-    mandatory. Remaining options are forwarded to 'solve_time_iteration'.
+    mandatory. Remaining options are forwarded to 'solve_time_iteration'
+    or, with adaptive=True, 'solve_adaptive_grid'. In adaptive mode the
+    independent points are used only after refinement, and the result's
+    refinement field retains node counts and all probe failures.
     'strict=True' raises on global nonconvergence or failed global audit.
     """
     if _integer(local_order, "local_order") not in (1, 2):
         raise ValueError("local_order must be 1 or 2")
-    if not isinstance(project_bounds, bool) or not isinstance(strict, bool):
-        raise ValueError("project_bounds and strict must be boolean")
+    if not all(isinstance(v, bool) for v in (project_bounds, strict, adaptive)):
+        raise ValueError("project_bounds, strict and adaptive must be boolean")
     if "initial_policy" in options:
         raise ValueError("The perturbation supplies the initial policy. Use solve_recursive_mod "
                          "for another initial_policy.")
@@ -251,7 +257,13 @@ def solve_local_global(path_or_text: str | Path, *, points: Any,
             return np.clip(values, lo, hi)
         return values
 
-    global_solution = solve_time_iteration(problem, seed, strict=strict, **options)
+    refinement = None
+    if adaptive:
+        refinement = solve_adaptive_grid(problem, seed, samples, audit_problem=audit_problem,
+                                         audit_tol=audit_tol, strict=strict, **options)
+        global_solution = refinement.result
+    else:
+        global_solution = solve_time_iteration(problem, seed, strict=strict, **options)
 
     def check(rule: Any) -> PolicyAudit:
         return audit_policy(audit_problem, rule, samples, tol=audit_tol, require_domain=True)
@@ -261,9 +273,9 @@ def solve_local_global(path_or_text: str | Path, *, points: Any,
     # Evaluate continuations to measure exit mass even when the returned
     # policy forbids extrapolation. Such points can never pass the audit.
     evaluator = replace(global_solution.policy, extrapolation="allow")
-    global_audit = check(evaluator)
+    global_audit = refinement.audit if refinement is not None else check(evaluator)
     result = LocalGlobalResult(problem, audit_problem, local, policy, global_solution,
-                               local_audit, global_audit, first, first_audit, projected)
+                               local_audit, global_audit, first, first_audit, projected, refinement)
     if strict and not result.passed:
         raise RuntimeError("Global solution failed the domain or independent accuracy check. "
                            + result.summary())
