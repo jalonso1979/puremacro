@@ -1,0 +1,5 @@
+/* Keep long displays scrollable independently of the article on narrow screens. */
+.md-typeset .pm-display {
+  overflow-x: auto;
+  padding-block: .25em;
+}
