@@ -458,20 +458,27 @@
     ],
     "puremacro.dp": [
       "AR1",
+      "DPSensitivity",
       "DPSolution",
       "EquilibriumSet",
       "Jump",
       "Markov",
       "Model",
       "ModelSpecError",
+      "OLGModel",
+      "OLGSteadyState",
+      "OLGTransition",
       "Panel",
       "StationaryEquilibrium",
       "crra",
+      "differentiate_mod",
       "enumerate_equilibria",
       "explain_mod",
       "load_mod",
+      "load_olg",
       "refine_decision",
-      "solve_mod"
+      "solve_mod",
+      "solve_olg"
     ],
     "puremacro.dp.equilibria": [
       "EquilibriumSet",
@@ -486,6 +493,13 @@
       "load_mod",
       "solve_mod"
     ],
+    "puremacro.dp.olg": [
+      "OLGModel",
+      "OLGSteadyState",
+      "OLGTransition",
+      "load_olg",
+      "solve_olg"
+    ],
     "puremacro.dp.processes": [
       "AR1",
       "Jump",
@@ -493,6 +507,10 @@
     ],
     "puremacro.dp.refinement": [
       "refine_decision"
+    ],
+    "puremacro.dp.sensitivity": [
+      "DPSensitivity",
+      "differentiate_mod"
     ],
     "puremacro.dsge": [
       "BayesianEstimationResult",
@@ -542,7 +560,9 @@
       "InvGammaPrior",
       "KleinSolution",
       "LinearModel",
+      "LocalDecisionRule",
       "LocalDiagnostics",
+      "LocalGlobalResult",
       "MSDSGEResult",
       "ModCompatibilityError",
       "ModExecutionError",
@@ -702,6 +722,7 @@
       "solve_hank_aggregate_risk_order2",
       "solve_hank_bridge",
       "solve_hank_nonlinear_transition",
+      "solve_local_global",
       "solve_ms_dsge",
       "solve_multiconstraint_occbin",
       "solve_nonlinear_occbin",
@@ -6002,6 +6023,50 @@
       "price",
       "values"
     ],
+    "puremacro.dp.olg.OLGModel": [
+      "alpha",
+      "beta",
+      "damping",
+      "delta",
+      "efficiency",
+      "eligibility",
+      "gross_return",
+      "leisure",
+      "max_iter",
+      "new_pension",
+      "pension",
+      "periods",
+      "prices",
+      "productivity",
+      "protect",
+      "start",
+      "survival",
+      "tol",
+      "wage"
+    ],
+    "puremacro.dp.olg.OLGSteadyState": [
+      "age_weights",
+      "assets",
+      "capital",
+      "consumption",
+      "gross_return",
+      "labor",
+      "pension_rate",
+      "retirement_age",
+      "tax",
+      "utility",
+      "wage"
+    ],
+    "puremacro.dp.olg.OLGTransition": [
+      "cohorts",
+      "decisions",
+      "initial",
+      "iterations",
+      "path",
+      "residual",
+      "tail_error",
+      "terminal"
+    ],
     "puremacro.dp.processes.AR1": [
       "m",
       "method",
@@ -6016,6 +6081,16 @@
     "puremacro.dp.processes.Markov": [
       "P",
       "grid"
+    ],
+    "puremacro.dp.sensitivity.DPSensitivity": [
+      "composition",
+      "condition_number",
+      "jacobian",
+      "levels",
+      "mixed",
+      "policy_gap",
+      "residual",
+      "within_state"
     ],
     "puremacro.dsge._ast.BinOp": [
       "left",
@@ -6855,6 +6930,29 @@
       "sylvester_residuals",
       "sylvester_work",
       "warnings"
+    ],
+    "puremacro.dsge.local_global.LocalDecisionRule": [
+      "control_names",
+      "hessian",
+      "observation_condition",
+      "order",
+      "risk_adjustment",
+      "slope",
+      "state_names",
+      "steady_controls",
+      "steady_states"
+    ],
+    "puremacro.dsge.local_global.LocalGlobalResult": [
+      "audit_problem",
+      "first_order_audit",
+      "first_order_policy",
+      "global_audit",
+      "global_solution",
+      "local_audit",
+      "local_policy",
+      "local_solution",
+      "problem",
+      "projected_nodes"
     ],
     "puremacro.dsge.marginal.HarmonicMeanResult": [
       "by_truncation",

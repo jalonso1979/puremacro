@@ -1,0 +1,12 @@
+use "recursive_capacity.mod";
+recursive;
+    observe k(-1), a;
+    choose k;
+    expect adjustment;
+    innovation demand, gaussian(e);
+    domain k(-1)=[0,.3];
+    domain a=[-.15,.15];
+    bounds k=[0,.3];
+    complementarity adjustment, k;
+end;
+solve(method=time_iteration);

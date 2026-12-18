@@ -20,6 +20,7 @@ python -m pip install puremacro
 |---|---|
 | **Cite the software** | If you used PureMacro 6.7.0, copy or export the [citation for this release](https://doi.org/10.5281/zenodo.24791178). |
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](first_brief_fiscal.md), or a shock response with the [quickstart](quickstart.md); then explore [data sources](micro_data.md) and [research workflows](research_workflows.md). |
+| **Solve dynamic models** | [Four tutorials with runnable notebooks](dynamic_models.md) on search and saving, pension reform, local and global policies, and equilibrium derivatives. |
 | **Simulate policy** | Declare a household model with [dynamic programming](dp.md), study [monetary transmission](monetary_transmission.md), or build a [trade counterfactual](trade_accounting.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |

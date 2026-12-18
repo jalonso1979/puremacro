@@ -14,6 +14,8 @@ This is **Puremacro's DP language with Dynare-style syntax**. These files are
 not DSGE equilibrium systems and are not executable by Dynare itself. Use
 `puremacro.dsge.load_mod` for ordinary Dynare DSGE files.
 
+The [dynamic model tutorials](dynamic_models.md) cover [continuous search with categorical transitions](dp_categorical.md) and [equilibrium derivatives](dp_sensitivity.md). For [pension reforms](olg_reform.md) use the dedicated `dp.solve_olg` reader.
+
 ## Write the decision and its timing
 
 A machine earns operating profits at its current wear level. Replacement costs four units today and resets wear next period. Keeping the machine increases wear by one, up to four. The firm chooses the action. The transition equation determines the next state.
@@ -80,7 +82,7 @@ In this deterministic calibration the cohort starts working with zero assets. Wi
 
 ## A complete VFI model
 
-Save this as `growth.mod`:
+Save this as `growth.mod` to run the terminal commands below. The Python example reads the equivalent model shipped with PureMacro. Use `dp.solve_mod("growth.mod")` to solve your edited file.
 
 ```text
 parameters beta alpha;
@@ -99,9 +101,11 @@ solve(method=vfi, tol=1e-9, distribution=false);
 ```
 
 ```python
+from importlib.resources import files
 from puremacro import dp
 
-sol = dp.solve_mod("growth.mod")
+examples = files("puremacro.dp").joinpath("_examples")
+sol = dp.solve_mod(examples.joinpath("growth.mod").read_text())
 print(sol.summary())
 consumption = sol.policy("c")
 next_capital = sol.policy("k(+1)")
@@ -156,10 +160,11 @@ supported; use VFI for general asset-dependent schedules or constraints. See
 the [one-asset EGM restrictions](dp.md).
 
 ```python
-model = dp.load_mod("household.mod")  # validates, never solves
-egm = dp.solve_mod("household.mod")   # honors the file's solve options
-vfi = dp.solve_mod("household.mod", method="vfi", tol=1e-10)
-alternative = dp.solve_mod("household.mod", params={"r": 0.01})
+household = files("puremacro.dp").joinpath("_examples/household.mod").read_text()
+model = dp.load_mod(household)  # validates, never solves
+egm = dp.solve_mod(household)   # honors the file's solve options
+vfi = dp.solve_mod(household, method="vfi", tol=1e-10)
+alternative = dp.solve_mod(household, params={"r": 0.01})
 ```
 
 Python solve options override file options. Calibration overrides apply before
@@ -175,6 +180,8 @@ file command; `solve_mod` applies that command explicitly.
 | `state a = linspace(0, 40, 120);` | Endogenous state on an increasing finite grid. Its next value is a choice unless a transition determines it. |
 | `bellman; choose a(+1), h; maximize log(c); end;` | List all choices and give the flow payoff. Define local expressions such as `c` before `maximize`. |
 | `transitions; retired(+1) = retire; end;` | Deterministic update on the declared state grid. |
+| `continuous search = [0,1];` | One bounded control for a categorical problem. |
+| `transitions; g(+1) ~ categorical([p,1-p]); end;` | One probability per level in the declared order of `g`. |
 | `transitions; job(+1) ~ bernoulli(p); end;` | Probability of reaching state 1 given today's decisions, with one binary state. |
 | `exogenous z = ar1(rho=.9, sigma=.2, n=5);` | Gaussian AR(1), Tauchen by default; `method=rouwenhorst` selects that discretization. |
 | `exogenous z = markov([.5, 1.5], [.9,.1; .2,.8]);` | Explicit row-stochastic Markov chain. Nested lists also work. |
@@ -221,7 +228,7 @@ functions can be registered explicitly with
 
 ## Examples and evidence
 
-Five examples ship in the installed package:
+The package includes nine DP files and a [separate OLG example](olg_reform.md).
 
 ```python
 from importlib.resources import files
@@ -231,7 +238,7 @@ source = files("puremacro.dp").joinpath("_examples/household.mod").read_text()
 sol = dp.solve_mod(source)
 ```
 
-The other names are `growth.mod`, `lifecycle.mod`, `replacement.mod`, `retirement.mod` and `search.mod`. Tests compare file and
+The other names are `growth.mod`, `lifecycle.mod`, `replacement.mod`, `retirement.mod`, `search.mod`, `training.mod`, `training_insurance.mod` and `job_savings.mod`. Tests compare file and
 Python declarations under VFI, EGM and HJB, independently enumerate a two-state
 Bellman maximum, check a final-age choice analytically, and compare growth
 policies to the closed form. These are numerical/compiler checks; they do not

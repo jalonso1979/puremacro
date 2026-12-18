@@ -264,6 +264,8 @@ def _default_record(sol) -> list[str]:
     if "c" in c.local_names:
         out.append("c")
     out += list(m._controls)
+    if m._continuous:
+        out.append(m._continuous[0])
     if m._discrete is not None:
         out.append(m._discrete[0])
     return list(dict.fromkeys(out))
@@ -289,6 +291,8 @@ def _compile_record(sol, record) -> list[tuple[str, Any]]:
     if clash:
         raise ValueError(f"record names {clash} are reserved panel columns ({list(_RESERVED)})")
     timed = c.state_names + c.shock_names + ([c.model._discrete[0]] if c.model._discrete else [])
+    if c.model._continuous:
+        timed.append(c.model._continuous[0])
     out = []
     for expr in record:
         try:
@@ -321,6 +325,15 @@ def _stepper(sol, rng: np.random.Generator):
 
     pol_d = getattr(raw, "policy_d", None)
     pol_d = None if pol_d is None or c.model._discrete is None else np.asarray(pol_d)
+    if c.model._categorical:
+        def step_categorical(s, zz, j):
+            probs = at(raw.probability, j)[s, zz]
+            cdf = np.cumsum(probs, axis=1)
+            cdf[:, -1] = 1.
+            draw = (rng.random(s.size)[:, None] >= cdf).sum(axis=1)
+            nxt = at(raw.destinations, j)[s, zz, draw]
+            return nxt, None if pol_d is None else at(pol_d, j)[s, zz]
+        return step_categorical
     if hasattr(raw, "success_probability"):
         def step_bernoulli(s, zz, j):
             p = raw.success_probability[s, zz]
@@ -700,6 +713,9 @@ def simulate(sol, n_agents: int, periods: int | None, *, seed, init, burn_in: in
     age = np.arange(periods_int) if c.finite else None
     ages = [np.broadcast_to(age, (n_agents, periods_int))] if (c.finite and age is not None) else []
     ds = [np.asarray(c.model._discrete[1], dtype=float)[D]] if D is not None else []
+    if c.model._continuous:
+        u = sol.raw.control
+        ds.append(u[age, S[:, :-1], Z] if c.finite else u[S[:, :-1], Z])
     args = ds + nxt + cur + zs + ages + list(sol.params.values())
     arrays = {}
     for name, fn in compiled:

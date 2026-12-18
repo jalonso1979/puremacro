@@ -339,6 +339,18 @@ def _compile(spec: _Spec, model: NonlinearModel, quadrature_order: int,
     )
 
 
+def _read_recursive_inputs(path_or_text: str | Path, params: Mapping[str, float] | None,
+                           base_dir: str | Path | None) -> tuple[_Spec, NonlinearModel, str]:
+    """Read once so every solver and integration rule uses the same sources."""
+    text, _, directory = _read_source(path_or_text)
+    if len(text.encode("utf-8")) > 2_000_000:
+        raise ModelError("Recursive companion size limit exceeded (2 MB)")
+    spec = _parse(text)
+    source = (Path(base_dir) if base_dir is not None else directory) / spec.source
+    model = read_mod(source, params=params)
+    return spec, model, hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def read_recursive_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = None,
                        base_dir: str | Path | None = None, quadrature_order: int = 3) -> EquilibriumProblem:
     """Compile a PureMacro recursive companion into an equilibrium problem.
@@ -349,13 +361,8 @@ def read_recursive_mod(path_or_text: str | Path, *, params: Mapping[str, float] 
     every source equation as an identity, innovation law or expected residual.
     See the recursive companion guide for the grammar and timing restrictions.
     """
-    text, _, directory = _read_source(path_or_text)
-    if len(text.encode("utf-8")) > 2_000_000:
-        raise ModelError("Recursive companion size limit exceeded (2 MB)")
-    spec = _parse(text)
-    source = (Path(base_dir) if base_dir is not None else directory) / spec.source
-    model = read_mod(source, params=params)
-    return _compile(spec, model, quadrature_order, hashlib.sha256(text.encode("utf-8")).hexdigest())
+    spec, model, digest = _read_recursive_inputs(path_or_text, params, base_dir)
+    return _compile(spec, model, quadrature_order, digest)
 
 
 def solve_recursive_mod(path_or_text: str | Path, *, initial_policy: Any = None,

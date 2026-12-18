@@ -1,0 +1,24 @@
+// Unemployed workers choose training. The payroll tax finances benefits.
+parameters beta b cost effect;
+beta=.95; b=.60; cost=.08; effect=.18;
+state skill=[0,1,2];
+discrete train=[0,1];
+price tax=[0,.34];
+bellman(name='Training and payroll insurance');
+    choose train;
+    wage = (skill==1) + 1.6*(skill==2);
+    consume = b*(skill==0) + (1-tax)*wage;
+    p0 = (skill==0)*(.75-effect*train) + (skill>0)*.18;
+    p2 = (skill==0)*(.03+effect*train) + (skill==1)*.09 + (skill==2)*.72;
+    maximize log(consume) - cost*train;
+end;
+constraints; train <= (skill==0); end;
+transitions; skill(+1) ~ categorical([p0,1-p0-p2,p2]); end;
+aggregates;
+    Y = wage;
+    U = (skill==0);
+    C = consume;
+    Up = (skill(+1)>skill);
+end;
+clear = tax*Y - b*U;
+solve(method=policy_iteration, tol=1e-10, xtol=1e-12);

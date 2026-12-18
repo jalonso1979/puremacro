@@ -20,6 +20,10 @@ class DPSolution:
     ``equilibrium`` the ``EquilibriumResult`` when prices were solved for.
     With a Bernoulli transition, raw.success_probability gives the selected
     conditional probability, raw.transition the sparse joint policy matrix.
+    With categorical draws, raw.probability and raw.destinations list the
+    conditional probabilities and flattened endogenous successor indices.
+    raw.transition includes exogenous shocks and is a tuple of matrices
+    for finite lives. raw.control holds the optional continuous choice.
     Arrays are (n_states, n_shocks), with a leading age axis for finite horizons.
     """
 
@@ -57,7 +61,7 @@ class DPSolution:
     def policy(self, expr: str) -> np.ndarray:
         """Any model expression evaluated at the optimal choice, e.g. ``policy("c")``
         or ``policy("a(+1)")``; shape (n_states, n_shocks) or (T, n_states, n_shocks).
-        Under a Bernoulli law, expressions involving the successor return
+        Under a Bernoulli or categorical law, expressions involving the successor return
         conditional expectations. Simulation instead records realized draws."""
         from puremacro.dp._expr import parse
 
@@ -65,6 +69,8 @@ class DPSolution:
         if hasattr(c, "policy_values"):
             return c.policy_values(expr, self.raw, self.params)
         timed = c.state_names + c.shock_names + ([c.model._discrete[0]] if c.model._discrete else [])
+        if c.model._continuous:
+            timed.append(c.model._continuous[0])
         fn = c._household_function("_dp_policy", parse(expr, timed, functions=c.model._functions))
         if not c.finite:
             return c.evaluate(fn, self.raw, self.params)
@@ -77,9 +83,10 @@ class DPSolution:
         if self.distribution is None:
             raise ValueError("no distribution: solve with distribution=True")
         vals = self.policy(expr)
-        if not self._c.finite:
-            return float(np.sum(self.distribution * vals))
-        return np.array([float(np.sum(self.distribution[j] * vals[j])) for j in range(vals.shape[0])])
+        # An expression can be undefined on states outside the occupied support.
+        weights = self.distribution
+        weighted = np.multiply(weights, vals, out=np.zeros_like(weights, dtype=float), where=weights > 0)
+        return weighted.sum(axis=(-2, -1)) if self._c.finite else float(weighted.sum())
 
     def simulate(self, n_agents: int = 10_000, periods: int | None = None, *,
                  seed: int | None = 0, init: str | dict | None = None, burn_in: int = 0,
@@ -297,6 +304,7 @@ class DPSolution:
             local_names = getattr(c, "local_names", [n for n, _ in m._locals])
             expr_cols = list(dict.fromkeys(
                 list(local_names) + list(m._controls) + ([m._discrete[0]] if m._discrete else [])
+                + ([m._continuous[0]] if m._continuous else [])
             ))
         elif isinstance(columns, str):
             expr_cols = [columns]
@@ -346,7 +354,8 @@ class DPSolution:
             rec.append(("Iterations", str(self.raw.n_iter)))
         if getattr(self.raw, "bellman_residual", None) is not None:
             rec.append(("Bellman residual", f"{self.raw.bellman_residual:.6e}"))
-            rec.append(("Grid value error bound", f"{self.raw.value_error_bound:.6e}"))
+            if self.raw.value_error_bound is not None:
+                rec.append(("Grid value error bound", f"{self.raw.value_error_bound:.6e}"))
         for k, v in self.prices.items():
             rec.append((f"Price {k}", f"{v:.6g}"))
         for k, v in self.aggregates.items():

@@ -92,6 +92,8 @@ class Model:
         self._chosen: list[str] | None = None
         self._transitions: dict[str, str] = {}
         self._bernoulli: dict[str, str] = {}
+        self._categorical: dict[str, tuple[str, ...]] = {}
+        self._continuous: tuple[str, float, float] | None = None
         self._discrete: tuple[str, np.ndarray] | None = None
         self._locals: list[tuple[str, Any]] = []
         self._reward: str | None = None
@@ -187,7 +189,7 @@ class Model:
         The discrete Bellman solvers enforce equality on the declared grid.
         An action whose next point is off the grid is infeasible.
         """
-        if state in self._transitions or state in self._bernoulli:
+        if state in self._transitions or state in self._bernoulli or state in self._categorical:
             raise ModelSpecError(f"duplicate transition for {state!r}")
         self._transitions[state] = expression
         return self
@@ -200,9 +202,38 @@ class Model:
         next period's exogenous innovation. Supports one binary state,
         stationary VFI or policy iteration and the NumPy backend.
         """
-        if state in self._transitions or state in self._bernoulli:
+        if state in self._transitions or state in self._bernoulli or state in self._categorical:
             raise ModelSpecError(f"duplicate transition for {state!r}")
         self._bernoulli[state] = probability
+        return self
+
+    def categorical(self, state: str, probabilities) -> Model:
+        """Draw a successor from the state's grid after today's decisions.
+
+        Supply one expression per grid point, in grid order. Multiple draws
+        are independent conditional on the current state, shocks and action.
+        """
+        if state in self._transitions or state in self._bernoulli or state in self._categorical:
+            raise ModelSpecError(f"duplicate transition for {state!r}")
+        if isinstance(probabilities, str):
+            raise ModelSpecError("categorical probabilities must be a sequence of expressions")
+        terms = tuple(str(p).strip() for p in probabilities)
+        if not all(terms):
+            raise ModelSpecError("empty categorical probability")
+        self._categorical[state] = terms
+        return self
+
+    def continuous(self, name: str, bounds) -> Model:
+        """Add one bounded scalar action to a categorical model in discrete time.
+
+        The objective conditional on each grid choice must be unimodal over
+        the entire interval. Feasibility may depend on the discrete choices.
+        """
+        limits = np.asarray(bounds, dtype=float)
+        if (self._continuous or not str(name).isidentifier() or limits.shape != (2,)
+                or not np.isfinite(limits).all() or not limits[0] < limits[1]):
+            raise ModelSpecError("continuous needs one control with finite increasing bounds")
+        self._continuous = str(name), float(limits[0]), float(limits[1])
         return self
 
     def local(self, *definitions: str) -> Model:
@@ -361,6 +392,15 @@ class Model:
         return sol
 
     def _check_grid_solver(self, method, backend):
+        if self._continuous and not self._categorical:
+            raise ModelSpecError("continuous requires a categorical transition in discrete time")
+        if self._categorical and (self._drift or self._controls or self._agg_state or self._agg_shocks
+                                  or self._taste is not None or self._bernoulli or backend != "numpy"
+                                  or method not in {"vfi", "policy_iteration"}):
+            raise ModelSpecError("categorical requires NumPy VFI or policy iteration, without aggregate "
+                                 "risk, taste shocks or Bernoulli syntax. Use categorical for all draws.")
+        if self._categorical and self._prices and self._horizon:
+            raise ModelSpecError("finite-horizon categorical models require fixed prices")
         if self._bernoulli and (self._horizon is not None or self._drift or self._controls
                                 or self._agg_state or self._agg_shocks or self._taste is not None
                                 or backend != "numpy" or method not in {"vfi", "policy_iteration"}):
@@ -421,7 +461,12 @@ class _Compiled:
             raise ModelSpecError("declare the payoff with reward()")
         self.state_names = [s for s, _ in m._states]
         self.state_grids = [g for _, g in m._states]
-        determined = m._transitions.keys() | m._bernoulli.keys()
+        determined = m._transitions.keys() | m._bernoulli.keys() | m._categorical.keys()
+        if m._categorical or m._continuous:
+            m._check_grid_solver("vfi", "numpy")
+            if m._discrete and (not np.isfinite(m._discrete[1]).all()
+                                or np.unique(m._discrete[1]).size != m._discrete[1].size):
+                raise ModelSpecError("categorical actions need distinct finite levels")
         unknown = determined - set(self.state_names)
         if unknown:
             raise ModelSpecError(f"transition targets must be declared endogenous states: {sorted(unknown)}")
@@ -442,6 +487,8 @@ class _Compiled:
                             + ([m._agg_state[0]] if m._agg_state else []))
         self.finite = m._horizon is not None
         names = self.state_names + self.shock_names + ([m._discrete[0]] if m._discrete else [])
+        if m._continuous:
+            names.append(m._continuous[0])
         if len(set(names)) != len(names):
             raise ModelSpecError(f"state, shock and choice names must be distinct; got {names}")
         reserved = set(names) | {"age"}
@@ -465,12 +512,13 @@ class _Compiled:
         else:
             self.z_grids = []
             self.P = np.ones((1, 1))
-        if m._bernoulli:
+        if m._bernoulli or m._categorical:
+            kind = "Bernoulli" if m._bernoulli else "categorical"
             if any(grid.size == 0 or not np.isfinite(grid).all() for grid in self.z_grids):
-                raise ModelSpecError("Bernoulli shock grids must be finite and nonempty")
+                raise ModelSpecError(f"{kind} shock grids must be finite and nonempty")
             if (not np.all(np.isfinite(self.P)) or np.any(self.P < 0)
                     or not np.allclose(self.P.sum(axis=1), 1., rtol=0., atol=1e-12)):
-                raise ModelSpecError("Bernoulli shock transition rows must be probabilities summing to one")
+                raise ModelSpecError(f"{kind} shock transition rows must be probabilities summing to one")
             self.P = self.P / self.P.sum(axis=1, keepdims=True)
         self.P_idio = self.P
         self.P_agg: np.ndarray = np.ones((1, 1))
@@ -522,7 +570,7 @@ class _Compiled:
                 raise ModelSpecError(f"taste-shock scale {m._taste!r} must be a scalar parameter")
 
         # parse
-        timed = self.state_names + self.shock_names + ([m._discrete[0]] if m._discrete else [])
+        timed = names
         fns = m._functions
         self.locals = [(n, parse(e, timed, functions=fns)) for n, e in m._locals]
         self.local_names = [n for n, _ in self.locals]
@@ -538,6 +586,9 @@ class _Compiled:
         self.aggregates = {k: parse(e, timed, functions=fns) for k, e in m._aggregates.items()}
 
         self._local_deps = self._resolve_local_deps()
+        if m._categorical:
+            from ._categorical import compile_laws
+            self.categorical_laws, self._law_functions = compile_laws(self, timed)
         if m._bernoulli:
             state, probability = next(iter(m._bernoulli.items()))
             p = parse(probability, timed, functions=fns)
@@ -551,6 +602,8 @@ class _Compiled:
         self.transition_laws = {}
         for state, expression in m._transitions.items():
             rhs = parse(expression, timed, functions=fns)
+            if m._continuous and (m._continuous[0], 0) in self._deps(rhs):
+                raise ModelSpecError("a deterministic grid transition cannot depend on the continuous control")
             if is_relational(rhs) or any(t != 0 and (s not in free_states or t != 1)
                                          for s, t in self._deps(rhs)):
                 raise ModelSpecError(f"transition for {state!r} requires a level determined by current values or chosen next states")
@@ -565,6 +618,8 @@ class _Compiled:
         out = {(s, 0) for s in self.state_names} | {(s, 1) for s in self.state_names}
         if self.model._discrete:
             out.add((self.model._discrete[0], 0))
+        if self.model._continuous:
+            out.add((self.model._continuous[0], 0))
         return out
 
     def _resolve_local_deps(self) -> dict:
@@ -607,6 +662,8 @@ class _Compiled:
                 return f"x_{name}"
             if name == dname:
                 return f"d_{name}"
+            if m._continuous and name == m._continuous[0]:
+                return f"u_{name}"
             if name in locals_:
                 return f"l_{name}"
             if name in params:
@@ -622,6 +679,8 @@ class _Compiled:
     def _household_args(self) -> list[str]:
         m = self.model
         args = [f"d_{m._discrete[0]}"] if m._discrete else []
+        if m._continuous:
+            args.append(f"u_{m._continuous[0]}")
         args += [f"n_{s}" for s in self.state_names] + [f"s_{s}" for s in self.state_names]
         args += [f"x_{s}" for s in self.shock_names] if self.shock_names else ["_x_none"]
         if self.finite:
@@ -641,9 +700,13 @@ class _Compiled:
         if not mask:
             return compile_function(fname, self._household_args(), body, expr, functions=fns)
         body.append(f"_R = {expr}")
+        if self.model._categorical:
+            # Reserve -inf for infeasibility from an explicit constraint.
+            # An undefined but admissible payoff must reach the finite check.
+            body.append("_R = xp.where(_R == -_inf, xp.nan, _R)")
         # An undefined payoff must not silently remove a feasible action from
         # a Bernoulli kernel. Explicit constraints still mask excluded pairs.
-        initial = "True" if self.model._bernoulli else "(_R == _R)"
+        initial = "True" if self.model._bernoulli or self.model._categorical else "(_R == _R)"
         ok = [initial] + [f"({emit(c, self._resolver('constraint'), functions=fns)})" for c in self.constraints]
         namespace: dict[str, Any] = {"_matches_grid_transition": _matches_grid_transition}
         for state, rhs in self.transition_laws.items():
@@ -668,6 +731,8 @@ class _Compiled:
         household_names = set(self.state_names + self.shock_names)
         if self.model._discrete:
             household_names.add(self.model._discrete[0])
+        if self.model._continuous:
+            household_names.add(self.model._continuous[0])
 
         def resolve_clear(name, lead):
             if name in household_names or (name == "age" and self.finite):
@@ -701,6 +766,9 @@ class _Compiled:
     # ------------------------------------------------------------------ evaluation
     def evaluate(self, fn, sol, params: dict, age: int | None = None) -> np.ndarray:
         """Evaluate a household-signature function at the solved policy, shape (n_a, n_z)."""
+        if self.model._categorical:
+            from ._categorical import evaluate
+            return evaluate(self, fn, sol, params, age)
         pold = None
         if sol.policy_d is not None:
             pold = sol.policy_d if age is None else sol.policy_d[age]
@@ -782,6 +850,9 @@ class _Compiled:
             return res
         if ks:
             raise ModelSpecError("ks= options need an aggregate_state()")
+        if m._categorical:
+            from ._categorical import solve_categorical
+            return solve_categorical(self, method, tol, max_iter, howard, distribution, xtol, max_evals)
         if m._bernoulli:
             from puremacro.dp._stochastic import solve_bernoulli
 

@@ -17,10 +17,24 @@ import pandas as pd
 
 
 class DynareParser(argparse.ArgumentParser):
-    """Dual-mode parser supporting both legacy model solving and parity verification."""
+    """Run model files or dispatch explicit inspection and comparison commands."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        compare = self._compare_parser = argparse.ArgumentParser(
+            prog="puremacro-dynare local-global",
+            description="Seed time iteration from perturbation and audit both policies on named CSV states.")
+        compare.add_argument("model", type=Path, help="PureMacro .pm companion referring to a Dynare model")
+        compare.add_argument("--points", type=Path, required=True, help="Audit CSV with headers in observe order")
+        compare.add_argument("--orders", required=True, help="Grid orders in observe order, for example 8,4")
+        compare.add_argument("--order", type=int, choices=(1, 2), default=1, help="Order of the local seed")
+        compare.add_argument("--tol", type=float, default=1.e-8, help="Time-iteration tolerance")
+        compare.add_argument("--audit-tol", type=float, default=1.e-4)
+        compare.add_argument("--quadrature", type=int, default=3)
+        compare.add_argument("--audit-quadrature", type=int)
+        compare.add_argument("--project-bounds", action="store_true", help="Project only the initial policy")
+        compare.add_argument("--format", choices=("text", "json"), default="text")
+        compare.set_defaults(command="local-global")
         self._parity_parser = argparse.ArgumentParser(
             prog="puremacro-dynare parity",
             description="Compare first-order steady states and IRFs with a trusted Dynare JSON export.",
@@ -120,6 +134,8 @@ class DynareParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         if args is None:
             args = sys.argv[1:]
+        if args and args[0] == "local-global":
+            return self._compare_parser.parse_args(args[1:], namespace=namespace)
         if args and args[0] == "inspect":
             return self._inspect_parser.parse_args(args[1:], namespace=namespace)
         if args and args[0] == "execute":
@@ -135,7 +151,8 @@ class DynareParser(argparse.ArgumentParser):
 def create_parser() -> argparse.ArgumentParser:
     parser = DynareParser(
         prog="puremacro-dynare",
-        description="Run Dynare .mod macroeconomic models in pure Python without MATLAB/C++.",
+        description="Run a Dynare .mod file or use inspect, execute, parity or local-global. "
+                    "Run puremacro-dynare local-global --help for recursive policy comparisons.",
     )
     parser.add_argument(
         "model",
@@ -502,6 +519,27 @@ def run_ordered_cli(args: argparse.Namespace) -> int:
 def run_cli(argv: Sequence[str] | None = None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
+
+    if getattr(args, "command", None) == "local-global":
+        from .local_global import solve_local_global
+        try:
+            orders = tuple(int(token) for token in args.orders.split(","))
+            result = solve_local_global(args.model, points=pd.read_csv(args.points), orders=orders,
+                                        local_order=args.order, tol=args.tol, audit_tol=args.audit_tol,
+                                        quadrature_order=args.quadrature,
+                                        audit_quadrature_order=args.audit_quadrature,
+                                        project_bounds=args.project_bounds)
+            if args.format == "json":
+                print(json.dumps(dict(passed=result.passed, projected_nodes=result.projected_nodes,
+                                      converged=bool(result.global_solution.converged),
+                                      comparison=json.loads(result.comparison.to_json(orient="index",
+                                                                                    double_precision=15)))))
+            else:
+                print(result.summary())
+            return 0 if result.passed else 1
+        except (ValueError, ArithmeticError, RuntimeError, OSError) as exc:
+            sys.stderr.write(f"Error comparing policies: {exc}\n")
+            return 2
 
     if getattr(args, "command", None) == "inspect":
         from .inspection import inspect_mod

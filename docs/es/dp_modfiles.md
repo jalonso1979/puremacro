@@ -13,6 +13,8 @@ Es **el lenguaje de programación dinámica de Puremacro con sintaxis inspirada
 en Dynare**. No es un sistema DSGE ejecutable por Dynare. Para archivos DSGE de
 Dynare utilice `puremacro.dsge.load_mod`.
 
+Los [tutoriales de modelos dinámicos](dynamic_models.md) incluyen [búsqueda continua con transiciones categóricas](dp_categorical.md) y [derivadas de equilibrio](dp_sensitivity.md). Para [reformas de pensiones](olg_reform.md) use el lector específico `dp.solve_olg`.
+
 ## Escriba la decisión y la ley de movimiento
 
 Una máquina genera beneficios según su desgaste actual. Reemplazarla cuesta cuatro unidades hoy y deja el desgaste en cero el siguiente periodo. Si la empresa conserva la máquina, el desgaste aumenta en uno, hasta cuatro. La empresa elige la acción y la ecuación determina el estado futuro.
@@ -79,7 +81,7 @@ En esta calibración determinista la cohorte comienza trabajando y sin activos. 
 
 ## Un modelo VFI completo
 
-Guarde este texto como `growth.mod`:
+Guarde el texto como `growth.mod` para usar los comandos de la terminal. El ejemplo de Python lee el modelo equivalente incluido en PureMacro. Use `dp.solve_mod("growth.mod")` para resolver su archivo modificado.
 
 ```text
 parameters beta alpha;
@@ -95,9 +97,11 @@ solve(method=vfi, tol=1e-9, distribution=false);
 ```
 
 ```python
+from importlib.resources import files
 from puremacro import dp
 
-sol = dp.solve_mod("growth.mod")
+examples = files("puremacro.dp").joinpath("_examples")
+sol = dp.solve_mod(examples.joinpath("growth.mod").read_text())
 print(sol.summary())
 consumo = sol.policy("c")
 capital_siguiente = sol.policy("k(+1)")
@@ -147,10 +151,11 @@ para otras funciones de activos o restricciones. Consulte las
 [restricciones de EGM de un activo](dp.md).
 
 ```python
-modelo = dp.load_mod("household.mod")  # valida sin resolver
-egm = dp.solve_mod("household.mod")
-vfi = dp.solve_mod("household.mod", method="vfi", tol=1e-10)
-alternativo = dp.solve_mod("household.mod", params={"r": 0.01})
+household = files("puremacro.dp").joinpath("_examples/household.mod").read_text()
+modelo = dp.load_mod(household)  # valida sin resolver
+egm = dp.solve_mod(household)
+vfi = dp.solve_mod(household, method="vfi", tol=1e-10)
+alternativo = dp.solve_mod(household, params={"r": 0.01})
 ```
 
 Las opciones Python prevalecen sobre las del archivo. Los parámetros sustituidos
@@ -167,6 +172,8 @@ archivo.
 | `state a = linspace(0,40,120);` | Estado endógeno con malla finita y creciente. Su valor siguiente se elige salvo que lo determine una transición. |
 | `bellman; choose a(+1), h; maximize log(c); end;` | Liste las decisiones e indique el pago corriente. Defina las expresiones locales como `c` antes de `maximize`. |
 | `transitions; retired(+1) = retire; end;` | Actualización determinista en la malla declarada. |
+| `continuous search = [0,1];` | Un control acotado para la decisión con sorteo categórico. |
+| `transitions; g(+1) ~ categorical([p,1-p]); end;` | Una probabilidad por nivel en el orden declarado para `g`. |
 | `transitions; job(+1) ~ bernoulli(p); end;` | Probabilidad de pasar al estado 1 dadas las decisiones actuales, con un estado binario. |
 | `exogenous z = ar1(rho=.9,sigma=.2,n=5);` | AR(1) gaussiano; Tauchen por defecto. También `tauchen(...)` y `rouwenhorst(...)`. |
 | `exogenous z = markov([.5,1.5],[.9,.1; .2,.8]);` | Cadena de Markov explícita con matriz de transición por filas. |
@@ -212,7 +219,7 @@ de `Model.functions`; el archivo no puede definirlas ni importarlas.
 
 ## Ejemplos y evidencia
 
-El paquete instalado incluye `growth.mod`, `household.mod`, `lifecycle.mod`, `replacement.mod`, `retirement.mod` y `search.mod`.
+El paquete instalado incluye `growth.mod`, `household.mod`, `lifecycle.mod`, `replacement.mod`, `retirement.mod`, `search.mod`, `training.mod`, `training_insurance.mod` y `job_savings.mod`.
 
 ```python
 from importlib.resources import files

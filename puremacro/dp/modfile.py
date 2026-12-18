@@ -412,6 +412,21 @@ def _applicable_options(model: Model, options: Mapping[str, Any]) -> None:
         raise ModelSpecError(f"solve options do not apply to this {method} model: {sorted(unused)}")
 
 
+def _probabilities(text: str) -> list[str]:
+    """Split the outer vector, preserving commas inside functions."""
+    depth = start = 0
+    terms = []
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            terms.append(text[start:i])
+            start = i+1
+    return terms + [text[start:]]
+
+
 def _load(source, *, params=None, functions=None, validate_applicability=True) -> tuple[Model, dict[str, Any]]:
     text, label, digest = _read_source(source)
     statements = _statements(text, label)
@@ -498,6 +513,10 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                     m.local(item)
                 continue
             if mode == "transitions":
+                row = re.fullmatch(_NEXT_STATE + r"\s*~\s*categorical\s*\(\s*\[(.*)\]\s*\)", item, flags=re.S)
+                if row:
+                    m.categorical(row[1], _probabilities(row[2]))
+                    continue
                 draw = re.fullmatch(_NEXT_STATE + r"\s*~\s*bernoulli\s*\((.+)\)", item, flags=re.S)
                 if draw:
                     m.bernoulli(draw[1], draw[2].strip())
@@ -505,7 +524,7 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                 law = re.fullmatch(_NEXT_STATE + r"\s*=(?!=)\s*(.+)", item, flags=re.S)
                 if not law:
                     raise ModelSpecError("a grid transition must have the form state(+1) = expression "
-                                         "or state(+1) ~ bernoulli(probability)")
+                                         "or state(+1) ~ bernoulli(probability) or categorical([p1,...])")
                 m.transition(law[1], law[2])
                 continue
             if mode == "constraints":
@@ -524,7 +543,7 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                 continue
             parts = re.split(r"\s+", item, maxsplit=1)
             head, tail = parts[0], parts[1] if len(parts) == 2 else ""
-            if head in {"state", "exogenous", "discrete", "price"}:
+            if head in {"state", "exogenous", "discrete", "price", "continuous"}:
                 key, expr = _assignment(tail)
                 name_once(key)
                 if head == "exogenous":
@@ -533,6 +552,8 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                     value = numbers.evaluate(expr)
                     if head == "state":
                         m.state(key, value)
+                    elif head == "continuous":
+                        m.continuous(key, value)
                     elif head == "discrete":
                         arr = np.asarray(value, dtype=float)
                         if arr.ndim != 1 or not np.all(np.isfinite(arr)):
@@ -593,7 +614,11 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
         if choices is not None:
             discrete = [v for v in choices if _IDENT.fullmatch(v)]
             expected = [m._discrete[0]] if m._discrete else []
-            if discrete != expected:
+            if m._continuous:
+                expected.append(m._continuous[0])
+            if sorted(discrete) != sorted(expected):
+                if m._continuous:
+                    raise ModelSpecError(f"choose must include exactly the declared actions {expected}")
                 raise ModelSpecError(f"choose must name exactly the declared discrete action(s) {expected}, got {discrete}")
             m.choose(*(v for v in choices if v not in discrete))
         if validate_applicability:
@@ -653,15 +678,20 @@ def explain_mod(source: str | Path, *, params: Mapping[str, Any] | None = None,
         lines.extend(f"Drift of {name}: {rhs}" for name, rhs in model._drift.items())
         lines.append(f"Discount rate: {model._rate} = {model._params[model._rate]:g}")
     else:
-        determined = model._transitions.keys() | model._bernoulli.keys()
+        determined = model._transitions.keys() | model._bernoulli.keys() | model._categorical.keys()
         controls = [s + "(+1)" for s, _ in model._states if s not in determined]
         if model._discrete:
             name, values = model._discrete
             controls.append(f"{name} in {values.tolist()}")
+        if model._continuous:
+            control, lo, hi = model._continuous
+            controls.append(f"{control} continuous in [{lo:g}, {hi:g}]")
         lines.append("Choices today: " + (", ".join(controls) or "none"))
         lines.extend(f"Next state {name}(+1) = {rhs}" for name, rhs in model._transitions.items())
         lines.extend(f"Next state {name}(+1) ~ bernoulli({rhs}) after the choice"
                      for name, rhs in model._bernoulli.items())
+        lines.extend(f"Next state {name}(+1) ~ categorical([{', '.join(terms)}]) after the choice"
+                     for name, terms in model._categorical.items())
         horizon = f"{model._horizon} periods" if model._horizon is not None else "infinite"
         lines.append(f"Horizon: {horizon}. Discount: {model._beta} = {model._params[model._beta]:g}")
         if model._shocks:

@@ -65,6 +65,8 @@ def refine_decision(source: str | Path, *, state: str, event: str, nodes: Sequen
     max_entries limits the number of dense return entries per age, not bytes.
     """
     model = load_mod(source, params=params)
+    if model._categorical:
+        raise ModelSpecError("paired refinement currently requires deterministic endogenous transitions")
     opts = model._mod_options
     if (model._horizon is None or model._drift or model._prices
             or opts.get("method", "vfi") != "vfi" or opts.get("backend", "numpy") != "numpy"):

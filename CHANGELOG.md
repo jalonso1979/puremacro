@@ -11,6 +11,15 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- [Four dynamic model tutorials](docs/dynamic_models.md) include runnable
+  notebooks in English and Spanish. Model training and search with controlled
+  categorical probabilities, solve a pension reform across overlapping
+  generations, and differentiate a stationary equilibrium with respect to
+  model parameters. Sensitivities require a locally stable policy support.
+- `dsge.solve_local_global` initializes global time iteration with a first-
+  or second-order local rule from the same Dynare equations. Compare both
+  policies on independent states, including binding constraints.
+
 - Dynare imports now shift each declared predetermined stock to end-of-period
   timing before building auxiliary variables. Recheck existing analyses that
   used `predetermined_variables` or compensated manually for the old timing.
