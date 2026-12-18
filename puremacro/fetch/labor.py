@@ -209,7 +209,8 @@ def _synthesize_age_aggregates(wide: pd.DataFrame) -> pd.DataFrame:
 
         new = pd.DataFrame(index=take)
         for col in _LEVEL_COLS:
-            new[col] = sum(signs[a] * vals[(col, a)] for a in source_ages).loc[take]
+            terms = [signs[a] * vals[(col, a)] for a in source_ages]
+            new[col] = sum(terms[1:], start=terms[0]).loc[take]
         new = new.reset_index()
         new["age"] = target_age
         out = pd.concat([out, new[key + ["age"] + list(_LEVEL_COLS)]],

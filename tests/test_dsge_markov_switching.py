@@ -324,6 +324,8 @@ def test_ergodic_distribution_and_lyapunov_covariance():
 
     assert res.mean_square_stable
     assert res.ergodic_cov.shape == (n, n)
+    np.testing.assert_allclose(res.G, pi[0] * T0 + pi[1] * T1, atol=1e-10)
+    np.testing.assert_allclose(res.N, pi[0] * R0 + pi[1] * R1, atol=1e-10)
 
     # Covariance must be symmetric positive semi-definite
     cov_arr = res.ergodic_cov.values

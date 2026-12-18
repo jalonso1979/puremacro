@@ -559,14 +559,14 @@ class MSDSGEResult:
         """Ergodic-weighted average state transition matrix."""
         pi = self.ergodic_distribution.to_numpy()
         S = len(pi)
-        return sum(pi[i] * self.T[i] for i in range(S))
+        return sum((pi[i] * self.T[i] for i in range(S)), start=np.zeros_like(self.T[0]))
 
     @property
     def N(self) -> np.ndarray:
         """Ergodic-weighted average shock impact matrix."""
         pi = self.ergodic_distribution.to_numpy()
         S = len(pi)
-        return sum(pi[i] * self.R[i] for i in range(S))
+        return sum((pi[i] * self.R[i] for i in range(S)), start=np.zeros_like(self.R[0]))
 
     @property
     def F(self) -> np.ndarray:

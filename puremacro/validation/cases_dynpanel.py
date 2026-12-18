@@ -240,8 +240,8 @@ def _windmeijer_fd_reference() -> dict:
         ys.append(np.array([Y[i, t] - Y[i, t - 1] for t in ts]))
     n_i = len(ts)
     H = 2.0 * np.eye(n_i) - np.eye(n_i, k=1) - np.eye(n_i, k=-1)
-    ZX = sum(Z.T @ X for Z, X in zip(Zs, Xs))
-    Zy = sum(Z.T @ y for Z, y in zip(Zs, ys))
+    ZX = sum((Z.T @ X for Z, X in zip(Zs, Xs)), start=np.zeros((len(cols), P)))
+    Zy = sum((Z.T @ y for Z, y in zip(Zs, ys)), start=np.zeros(len(cols)))
 
     def gmm(W):
         A = ZX.T @ W @ ZX
