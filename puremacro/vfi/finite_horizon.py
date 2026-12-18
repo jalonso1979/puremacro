@@ -22,6 +22,7 @@ from typing import Callable
 import numpy as np
 
 from puremacro import _backend as _bk
+from puremacro.vfi.discretize import markov_stationary
 from puremacro.vfi.distribution import push_distribution
 from puremacro.vfi.kernels import bellman_step
 from puremacro.vfi.returnfn import build_return_tensor
@@ -49,8 +50,10 @@ class FiniteHorizonProblem:
 
     ``return_fn`` is age-dependent (see module docstring). ``terminal_value`` is
     the (n_a, n_z) continuation value after the last age (default zeros).
+    A terminal value of -inf rules out an action when the state has positive
+    transition probability and continuation receives positive weight.
     ``survival`` is an optional length-``horizon`` array of conditional survival
-    probabilities ``s_j`` in (0, 1]: the effective discount from age ``j`` to
+    probabilities ``s_j`` in [0, 1]: the effective discount from age ``j`` to
     ``j+1`` is ``beta * s_j`` (mortality risk; default all ones = no mortality).
     ``options`` is currently unused (reserved). Solve on numpy/mlx/cupy.
     """
@@ -67,8 +70,8 @@ class FiniteHorizonProblem:
     options: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not (0.0 < self.beta < 1.0):
-            raise ValueError(f"beta must be in (0,1); got {self.beta}")
+        if not (0.0 <= self.beta < 1.0):
+            raise ValueError(f"beta must be in [0,1); got {self.beta}")
         if int(self.horizon) < 1:
             raise ValueError(f"horizon must be >= 1; got {self.horizon}")
         if "age" in self.params:
@@ -97,6 +100,8 @@ class FiniteHorizonProblem:
             raise ValueError("z_grid must be 1-D with >= 1 points")
         if P.shape != (z.size, z.size):
             raise ValueError(f"P_z must be ({z.size},{z.size}); got {P.shape}")
+        if not np.all(np.isfinite(P)) or np.any(P < 0):
+            raise ValueError("P_z must contain finite, nonnegative probabilities")
         if not np.allclose(P.sum(axis=1), 1.0, atol=1e-8):
             raise ValueError("P_z rows must sum to 1")
         if self.terminal_value is not None:
@@ -105,14 +110,16 @@ class FiniteHorizonProblem:
                 raise ValueError(
                     f"terminal_value must be ({n_a_total},{z.size}); got {tv.shape}"
                 )
+            if np.any(np.isnan(tv) | np.isposinf(tv)):
+                raise ValueError("terminal_value entries must be finite or -inf for forbidden states")
         if self.survival is not None:
             s = np.asarray(self.survival)
             if s.shape != (int(self.horizon),):
                 raise ValueError(
                     f"survival must have shape ({int(self.horizon)},); got {s.shape}"
                 )
-            if np.any(s <= 0.0) or np.any(s > 1.0):
-                raise ValueError("survival probabilities must lie in (0, 1]")
+            if not np.all(np.isfinite(s)) or np.any(s < 0.0) or np.any(s > 1.0):
+                raise ValueError("survival probabilities must lie in [0, 1]")
 
     def solve(self, backend: str = "numpy") -> FiniteHorizonSolution:
         if backend == "numba":
@@ -135,20 +142,42 @@ class FiniteHorizonProblem:
         d = None if self.d_grid is None else np.asarray(self.d_grid, dtype=float)
         surv = (np.ones(J) if self.survival is None
                 else np.asarray(self.survival, dtype=float))
-        Pt = xp.array(np.asarray(self.P_z, dtype=float)).T
+        P = np.asarray(self.P_z, dtype=float)
+        Pt = xp.array(P.T)
+        terminal_EV = None
         if self.terminal_value is None:
             V_next = xp.zeros((n_a, n_z))
         else:
-            V_next = xp.array(np.asarray(self.terminal_value, dtype=float))
+            terminal = np.asarray(self.terminal_value, dtype=float)
+            V_next = xp.array(terminal)
+            forbidden = np.isneginf(terminal)
+            if self.beta * surv[-1] > 0 and forbidden.any():
+                # Evaluate finite payoffs only. A forbidden next state rules
+                # out an action exactly when it is reachable from today's shock.
+                expected = np.where(forbidden, 0.0, terminal) @ P.T
+                expected[forbidden @ (P.T > 0)] = -np.inf
+                terminal_EV = xp.array(expected)
 
         Vs: list = [None] * J
         flats: list = [None] * J
         for j in range(J - 1, -1, -1):
-            EV = V_next @ Pt
+            discount = float(self.beta) * float(surv[j])
+            if discount == 0.0:
+                EV = xp.zeros_like(V_next)
+            elif j == J - 1 and terminal_EV is not None:
+                EV = terminal_EV
+            else:
+                EV = V_next @ Pt
             R_j = build_return_tensor(
                 self.return_fn, a_arg, z, {"age": j, **self.params}, d_grid=d, xp=xp
             )
-            V_j, flat_j = bellman_step(R_j, EV, float(self.beta) * float(surv[j]), xp=xp)
+            V_j, flat_j = bellman_step(R_j, EV, discount, xp=xp)
+            if not bool(xp.all(xp.isfinite(V_j))):
+                invalid = np.argwhere(~np.isfinite(_bk.to_numpy(V_j)))[0]
+                raise RuntimeError(
+                    f"age {j}, state {tuple(int(x) for x in invalid)}: "
+                    "no feasible action or a nonfinite continuation value"
+                )
             Vs[j] = V_j
             flats[j] = flat_j
             V_next = V_j
@@ -165,10 +194,11 @@ class FiniteHorizonProblem:
 
 
 def _z_stationary(P_z):
-    P = np.asarray(P_z, dtype=float)
-    w, V = np.linalg.eig(P.T)
-    v = np.real(V[:, np.argmin(np.abs(w - 1.0))])
-    return v / v.sum()
+    # Tiny transition rates still determine the relative sizes of newborn cohorts.
+    try:
+        return markov_stationary(P_z)
+    except ValueError as exc:
+        raise ValueError(f"Cannot infer newborns ({exc}). Supply an explicit newborn distribution.") from exc
 
 
 def life_cycle_distribution(solution, P_z, newborn_dist=None):
@@ -177,7 +207,8 @@ def life_cycle_distribution(solution, P_z, newborn_dist=None):
     Cohorts are born at age 0 with ``newborn_dist`` (default: all mass at the
     lowest asset, z ~ the z-stationary distribution of P_z) and age
     deterministically: mu_{j+1} = push_distribution(mu_j, policy_j, P_z). Each
-    age-slice is a probability measure (cohort mass 1).
+    age-slice is a probability measure (cohort mass 1). If the shock chain
+    has several closed classes, specify their birth shares via ``newborn_dist``.
     """
     pol = np.asarray(solution.policy_aprime)
     J, n_a, n_z = pol.shape

@@ -58,6 +58,32 @@ que `log(-1)` tenga sentido ni que el modelo vaya a resolverse.
 sin evaluar la verosimilitud. Se permiten NaN. Los datos pendientes se reportan
 como entrada requerida; `datafile` no carga archivos de forma implícita.
 
+## Acervos al inicio del período
+
+Según la [convención de Dynare](https://www.dynare.org/manual/the-model-file.html),
+`predetermined_variables k;` fecha el capital por el momento en que está
+disponible para producir. PureMacro convierte el modelo a fechas de fin de
+período antes de inferir los estados y crear las variables auxiliares. Por
+ejemplo, estas dos formulaciones son equivalentes.
+
+| Con `predetermined_variables k;` | Convención predeterminada |
+| --- | --- |
+| `k(+1) = .9*k + e;` | `k = .9*k(-1) + e;` |
+| `y = k;` | `y = k(-1);` |
+
+`read_mod(...).timing["k"]` vale `(-1, 0)` en ambos modelos. Ante un choque
+unitario, el capital reportado aumenta una unidad al impacto y la producción
+aumenta una unidad en el período siguiente. La
+[comparación de referencia](dsge_parity_surface.md#irf-de-primer-orden-desde-la-terminal)
+contrasta ambos modelos con Dynare. Las demás variables rezagadas también
+pueden ser estados. El cambio de fechas se aplica a las ecuaciones dinámicas
+y a las variables locales del modelo. Los niveles de estado estacionario y
+las asignaciones de frontera conservan sus fechas.
+
+Si un archivo anterior usaba esta declaración solo para seleccionar estados
+en ecuaciones de fin de período, elimínela. Para fijar el orden de los estados
+use `load_mod(..., states=["k", "a"])`.
+
 ## Ejecución ordenada opcional
 
 Para rechazar programas incompatibles antes de resolver:

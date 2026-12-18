@@ -4,12 +4,78 @@
 
 Escriba el objetivo y las restricciones del hogar o de la empresa como
 ecuaciones y resuelva el archivo con `puremacro.dp.solve_mod`. Las declaraciones
-se compilan al mismo [`dp.Model`](dp.md): se reutilizan los solvers VFI, EGM y HJB
-y el resultado es un `DPSolution` ordinario.
+se compilan al mismo [`dp.Model`](dp.md) y usan los mismos métodos VFI, EGM y HJB.
+El resultado habitual es un `DPSolution`. Con `equilibria=enumerate` se obtiene
+un `EquilibriumSet`. Consulte [equilibrios de búsqueda y decisiones de jubilación](dp_decisions.md)
+para las transiciones aleatorias, las estrategias mixtas y las comparaciones entre mallas.
 
 Es **el lenguaje de programación dinámica de Puremacro con sintaxis inspirada
 en Dynare**. No es un sistema DSGE ejecutable por Dynare. Para archivos DSGE de
 Dynare utilice `puremacro.dsge.load_mod`.
+
+## Escriba la decisión y la ley de movimiento
+
+Una máquina genera beneficios según su desgaste actual. Reemplazarla cuesta cuatro unidades hoy y deja el desgaste en cero el siguiente periodo. Si la empresa conserva la máquina, el desgaste aumenta en uno, hasta cuatro. La empresa elige la acción y la ecuación determina el estado futuro.
+
+```text
+parameters beta cost;
+beta = .95; cost = 4;
+state wear = [0, 1, 2, 3, 4];
+discrete replace = [0, 1];
+bellman;
+  choose replace;
+  profit = 5 - wear - cost*replace;
+  maximize profit;
+end;
+transitions;
+  wear(+1) = (1-replace)*min(wear+1, 4);
+end;
+solve(method=policy_iteration, tol=1e-10);
+```
+
+```python
+from importlib.resources import files
+from puremacro import dp
+
+maquina = files("puremacro.dp").joinpath("_examples/replacement.mod").read_text()
+print(dp.explain_mod(maquina))
+for costo in [2, 4, 8]:
+    s = dp.solve_mod(maquina, params={"cost": costo})
+    print(costo, s.grids["wear"][s.policy("replace")[:, 0] == 1].min())
+```
+
+Los umbrales de reemplazo son **1, 2 y 3**, respectivamente. Con un costo de cuatro, las cinco decisiones óptimas coinciden con la evaluación independiente de las 32 políticas estacionarias. La máquina pasa repetidamente por los niveles de desgaste 0, 1 y 2. La tasa de reemplazo de largo plazo es un tercio y se obtiene con `s.mean("replace")` para esa calibración. Para consultar las decisiones, los tiempos y el método antes de resolver un archivo, use `puremacro-dp maquina.mod --explain`.
+
+Para políticas sobre una malla, la distribución estacionaria indica qué fracción del tiempo pasa la población en cada estado a largo plazo. La distribución inicial es uniforme por defecto. PureMacro identifica cada clase cerrada y la pondera por la probabilidad de acabar en ella. Así obtiene también el promedio sobre las fases de un ciclo periódico de reemplazo. En la función `puremacro.vfi.stationary_distribution` se puede indicar otra población inicial con `mu0`. El valor predeterminado `max_iter=None` resuelve el sistema directamente. Con un límite entero de iteraciones, la distribución obtenida al avanzar periodo a periodo o el promedio de un ciclo completo detectado debe coincidir con la solución dentro de `tol` antes de agotar ese límite.
+
+`maximize` recibe el beneficio de un periodo. El método añade el valor de continuación esperado y descontado. Declare un estado futuro de libre elección con `choose a(+1);`. Si hay una acción discreta, inclúyala en la misma lista, separada por una coma. La transición admite estados y choques actuales, la acción presente y estados futuros elegidos libremente. El estado resultante debe pertenecer a la malla. Las acciones que llevan fuera de ella son inviables. Se admiten métodos estacionarios sobre malla y la inducción hacia atrás de VFI.
+
+En una malla estacionaria de NumPy, `policy_iteration` evalúa cada política resolviendo su sistema lineal disperso y luego elige nuevas acciones. Consulte `s.raw.bellman_residual` y `s.raw.value_error_bound`. Con probabilidades de transición que suman uno, la cota es el residuo dividido entre uno menos el factor de descuento. Mide el error sobre **esa malla**. Para examinar el error de discretización puede comparar el ahorro con la solución analítica del modelo de crecimiento distribuido con el paquete.
+
+```python
+import numpy as np
+
+crecimiento = files("puremacro.dp").joinpath("_examples/growth.mod").read_text()
+for nodos in [51, 101, 201]:
+    s = dp.solve_mod(crecimiento, params={"nodes": nodos}, method="policy_iteration")
+    exacta = .36 * .95 * s.grids["k"]**.36
+    print(nodos, np.max(np.abs(s.policy("k(+1)")[:, 0] - exacta)))
+```
+
+Los errores máximos de ahorro son 0.0179, 0.0120 y 0.00646 unidades de capital. En las tres mallas el residuo de Bellman es menor que 4 × 10⁻¹⁵. Véase también la [lección de QuantEcon sobre programación dinámica discreta](https://python-advanced.quantecon.org/discrete_dp.html).
+
+## Combinar ahorro y jubilación irreversible
+
+En `retirement.mod`, el hogar decide cuánto ahorrar y si se jubila. La ecuación `retired(+1) = retire` registra la decisión para el siguiente periodo. La restricción `retire >= retired` impide volver a trabajar después de jubilarse. El ingreso corriente es el salario si trabaja y la pensión si se jubila. El modelo tiene cinco periodos y se resuelve por inducción hacia atrás con valor terminal cero.
+
+```python
+jubilacion = files("puremacro.dp").joinpath("_examples/retirement.mod").read_text()
+for pension in [1, 1.25]:
+    s = dp.solve_mod(jubilacion, params={"pension": pension})
+    print(s.mean("retire"))
+```
+
+En esta calibración determinista la cohorte comienza trabajando y sin activos. Con una pensión de 1 se jubila en el cuarto periodo. Si la pensión sube a 1.25, se jubila en el tercero. La política especifica también el ahorro y la jubilación en los estados que la cohorte nunca visita.
 
 ## Un modelo VFI completo
 
@@ -98,7 +164,10 @@ archivo.
 | Declaración | Significado |
 |---|---|
 | `parameters beta gamma; beta=.96; gamma=2;` | Declarar y calibrar una sola vez, en orden de dependencia. Se admiten vectores de parámetros por edad. |
-| `state a = linspace(0,40,120);` | Estado endógeno con malla finita y creciente. Su valor siguiente es una elección. |
+| `state a = linspace(0,40,120);` | Estado endógeno con malla finita y creciente. Su valor siguiente se elige salvo que lo determine una transición. |
+| `bellman; choose a(+1), h; maximize log(c); end;` | Liste las decisiones e indique el pago corriente. Defina las expresiones locales como `c` antes de `maximize`. |
+| `transitions; retired(+1) = retire; end;` | Actualización determinista en la malla declarada. |
+| `transitions; job(+1) ~ bernoulli(p); end;` | Probabilidad de pasar al estado 1 dadas las decisiones actuales, con un estado binario. |
 | `exogenous z = ar1(rho=.9,sigma=.2,n=5);` | AR(1) gaussiano; Tauchen por defecto. También `tauchen(...)` y `rouwenhorst(...)`. |
 | `exogenous z = markov([.5,1.5],[.9,.1; .2,.8]);` | Cadena de Markov explícita con matriz de transición por filas. |
 | `discrete h = [0,1];` | Una elección discreta contemporánea. |
@@ -122,7 +191,9 @@ Python permite construir entradas mayores. El producto de varias cadenas
 independientes puede ser grande.
 
 `solve` admite `method`, `backend`, `tol`, `howard`, `max_iter`, `distribution`,
-`xtol` y `max_evals`, según el solver seleccionado. Se rechazan opciones
+`xtol` y `max_evals`, según el método. Para la [enumeración de equilibrios](dp_decisions.md)
+use solo `equilibria=enumerate`, con `method=policy_iteration` opcional
+y `ties=pure` (por defecto) o `ties=mix`. Se rechazan opciones
 explícitas que serían ignoradas: `backend` y `howard` con EGM/HJB; `tol`,
 `max_iter` y `howard` en horizontes finitos; y `xtol`/`max_evals` sin precios de
 equilibrio. Los horizontes finitos y los equilibrios requieren distribución,
@@ -141,7 +212,7 @@ de `Model.functions`; el archivo no puede definirlas ni importarlas.
 
 ## Ejemplos y evidencia
 
-El paquete instalado incluye `growth.mod`, `household.mod` y `lifecycle.mod`:
+El paquete instalado incluye `growth.mod`, `household.mod`, `lifecycle.mod`, `replacement.mod`, `retirement.mod` y `search.mod`.
 
 ```python
 from importlib.resources import files

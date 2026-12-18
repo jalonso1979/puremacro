@@ -261,6 +261,8 @@ def test_hjb_matches_explicit_model():
     (lambda s: s.replace("beta = .95", "beta = 1/0"), "divide"),
     (lambda s: s.replace("gamma = 2", "gamma = 2; gamma=3"), "more than once"),
     (lambda s: s.replace("state a", "state z"), "duplicate"),
+    (lambda s: s.replace("a(+1)", "a(+1.5)"), "integer"),
+    (lambda s: s.replace("a(+1)", "a(-.5)"), "integer"),
     (lambda s: s.replace("c > 0", "unknown > 0"), "unknown name"),
     (lambda s: s.replace("tol=1e-9", "surprise=true"), "named options"),
     (lambda s: s.replace("tol=1e-9", "max_iter=1.5"), "integer"),

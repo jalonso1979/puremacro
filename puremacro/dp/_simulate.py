@@ -321,6 +321,11 @@ def _stepper(sol, rng: np.random.Generator):
 
     pol_d = getattr(raw, "policy_d", None)
     pol_d = None if pol_d is None or c.model._discrete is None else np.asarray(pol_d)
+    if hasattr(raw, "success_probability"):
+        def step_bernoulli(s, zz, j):
+            p = raw.success_probability[s, zz]
+            return (rng.random(s.size) < p).astype(np.intp), raw.policy_d[s, zz]
+        return step_bernoulli
     if not _is_egm(sol):
         pol = np.asarray(raw.policy_aprime)
         if pol_d is None:

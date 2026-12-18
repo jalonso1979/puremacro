@@ -164,7 +164,7 @@ def test_hansen_1985_rbc_1st_and_2nd_order():
 
 
 def test_predetermined_variables_block():
-    """Verify predetermined_variables declaration overrides automatic detection."""
+    """The stock declaration retimes k, while productivity remains an AR(1) state."""
     mod_text = """
     var y c k a;
     varexo e;
@@ -174,12 +174,12 @@ def test_predetermined_variables_block():
     delta = 0.025;
     rho = 0.90;
 
-    predetermined_variables k a;
+    predetermined_variables k;
 
     model;
-      c^(-1) = beta * c(+1)^(-1) * (alpha * exp(a(+1)) * k^(alpha-1) + 1 - delta);
-      y = exp(a) * k(-1)^alpha;
-      k = y - c + (1-delta)*k(-1);
+      c^(-1) = beta * c(+1)^(-1) * (alpha * exp(a(+1)) * k(+1)^(alpha-1) + 1 - delta);
+      y = exp(a) * k^alpha;
+      k(+1) = y - c + (1-delta)*k;
       a = rho * a(-1) + e;
     end;
 
@@ -191,7 +191,7 @@ def test_predetermined_variables_block():
     end;
     """
     parsed = parse_mod(mod_text)
-    assert parsed["predetermined_variables"] == ["k", "a"]
+    assert parsed["predetermined_variables"] == ["k"]
 
     m = load_mod(mod_text)
     assert isinstance(m, LinearModel)

@@ -459,19 +459,30 @@
     "puremacro.dp": [
       "AR1",
       "DPSolution",
+      "EquilibriumSet",
       "Jump",
       "Markov",
       "Model",
       "ModelSpecError",
       "Panel",
+      "StationaryEquilibrium",
       "crra",
+      "enumerate_equilibria",
+      "explain_mod",
       "load_mod",
+      "refine_decision",
       "solve_mod"
+    ],
+    "puremacro.dp.equilibria": [
+      "EquilibriumSet",
+      "StationaryEquilibrium",
+      "enumerate_equilibria"
     ],
     "puremacro.dp.model": [
       "Model"
     ],
     "puremacro.dp.modfile": [
+      "explain_mod",
       "load_mod",
       "solve_mod"
     ],
@@ -479,6 +490,9 @@
       "AR1",
       "Jump",
       "Markov"
+    ],
+    "puremacro.dp.refinement": [
+      "refine_decision"
     ],
     "puremacro.dsge": [
       "BayesianEstimationResult",
@@ -670,6 +684,7 @@
       "prior_predictive",
       "priors",
       "read_mod",
+      "read_recursive_mod",
       "refine_time_iteration",
       "resid",
       "residual_resample",
@@ -694,6 +709,7 @@
       "solve_perfect_foresight",
       "solve_precautionary_obc",
       "solve_pruned_occbin",
+      "solve_recursive_mod",
       "solve_risky_steady_state",
       "solve_stacked_newton_krylov",
       "solve_steady_state",
@@ -5954,6 +5970,37 @@
       "r_b",
       "sup_norm",
       "w"
+    ],
+    "puremacro.dp._stochastic.BernoulliKernel": [
+      "_compiled",
+      "_params",
+      "probability",
+      "reward",
+      "transition"
+    ],
+    "puremacro.dp._stochastic.BernoulliSolution": [
+      "V",
+      "bellman_residual",
+      "n_iter",
+      "policy_d",
+      "success_probability",
+      "transition",
+      "value_error_bound"
+    ],
+    "puremacro.dp.equilibria.EquilibriumSet": [
+      "actions",
+      "equilibria",
+      "price_name",
+      "ties"
+    ],
+    "puremacro.dp.equilibria.StationaryEquilibrium": [
+      "action_probabilities",
+      "aggregates",
+      "bellman_residual",
+      "clearing_residual",
+      "distribution",
+      "price",
+      "values"
     ],
     "puremacro.dp.processes.AR1": [
       "m",
@@ -12109,11 +12156,13 @@
       "V",
       "a_grid",
       "backend",
+      "bellman_residual",
       "endo_shape",
       "n_iter",
       "policy_aprime",
       "policy_d",
       "sup_norm",
+      "value_error_bound",
       "z_grid"
     ],
     "puremacro.vfi.smolyak.SmolyakProblem": [

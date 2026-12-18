@@ -9,6 +9,27 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## Unreleased
+
+- Dynare imports now shift each declared predetermined stock to end-of-period
+  timing before building auxiliary variables. Recheck existing analyses that
+  used `predetermined_variables` or compensated manually for the old timing.
+  [Compare named first-order responses](docs/dsge_parity_surface.md) with
+  `puremacro-dynare parity`. [A companion file](docs/dsge_recursive_mod.md)
+  can reuse named model equations for global time iteration.
+- The parser rejects fractional dates and duplicate stochastic moments in a
+  single block. Changing a variance in a later block preserves previously
+  assigned covariances unless explicitly replaced.
+- [Declarative dynamic programs](docs/dp_modfiles.md) accept explicit Bellman
+  choices, deterministic grid transitions, binary stochastic transitions and
+  stationary policy iteration. [Examples](docs/dp_decisions.md) enumerate
+  pure and mixed equilibria in a binary search model and measure changes
+  in retirement dates across nested grids.
+- Stationary grid policies account for periodic cycles and weights across
+  recurrent classes. For finite lives, specify the newborn population when
+  exogenous shocks have multiple stationary distributions. A [pension example](docs/pension_reform.md)
+  compares payroll taxes and cohort welfare under two transition rules.
+
 ## 7.0.0 (2026-12-06)
 
 **The proposed 7.0.0 build carries forward the conditional VAR forecasts and

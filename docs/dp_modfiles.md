@@ -5,11 +5,78 @@
 Write the household or firm's objective and constraints as equations, save a
 text file, and solve it with `puremacro.dp.solve_mod`. The reader compiles the
 declarations to the existing [`dp.Model`](dp.md), so file and Python models use
-the same VFI, EGM and HJB solvers and return the same `DPSolution` objects.
+the same VFI, EGM and HJB solvers. Ordinary solves return a `DPSolution`.
+With `equilibria=enumerate`, the result is an `EquilibriumSet`. See
+[search equilibria and retirement decisions](dp_decisions.md) for random
+transitions, mixed strategies and checks across asset grids.
 
 This is **Puremacro's DP language with Dynare-style syntax**. These files are
 not DSGE equilibrium systems and are not executable by Dynare itself. Use
 `puremacro.dsge.load_mod` for ordinary Dynare DSGE files.
+
+## Write the decision and its timing
+
+A machine earns operating profits at its current wear level. Replacement costs four units today and resets wear next period. Keeping the machine increases wear by one, up to four. The firm chooses the action. The transition equation determines the next state.
+
+```text
+parameters beta cost;
+beta = .95; cost = 4;
+state wear = [0, 1, 2, 3, 4];
+discrete replace = [0, 1];
+bellman;
+  choose replace;
+  profit = 5 - wear - cost*replace;
+  maximize profit;
+end;
+transitions;
+  wear(+1) = (1-replace)*min(wear+1, 4);
+end;
+solve(method=policy_iteration, tol=1e-10);
+```
+
+```python
+from importlib.resources import files
+from puremacro import dp
+
+machine = files("puremacro.dp").joinpath("_examples/replacement.mod").read_text()
+print(dp.explain_mod(machine))
+for cost in [2, 4, 8]:
+    s = dp.solve_mod(machine, params={"cost": cost})
+    print(cost, s.grids["wear"][s.policy("replace")[:, 0] == 1].min())
+```
+
+The replacement thresholds are **1, 2 and 3**, respectively. At cost four, the five optimal actions agree with independent evaluation of all 32 stationary replacement policies. The machine cycles through wear levels 0, 1 and 2, giving a long-run replacement rate of one third. With the stationary distribution requested, `s.mean("replace")` reports that rate for the corresponding calibration. To inspect your own file before solving it, run `puremacro-dp machine.mod --explain`.
+
+For grid policies, the stationary distribution is the long-run occupation measure from the initial distribution (uniform by default). PureMacro finds each closed class and weights it by the probability of eventually entering it. This also gives an average over the phases of a periodic replacement cycle. In the lower-level `puremacro.vfi.stationary_distribution` function, pass `mu0` for a different initial population. The default `max_iter=None` solves directly. An integer budget requires a forward iterate or the mean of a detected complete cycle to match that solution within `tol` before the budget expires.
+
+`maximize` takes the one-period payoff. The solver adds discounted expected continuation value. Specify free next states as `choose a(+1);`. If a discrete action is also declared, include it in the comma-separated list. A grid transition may depend on current states and shocks, today's action and freely chosen next states. The implied value must land on the declared grid. An action leading off-grid is infeasible. This form supports stationary grid solvers and finite-horizon VFI.
+
+On a stationary NumPy grid, `policy_iteration` evaluates each policy by solving its sparse linear system, then improves the policy. It returns `s.raw.bellman_residual` and `s.raw.value_error_bound`. For a discounted Bellman operator the bound is the residual divided by one minus the discount factor when the transition probabilities sum to one. It measures error on the **chosen grid**. To examine discretization error in the shipped growth example, run the same equations with several grid sizes and compare with its analytical saving policy.
+
+```python
+import numpy as np
+
+growth = files("puremacro.dp").joinpath("_examples/growth.mod").read_text()
+for nodes in [51, 101, 201]:
+    s = dp.solve_mod(growth, params={"nodes": nodes}, method="policy_iteration")
+    exact = .36 * .95 * s.grids["k"]**.36
+    print(nodes, np.max(np.abs(s.policy("k(+1)")[:, 0] - exact)))
+```
+
+The maximum saving errors are 0.0179, 0.0120 and 0.00646 units of capital. Each grid solves its own Bellman equation to a residual below 4 × 10⁻¹⁵. The finite-grid algorithm is described in the [QuantEcon lecture on discrete dynamic programming](https://python-advanced.quantecon.org/discrete_dp.html).
+
+## Combine saving and irreversible retirement
+
+In `retirement.mod`, the household chooses savings and whether to retire. `retired(+1) = retire` records its decision for the next period. The constraint `retire >= retired` keeps retired households out of the workforce. Current income is the wage while working and the pension upon retiring. The five-period model uses backward induction and a zero terminal value.
+
+```python
+retirement = files("puremacro.dp").joinpath("_examples/retirement.mod").read_text()
+for pension in [1, 1.25]:
+    s = dp.solve_mod(retirement, params={"pension": pension})
+    print(s.mean("retire"))
+```
+
+In this deterministic calibration the cohort starts working with zero assets. With a pension of 1 it retires in period four. Raising the pension to 1.25 moves retirement to period three. The policy also specifies saving and retirement at every other grid point, including states this cohort never visits.
 
 ## A complete VFI model
 
@@ -105,7 +172,10 @@ file command; `solve_mod` applies that command explicitly.
 | Declaration | Meaning |
 |---|---|
 | `parameters beta gamma; beta=.96; gamma=2;` | Declare and calibrate once, in dependency order. Arrays are allowed for age-varying parameters. |
-| `state a = linspace(0, 40, 120);` | Endogenous state and increasing finite grid. Its next-period value is a choice. |
+| `state a = linspace(0, 40, 120);` | Endogenous state on an increasing finite grid. Its next value is a choice unless a transition determines it. |
+| `bellman; choose a(+1), h; maximize log(c); end;` | List all choices and give the flow payoff. Define local expressions such as `c` before `maximize`. |
+| `transitions; retired(+1) = retire; end;` | Deterministic update on the declared state grid. |
+| `transitions; job(+1) ~ bernoulli(p); end;` | Probability of reaching state 1 given today's decisions, with one binary state. |
 | `exogenous z = ar1(rho=.9, sigma=.2, n=5);` | Gaussian AR(1), Tauchen by default; `method=rouwenhorst` selects that discretization. |
 | `exogenous z = markov([.5, 1.5], [.9,.1; .2,.8]);` | Explicit row-stochastic Markov chain. Nested lists also work. |
 | `discrete h = [0, 1];` | One contemporaneous discrete choice; include its reward/cost in the model. |
@@ -130,6 +200,8 @@ combined by the existing compiler; their product can still be large.
 
 The final `solve` accepts `method`, `backend`, `tol`, `howard`, `max_iter`,
 `distribution`, `xtol`, and `max_evals`, subject to the selected engine.
+For [equilibrium enumeration](dp_decisions.md), use only `equilibria=enumerate`,
+optional `method=policy_iteration` and `ties=pure` (default) or `ties=mix`.
 Explicit options that the engine would ignore are rejected: `backend` and
 `howard` for EGM/HJB; `tol`, `max_iter` and `howard` for finite horizons; and
 `xtol`/`max_evals` without equilibrium prices. Finite-horizon and equilibrium
@@ -149,7 +221,7 @@ functions can be registered explicitly with
 
 ## Examples and evidence
 
-Three examples ship in the installed package:
+Five examples ship in the installed package:
 
 ```python
 from importlib.resources import files
@@ -159,7 +231,7 @@ source = files("puremacro.dp").joinpath("_examples/household.mod").read_text()
 sol = dp.solve_mod(source)
 ```
 
-The other names are `growth.mod` and `lifecycle.mod`. Tests compare file and
+The other names are `growth.mod`, `lifecycle.mod`, `replacement.mod`, `retirement.mod` and `search.mod`. Tests compare file and
 Python declarations under VFI, EGM and HJB, independently enumerate a two-state
 Bellman maximum, check a final-age choice analytically, and compare growth
 policies to the closed form. These are numerical/compiler checks; they do not

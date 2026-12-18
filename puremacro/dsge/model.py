@@ -96,6 +96,8 @@ def _propagate_auxiliary_values(
 def _evaluate_covariance(config: Mapping[str, Any], names: Sequence[str],
                          params: Mapping[str, float], default: np.ndarray | None = None) -> np.ndarray:
     """Evaluate declared covariance expressions at one parameter snapshot."""
+    from ._parser import _correlation_covariance
+
     keys = ("stderrs", "variances", "covariances", "correlations")
     if default is not None and not any(config.get(key) for key in keys):
         return np.array(default, dtype=float, copy=True)
@@ -106,9 +108,9 @@ def _evaluate_covariance(config: Mapping[str, Any], names: Sequence[str],
     for (left, right), expression in config.get("covariances", {}).items():
         i, j = names.index(left), names.index(right)
         result[i, j] = result[j, i] = float(expression.eval({}, params))
-    for (left, right), expression in config.get("correlations", {}).items():
+    for left, right in config.get("correlations", {}):
         i, j = names.index(left), names.index(right)
-        result[i, j] = result[j, i] = float(expression.eval({}, params)) * np.sqrt(result[i, i] * result[j, j])
+        result[i, j] = result[j, i] = _correlation_covariance(config, (left, right), params)
     if not np.all(np.isfinite(result)) or np.any(np.diag(result) < 0):
         raise ModelError("Shock covariance must be finite with nonnegative variances")
     return result
@@ -249,8 +251,6 @@ class NonlinearModel:
         kwargs.setdefault("steady_state", self.steady_state)
         kwargs.setdefault("guess", self.guess)
         kwargs.setdefault("shock_cov", self.shock_cov)
-        if self._dag is not None:
-            kwargs.setdefault("states", self._dag.predetermined_variables)
         solved = build_dynare(self.compile_equations(), variables=self.variables,
             shocks=self.shocks, params=self.parameter_values, order=order, **kwargs)
         for name in ("_dag", "_compiled", "_mod_source_text", "_mod_base_dir", "_ordered_inspection"):

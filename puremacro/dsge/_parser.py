@@ -53,8 +53,8 @@ class DynareFeatureError(NotImplementedError):
     """A .mod construct puremacro recognises but does not implement yet."""
 
 
-class _ShockValuesParseError(DynareParseError, ValueError):
-    """Located dated-value syntax error that cannot enter the legacy fallback."""
+class _StrictParseError(DynareParseError, ValueError):
+    """Located numerical syntax error that cannot enter the legacy fallback."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +65,26 @@ class Token:
     value: Any
     line: int
     col: int
+
+
+def _integer_date(token: Token) -> int:
+    """Preserve integer-valued forms like -1.0 without truncating fractional dates."""
+    if isinstance(token.value, float) and not token.value.is_integer():
+        raise _StrictParseError("Expected a finite integer time index", token.line, token.col)
+    return int(token.value)
+
+
+def _correlation_covariance(config: Mapping[str, Any], pair: tuple[str, str],
+                            params: Mapping[str, float]) -> float:
+    """Evaluate a correlation with the two variances in force at declaration."""
+    rho = float(config["correlations"][pair].eval({}, params))
+    product = 1.0
+    for expression, power in config["correlation_inputs"][pair]:
+        value = float(expression.eval({}, params))
+        if not math.isfinite(value) or value < 0:
+            raise ModelError("A correlation requires finite nonnegative shock scales")
+        product *= value**power
+    return rho * math.sqrt(product)
 
 
 @dataclass(frozen=True, slots=True)
@@ -715,6 +735,10 @@ class ParsedModelDAG:
     (estimation, ``load_mod(params=)``, ``osr``, widgets, gradients). Use
     :meth:`evaluate_locals` for their numerical values at a parameter vector.
 
+    ``predetermined_variables`` records the source's beginning-of-period stocks.
+    Model equations and locals use end-of-period timing. For a declared
+    stock ``k``, source ``k(+1)`` becomes ``k`` and source ``k`` becomes ``k(-1)``.
+
     ``steady_state`` and ``guess`` hold the ``steady_state_model`` and
     ``initval`` blocks evaluated at the file's calibration
     (``parameter_values``); :meth:`evaluate_steady_state` and
@@ -1193,13 +1217,13 @@ class Parser:
                 self._expect("LPAREN")
                 lead_k = 0
                 if self._curr().type == "NUMBER":
-                    lead_k = int(self._advance().value)
+                    lead_k = _integer_date(self._advance())
                 elif (
                     self._curr().type in ("PLUS", "MINUS")
                     and self._peek_token(1).type == "NUMBER"
                 ):
                     sign = -1 if self._advance().type == "MINUS" else 1
-                    lead_k = sign * int(self._advance().value)
+                    lead_k = sign * _integer_date(self._advance())
                 self._expect("RPAREN")
                 self._expect("LPAREN")
                 expr = self.parse_expression()
@@ -1228,7 +1252,7 @@ class Parser:
                     if tok2.type == "NUMBER" and tok3.type == "RPAREN":
                         self._advance()  # ident
                         self._advance()  # (
-                        lead_val = int(self._advance().value)
+                        lead_val = _integer_date(self._advance())
                         self._advance()  # )
                         if is_local:
                             return _LocalRef(ident, lead_val)
@@ -1242,7 +1266,7 @@ class Parser:
                         self._advance()  # ident
                         self._advance()  # (
                         sign = -1 if self._advance().type == "MINUS" else 1
-                        lead_val = sign * int(self._advance().value)
+                        lead_val = sign * _integer_date(self._advance())
                         self._advance()  # )
                         if is_local:
                             return _LocalRef(ident, lead_val)
@@ -1386,7 +1410,7 @@ class Parser:
                     expr = self.parse_expression()
                     self._expect("SEMI")
                     self.local_var_defs[name] = expr
-                    self._record_statement(statement_start, "model-local")
+                    self._record_statement(statement_start, "model-local", expr=expr)
                     continue
 
                 # Regular model equation: lhs = rhs; or expr;
@@ -1403,7 +1427,7 @@ class Parser:
                 if tags:
                     self.equation_tags[eq_idx] = tags
                 self.equations.append(eq_node)
-                self._record_statement(statement_start, "equation")
+                self._record_statement(statement_start, "equation", expr=eq_node)
 
             if not saw_end:
                 raise DynareParseError(
@@ -1436,9 +1460,7 @@ class Parser:
                             if self._advance().type == "MINUS":
                                 sign = -1
                         if self._curr().type in ("NUMBER", "INT"):
-                            raw_idx = self._advance().value
-                            if isinstance(raw_idx, (int, float)) and int(raw_idx) == raw_idx:
-                                idx_val = sign * int(raw_idx)
+                            idx_val = sign * _integer_date(self._advance())
                     self._expect("RPAREN")
 
                 self._expect("ASSIGN")
@@ -1530,7 +1552,7 @@ class Parser:
             # parse_mod may fall back on general grammar errors, but its legacy
             # parser cannot preserve dated shocks. Keep syntax failures in this
             # numerical declaration fatal, with their location for inspection.
-            raise _ShockValuesParseError(
+            raise _StrictParseError(
                 f"Invalid shock values: {exc.message}", exc.line, exc.col,
             ) from exc
 
@@ -1603,6 +1625,31 @@ class Parser:
         self._expect("SEMI")
         self.has_shocks_block = True
 
+        # Dynare permits a later shocks block to update a previous moment,
+        # including switching between stderr and variance or reversing a pair.
+        # Within a single block each moment has exactly one declaration.
+        seen: set[str | tuple[str, str]] = set()
+
+        def declare(kind: str, key: str | tuple[str, str], expr: Node) -> None:
+            if key in seen:
+                token = self.tokens[self.pos - 1]
+                raise _StrictParseError(
+                    f"duplicate shock moment for {key!r} in one shocks block", token.line, token.col,
+                )
+            if isinstance(key, str):
+                fields = ("stderrs", "variances")
+                keys: tuple[str | tuple[str, str], ...] = (key,)
+            else:
+                fields = ("covariances", "correlations")
+                keys = (key, (key[1], key[0]))
+                for pair in keys:
+                    self.shocks_config.get("correlation_inputs", {}).pop(pair, None)
+            seen.update(keys)
+            for field_name in fields:
+                for old_key in keys:
+                    self.shocks_config[field_name].pop(old_key, None)
+            self.shocks_config[kind][key] = expr
+
         last_var: str | None = None
 
         while self._curr().type != "EOF":
@@ -1636,13 +1683,13 @@ class Parser:
                         self._advance()
                         expr = self.parse_expression()
                         self._expect("SEMI")
-                        self.shocks_config["stderrs"][shock1] = expr
+                        declare("stderrs", shock1, expr)
                     else:
                         shock2 = str(self._expect("IDENT").value)
                         self._expect("ASSIGN")
                         expr = self.parse_expression()
                         self._expect("SEMI")
-                        self.shocks_config["covariances"][(shock1, shock2)] = expr
+                        declare("covariances", (shock1, shock2), expr)
                 elif self._match("SEMI"):
                     if self._curr().value == "periods":
                         self._advance()
@@ -1665,7 +1712,7 @@ class Parser:
                         self._advance()
                         expr = self.parse_expression()
                         self._expect("SEMI")
-                        self.shocks_config["stderrs"][shock1] = expr
+                        declare("stderrs", shock1, expr)
                     elif (
                         self._curr().type in ("KEYWORD", "IDENT")
                         and self._curr().value == "variance"
@@ -1673,11 +1720,11 @@ class Parser:
                         self._advance()
                         expr = self.parse_expression()
                         self._expect("SEMI")
-                        self.shocks_config["variances"][shock1] = expr
+                        declare("variances", shock1, expr)
                 elif self._match("ASSIGN"):
                     expr = self.parse_expression()
                     self._expect("SEMI")
-                    self.shocks_config["variances"][shock1] = expr
+                    declare("variances", shock1, expr)
             elif self._curr().value == "periods" and last_var is not None:
                 self._advance()
                 periods = self._parse_period_list()
@@ -1699,13 +1746,25 @@ class Parser:
                 self._expect("ASSIGN")
                 expr = self.parse_expression()
                 self._expect("SEMI")
-                self.shocks_config["correlations"][(shock1, shock2)] = expr
+                declare("correlations", (shock1, shock2), expr)
             elif self._match("SEMI"):
                 continue
             else:
                 if self.collect_only:
                     raise DynareParseError("Unhandled token in recognized block", self._curr().line, self._curr().col)
                 self._advance()
+
+        # Dynare assigns all diagonals before converting this block's corr
+        # declarations to covariance entries. Later blocks can update a
+        # diagonal alone. Retain the original expressions for params overrides.
+        config = self.shocks_config
+        for pair in config["correlations"]:
+            if pair in seen:
+                config.setdefault("correlation_inputs", {})[pair] = tuple(
+                    (config["stderrs"][name], 2) if name in config["stderrs"]
+                    else (config["variances"].get(name, Const(0)), 1)
+                    for name in pair
+                )
 
     def _parse_command_options_and_vars(
         self, cmd_name: str
@@ -2241,7 +2300,15 @@ class Parser:
                     self.parameters.extend(new_params)
                 elif t.value == "predetermined_variables":
                     self._advance()
-                    self.predetermined_variables.extend(self._parse_id_list())
+                    stocks = self._parse_id_list()
+                    invalid = sorted(set(stocks) - set(self.variables))
+                    if not stocks or invalid:
+                        raise DynareParseError(
+                            "predetermined_variables requires declared endogenous variables"
+                            + (f": {', '.join(invalid)}" if invalid else ""),
+                            t.line, t.col,
+                        )
+                    self.predetermined_variables.extend(stocks)
                 elif t.value == "varexo_det":
                     self._advance()
                     self.det_shocks.extend(self._parse_id_list())
@@ -2501,6 +2568,27 @@ class Parser:
                     self.planner_objective, resolved_locals
                 ).simplify()
 
+        # Dynare dates a declared stock by its use in the source and by
+        # its decision in the solution. Shift each occurrence once, after
+        # expanding dated model locals and before creating auxiliaries.
+        # The static planner objective and boundary assignments keep their
+        # own dates. Do not turn a steady-state level into a dynamic lag.
+        if self.predetermined_variables:
+            stocks_set = set(self.predetermined_variables)
+
+            def end_of_period(node: Node) -> Node | None:
+                if isinstance(node, Var) and node.name in stocks_set:
+                    return node.shift(-1)
+                if isinstance(node, Call) and node.func.lower() == "steady_state":
+                    return node
+                return None
+
+            self.equations = [_substitute_node(eq, end_of_period) for eq in self.equations]
+            resolved_locals = {
+                name: _substitute_node(expr, end_of_period)
+                for name, expr in resolved_locals.items()
+            }
+
         # Check after local expansion as well: a model-local shorthand may
         # hide an exogenous variable inside STEADY_STATE. Native Dynare rejects
         # this construct; silently using zero changes the declared model.
@@ -2746,11 +2834,10 @@ class Parser:
                     val = float(c_expr.eval({}, self.param_values))
                     shock_cov[i1, i2] = val
                     shock_cov[i2, i1] = val
-            for (s1, s2), r_expr in self.shocks_config["correlations"].items():
+            for s1, s2 in self.shocks_config["correlations"]:
                 if s1 in self.shocks and s2 in self.shocks:
                     i1, i2 = self.shocks.index(s1), self.shocks.index(s2)
-                    rho = float(r_expr.eval({}, self.param_values))
-                    cov = rho * math.sqrt(shock_cov[i1, i1] * shock_cov[i2, i2])
+                    cov = _correlation_covariance(self.shocks_config, (s1, s2), self.param_values)
                     shock_cov[i1, i2] = cov
                     shock_cov[i2, i1] = cov
             undeclared = [sh for sh in self.shocks if sh not in variance_declared]

@@ -17,8 +17,10 @@ from puremacro.dp._expr import ModelSpecError, crra
 from puremacro.dp._panel import Panel
 from puremacro.dp._results import DPSolution
 from puremacro.dp.model import Model
+from puremacro.dp.equilibria import EquilibriumSet, StationaryEquilibrium, enumerate_equilibria
 from puremacro.dp.processes import AR1, Jump, Markov
-from puremacro.dp.modfile import load_mod, solve_mod
+from puremacro.dp.modfile import explain_mod, load_mod, solve_mod
+from puremacro.dp.refinement import refine_decision
 
 __all__ = ["AR1", "DPSolution", "Jump", "Markov", "Model", "ModelSpecError", "Panel", "crra",
-           "load_mod", "solve_mod"]
+           "EquilibriumSet", "StationaryEquilibrium", "enumerate_equilibria", "refine_decision", "explain_mod", "load_mod", "solve_mod"]

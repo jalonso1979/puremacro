@@ -148,6 +148,7 @@ nav:
           - Nonlinear models and ordered deterministic commands: dsge_nonlinear.md
           - Robust transitions and announced shocks: dsge_transitions.md
           - Global policies and local accuracy: dsge_global.md
+          - Recursive models from Dynare equations: dsge_recursive_mod.md
           - DSGE Higher-Order & Constraints: dsge_higher_order.md
           - DSGE Parity & Surface Area: dsge_parity_surface.md
           - DSGE Gradients, NUTS & HANK Bridge: dsge_v3.md
@@ -157,6 +158,8 @@ nav:
       - Continuous Dynamic Programming & Projection Solvers:
           - Declarative dynamic programming (dp): dp.md
           - Dynamic programming in .mod files: dp_modfiles.md
+          - Search equilibria and retirement decisions: dp_decisions.md
+          - Who pays to protect current retirees?: pension_reform.md
           - Continuous Projection Solvers: vfi_continuous_projection.md
           - Splines & Sparse Grids: vfi_splines_and_sparse_grids.md
           - Discrete Choice EGM (DC-EGM): dcegm.md
@@ -301,6 +304,7 @@ nav:
           - Modelos no lineales y comandos deterministas ordenados: es/dsge_nonlinear.md
           - Transiciones robustas y anuncios de choques: es/dsge_transitions.md
           - Políticas globales y precisión local: es/dsge_global.md
+          - Modelos recursivos a partir de ecuaciones de Dynare: es/dsge_recursive_mod.md
           - DSGE de orden superior y restricciones: es/dsge_higher_order.md
           - Paridad y superficie operativa DSGE: es/dsge_parity_surface.md
           - DSGE Gradientes, NUTS y Puente HANK: es/dsge_v3.md
@@ -310,6 +314,8 @@ nav:
       - Programación dinámica continua y solucionadores de proyección:
           - Programación dinámica declarativa (dp): es/dp.md
           - Programación dinámica en archivos .mod: es/dp_modfiles.md
+          - Equilibrios de búsqueda y decisiones de jubilación: es/dp_decisions.md
+          - ¿Quién paga por proteger a los jubilados actuales?: es/pension_reform.md
           - Solucionadores de proyección continua: es/vfi_continuous_projection.md
           - Splines y mallas dispersas: es/vfi_splines_and_sparse_grids.md
           - DC-EGM de elección discreta: es/dcegm.md

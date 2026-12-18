@@ -18,6 +18,8 @@ class DPSolution:
     ``HJBSolution`` (``method="hjb"``; ``distribution`` is then the mass at each
     node, the KFE density times the quadrature weights, and ``P`` the generator) and
     ``equilibrium`` the ``EquilibriumResult`` when prices were solved for.
+    With a Bernoulli transition, raw.success_probability gives the selected
+    conditional probability, raw.transition the sparse joint policy matrix.
     Arrays are (n_states, n_shocks), with a leading age axis for finite horizons.
     """
 
@@ -54,7 +56,9 @@ class DPSolution:
 
     def policy(self, expr: str) -> np.ndarray:
         """Any model expression evaluated at the optimal choice, e.g. ``policy("c")``
-        or ``policy("a(+1)")``; shape (n_states, n_shocks) or (T, n_states, n_shocks)."""
+        or ``policy("a(+1)")``; shape (n_states, n_shocks) or (T, n_states, n_shocks).
+        Under a Bernoulli law, expressions involving the successor return
+        conditional expectations. Simulation instead records realized draws."""
         from puremacro.dp._expr import parse
 
         c = self._c
@@ -340,6 +344,9 @@ class DPSolution:
                ("Shocks", ", ".join(f"{k} ({g.size})" for k, g in zip(self._c.shock_names, self._c.z_grids)) or "none")]
         if hasattr(self.raw, "n_iter"):
             rec.append(("Iterations", str(self.raw.n_iter)))
+        if getattr(self.raw, "bellman_residual", None) is not None:
+            rec.append(("Bellman residual", f"{self.raw.bellman_residual:.6e}"))
+            rec.append(("Grid value error bound", f"{self.raw.value_error_bound:.6e}"))
         for k, v in self.prices.items():
             rec.append((f"Price {k}", f"{v:.6g}"))
         for k, v in self.aggregates.items():

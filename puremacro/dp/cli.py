@@ -5,14 +5,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from .modfile import load_mod, solve_mod
+from .modfile import explain_mod, load_mod, solve_mod
+from .model import _METHODS
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate or solve a Puremacro DP .mod file.")
     parser.add_argument("file", type=Path)
-    parser.add_argument("--check", action="store_true", help="Validate declarations without solving.")
-    parser.add_argument("--method", choices=("vfi", "egm", "hjb"), help="Override the file's solver method.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Validate declarations without solving.")
+    mode.add_argument("--explain", action="store_true", help="Show decisions, timing, payoff and solver without solving.")
+    parser.add_argument("--method", choices=_METHODS, help="Override the file's solver method.")
     parser.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
                         help="Override one numeric calibration; may be repeated.")
     args = parser.parse_args(argv)
@@ -23,7 +26,11 @@ def main(argv: list[str] | None = None) -> int:
             if name in params:
                 raise ValueError(f"duplicate parameter override {name!r}")
             params[name] = float(value)
-        if args.check:
+        if args.explain:
+            if args.method:
+                raise ValueError("--method applies to a solve; omit it with --explain")
+            print(explain_mod(args.file, params=params))
+        elif args.check:
             if args.method:
                 raise ValueError("--method applies to a solve; omit it with --check")
             model = load_mod(args.file, params=params)

@@ -8,7 +8,7 @@ This milestone delivers four core macroscopic capabilities:
 1. **`stoch_simul` Filtering & Simulation Surface**: Spectral density integration via Gauss-Legendre quadrature for theoretical HP and bandpass filtering, one-sided recursive Kalman HP filter, full cross-variable autocorrelation matrices, contemporaneous correlations, and empirical simulation moments (`simul_replic`).
 2. **Extended Path Non-Linear Stochastic Simulation (Fair & Taylor 1983)**: Global dynamic simulation without perturbation Taylor truncations, driven by a sparse SuperLU stacked Newton boundary-value solver with exact linear model invariance.
 3. **Advanced Forecasting & Shock Decompositions**: Waggoner & Zha (1999) conditional forecasting via structural shock inversion, `.mod` `shock_groups;` grammar blocks with exact machine-precision adding-up decompositions, Bayesian impulse response function (IRF) fan charts, prior predictive analysis, and tunable `qz_criterium` for unit-root and cointegrated systems.
-4. **Dynare Parity Dashboard**: Comparison of caller-supplied `oo_.dr` mappings and actual supplied moments. The caller reads any MAT file. The CLI cannot consume reference results and is unavailable; use the Python API.
+4. **Dynare comparisons** use caller-supplied `oo_.dr` mappings and moments in Python, or a labeled first-order IRF reference in the CLI. The caller reads any MAT file.
 
 ---
 
@@ -24,7 +24,7 @@ The puremacro DSGE engine bridges exact analytical solutions, higher-order pertu
 | `puremacro.dsge.shock_groups` | Grouped shock decompositions | Exact historical attribution with adding-up balance | Dynare 4.6+ / 5.x / 6.x specification |
 | `puremacro.dsge.bayesian` | Bayesian IRFs & Prior Predictive | Posterior fan charts & prior simulation | Geweke (1999); Herbst & Schorfheide (2015) |
 | `puremacro.dsge.parity` | Parity Dashboard & Verification | Automated golden comparisons & scorecard generation | Pfeifer (2014); Dynare Benchmark Suite |
-| `puremacro.dsge.cli` | Parity CLI unavailable | Use the Python API with references | No comparison is executed |
+| `puremacro.dsge.cli` | First-order steady states and IRFs | Compare one labeled JSON export | Dynare 7.2 stock timing examples |
 
 ---
 
@@ -285,12 +285,37 @@ Dynare 8's to 7e-14 on the five live models, autocorrelations included. Autocorr
 zero-variance variables that are NaN on both sides are listed in
 `details["moments_excluded"]`.
 
-### 5.3 CLI availability
+### 5.3 First-order IRFs from the command line
 
-`puremacro-dynare parity` deliberately exits with an error since 4.0.0: it has
-no supported way to receive a reference. Use `verify_dynare_parity` or
-`run_parity_suite(..., dynare_results=...)` from Python, as above. A directory
-without supplied references produces UNAVAILABLE entries, not passing models.
+From the repository root, compare the [two stock conventions](dsge_mod_inspection.md#beginning-of-period-stocks)
+against independent Dynare 7.2 exports. The CLI runs PureMacro locally. It
+never launches Dynare or MATLAB, runs external scripts or reads MAT files.
+
+```bash
+cd tests/fixtures/dynare_irf
+puremacro-dynare parity stock_begin.mod --reference stock_begin.json --format json
+puremacro-dynare parity stock_end.mod --reference stock_end.json
+```
+
+Use a trusted `puremacro.dynare.irf.v1` JSON export like `stock_begin.json`.
+It records `dynare_version`, the exact UTF-8 file's `source_sha256`, `order=1`,
+`impact=0`, `periods`, `shock` and `shock_size`. Each endogenous variable must
+appear in both `steady_state` (level) and `irfs` (deviations in model units).
+Dynare's `irf=4` gives four entries, from impact through horizon 3. The
+innovation must equal one declared standard deviation. The CLI accepts a
+standalone file without macros, a diagonal shock covariance and a single
+`stoch_simul` command covering all variables.
+
+With `--reference`, the exit code is 0 for agreement within `--tol` (absolute,
+default `1e-10`), 1 for disagreement or 2 for unavailable comparisons.
+The report gives the maximum error and first difference, checking steady
+states before responses in chronological order. Agreement covers only these
+levels and this shock path. Use the Python API for decision rules and moments.
+
+To regenerate the two fixtures, set `DYNARE_MATLAB` to the trusted directory
+containing `dynare.m`. From the repository root run
+`octave --no-gui --quiet --norc --no-history tools/reference_validation/export_dynare_stock_irfs.m`.
+This separate step executes the two trusted models and checks their analytic responses.
 
 
 ---

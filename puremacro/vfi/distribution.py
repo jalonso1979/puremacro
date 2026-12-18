@@ -2,14 +2,14 @@
 
 Given the optimal next-state policy a'(a,z) and the exogenous Markov transition
 P_z, the joint state (a,z) evolves under a known transition; this finds its
-stationary measure mu(a,z) (unit mass, sums to 1). The workhorse is the Tan
-(2020) two-step iteration: (1) push mass through the DETERMINISTIC a'-policy
-(a scatter along the a-axis, z fixed), then (2) apply the z-transition
-(mu @ P_z). This avoids materialising the full (n_a*n_z)^2 joint operator.
-``joint_transition_matrix`` builds that explicit operator for small problems /
-validation. numpy-only: it consumes VFISolution.policy_aprime (always numpy).
+stationary occupation measure mu(a,z). The joint graph is stored sparsely and
+its closed classes are combined using the absorption weights from the initial
+distribution. An explicit forward-iteration budget uses the matrix-free Tan
+two-step and checks convergence against that occupation measure.
 """
 from __future__ import annotations
+
+import math
 
 import numpy as np
 
@@ -83,57 +83,240 @@ def lottery_distribution(aprime_values, a_grid, P_z, *, tol: float = 1e-12,
     )
 
 
+def _censor_states(transition, order, mass=None):
+    """Eliminate states by routing incoming flow through their conditional exits.
+
+    Positive rates are added, never subtracted from one. For a closed class
+    save the incoming coefficients for stationary back substitution. For a
+    transient set route its initial mass to the remaining (closed) classes.
+    """
+    n = transition.shape[1]
+    rows = []
+    incoming = [set() for _ in range(n)]
+    for i in range(transition.shape[0]):
+        a, b = transition.indptr[i:i+2]
+        row = {int(j): float(p) for j, p in zip(transition.indices[a:b], transition.data[a:b])
+               if j != i and p > 0}
+        rows.append(row)
+        for j in row:
+            incoming[j].add(i)
+    history = []
+    for k in order:
+        row = rows[k]
+        total = math.fsum(row.values())
+        if total <= 0:
+            raise RuntimeError("stationary_distribution lost a positive exit during state elimination")
+        exits = [(j, p / total) for j, p in row.items()]
+        for j in row:
+            incoming[j].remove(k)
+        predecessors = list(incoming[k])
+        rates = [rows[i].pop(k) for i in predecessors]
+        if mass is None:
+            history.append((k, total, predecessors, rates))
+        else:
+            for j, p in exits:
+                mass[j] += mass[k] * p
+            mass[k] = 0.
+        for i, rate in zip(predecessors, rates):
+            pred = rows[i]
+            for j, p in exits:
+                if j == i:
+                    continue  # a self-loop cancels from the balance equation
+                redirect = rate * p
+                if redirect > 0:
+                    if j not in pred:
+                        incoming[j].add(i)
+                    pred[j] = pred.get(j, 0.) + redirect
+        row.clear()
+        incoming[k].clear()
+    return history
+
+
+def _sparse_elimination_order(block):
+    from scipy.sparse.csgraph import reverse_cuthill_mckee
+
+    # Keep local asset transitions near each other to limit sparse fill.
+    return reverse_cuthill_mckee(block, symmetric_mode=False).tolist()
+
+
+def _class_distribution(block):
+    """Invariant weights in one irreducible class, including periodic classes."""
+    n = block.shape[0]
+    off = block.copy()
+    off.setdiag(0.)
+    off.eliminate_zeros()
+    exits = np.asarray(off.sum(axis=1)).ravel()
+    # With one non-self successor per state the jump chain is a cycle. Its
+    # stationary occupation is proportional to the mean holding times.
+    if np.all(np.diff(off.indptr) == 1):
+        relative = np.min(exits) / exits
+        return relative / relative.sum()
+    if n <= 128:
+        from puremacro._linalg import markov_stationary_gth
+
+        # Work with the jump chain so tiny exit rates do not create large
+        # intermediate reciprocals in the dense elimination.
+        jump = block.toarray()
+        np.fill_diagonal(jump, 0.)
+        jump /= exits[:, None]
+        with np.errstate(over="ignore", invalid="ignore"):
+            invariant = markov_stationary_gth(jump)
+        if np.all(np.isfinite(invariant)) and np.all(invariant > 0):
+            log_mass = np.log(invariant) - np.log(exits)
+            relative = np.exp(log_mass - np.max(log_mass))
+            return relative / relative.sum()
+    # Rare exits can yield unrepresentably large intermediate ratios, even
+    # in a small class. Back substitution in log space avoids those ratios.
+    order = _sparse_elimination_order(off)
+    history = _censor_states(off, order[:-1])
+    log_mass = np.full(n, -np.inf)
+    log_mass[order[-1]] = 0.
+    for k, total, predecessors, rates in reversed(history):
+        log_mass[k] = np.logaddexp.reduce(log_mass[predecessors] + np.log(rates)) - math.log(total)
+    relative = np.exp(log_mass - np.max(log_mass))
+    return relative / relative.sum()
+
+
+def _limiting_distribution(transition, initial):
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n_comp, labels = connected_components(transition, directed=True, connection="strong")
+    source, dest = transition.nonzero()
+    closed = np.ones(n_comp, dtype=bool)
+    cross_class = labels[source] != labels[dest]
+    closed[labels[source[cross_class]]] = False
+    closed_ids = np.flatnonzero(closed)
+    transient = np.flatnonzero(~closed[labels])
+    class_mass = np.bincount(labels, weights=initial, minlength=n_comp)[closed_ids]
+    if len(closed_ids) == 1:
+        class_mass[0] = 1.
+    elif len(transient) and np.any(initial[transient] > 0):
+        # Collapse each recurrent class to a single destination. No dense
+        # matrix of state-by-class absorption probabilities is required.
+        nt = len(transient)
+        ids = np.full(n_comp, -1, dtype=int)
+        ids[closed_ids] = np.arange(len(closed_ids)) + nt
+        columns = ids[labels]
+        columns[transient] = np.arange(nt)
+        outgoing = transition[transient].tocoo()
+        collapsed = csr_matrix((outgoing.data, (outgoing.row, columns[outgoing.col])),
+                               shape=(nt, nt + len(closed_ids)))
+        mass = np.concatenate((initial[transient], class_mass))
+        _censor_states(collapsed, _sparse_elimination_order(collapsed[:, :nt]), mass)
+        class_mass = mass[nt:]
+
+    result = np.zeros_like(initial)
+    groups = np.argsort(labels, kind="stable")
+    ends = np.r_[0, np.cumsum(np.bincount(labels, minlength=n_comp))]
+    for comp, weight in zip(closed_ids, class_mass):
+        if weight == 0:
+            continue
+        states = groups[ends[comp]:ends[comp+1]]
+        if len(states) == 1:
+            result[states] = weight
+        else:
+            result[states] = weight * _class_distribution(transition[states][:, states])
+    total = result.sum()
+    if not np.isfinite(total) or total <= 0 or abs(total - 1.) > 1e-9:
+        raise RuntimeError("stationary_distribution could not preserve unit mass")
+    return result / total
+
+
 def stationary_distribution(policy_aprime, P_z, *, tol: float = 1e-12,
-                            max_iter: int = 100_000, mu0=None):
+                            max_iter: int | None = None, mu0=None):
     """Stationary distribution mu(a,z) (n_a, n_z), summing to 1.
 
     policy_aprime: (n_a, n_z) int indices into the a-grid (a' chosen at each
-    (a,z)). P_z: (n_z, n_z) row-stochastic. Iterates the Tan two-step to a
-    sup-norm tolerance; raises if it does not converge.
+    (a,z)). P_z: row-stochastic shock transition. The result is the long-run
+    occupation measure from mu0 (uniform by default): each recurrent class
+    receives its initial mass plus the absorption flow from transient states.
+    Within classes, balance uses positive transition rates and also handles
+    periodic chains. The one-period stationarity defect must be below tol.
+    With max_iter=None (default), return the direct class solution. An integer
+    budget requires a forward iterate or detected complete cycle's mean to
+    reach that solution within tol (sup norm) in at most max_iter steps.
+    Raise RuntimeError when the forward budget is exhausted.
     """
     pol = np.asarray(policy_aprime)
     P = np.asarray(P_z, dtype=float)
     n_a, n_z = pol.shape
     if P.shape != (n_z, n_z):
         raise ValueError(f"P_z must be ({n_z},{n_z}); got {P.shape}")
+    if not np.all(np.isfinite(P)) or np.any(P < 0):
+        raise ValueError("P_z must contain finite, nonnegative probabilities")
     if not np.allclose(P.sum(axis=1), 1.0, atol=1e-8):
         raise ValueError("P_z rows must sum to 1")
-    if pol.size and (pol.min() < 0 or pol.max() >= n_a):
+    if (not np.all(np.isfinite(pol)) or np.any(pol < 0) or np.any(pol >= n_a)
+            or not np.all(pol == np.floor(pol))):
         raise ValueError("policy_aprime must hold valid a-grid indices in [0, n_a)")
     if mu0 is None:
         mu = np.full((n_a, n_z), 1.0 / (n_a * n_z))
     else:
-        mu = np.asarray(mu0, dtype=float).copy()
+        mu = np.asarray(mu0, dtype=float)
+        if (mu.shape != (n_a, n_z) or not np.all(np.isfinite(mu))
+                or np.any(mu < 0) or not 0 < mu.sum() < np.inf):
+            raise ValueError("mu0 must be finite, nonnegative mass on the state grid with positive total")
         mu = mu / mu.sum()
+    if not np.isfinite(tol) or tol <= 0:
+        raise ValueError("tol must be positive and finite")
+    if max_iter is not None and (not isinstance(max_iter, (int, np.integer))
+                                 or isinstance(max_iter, (bool, np.bool_)) or max_iter < 1):
+        raise ValueError("max_iter must be None or a positive integer")
+    transition = joint_transition_matrix(pol, P, sparse=True)
+    result = _limiting_distribution(transition, mu.ravel()).reshape(mu.shape)
+    if np.max(np.abs(push_distribution(result, pol, P) - result)) >= tol:
+        raise RuntimeError("stationary_distribution did not meet the requested one-period tolerance")
+    if max_iter is None:
+        return result
+
+    # Doubling checkpoints detect a periodic orbit with constant storage.
+    # Certifying its mean against the closed-class weights also prevents a
+    # nearly absorbing transient from passing on a small one-step defect.
+    checkpoint = mu.copy()
+    phase_sum = mu.copy()
+    window = 1
+    length = 0
     for _ in range(max_iter):
-        mu_new = push_distribution(mu, pol, P)
-        if np.max(np.abs(mu_new - mu)) < tol:
-            return mu_new / mu_new.sum()
-        mu = mu_new
-    raise RuntimeError(
-        f"stationary_distribution did not converge in {max_iter} iterations"
-    )
+        mu = push_distribution(mu, pol, P)
+        if np.max(np.abs(mu - result)) < tol:
+            return result
+        length += 1
+        if length > 1 and np.max(np.abs(mu - checkpoint)) < tol:
+            if np.max(np.abs(phase_sum / length - result)) < tol:
+                return result
+        if length == window:
+            checkpoint = mu.copy()
+            phase_sum = mu.copy()
+            window *= 2
+            length = 0
+        else:
+            phase_sum += mu
+    raise RuntimeError(f"stationary_distribution did not converge in {max_iter} iterations")
 
 
-def joint_transition_matrix(policy_aprime, P_z):
+def joint_transition_matrix(policy_aprime, P_z, *, sparse=False):
     """Explicit row-stochastic joint transition over flattened (a,z) [C-order a*n_z+z].
 
-    Gamma[(a,z),(a',z')] = 1[a'==policy(a,z)] * P_z[z,z']. numpy-only,
-    O((n_a*n_z)^2) memory -- for small problems and validating
-    ``stationary_distribution`` (mu.reshape(-1) is its dominant left eigenvector).
+    A row sends mass to (policy(a,z), z') with probability P_z[z,z'].
+    The default returns a dense array for small problems. With
+    ``sparse=True``, return a SciPy CSR matrix using n_a * nnz(P_z) entries.
     """
-    pol = np.asarray(policy_aprime)
+    from scipy.sparse import csr_matrix
+
+    pol = np.asarray(policy_aprime, dtype=np.intp)
     P = np.asarray(P_z, dtype=float)
     n_a, n_z = pol.shape
-    N = n_a * n_z
-    G = np.zeros((N, N))
-    for a in range(n_a):
-        for z in range(n_z):
-            ap = int(pol[a, z])
-            i = a * n_z + z
-            for zp in range(n_z):
-                G[i, ap * n_z + zp] = P[z, zp]
-    return G
+    if P.shape != (n_z, n_z):
+        raise ValueError(f"P_z must be ({n_z},{n_z}); got {P.shape}")
+    if np.any((pol < 0) | (pol >= n_a)):
+        raise ValueError("policy_aprime must hold valid a-grid indices")
+    z, zp = np.nonzero(P)
+    rows = (np.arange(n_a)[:, None] * n_z + z).ravel()
+    cols = (pol[:, z] * n_z + zp).ravel()
+    entries = np.tile(P[z, zp], n_a)
+    transition = csr_matrix((entries, (rows, cols)), shape=(pol.size, pol.size))
+    return transition if sparse else transition.toarray()
 
 
 __all__ = ["push_distribution", "stationary_distribution", "joint_transition_matrix",

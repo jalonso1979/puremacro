@@ -257,7 +257,6 @@ def model_info(model_or_dag: Any) -> ModelInfoResult:
     param_names: tuple[str, ...] = ()
     equations: list[Node] = []
     eq_tags: dict[int, dict[str, str]] = {}
-    predet_vars: list[str] = []
 
     if hasattr(model_or_dag, "variables"):
         var_names = tuple(model_or_dag.variables)
@@ -271,8 +270,6 @@ def model_info(model_or_dag: Any) -> ModelInfoResult:
         equations = list(model_or_dag.equations)
     if hasattr(model_or_dag, "equation_tags"):
         eq_tags = dict(model_or_dag.equation_tags)
-    if hasattr(model_or_dag, "predetermined_variables") and model_or_dag.predetermined_variables:
-        predet_vars = list(model_or_dag.predetermined_variables)
 
     num_equations = len(equations) if equations else len(var_names)
     num_variables = len(var_names)
@@ -298,7 +295,7 @@ def model_info(model_or_dag: Any) -> ModelInfoResult:
             has_lead = any(l > 0 for l in v_coords)
             has_curr = any(l == 0 for l in v_coords)
 
-            if has_lag or v in predet_vars:
+            if has_lag:
                 states_detected.append(v)
 
             if has_lag and has_lead:

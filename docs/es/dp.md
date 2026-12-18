@@ -1,8 +1,6 @@
 > 🇬🇧 [English](../dp.md) · 🇪🇸 Español
 
 
-También puede escribir las declaraciones en un [archivo `.mod` de programación dinámica](dp_modfiles.md) y resolverlo con `dp.solve_mod`.
-
 # Programación dinámica declarativa (`puremacro.dp`)
 
 `puremacro.dp` hace con los programas dinámicos lo que un archivo `.mod` de
@@ -15,9 +13,12 @@ motores de `puremacro.vfi`, de modo que nunca hay que escribir una función de
 retorno como clausura, expandir mallas a mano ni pasar listas posicionales de
 parámetros.
 
+También puede escribir las declaraciones en un [archivo `.mod` de programación dinámica](dp_modfiles.md) y resolverlo con `dp.solve_mod`. Consulte [equilibrios de búsqueda y decisiones de jubilación](dp_decisions.md) para la búsqueda de empleo, las estrategias mixtas y la sensibilidad de la jubilación a la malla.
+
 | `solve(method=...)` | motor | qué resuelve |
 |---|---|---|
 | `"vfi"` (por defecto sin deriva) | `VFIProblem`, `FiniteHorizonProblem` | cualquier modelo en tiempo discreto sobre mallas; varios estados |
+| `"policy_iteration"` | Evaluación dispersa de la política y mejora con el operador de Bellman | Decisiones discretas estacionarias en mallas de NumPy, incluso con un precio de equilibrio |
 | `"egm"` | `vfi.solve_egm`, un paso EGM por edad | un activo con restricción presupuestaria `c + a(+1) = R*a + y(z)`; ciclo de vida; una decisión discreta con o sin choques de preferencia; Krusell-Smith |
 | `"hjb"` (por defecto con deriva) | `vfi.solve_hjb_achdou` | tiempo continuo: un estado cuya deriva es lineal en un control |
 
@@ -26,6 +27,8 @@ búsqueda de raíz del precio que vacía el mercado. Con `aggregate_state(...)`
 queda dentro del bucle de la regla de pronóstico de Krusell y Smith (1998).
 
 ## Una economía de Aiyagari
+
+También puede [declarar la decisión en un archivo de modelo](dp_modfiles.md) y resolverlo con `dp.solve_mod`. Los ejemplos incluyen reemplazo de maquinaria y ahorro con jubilación irreversible.
 
 ```python
 import numpy as np
@@ -120,6 +123,8 @@ problema. `age` (de 0 a T-1) puede aparecer en cualquier ecuación, así que los
 perfiles de ingreso, la jubilación y los rendimientos que varían con la edad se
 escriben en el propio modelo. Una expresión relacional como `(age < T_ret)` vale
 1 cuando se cumple y 0 en caso contrario.
+
+La iteración de la función de valor con horizonte finito y `stationary_age_weights` admiten probabilidades condicionales de supervivencia en [0, 1]. Con supervivencia cero, el hogar sólo valora el pago del periodo actual y las cohortes de mayor edad tienen peso poblacional cero. La última probabilidad de supervivencia descuenta el pago terminal. El método de la malla endógena (EGM) de ciclo de vida requiere probabilidades de supervivencia estrictamente positivas.
 
 ```python
 T = 60
@@ -334,7 +339,7 @@ la evaluación de `Panel` puedan invocar reglas personalizadas (como esquemas de
 impuestos y transferencias por tramos) tanto en VFI como en EGM y HJB (`reward`
 también admite funciones registradas con `method="vfi"`). Si la función acepta
 un argumento por palabra clave `xp`, `dp` le pasa el backend de arreglos activo
-(`numpy`, `jax.numpy` o `cupy`):
+(`numpy`, `mlx.core` o `cupy`). El método de Numba construye el arreglo de retornos con NumPy.
 
 ```text
 m.functions(tax=lambda y, xp=np: 0.15 * y + 0.10 * xp.maximum(y - 1.0, 0.0))

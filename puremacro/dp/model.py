@@ -37,6 +37,7 @@ from typing import Any
 
 import numpy as np
 
+from puremacro import _backend as _bk
 from puremacro.dp._expr import (
     ModelSpecError,
     compile_function,
@@ -52,7 +53,27 @@ from puremacro.vfi.equilibrium import stationary_equilibrium
 from puremacro.vfi.finite_horizon import FiniteHorizonProblem, life_cycle_distribution
 from puremacro.vfi.problem import VFIProblem
 
-_METHODS = ("vfi", "egm", "hjb")
+_METHODS = ("vfi", "policy_iteration", "egm", "hjb")
+
+
+def _matches_grid_transition(candidate, target, grid, xp):
+    """Match the law to a unique grid point, allowing local floating-point roundoff."""
+    # Only the candidate grid component is read on the host. The larger
+    # state-by-choice array produced by the law stays on its compute backend.
+    levels = _bk.to_numpy(candidate)
+    dtype = levels.dtype if levels.dtype.kind == "f" else np.dtype(float)
+    nodes = grid.astype(dtype, copy=False).astype(float, copy=False)
+    if not np.all(np.isfinite(nodes)) or np.any(nodes[1:] <= nodes[:-1]):
+        raise ModelSpecError("transition grid points are indistinguishable on this backend")
+    # Dividing before subtracting also handles two very large opposite-signed nodes.
+    gaps = nodes[1:] / 4 - nodes[:-1] / 4
+    quarter_gap = np.minimum(np.r_[gaps[0], gaps], np.r_[gaps, gaps[-1]])
+    eps = np.finfo(dtype).eps
+    roundoff = np.maximum((4 * eps) * np.abs(nodes), (16 * eps) * quarter_gap)
+    radius = np.minimum(quarter_gap, roundoff)
+    index = np.minimum(np.searchsorted(nodes, levels), len(nodes) - 1)
+    on_grid = nodes[index] == levels
+    return xp.array(on_grid) & (xp.abs(candidate - target) <= xp.array(radius[index]))
 
 
 class Model:
@@ -69,6 +90,8 @@ class Model:
         self._shocks: list[tuple[str, Any]] = []
         self._states: list[tuple[str, np.ndarray]] = []
         self._chosen: list[str] | None = None
+        self._transitions: dict[str, str] = {}
+        self._bernoulli: dict[str, str] = {}
         self._discrete: tuple[str, np.ndarray] | None = None
         self._locals: list[tuple[str, Any]] = []
         self._reward: str | None = None
@@ -77,7 +100,7 @@ class Model:
         self._horizon: int | None = None
         self._survival = None
         self._terminal = None
-        self._newborns = None
+        self._newborns: Any = None
         self._aggregates: dict[str, Any] = {}
         self._clear: str | None = None
         self._taste: float | str | None = None
@@ -137,7 +160,7 @@ class Model:
 
     def choose(self, *targets: str) -> Model:
         """Declare which next-period states are choices, e.g. ``choose("a(+1)")``.
-        Optional: by default every state's next value is chosen."""
+        Optional: every state without a transition law is a choice by default."""
         names = []
         for t in targets:
             node = parse(t, [s for s, _ in self._states])
@@ -156,6 +179,30 @@ class Model:
         if v.size < 1:
             raise ModelSpecError(f"discrete choice {name!r} needs at least one value")
         self._discrete = (str(name), v)
+        return self
+
+    def transition(self, state: str, expression: str) -> Model:
+        """Determine a state's next grid point from today's state and decisions.
+
+        The discrete Bellman solvers enforce equality on the declared grid.
+        An action whose next point is off the grid is infeasible.
+        """
+        if state in self._transitions or state in self._bernoulli:
+            raise ModelSpecError(f"duplicate transition for {state!r}")
+        self._transitions[state] = expression
+        return self
+
+    def bernoulli(self, state: str, probability: str) -> Model:
+        """Draw a binary successor after today's discrete action.
+
+        The expression gives Pr(state(+1) = 1) given current state, shocks
+        and action. Conditional on those inputs the draw is independent of
+        next period's exogenous innovation. Supports one binary state,
+        stationary VFI or policy iteration and the NumPy backend.
+        """
+        if state in self._transitions or state in self._bernoulli:
+            raise ModelSpecError(f"duplicate transition for {state!r}")
+        self._bernoulli[state] = probability
         return self
 
     def local(self, *definitions: str) -> Model:
@@ -267,6 +314,8 @@ class Model:
         ``method`` defaults to ``"hjb"`` for a model with a ``drift`` and ``"vfi"``
         otherwise. ``method="vfi"``: discrete VFI with ``howard`` policy-improvement steps
         for infinite horizons, backward induction for a finite horizon.
+        ``method="policy_iteration"`` uses sparse policy evaluation and a
+        Bellman residual stopping tolerance on stationary NumPy grids.
         ``method="egm"``: the endogenous grid method (continuous policies, no
         grid search) for one-asset models whose budget is
         ``c + a(+1) = R*a + y(z)``; the compiler checks that and raises
@@ -296,6 +345,7 @@ class Model:
             method = "hjb" if self._drift else "vfi"
         if method not in _METHODS:
             raise ModelSpecError(f"method must be one of {_METHODS}; got {method!r}")
+        self._check_grid_solver(method, backend)
         if method == "hjb":
             from puremacro.dp._hjb import HJBPlan
 
@@ -309,6 +359,18 @@ class Model:
                                  distribution=distribution, xtol=xtol, max_evals=max_evals, ks=ks)
         sol.elapsed = time.perf_counter() - t0
         return sol
+
+    def _check_grid_solver(self, method, backend):
+        if self._bernoulli and (self._horizon is not None or self._drift or self._controls
+                                or self._agg_state or self._agg_shocks or self._taste is not None
+                                or backend != "numpy" or method not in {"vfi", "policy_iteration"}):
+            raise ModelSpecError("Bernoulli transitions require stationary NumPy VFI or "
+                                 "policy_iteration without aggregate risk or taste shocks")
+        if self._transitions and (self._drift or self._agg_state or method not in {"vfi", "policy_iteration"}):
+            raise ModelSpecError("exact grid transitions require discrete-time VFI or policy_iteration without aggregate risk")
+        if method == "policy_iteration" and (self._horizon is not None or self._agg_state
+                                              or self._drift or self._taste is not None or backend != "numpy"):
+            raise ModelSpecError("policy_iteration requires a stationary discrete-time NumPy model without aggregate risk or taste shocks")
 
     def __repr__(self) -> str:
         return (f"Model({self.name!r}, states={[s for s, _ in self._states]}, "
@@ -359,10 +421,22 @@ class _Compiled:
             raise ModelSpecError("declare the payoff with reward()")
         self.state_names = [s for s, _ in m._states]
         self.state_grids = [g for _, g in m._states]
-        if m._chosen is not None and sorted(m._chosen) != sorted(self.state_names):
+        determined = m._transitions.keys() | m._bernoulli.keys()
+        unknown = determined - set(self.state_names)
+        if unknown:
+            raise ModelSpecError(f"transition targets must be declared endogenous states: {sorted(unknown)}")
+        if m._bernoulli:
+            m._check_grid_solver("vfi", "numpy")
+            if len(self.state_names) != 1 or not np.array_equal(self.state_grids[0], [0., 1.]):
+                raise ModelSpecError("a Bernoulli transition requires one state on the [0, 1] grid")
+            if (m._discrete is None or not np.isfinite(m._discrete[1]).all()
+                    or np.unique(m._discrete[1]).size != m._discrete[1].size):
+                raise ModelSpecError("a Bernoulli transition needs a discrete action with distinct finite levels")
+        free_states = [s for s in self.state_names if s not in determined]
+        if m._chosen is not None and sorted(m._chosen) != sorted(free_states):
             raise ModelSpecError(
-                "the discrete VFI engine chooses every state's next value; "
-                f"choose() named {m._chosen}, states are {self.state_names}"
+                "the discrete VFI engine chooses every state without a transition law; "
+                f"choose() named {m._chosen}, free states are {free_states}"
             )
         self.shock_names = ([s for s, _ in m._shocks] + [s for s, _ in m._agg_shocks]
                             + ([m._agg_state[0]] if m._agg_state else []))
@@ -391,6 +465,13 @@ class _Compiled:
         else:
             self.z_grids = []
             self.P = np.ones((1, 1))
+        if m._bernoulli:
+            if any(grid.size == 0 or not np.isfinite(grid).all() for grid in self.z_grids):
+                raise ModelSpecError("Bernoulli shock grids must be finite and nonempty")
+            if (not np.all(np.isfinite(self.P)) or np.any(self.P < 0)
+                    or not np.allclose(self.P.sum(axis=1), 1., rtol=0., atol=1e-12)):
+                raise ModelSpecError("Bernoulli shock transition rows must be probabilities summing to one")
+            self.P = self.P / self.P.sum(axis=1, keepdims=True)
         self.P_idio = self.P
         self.P_agg: np.ndarray = np.ones((1, 1))
         if m._agg_shocks and m._agg_state is None:
@@ -418,6 +499,8 @@ class _Compiled:
         if m._beta not in m._params or np.ndim(m._params[m._beta]) != 0:
             raise ModelSpecError(f"discount factor {m._beta!r} must be a scalar parameter")
         self.beta = float(m._params[m._beta])
+        if m._bernoulli and not 0 < self.beta < 1:
+            raise ModelSpecError("a stationary Bernoulli model requires 0 < beta < 1")
 
         # parameters passed to the household function: params then prices
         for k, v in m._params.items():
@@ -455,6 +538,23 @@ class _Compiled:
         self.aggregates = {k: parse(e, timed, functions=fns) for k, e in m._aggregates.items()}
 
         self._local_deps = self._resolve_local_deps()
+        if m._bernoulli:
+            state, probability = next(iter(m._bernoulli.items()))
+            p = parse(probability, timed, functions=fns)
+            if is_relational(p):
+                raise ModelSpecError("Bernoulli probability must be a numerical expression")
+            for node in (self.reward, p, *self.constraints):
+                if any(lead != 0 for _, lead in self._deps(node)):
+                    raise ModelSpecError(f"Bernoulli transition for {state!r}, payoff and constraints "
+                                         "must use only current values")
+            self._probability_fn = self._household_function("_dp_probability", p)
+        self.transition_laws = {}
+        for state, expression in m._transitions.items():
+            rhs = parse(expression, timed, functions=fns)
+            if is_relational(rhs) or any(t != 0 and (s not in free_states or t != 1)
+                                         for s, t in self._deps(rhs)):
+                raise ModelSpecError(f"transition for {state!r} requires a level determined by current values or chosen next states")
+            self.transition_laws[state] = rhs
         self.household = self._household_function("_dp_reward", self.reward, mask=True)
         self._agg_fns = {k: self._household_function(f"_dp_agg_{k}", n) for k, n in self.aggregates.items()}
         self._agg_exogenous = {k: not (self._deps(n) & self._endogenous_syms()) for k, n in self.aggregates.items()}
@@ -541,9 +641,19 @@ class _Compiled:
         if not mask:
             return compile_function(fname, self._household_args(), body, expr, functions=fns)
         body.append(f"_R = {expr}")
-        ok = ["(_R == _R)"] + [f"({emit(c, self._resolver('constraint'), functions=fns)})" for c in self.constraints]
+        # An undefined payoff must not silently remove a feasible action from
+        # a Bernoulli kernel. Explicit constraints still mask excluded pairs.
+        initial = "True" if self.model._bernoulli else "(_R == _R)"
+        ok = [initial] + [f"({emit(c, self._resolver('constraint'), functions=fns)})" for c in self.constraints]
+        namespace: dict[str, Any] = {"_matches_grid_transition": _matches_grid_transition}
+        for state, rhs in self.transition_laws.items():
+            grid_name = f"_grid_{state}"
+            namespace[grid_name] = self.state_grids[self.state_names.index(state)]
+            target = emit(rhs, self._resolver(f"transition for {state!r}"), functions=fns)
+            ok.append(f"_matches_grid_transition(n_{state}, {target}, {grid_name}, xp)")
         body.append(f"_ok = {' & '.join(ok)}")
-        return compile_function(fname, self._household_args(), body, "xp.where(_ok, _R, -_inf)", functions=fns)
+        return compile_function(fname, self._household_args(), body, "xp.where(_ok, _R, -_inf)",
+                                namespace=namespace, functions=fns)
 
     def _clear_function(self):
         fns = self.model._functions
@@ -555,7 +665,13 @@ class _Compiled:
         resolve = self._resolver("clear", allow_aggregates=True)
         scalar_names = {n for n, _ in scalar_locals}
 
+        household_names = set(self.state_names + self.shock_names)
+        if self.model._discrete:
+            household_names.add(self.model._discrete[0])
+
         def resolve_clear(name, lead):
+            if name in household_names or (name == "age" and self.finite):
+                raise ModelSpecError(f"clear: {name!r} varies by household; use an aggregate")
             if name in self.local_names and name not in scalar_names:
                 raise ModelSpecError(f"clear: local {name!r} depends on states or shocks; use an aggregate")
             return resolve(name, lead)
@@ -591,6 +707,15 @@ class _Compiled:
         shape = tuple(g.size for g in self.state_grids)
         n_a = int(np.prod(shape))
         cur = [c.reshape(n_a, 1) for c in np.meshgrid(*self.state_grids, indexing="ij")]
+        if self.model._bernoulli:
+            from puremacro.dp._stochastic import conditional_mean
+
+            z = [zc.reshape(1, -1) for zc in np.meshgrid(*self.z_grids, indexing="ij")]
+            args = [*cur, *(z or [np.zeros((1, 1))]), *params.values()]
+            action = self.d_grid[pold]
+            # Average the expression itself, not a plug-in at the mean successor.
+            return conditional_mean(sol.success_probability, fn(action, np.float64(0), *args, xp=np),
+                                    fn(action, np.float64(1), *args, xp=np))
         if hasattr(sol, "aprime"):          # EGM: continuous next-state values
             pol = np.asarray(sol.aprime if age is None else sol.aprime[age])
             nxt = [pol]
@@ -657,6 +782,12 @@ class _Compiled:
             return res
         if ks:
             raise ModelSpecError("ks= options need an aggregate_state()")
+        if m._bernoulli:
+            from puremacro.dp._stochastic import solve_bernoulli
+
+            m._check_grid_solver(method, backend)
+            return solve_bernoulli(self, method=method, tol=tol, max_iter=max_iter,
+                                   howard=howard, distribution=distribution)
         if method == "egm":
             res = self._solve_egm(tol, max_iter, distribution, xtol, max_evals)
             res.elapsed = time.perf_counter() - t0
@@ -664,6 +795,8 @@ class _Compiled:
         if m._taste is not None:
             raise ModelSpecError("taste shocks are solved by method='egm' only")
         options = dict(tol=tol, n_howard=int(howard), howard=int(howard) > 0, max_iter=max_iter)
+        if method == "policy_iteration":
+            options = dict(method=method, tol=tol, max_iter=max_iter)
         if self.finite:
             if m._prices:
                 raise ModelSpecError("equilibrium with a finite horizon (OLG) is not in phase 1")
@@ -679,7 +812,7 @@ class _Compiled:
         sol = prob.solve(backend)
         mu = prob.stationary_distribution(sol) if distribution else None
         aggs = self.aggregate_values(sol, mu, params) if (mu is not None and self.aggregates) else {}
-        return DPSolution(self, sol, params=params, distribution=mu, aggregates=aggs,
+        return DPSolution(self, sol, params=params, distribution=mu, aggregates=aggs, method=method,
                           elapsed=time.perf_counter() - t0)
 
     def _solve_egm(self, tol, max_iter, distribution, xtol, max_evals) -> DPSolution:
@@ -719,7 +852,7 @@ class _Compiled:
         params = self.param_values({pname: eq.price})
         aggs = self.aggregate_values(eq.solution, eq.distribution, params)
         return DPSolution(self, eq.solution, params=params, distribution=eq.distribution,
-                          aggregates=aggs, prices={pname: eq.price}, equilibrium=eq)
+                          aggregates=aggs, prices={pname: eq.price}, equilibrium=eq, method=options.get("method", "vfi"))
 
     def _solve_finite(self, backend) -> DPSolution:
         m = self.model

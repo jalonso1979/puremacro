@@ -15,14 +15,19 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from puremacro._backend import SUPPORTED as _VFI_BACKENDS
+
 from ._expr import ModelSpecError
 from ._results import DPSolution
-from .model import Model
+from .model import Model, _METHODS
 from .processes import AR1, Jump, Markov
+
+if TYPE_CHECKING:
+    from .equilibria import EquilibriumSet
 
 _IDENT = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
 _ASSIGN = re.compile(r"([A-Za-z][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)\Z", re.S)
@@ -30,8 +35,12 @@ _MAX_SOURCE = 4_000_000
 _MAX_ARRAY = 1_000_000
 _SOLVE_OPTIONS = {
     "method", "backend", "tol", "howard", "max_iter", "distribution", "xtol", "max_evals",
+    "equilibria", "ties",
 }
-_ENUMS = {"vfi", "egm", "hjb", "numpy", "jax", "cupy", "tauchen", "rouwenhorst"}
+# Recognise the historical jax token so old files can override it before
+# applicability is checked. No VFI implementation selects a JAX backend.
+_ENUMS = {*_METHODS, *_VFI_BACKENDS, "jax", "tauchen", "rouwenhorst", "enumerate", "pure", "mix"}
+_NEXT_STATE = r"([A-Za-z][A-Za-z0-9_]*)\s*\(\s*\+1\s*\)"
 
 
 @dataclass(frozen=True)
@@ -362,18 +371,37 @@ def _validate_options(options: Mapping[str, Any]) -> dict[str, Any]:
             raise ModelSpecError(f"solve option {key} must be finite and positive")
     if "distribution" in kw and not isinstance(kw["distribution"], bool):
         raise ModelSpecError("solve option distribution must be true or false")
-    if "method" in kw and kw["method"] not in {"vfi", "egm", "hjb"}:
-        raise ModelSpecError("solve method must be vfi, egm or hjb")
-    if "backend" in kw and kw["backend"] not in {"numpy", "jax", "cupy"}:
-        raise ModelSpecError("solve backend must be numpy, jax or cupy")
+    if "method" in kw and kw["method"] not in _METHODS:
+        raise ModelSpecError(f"solve method must be one of {_METHODS}")
     return kw
 
 
 def _applicable_options(model: Model, options: Mapping[str, Any]) -> None:
+    if "equilibria" in options:
+        if options["equilibria"] != "enumerate" or not model._bernoulli or not model._prices:
+            raise ModelSpecError("equilibria=enumerate requires a priced Bernoulli model")
+        if options.get("ties", "pure") not in {"pure", "mix"}:
+            raise ModelSpecError("enumeration requires ties=pure or ties=mix")
+        if options.get("method", "policy_iteration") != "policy_iteration":
+            raise ModelSpecError("enumeration requires method=policy_iteration")
+        if set(options) - {"method", "equilibria", "ties"}:
+            raise ModelSpecError("enumeration accepts only method, equilibria and ties")
+        model._check_grid_solver("policy_iteration", "numpy")
+        return
+    if "ties" in options:
+        raise ModelSpecError("ties requires equilibria=enumerate")
     method = options.get("method", "hjb" if model._drift else "vfi")
+    backend = options.get("backend", "numpy")
+    model._check_grid_solver(method, backend)
+    if backend not in _VFI_BACKENDS:
+        raise ModelSpecError(f"unsupported DP backend {backend!r}; choose from {_VFI_BACKENDS}")
+    if model._horizon is not None and method == "vfi" and backend == "numba":
+        raise ModelSpecError("finite-horizon VFI supports numpy, mlx or cupy")
     unused: set[str] = set()
     if method in {"egm", "hjb"}:
         unused.update({"backend", "howard"} & options.keys())
+    if method == "policy_iteration" and "howard" in options:
+        unused.add("howard")
     if model._horizon is not None:
         unused.update({"tol", "max_iter", "howard"} & options.keys())
     if not model._prices:
@@ -399,6 +427,7 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
     singletons: set[str] = set()
     options: dict[str, Any] = {}
     horizon: dict[str, Any] = {}
+    choices: list[str] | None = None
     solve_seen = False
     validating = False
     current = _Statement("", 1)
@@ -425,30 +454,59 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                     raise ModelSpecError("end without a block")
                 mode = None
                 continue
-            if item in {"model", "constraints", "aggregates"} or re.match(r"model\s*\(", item):
+            header = re.fullmatch(r"(model|bellman)(\s*\(.*\))?", item, flags=re.S)
+            if header or item in {"constraints", "aggregates", "transitions"}:
                 if mode is not None:
                     raise ModelSpecError("nested blocks are not supported")
-                kind = "model" if item.startswith("model") else item
+                kind = header[1] if header else item
+                if header and seen_blocks.intersection({"model", "bellman"}) - {kind}:
+                    raise ModelSpecError("declare one objective block: model or bellman")
                 if kind in seen_blocks:
                     raise ModelSpecError(f"duplicate {kind} block")
                 seen_blocks.add(kind)
-                if re.match(r"model\s*\(", item):
-                    _, args, kw = numbers.call(item, "model")
+                if header and header[2]:
+                    _, args, kw = numbers.call(item, kind)
                     if args or set(kw) != {"name"} or not isinstance(kw["name"], str):
-                        raise ModelSpecError("model accepts only name='model title'")
+                        raise ModelSpecError(f"{kind} accepts only name='model title'")
                     m.name = kw["name"]
                 mode = kind
                 continue
-            if mode == "model":
+            if mode == "bellman":
+                directive = re.fullmatch(r"(choose|maximize)\s+(.*)", item, flags=re.S)
+                if directive and not directive[2].lstrip().startswith("="):
+                    if directive[1] == "maximize":
+                        once("reward")
+                        m.reward(directive[2])
+                    else:
+                        once("choose")
+                        choices = [v.strip() for v in directive[2].split(",")]
+                        if any(not (_IDENT.fullmatch(v) or re.fullmatch(_NEXT_STATE, v))
+                               for v in choices):
+                            raise ModelSpecError("choose expects next states or a declared discrete action, separated by commas")
+                    continue
+            if mode in {"model", "bellman"}:
                 if item.startswith("#"):
                     item = item[1:].strip()
                 key, expr = _assignment(item)
                 if key == "reward":
+                    if mode == "bellman":
+                        raise ModelSpecError("use maximize expression in the bellman block")
                     once("reward")
                     m.reward(expr)
                 else:
                     name_once(key)
                     m.local(item)
+                continue
+            if mode == "transitions":
+                draw = re.fullmatch(_NEXT_STATE + r"\s*~\s*bernoulli\s*\((.+)\)", item, flags=re.S)
+                if draw:
+                    m.bernoulli(draw[1], draw[2].strip())
+                    continue
+                law = re.fullmatch(_NEXT_STATE + r"\s*=(?!=)\s*(.+)", item, flags=re.S)
+                if not law:
+                    raise ModelSpecError("a grid transition must have the form state(+1) = expression "
+                                         "or state(+1) ~ bernoulli(probability)")
+                m.transition(law[1], law[2])
                 continue
             if mode == "constraints":
                 m.subject_to(item)
@@ -530,8 +588,14 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
             if "horizon" not in horizon:
                 raise ModelSpecError("survival/terminal/newborns require horizon")
             m.horizon(horizon.pop("horizon"), **horizon)
-        if "model" not in seen_blocks:
-            raise ModelSpecError("declare model; ... reward = ...; end;")
+        if not seen_blocks.intersection({"model", "bellman"}):
+            raise ModelSpecError("declare model; ... reward = ...; end; or bellman; ... maximize ...; end;")
+        if choices is not None:
+            discrete = [v for v in choices if _IDENT.fullmatch(v)]
+            expected = [m._discrete[0]] if m._discrete else []
+            if discrete != expected:
+                raise ModelSpecError(f"choose must name exactly the declared discrete action(s) {expected}, got {discrete}")
+            m.choose(*(v for v in choices if v not in discrete))
         if validate_applicability:
             _applicable_options(m, options)
         validating = True
@@ -572,8 +636,46 @@ def load_mod(source: str | Path, *, params: Mapping[str, Any] | None = None,
     return _load(source, params=params, functions=functions)[0]
 
 
+def explain_mod(source: str | Path, *, params: Mapping[str, Any] | None = None,
+                functions: Mapping[str, Any] | None = None) -> str:
+    """Describe the declared problem, timing and requested solver without solving."""
+    model, options = _load(source, params=params, functions=functions)
+    method = options.get("method", "hjb" if model._drift else "vfi")
+    lines = [model.name, f"Solver: {method}"]
+    if "equilibria" in options:
+        lines[1] = f"Solver: policy_iteration, enumerate equilibria, ties={options.get('ties', 'pure')}"
+    for state, grid in model._states:
+        lines.append(f"State {state}: {len(grid)} grid points, {grid[0]:g} to {grid[-1]:g}")
+    for shock, process in model._shocks:
+        lines.append(f"Exogenous {shock}: {type(process).__name__}")
+    if model._drift:
+        lines.append("Continuous-time controls: " + ", ".join(model._controls))
+        lines.extend(f"Drift of {name}: {rhs}" for name, rhs in model._drift.items())
+        lines.append(f"Discount rate: {model._rate} = {model._params[model._rate]:g}")
+    else:
+        determined = model._transitions.keys() | model._bernoulli.keys()
+        controls = [s + "(+1)" for s, _ in model._states if s not in determined]
+        if model._discrete:
+            name, values = model._discrete
+            controls.append(f"{name} in {values.tolist()}")
+        lines.append("Choices today: " + (", ".join(controls) or "none"))
+        lines.extend(f"Next state {name}(+1) = {rhs}" for name, rhs in model._transitions.items())
+        lines.extend(f"Next state {name}(+1) ~ bernoulli({rhs}) after the choice"
+                     for name, rhs in model._bernoulli.items())
+        horizon = f"{model._horizon} periods" if model._horizon is not None else "infinite"
+        lines.append(f"Horizon: {horizon}. Discount: {model._beta} = {model._params[model._beta]:g}")
+        if model._shocks:
+            lines.append("Today's choice observes the current shock; the continuation averages over next period's shock.")
+    lines.extend(f"{name} = {expr}" for name, expr in model._locals)
+    lines.append(f"Period payoff: {model._reward}")
+    lines.extend(f"Constraint: {condition}" for condition in model._constraints)
+    if model._clear:
+        lines.append(f"Market clearing: {model._clear} = 0")
+    return "\n".join(lines)
+
+
 def solve_mod(source: str | Path, *, params: Mapping[str, Any] | None = None,
-              functions: Mapping[str, Any] | None = None, **solve_options) -> DPSolution:
+              functions: Mapping[str, Any] | None = None, **solve_options) -> DPSolution | EquilibriumSet:
     """Load a DP file and solve once, applying explicit Python options last."""
     model, options = _load(source, params=params, functions=functions, validate_applicability=False)
     unknown = set(solve_options) - _SOLVE_OPTIONS
@@ -582,7 +684,11 @@ def solve_mod(source: str | Path, *, params: Mapping[str, Any] | None = None,
     options.update(solve_options)
     options = _validate_options(options)
     _applicable_options(model, options)
+    if "equilibria" in options:
+        from .equilibria import enumerate_equilibria
+
+        return enumerate_equilibria(model, method="policy_iteration", ties=options.get("ties", "pure"))
     return model.solve(**options)
 
 
-__all__ = ["load_mod", "solve_mod"]
+__all__ = ["explain_mod", "load_mod", "solve_mod"]

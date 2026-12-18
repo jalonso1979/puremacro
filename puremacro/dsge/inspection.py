@@ -213,6 +213,42 @@ def _data_schema_error(data: Any, variables: list[str], varobs: list[str]) -> st
     return None
 
 
+def _boundary_dates(parser: Parser) -> dict[str, tuple[int, int]]:
+    """Extreme dates before auxiliary expansion, without evaluating locals."""
+    stocks = set(parser.predetermined_variables)
+    locals_seen: dict[str, dict[str, tuple[int, int]]] = {}
+
+    result: dict[str, tuple[int, int]] = {}
+
+    def include(target: dict[str, tuple[int, int]], name: str, lo: int, hi: int) -> None:
+        first, last = target.get(name, (lo, hi))
+        target[name] = min(first, lo), max(last, hi)
+
+    stack = [(eq, result) for eq in parser.equations]
+    while stack:
+        node, dates = stack.pop()
+        if isinstance(node, Var):
+            date = node.lead - int(node.name in stocks)
+            include(dates, node.name, date, date)
+        elif isinstance(node, _LocalRef):
+            if node.name not in locals_seen and node.name in parser.local_var_defs:
+                # Visit each definition once before revisiting its reference.
+                # The syntax walk reports cycles separately.
+                locals_seen[node.name] = {}
+                stack.append((node, dates))
+                stack.append((parser.local_var_defs[node.name], locals_seen[node.name]))
+                continue
+            for name, (lo, hi) in locals_seen.get(node.name, {}).items():
+                include(dates, name, lo + node.lead, hi + node.lead)
+        elif isinstance(node, BinOp):
+            stack.extend(((node.left, dates), (node.right, dates)))
+        elif isinstance(node, UnaryOp):
+            stack.append((node.expr, dates))
+        elif isinstance(node, Call) and node.func.lower() != "steady_state":
+            stack.extend((arg, dates) for arg in node.args)
+    return result
+
+
 def inspect_mod(
     path_or_text: str | Path,
     *,
@@ -307,6 +343,9 @@ def inspect_mod(
                 issues.append(ModIssue("BOUNDARY_CONFLICT", "unsupported",
                     "The ordered Dynare subset cannot combine histval and endval within one initval experiment.",
                     "Use initval for initial conditions when specifying endval, or start a new initval experiment.", loc, len(statements)))
+        if name == "predetermined_variables" and category == "declaration":
+            reason = ("Model equations use beginning-of-period stocks. The solver shifts "
+                      "their dates by -1 before inferring states from lagged variables.")
         if category == "calibration assignment":
             if name in assigned_names:
                 status, code = "unsupported", "REPEATED_CALIBRATION_ASSIGNMENT"
@@ -510,22 +549,12 @@ def inspect_mod(
     # Inspection is stricter about incomplete blocks than legacy parsing,
     # whose permissive skipped-token behavior is intentionally unchanged.
     if parser:
-        max_var_lag: dict[str, int] = {v: 0 for v in parser.variables}
-        max_var_lead: dict[str, int] = {v: 0 for v in parser.variables}
-        max_exo_lag: dict[str, int] = {s: 0 for s in parser.shocks}
-        max_exo_lead: dict[str, int] = {s: 0 for s in parser.shocks}
-        for eq in list(parser.equations) + list(parser.local_var_defs.values()):
-            for v_name, v_shift in eq.variables():
-                if v_name in max_var_lag:
-                    if v_shift < 0:
-                        max_var_lag[v_name] = max(max_var_lag[v_name], abs(v_shift))
-                    elif v_shift > 0:
-                        max_var_lead[v_name] = max(max_var_lead[v_name], v_shift)
-                elif v_name in max_exo_lag:
-                    if v_shift < 0:
-                        max_exo_lag[v_name] = max(max_exo_lag[v_name], abs(v_shift))
-                    elif v_shift > 0:
-                        max_exo_lead[v_name] = max(max_exo_lead[v_name], v_shift)
+        # Boundary indices refer to normalized, end-of-period coordinates.
+        dates = _boundary_dates(parser) if deterministic else {}
+        max_var_lag = {v: -dates.get(v, (0, 0))[0] for v in parser.variables}
+        max_var_lead = {v: dates.get(v, (0, 0))[1] for v in parser.variables}
+        max_exo_lag = {v: -dates.get(v, (0, 0))[0] for v in parser.shocks}
+        max_exo_lead = {v: dates.get(v, (0, 0))[1] for v in parser.shocks}
 
         blocks = {"model", "initval", "endval", "histval", "steady_state_model", "shocks",
                   "optim_weights", "osr_params_bounds", "estimated_params", "estimated_params_init",

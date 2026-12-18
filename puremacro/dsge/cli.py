@@ -7,6 +7,7 @@ shock decompositions, and exports publication-ready LaTeX, Typst, and Markdown t
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -22,38 +23,42 @@ class DynareParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
         self._parity_parser = argparse.ArgumentParser(
             prog="puremacro-dynare parity",
-            description="Run automated parity verification against Dynare golden outputs.",
+            description="Compare first-order steady states and IRFs with a trusted Dynare JSON export.",
         )
         self._parity_parser.add_argument(
             "path",
             nargs="?",
             default=".",
-            help="Path to a .mod file or a directory of models. Default: .",
+            help="Path to one standalone .mod file.",
+        )
+        self._parity_parser.add_argument(
+            "--reference", type=Path,
+            help="Trusted puremacro.dynare.irf.v1 JSON with labeled responses to one shock.",
         )
         self._parity_parser.add_argument(
             "--order",
             type=int,
             choices=[1, 2],
             default=1,
-            help="Perturbation order to verify (1 or 2). Default: 1.",
+            help="JSON references support order 1 only (default).",
         )
         self._parity_parser.add_argument(
             "--tol",
             type=float,
             default=None,
-            help="Maximum absolute deviation tolerance override.",
+            help="Maximum absolute deviation (default 1e-10).",
         )
         self._parity_parser.add_argument(
             "--format",
-            choices=["markdown", "latex", "typst", "all", "text"],
+            choices=["markdown", "latex", "typst", "all", "text", "json"],
             default="text",
-            help="Output scorecard format. Default: text.",
+            help="Output text (default) or JSON to stdout.",
         )
         self._parity_parser.add_argument(
             "--outdir",
             type=str,
             default=None,
-            help="Directory to export scorecard artifacts.",
+            help=argparse.SUPPRESS,
         )
         self._parity_parser.add_argument(
             "--quiet",
@@ -219,6 +224,35 @@ def create_parser() -> argparse.ArgumentParser:
 def run_parity_cli(args: argparse.Namespace) -> int:
     """Execute parity verification subcommand."""
     target_path = Path(args.path)
+    if args.reference is not None or args.format == "json":
+        from ._irf_reference import compare_irf_reference
+
+        try:
+            if args.reference is None:
+                raise ValueError("a trusted --reference results.json is required")
+            if args.order != 1 or args.format not in {"text", "json"} or args.outdir is not None:
+                raise ValueError("references require order 1 and text or JSON stdout")
+            report = compare_irf_reference(
+                target_path, args.reference, 1e-10 if args.tol is None else args.tol
+            )
+        except (ValueError, OSError, ArithmeticError, RuntimeError, np.linalg.LinAlgError) as exc:
+            report = {"status": "UNAVAILABLE", "reason": str(exc)}
+        if not args.quiet:
+            if args.format == "json":
+                print(json.dumps(report, allow_nan=False))
+            elif report["status"] == "UNAVAILABLE":
+                print(f"UNAVAILABLE {report['reason']}", file=sys.stderr)
+            else:
+                print(f"{report['status']} Dynare {report['dynare_version']} order 1, "
+                      f"{report['shock']}={report['shock_size']}, h=0..{report['periods'] - 1}, "
+                      f"max_abs_error={report['max_abs_error']:.6g}, tol={report['tol']:.6g}")
+                diff = report["first_difference"]
+                if diff:
+                    when = "steady state" if diff["horizon"] is None else f"h={diff['horizon']}"
+                    print(f"First difference in {diff['variable']} at {when}, "
+                          f"PureMacro={diff['puremacro']}, Dynare={diff['dynare']}")
+        return {"PASS": 0, "FAIL": 1, "UNAVAILABLE": 2}[report["status"]]
+
     if not target_path.exists():
         sys.stderr.write(f"Error: Path '{target_path}' not found.\n")
         return 1
@@ -236,15 +270,10 @@ def run_parity_cli(args: argparse.Namespace) -> int:
         )
         return 1
 
-    # Comparing against Dynare needs its oo_ output, which only the caller can
-    # load now that puremacro reads no MATLAB files. Rather than run a suite
-    # that can verify nothing and report success, say so and fail.
     sys.stderr.write(
-        "Error: `puremacro-dynare parity` cannot compare against Dynare from the "
-        "command line since 4.0.0, because puremacro no longer reads "
-        "*_results.mat. Load each reference yourself and call:\n"
-        "    from puremacro.dsge import run_parity_suite\n"
-        "    run_parity_suite(directory, dynare_results={'model_stem': oo_dict})\n"
+        "Error: specify one model.mod and --reference results.json for first-order IRFs.\n"
+        "For decision rules or suites, use verify_dynare_parity or "
+        "run_parity_suite(directory, dynare_results={'model_stem': oo_dict}) in Python.\n"
     )
     return 1
 
@@ -266,7 +295,6 @@ def _bk_status_line(model) -> str:
 
 def run_ordered_cli(args: argparse.Namespace) -> int:
     """Inspect and execute a source-ordered .mod command program without a QZ prerequisite."""
-    import json
     from ._mod_execution import ModCompatibilityError, ModExecutionError
     from .inspection import inspect_mod
     from .model import read_mod

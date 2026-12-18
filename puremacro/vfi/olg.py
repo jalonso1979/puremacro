@@ -24,8 +24,10 @@ def stationary_age_weights(horizon, *, survival=None, pop_growth: float = 0.0):
 
     ``ell_0 = 1``; ``ell_j = ell_{j-1} * s_{j-1} / (1 + pop_growth)`` where the
     conditional survival ``s`` (default all ones) is the same length-``horizon``
-    vector ``FiniteHorizonProblem`` takes. Uniform ``1/J`` with no mortality and
-    no growth; declining with age under mortality or positive population growth.
+    vector ``FiniteHorizonProblem`` takes, with finite entries in [0, 1].
+    Zero survival after age j gives zero weight to every older cohort. The
+    last survival probability applies beyond the ages included here. With
+    full survival and zero population growth, each age has weight ``1/J``.
     """
     J = int(horizon)
     if J < 1:
@@ -33,8 +35,8 @@ def stationary_age_weights(horizon, *, survival=None, pop_growth: float = 0.0):
     s = np.ones(J) if survival is None else np.asarray(survival, dtype=float)
     if s.shape != (J,):
         raise ValueError(f"survival must have shape ({J},); got {s.shape}")
-    if np.any(s <= 0.0) or np.any(s > 1.0):
-        raise ValueError("survival probabilities must lie in (0, 1]")
+    if not np.all(np.isfinite(s)) or np.any(s < 0.0) or np.any(s > 1.0):
+        raise ValueError("survival probabilities must lie in [0, 1]")
     g = 1.0 + float(pop_growth)
     if g <= 0.0:
         raise ValueError(f"pop_growth must be > -1; got {pop_growth}")

@@ -86,6 +86,8 @@ def run_household(output: str | Path | None = None, *, amount: float = .05,
     if type(horizon) is not int or horizon < 2 or type(n_a) is not int or n_a < 10:
         raise ValueError("horizon >= 2 and n_a >= 10 must be integers")
     sol = dp.solve_mod(HOUSEHOLD, params={"n_a": n_a})
+    if not isinstance(sol, dp.DPSolution):
+        raise TypeError("the fixed-price household example requires a single DPSolution")
     shock = np.zeros(horizon)
     shock[0] = amount
     zero = dp_nonlinear_transition(sol, {"transfer": np.zeros(horizon)}, outputs=["C", "A"])

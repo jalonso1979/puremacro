@@ -1,0 +1,10 @@
+var k y;
+varexo e;
+predetermined_variables k;
+model;
+  k(+1) = .9*k + e;
+  y = k;
+end;
+initval; k=0; y=0; end;
+shocks; var e; stderr 1; end;
+stoch_simul(order=1,irf=4,nograph);

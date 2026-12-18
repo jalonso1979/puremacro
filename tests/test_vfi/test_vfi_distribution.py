@@ -122,3 +122,77 @@ def test_push_iterated_equals_stationary():
             break
         mu = nxt
     np.testing.assert_allclose(mu, stationary_distribution(pol, P), atol=1e-10)
+
+
+def test_tiny_absorption_rate_eliminates_all_transient_mass():
+    P = np.array([[1., 0.], [1e-25, 1.]])
+    pol = np.zeros((1, 2), dtype=int)
+    initial = [[0., 1.]]
+    np.testing.assert_array_equal(stationary_distribution(pol, P, mu0=initial), [[1., 0.]])
+    for budget in (1, 2, 24):
+        with pytest.raises(RuntimeError, match="did not converge"):
+            stationary_distribution(pol, P, mu0=initial, max_iter=budget)
+
+
+def test_rare_recurrent_transitions_use_relative_exit_rates():
+    P = np.array([[1., 1e-25], [3e-25, 1.]])
+    mu = stationary_distribution(np.zeros((1, 2), dtype=int), P, mu0=[[1., 0.]])
+    np.testing.assert_allclose(mu, [[.75, .25]], atol=1e-15)
+
+
+def test_small_absorption_rates_in_a_transient_cycle_preserve_class_weights():
+    # Starting from state 0, conditional exit to class 2 versus 3 has odds
+    # epsilon : 3*epsilon to double precision, even when 1-epsilon rounds to 1.
+    e = 1e-25
+    P = np.array([[0., 1.-e, e, 0.], [1.-3*e, 0., 0., 3*e],
+                  [0., 0., 1., 0.], [0., 0., 0., 1.]])
+    mu = stationary_distribution(np.zeros((1, 4), dtype=int), P, mu0=[[.8, 0., .2, 0.]])
+    np.testing.assert_allclose(mu, [[0., 0., .4, .6]], atol=3e-16)
+
+
+def test_periodic_classes_with_coprime_periods_do_not_require_joint_cycle():
+    periods = (7, 11, 13, 17, 19)
+    policy = []
+    expected = []
+    total = sum(periods) + len(periods)
+    for period in periods:
+        offset = len(policy)
+        policy.extend(offset + (j + 1) % period for j in range(period))
+        policy.append(offset)  # one uniformly populated transient per class
+        expected.extend([(period + 1) / total / period] * period + [0.])
+    assert np.lcm.reduce(periods) > 100_000
+    result = stationary_distribution(np.asarray(policy)[:, None], [[1.]])
+    np.testing.assert_allclose(result[:, 0], expected, rtol=1e-14, atol=1e-15)
+
+
+def test_sparse_recurrent_class_with_rare_bridges_matches_detailed_balance():
+    # Two well-mixed arcs communicate via two weak links. Stationary weights
+    # are known exactly from w_i P_ij = w_j P_ji; both arcs must get their share.
+    size = 181
+    states = np.arange(size)
+    weights = np.linspace(1., 3., size)
+    edge = np.full(size, .125)
+    edge[[0, 92]] = 1e-25
+    P = np.zeros((size, size))
+    P[states, (states+1) % size] = edge / weights
+    P[states, (states-1) % size] = np.roll(edge, 1) / weights
+    P[states, states] = 1. - P.sum(axis=1)
+    result = stationary_distribution(np.zeros((1, size), dtype=int), P)
+    np.testing.assert_allclose(result[0], weights / weights.sum(), rtol=2e-13, atol=1e-15)
+
+
+def test_explicit_forward_budget_counts_actual_transitions():
+    policy = np.array([[1], [2], [3], [3]])
+    initial = np.array([[1.], [0.], [0.], [0.]])
+    with pytest.raises(RuntimeError, match="did not converge in 2 iterations"):
+        stationary_distribution(policy, [[1.]], mu0=initial, max_iter=2)
+    result = stationary_distribution(policy, [[1.]], mu0=initial, max_iter=3)
+    np.testing.assert_array_equal(result[:, 0], [0., 0., 0., 1.])
+
+
+def test_subnormal_recurrent_rates_preserve_the_rare_state():
+    e = 1e-310
+    P = np.array([[0., 1., 0.], [e, 0., 1.], [e, 1., 0.]])
+    result = stationary_distribution(np.zeros((1, 3), dtype=int), P)
+    np.testing.assert_allclose(result[0, 0] / e, 1., atol=1e-12)
+    np.testing.assert_allclose(result[0, 1:], [.5, .5], atol=1e-12)

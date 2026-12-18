@@ -10,7 +10,7 @@ import pandas as pd
 from puremacro import _backend as _bk
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 from puremacro.vfi.returnfn import build_return_tensor
-from puremacro.vfi.solve import solve_vfi
+from puremacro.vfi.solve import _bellman_residual, _solve_policy_iteration, solve_vfi
 
 
 def _grid_components(grid: Any, n: int) -> list[np.ndarray] | None:
@@ -47,6 +47,10 @@ class VFISolution:
     a_grid: np.ndarray | None = None
     z_grid: np.ndarray | None = None
 
+    # Diagnostics for this finite grid; older or manually built results can omit them.
+    bellman_residual: float | None = None
+    value_error_bound: float | None = None
+
     def policy_components(self) -> tuple[np.ndarray, ...]:
         """Per-asset next-state index arrays, each (n_a, n_z), unravelled from the
         flat ``policy_aprime`` over ``endo_shape``. A 1-tuple for a single asset."""
@@ -68,6 +72,10 @@ class VFISolution:
             {"Metric": "Min Value (V)", "Value": f"{float(np.min(self.V)):.6f}"},
             {"Metric": "Max Value (V)", "Value": f"{float(np.max(self.V)):.6f}"},
         ]
+        if self.bellman_residual is not None:
+            records.append({"Metric": "Bellman residual", "Value": f"{self.bellman_residual:.6e}"})
+        if self.value_error_bound is not None:
+            records.append({"Metric": "Grid value error bound", "Value": f"{self.value_error_bound:.6e}"})
         return pd.DataFrame(records).set_index("Metric")
 
     def to_frame(self) -> pd.DataFrame:
@@ -217,6 +225,12 @@ class VFIProblem:
     Choice: next-period ``a'`` on a_grid, plus optional contemporaneous ``d``
     (d_grid). ``return_fn`` is xp-generic -- see vfi.returnfn for the signature.
     ``options`` keys: howard (bool), n_howard (int), tol (float), max_iter (int),
+    method ("vfi", the default, or "policy_iteration" on NumPy).
+    Policy iteration uses a sparse linear solve for each fixed policy. Its
+    tolerance is the Bellman residual of the returned value, and max_iter
+    counts policy evaluations. Ordinary VFI keeps its update-based stopping
+    rule. Both return a full-grid Bellman residual and a contraction bound on
+    value error for the discrete model, subject to floating-point precision.
     divide_and_conquer (bool, numba only): exploit a monotone a'-policy for an
     O(n_a' log n_a) greedy step -- exact for supermodular/concave problems.
     """
@@ -232,7 +246,7 @@ class VFIProblem:
     def __post_init__(self) -> None:
         if not (0.0 < self.beta < 1.0):
             raise ValueError(f"beta must be in (0,1); got {self.beta}")
-        P = np.asarray(self.P_z)
+        P = np.asarray(self.P_z, dtype=float)
         if isinstance(self.a_grid, (list, tuple)):
             grids = [np.asarray(g) for g in self.a_grid]
             if len(grids) < 1:
@@ -269,14 +283,26 @@ class VFIProblem:
             n_z_total = int(zarr.size)
         if P.shape != (n_z_total, n_z_total):
             raise ValueError(f"P_z must be ({n_z_total},{n_z_total}); got {P.shape}")
+        if not np.all(np.isfinite(P)) or np.any(P < 0.0):
+            raise ValueError("P_z must contain finite, nonnegative probabilities")
         if not np.allclose(P.sum(axis=1), 1.0, atol=1e-8):
             raise ValueError("P_z rows must sum to 1")
+        if self.beta * np.max(P.sum(axis=1)) >= 1.0:
+            raise ValueError("discounted transition rows must contract; check beta and P_z row sums")
         if self.d_grid is not None:
             d = np.asarray(self.d_grid)
             if d.ndim != 1 or d.size < 1:
                 raise ValueError("d_grid must be 1-D with >= 1 points or None")
 
     def solve(self, backend: str = "numpy") -> VFISolution:
+        method = self.options.get("method", "vfi")
+        if method not in ("vfi", "policy_iteration"):
+            raise ValueError("method must be 'vfi' or 'policy_iteration'")
+        if method == "policy_iteration":
+            if backend != "numpy":
+                raise ValueError("policy_iteration requires backend='numpy'")
+            if {"howard", "n_howard"} & self.options.keys():
+                raise ValueError("howard and n_howard apply only to method='vfi'")
         if not _bk.backend_available(backend):
             raise ValueError(
                 f"backend {backend!r} not available; installed: "
@@ -286,7 +312,14 @@ class VFIProblem:
         howard = bool(opt.get("howard", True))
         n_howard = int(opt.get("n_howard", 20))
         tol = float(opt.get("tol", 1e-8))
-        max_iter = int(opt.get("max_iter", 10_000))
+        limit = opt.get("max_iter", 10_000)
+        if (isinstance(limit, (bool, np.bool_))
+                or not isinstance(limit, (int, float, np.integer, np.floating))
+                or not np.isfinite(limit) or limit < 1 or int(limit) != limit):
+            raise ValueError("max_iter must be a positive integer")
+        max_iter = int(limit)
+        if not np.isfinite(tol) or tol <= 0:
+            raise ValueError("tol must be positive and finite")
         divide_and_conquer = bool(opt.get("divide_and_conquer", False))
 
         z_arg = (self.z_grid if isinstance(self.z_grid, (list, tuple))
@@ -303,11 +336,15 @@ class VFIProblem:
             a_arg = a_arr
         n_a = int(np.prod(endo_shape))
 
-        if backend == "numba":
+        if divide_and_conquer and backend != "numba":
+            raise ValueError("divide_and_conquer=True requires backend='numba'")
+        xp = np if backend == "numba" else _bk.get_array_namespace(backend)
+        R = build_return_tensor(self.return_fn, a_arg, z_arg, self.params, d_grid=d, xp=xp)
+        if method == "policy_iteration":
+            V, flat, n_ap, n_it, sup = _solve_policy_iteration(R, P, self.beta, tol, max_iter)
+        elif backend == "numba":
             from puremacro.vfi import kernels_numba as KN
 
-            R = build_return_tensor(self.return_fn, a_arg, z_arg, self.params,
-                                    d_grid=d, xp=np)
             R = np.ascontiguousarray(R)
             if divide_and_conquer:
                 V, flat, n_it, sup = KN.solve_vfi_dc_numba(
@@ -319,14 +356,6 @@ class VFIProblem:
                 )
             n_ap = n_a
         else:
-            if divide_and_conquer:
-                raise ValueError(
-                    "divide_and_conquer=True requires backend='numba' "
-                    "(it is an inner-loop algorithm with no vectorised form)"
-                )
-            xp = _bk.get_array_namespace(backend)
-            R = build_return_tensor(self.return_fn, a_arg, z_arg, self.params,
-                                    d_grid=d, xp=xp)
             V, flat, n_ap, n_it, sup = solve_vfi(
                 R, xp.array(P), float(self.beta), howard=howard,
                 n_howard=n_howard, tol=tol, max_iter=max_iter, xp=xp
@@ -334,6 +363,8 @@ class VFIProblem:
             V = _bk.to_numpy(V)
             flat = _bk.to_numpy(flat)
 
+        residual = sup if method == "policy_iteration" else _bellman_residual(R, V, P, self.beta)
+        contraction = self.beta * max(1.0, float(np.max(P.sum(axis=1))))
         flat = np.asarray(flat).astype(np.int64)
         policy_aprime = flat % n_ap
         policy_d = (flat // n_ap) if d is not None else None
@@ -344,18 +375,22 @@ class VFIProblem:
             n_iter=int(n_it),
             sup_norm=float(sup),
             backend=backend,
+            bellman_residual=float(residual),
+            value_error_bound=float(residual / (1.0 - contraction)),
             endo_shape=endo_shape,
             a_grid=self.a_grid if isinstance(self.a_grid, (list, tuple)) else np.asarray(self.a_grid, dtype=float),
             z_grid=self.z_grid if isinstance(self.z_grid, (list, tuple)) else np.asarray(self.z_grid, dtype=float),
         )
 
     def stationary_distribution(self, solution, *, tol: float = 1e-12,
-                                max_iter: int = 100_000):
+                                max_iter: int | None = None):
         """Stationary agent distribution mu(a,z) for a solved policy.
 
         Uses this problem's ``P_z`` and ``solution.policy_aprime`` (the
         VFISolution from ``.solve()``). Returns an (n_a, n_z) numpy array
-        summing to 1. See ``puremacro.vfi.distribution.stationary_distribution``.
+        summing to 1. By default the occupation measure is solved directly.
+        An explicit max_iter bounds the forward steps allowed to reach it.
+        See ``puremacro.vfi.distribution.stationary_distribution``.
         """
         from puremacro.vfi.distribution import stationary_distribution
 

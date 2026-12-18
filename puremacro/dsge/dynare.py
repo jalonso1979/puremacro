@@ -526,8 +526,8 @@ def build_dynare(
             verify=verify_derivatives,
         )
 
-    # 3. Variable role classification: a state is anything that enters
-    #    with a lag (or was declared predetermined).
+    # 3. Infer states from lagged inputs unless the caller specifies them.
+    #    The parser has already converted beginning-of-period stocks.
     if states is None:
         states_tuple = tuple(
             v for j, v in enumerate(variables)
@@ -2225,8 +2225,7 @@ def _resolve_parsed_dag_model(
       the calibration and is never reused as exact at other values);
     - the shock covariance is the file's ``shocks;`` block
       (``dag.shock_cov``) unless ``shock_cov`` is given;
-    - the predetermined set is the file's ``predetermined_variables`` when it
-      declares some and is otherwise detected at ``params``, as
+    - states are detected from the normalized equations at ``params``, as
       :func:`load_mod` does.
     """
     from types import SimpleNamespace
@@ -2265,7 +2264,6 @@ def _resolve_parsed_dag_model(
         variables=variables,
         shocks=shocks,
         params=merged,
-        states=list(dag.predetermined_variables) if getattr(dag, "predetermined_variables", None) else None,
         order=1,
         shock_cov=None if cov is None else np.asarray(cov, dtype=float),
         tol=tol,
@@ -2478,7 +2476,8 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         - ``variables``: list of endogenous variable names
         - ``shocks``: list of exogenous innovation names
         - ``params``: dict of parameter name -> float value
-        - ``predetermined_variables``: list of predetermined variable names (if declared)
+        - ``predetermined_variables``: source beginning-of-period stocks, if declared.
+          The compiled equations already use end-of-period timing.
         - ``guess``: dict of variable name -> initial steady-state guess
         - ``steady_state``: dict of variable name -> exact steady-state value (if declared)
         - ``equations``: compiled callable ``eqs(lead, curr, lag, shocks, params)``
@@ -2539,9 +2538,14 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         return res
     except (ValueError, DynareMacroError, DynareFeatureError):
         raise
-    except Exception:
-        # Fall back to legacy regex parser
-        pass
+    except Exception as exc:
+        # The legacy expression parser cannot normalize stock timing. Never
+        # return unshifted equations for a file that requests this convention.
+        if re.search(r"\bpredetermined_variables\b", clean_text, re.IGNORECASE):
+            raise ModelError(
+                f"predetermined_variables requires the structured model parser: {exc}"
+            ) from exc
+        # Fall back to the legacy regex parser for other files.
 
     # Remove known blocks to isolate top-level declarations and parameters
     block_pattern = r"\b(model|initval|steady_state_model|shocks|estimated_params|histval|endval|shock_groups)\b(?:\([^)]*\))?\s*;.*?\bend\s*;"
@@ -2560,10 +2564,6 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
     # 2b. Parse varexo_det (deterministic exogenous variables)
     varexo_det_match = re.search(r"\bvarexo_det\b\s+([^;]+);", non_block_text)
     varexo_det = _extract_ids(varexo_det_match.group(1)) if varexo_det_match else []
-
-    # 3. Parse predetermined_variables (if declared)
-    predet_match = re.search(r"\bpredetermined_variables\b\s+([^;]+);", non_block_text)
-    predetermined_variables = _extract_ids(predet_match.group(1)) if predet_match else []
 
     # 4. Parse varobs (if declared)
     varobs_match = re.search(r"\bvarobs\b\s+([^;]+);", non_block_text)
@@ -2961,7 +2961,7 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         "variables": variables,
         "shocks": shocks,
         "params": params,
-        "predetermined_variables": predetermined_variables if predetermined_variables else None,
+        "predetermined_variables": None,
         "guess": guess if guess else None,
         "steady_state": steady_state if steady_state else None,
         "equations": eq_callable,
@@ -3026,8 +3026,9 @@ def load_mod(
     guess : Mapping[str, float] | Sequence[float], optional
         Optional initial guess override.
     states : Sequence[str], optional
-        Optional explicit states override. If None, automatically detected
-        or taken from ``predetermined_variables`` if declared.
+        Explicit state ordering and selection in end-of-period coordinates.
+        The default infers states from lagged inputs after the timing change
+        requested by ``predetermined_variables``.
     order : {1, 2, 3}, optional
         Approximation order:
         - 1: First-order linear approximation (returns LinearModel).
@@ -3197,9 +3198,6 @@ def load_mod(
     if final_ss is None and final_guess is None:
         final_guess = {v: 0.0 for v in parsed["variables"]}
 
-    # Predetermined variables fallback
-    final_states = states if states is not None else parsed.get("predetermined_variables")
-
     # Determine effective order
     if order is None:
         eff_order = parsed.get("options", {}).get("order", 1)
@@ -3249,7 +3247,7 @@ def load_mod(
             solve_algo=solve_algo,
             homotopy=homotopy,
             homotopy_steps=homotopy_steps,
-            states=final_states,
+            states=states,
             order=eff_order,
             shock_cov=eff_shock_cov,
             tol=tol,

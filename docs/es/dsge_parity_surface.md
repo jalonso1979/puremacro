@@ -8,7 +8,7 @@ Esta versión introduce cuatro capacidades macroeconómicas fundamentales:
 1. **Superficie de filtrado y momentos de `stoch_simul`**: Integración de la densidad espectral mediante cuadratura de Gauss-Legendre para filtrado teórico HP y paso de banda, filtro HP uniselectivo (causal) recursivo de Kalman, matrices completas de autocorrelación cruzada, correlaciones contemporáneas y momentos empíricos de simulación Monte Carlo (`simul_replic`).
 2. **Simulación estocástica no lineal por sendero extendido (Fair y Taylor 1983)**: Simulación dinámica global sin truncamientos de Taylor por perturbación local, impulsada por un motor de Newton apilado disperso SuperLU con invariancia exacta para modelos lineales.
 3. **Pronóstico condicional y descomposición avanzada de perturbaciones**: Pronóstico condicional según Waggoner y Zha (1999) mediante inversión de perturbaciones estructurales, bloques de sintaxis `.mod` `shock_groups;` con balance contable exacto a precisión de máquina, gráficos de abanico (*fan charts*) para funciones de impulso-respuesta (IRF) bayesianas, análisis predictivo a priori y criterio `qz_criterium` ajustable para sistemas cointegrados o con raíces unitarias.
-4. **Panel de paridad con Dynare**: Compara diccionarios `oo_.dr` y momentos efectivamente suministrados por el usuario. El usuario carga los archivos MAT. La CLI de paridad no acepta referencias y no está disponible; use la API de Python.
+4. **Comparaciones con Dynare** mediante diccionarios `oo_.dr` y momentos en Python o una referencia de IRF de primer orden con etiquetas en la terminal. El usuario carga los archivos MAT.
 
 ---
 
@@ -24,7 +24,7 @@ El motor DSGE de puremacro unifica soluciones analíticas exactas, perturbacione
 | `puremacro.dsge.shock_groups` | Descomposición agrupada de perturbaciones | Atribución histórica exacta con balance contable riguroso | Especificación Dynare 4.6+ / 5.x / 6.x |
 | `puremacro.dsge.bayesian` | IRF bayesianas y predictivo a priori | Gráficos de abanico posteriores y simulación a priori | Geweke (1999); Herbst y Schorfheide (2015) |
 | `puremacro.dsge.parity` | Panel de paridad y verificación | Comparación automatizada frente a valores oficiales de referencia | Pfeifer (2014); Suite de referencia de Dynare |
-| `puremacro.dsge.cli` | CLI de paridad no disponible | Use la API Python con referencias | Interfaz CLI de puremacro |
+| `puremacro.dsge.cli` | Estado estacionario e IRF de primer orden | Comparación con una referencia JSON etiquetada | Ejemplos de fechas del capital en Dynare 7.2 |
 
 ---
 
@@ -235,7 +235,7 @@ Los momentos suministrados deben compararse realmente. Si su cálculo no está d
 
 `run_parity_suite(test_dir, dynare_results={"modelo": referencia})` requiere referencias cargadas por el usuario. Los modelos sin referencia son `UNAVAILABLE`. Las pruebas internas de serialización no constituyen ejecuciones externas de Dynare.
 
-La CLI no puede cargar referencias de paridad; use la API de Python con los resultados externos explícitos:
+La API de Python acepta resultados externos explícitos.
 
 ```python
 # requires: standalone snippet
@@ -266,6 +266,39 @@ lados se listan en `details["moments_excluded"]`.
 
 Las correcciones de riesgo se contrastaron con casos analíticos y, posteriormente,
 con las ejecuciones externas de órdenes dos y tres descritas al final de esta página.
+
+### IRF de primer orden desde la terminal
+
+Desde la raíz del repositorio, compare las [dos convenciones para el capital](dsge_mod_inspection.md#acervos-al-inicio-del-periodo)
+con referencias independientes de Dynare 7.2. La CLI ejecuta PureMacro en
+local. No inicia Dynare ni MATLAB, ni ejecuta scripts externos ni lee archivos MAT.
+
+```bash
+cd tests/fixtures/dynare_irf
+puremacro-dynare parity stock_begin.mod --reference stock_begin.json --format json
+puremacro-dynare parity stock_end.mod --reference stock_end.json
+```
+
+Use un JSON de confianza en formato `puremacro.dynare.irf.v1`, como
+`stock_begin.json`. Registra `dynare_version`, el `source_sha256` de los bytes
+UTF-8 originales, `order=1`, `impact=0`, `periods`, `shock` y `shock_size`.
+Cada variable endógena debe aparecer en `steady_state` (nivel) y en `irfs`
+(desviaciones en unidades del modelo). En Dynare, `irf=4` da cuatro valores
+desde el impacto hasta el horizonte 3. La innovación debe equivaler a una
+desviación estándar declarada. La CLI admite un archivo autónomo sin macros,
+covarianza diagonal y un solo comando `stoch_simul` para todas las variables.
+
+Con `--reference`, el código de salida es 0 si hay acuerdo dentro de `--tol`
+(tolerancia absoluta de `1e-10` por defecto), 1 si hay discrepancias o 2 si
+la comparación no está disponible. El informe muestra el error máximo y la
+primera discrepancia. Primero se comparan los estados estacionarios y después
+las respuestas en orden cronológico. El acuerdo se limita a esos niveles y
+a la respuesta a ese choque. Use Python para reglas de decisión y momentos.
+
+Para regenerar ambas referencias, asigne a `DYNARE_MATLAB` la ruta de confianza
+que contiene `dynare.m`. Desde la raíz del repositorio ejecute
+`octave --no-gui --quiet --norc --no-history tools/reference_validation/export_dynare_stock_irfs.m`.
+Este paso independiente ejecuta ambos modelos de confianza y comprueba sus respuestas analíticas.
 
 ## 6. Dependencias y portabilidad
 

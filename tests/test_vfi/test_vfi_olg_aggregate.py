@@ -49,7 +49,8 @@ def test_olg_aggregate_assets_matches_direct():
 
     agg = olg_aggregate(assets, lcd, w, sol, a_grid, z_grid, d_grid=d_grid)
     direct = sum(float(w[j]) * float(np.sum(lcd[j] * a_grid[:, None])) for j in range(J))
-    assert agg == direct
+    # Python 3.12+ uses compensated sum(), while olg_aggregate adds each age sequentially.
+    np.testing.assert_array_max_ulp(agg, direct, maxulp=2)
 
 
 def test_olg_aggregate_labor_uses_policy_d():

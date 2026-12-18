@@ -77,6 +77,7 @@ from .global_solution import (
     PolicyRefinementResult, gaussian_quadrature, solve_time_iteration,
     audit_policy, compare_policies, refine_time_iteration, solve_adaptive_time_iteration,
 )
+from .recursive_mod import read_recursive_mod, solve_recursive_mod
 from .local_accuracy import LocalDiagnostics, evaluate_perturbation, diagnose_perturbation
 from .transitions import TransitionResult, ShockAnnouncement, solve_transition, solve_announced_path
 from ._deterministic_execution import PerfectForesightSetup
@@ -224,6 +225,7 @@ from .validation_scorecard import (
 
 
 __all__ = [
+    "read_recursive_mod", "solve_recursive_mod",
     "DSGEWorkbench", "DSGERun", "DSGEComparison", "DSGEAccuracyDashboard",
     "DSGEFailure", "DSGERunControl", "solution_accuracy",
     "NonlinearModel", "read_mod",

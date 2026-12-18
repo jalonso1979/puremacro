@@ -147,7 +147,7 @@ include = ["puremacro*"]
 # tests/fixtures/dynare_live/ and tests/fixtures/dynare_order3_pruned_moments.json
 # (live Dynare 7.0 and Dynare 8 output), shipped so that notebook 68's Dynare
 # oracles also run from an installed wheel and in the Pyodide playground.
-"puremacro.dsge" = ["_sw07_data.csv", "_sw07_usmodel_data.csv", "_references/*.mod", "_references/DYNARE_FIXTURES.md",
+"puremacro.dsge" = ["_sw07_data.csv", "_sw07_usmodel_data.csv", "_references/*.mod", "_references/*.pm", "_references/DYNARE_FIXTURES.md",
                     "_references/dynare_order3_pruned_moments.json",
                     "_references/sw07_usmodel_mode.json",
                     "_references/dynare_live/*.mod", "_references/dynare_live/*.npz",

@@ -11,12 +11,14 @@ the same parser as `.mod` files. `Model.solve()` compiles them to the
 grids by hand or pass positional parameter lists.
 
 You can also write the declarations in a [Dynare-style DP `.mod` file](dp_modfiles.md)
-and call `dp.solve_mod("household.mod")`. It uses these same solvers and returns
-the same solution object; it is Puremacro DP syntax, not a Dynare DSGE file.
+and call `dp.solve_mod("household.mod")`. See [search equilibria and retirement
+decisions](dp_decisions.md) for action-dependent job finding, pure and mixed
+stationary equilibria, and a grid check on the timing of retirement.
 
 | `solve(method=...)` | engine | what it handles |
 |---|---|---|
 | `"vfi"` (default without a drift) | `VFIProblem`, `FiniteHorizonProblem` | any discrete-time model on grids; several states |
+| `"policy_iteration"` | Sparse evaluation of the current policy, followed by Bellman improvement | Stationary discrete choices on NumPy grids, including a scalar market-clearing price |
 | `"egm"` | `vfi.solve_egm`, one EGM step per age | one asset with budget `c + a(+1) = R*a + y(z)`; life cycles; a discrete choice with or without taste shocks; Krusell-Smith |
 | `"hjb"` (default with a drift) | `vfi.solve_hjb_achdou` | continuous time: one state whose drift is linear in one control |
 
@@ -114,6 +116,8 @@ unconverged two-asset household with `RuntimeError`.
 `age` (0 to T-1) can appear in any equation, so income profiles, retirement and
 age-varying returns are written in place. A relational expression such as
 `(age < T_ret)` is 1 when it holds and 0 otherwise.
+
+Finite-horizon VFI and `stationary_age_weights` accept conditional survival probabilities in [0, 1]. At zero survival the household values only the current payoff and older cohorts have zero population weight. The last survival probability discounts the terminal payoff. The life-cycle EGM solver requires strictly positive survival probabilities.
 
 ```python
 T = 60
@@ -319,7 +323,7 @@ expressions in `local`, `subject_to`, `aggregate`, `clear`, and `Panel`
 evaluation can call custom schedules (such as piecewise tax-and-transfer rules)
 across VFI, EGM, and HJB (`reward` also accepts registered functions under
 `method="vfi"`). If a callable accepts an `xp` keyword argument, `dp` passes the
-active array backend (`numpy`, `jax.numpy`, or `cupy`):
+active array backend (`numpy`, `mlx.core`, or `cupy`). The Numba solver builds the return array with NumPy.
 
 ```text
 m.functions(tax=lambda y, xp=np: 0.15 * y + 0.10 * xp.maximum(y - 1.0, 0.0))

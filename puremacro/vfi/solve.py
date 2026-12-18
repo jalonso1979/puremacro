@@ -39,7 +39,7 @@ def solve_vfi(
     flat_policy = xp.zeros((n_a, n_z), dtype=xp.int64)
 
     n_iter = 0
-    sup_norm = 1.0
+    sup_norm = np.inf
 
     while sup_norm > tol and n_iter < max_iter:
         n_iter += 1
@@ -52,8 +52,8 @@ def solve_vfi(
 
         V_new, flat_idx = bellman_step(R_arr, EV, beta, xp=xp)
 
-        if xp.any(xp.isneginf(V_new)) or xp.any(xp.isnan(V_new)):
-            raise RuntimeError("no feasible action for state")
+        if not bool(xp.all(xp.isfinite(V_new))):
+            raise RuntimeError("nonfinite Bellman value or no feasible action for state")
 
         V = V_new
         flat_policy = flat_idx
@@ -62,19 +62,12 @@ def solve_vfi(
             d_idx = flat_idx // n_ap
             ap_idx = flat_idx % n_ap
 
+            states = xp.arange(n_a).reshape(n_a, 1)
+            shocks = xp.arange(n_z).reshape(1, n_z)
+            rewards = R_arr[d_idx, ap_idx, states, shocks]
             for _ in range(n_howard):
-                if n_a == n_ap:
-                    EV_h = V @ P_arr.T
-                else:
-                    EV_h = V[:n_ap, :] @ P_arr.T
-
-                V_next = xp.zeros_like(V)
-                for z_i in range(n_z):
-                    for a_i in range(n_a):
-                        idd = d_idx[a_i, z_i]
-                        iap = ap_idx[a_i, z_i]
-                        V_next[a_i, z_i] = R_arr[idd, iap, a_i, z_i] + beta * EV_h[iap, z_i]
-                V = V_next
+                EV_h = V[:n_ap] @ P_arr.T
+                V = rewards + beta * EV_h[ap_idx, shocks]
 
         sup_norm = float(xp.max(xp.abs(V - V_old)))
 
@@ -82,6 +75,146 @@ def solve_vfi(
         raise RuntimeError(f"VFI did not converge in {max_iter} iterations (sup_norm={sup_norm:.3e} > tol={tol:.3e})")
 
     return V, flat_policy, n_ap, n_iter, sup_norm
+
+
+def _evaluate_sparse_policy(transition, reward, beta, gap):
+    """Evaluate a policy with a separate value level per connected component.
+
+    gap holds one minus discounted row mass for each exogenous state, using
+    the model probabilities before splitting them across successor assets.
+    """
+    import warnings
+
+    from scipy.sparse import csr_matrix, eye, hstack
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import MatrixRankWarning, spsolve
+
+    n_a, n_z = reward.shape
+    identity = eye(reward.size, format="csr")
+    scale = float(gap.max())
+    if not np.isfinite(scale) or np.any(gap <= 0):
+        raise RuntimeError("discounted transition must contract in every state")
+    weights = np.tile(gap / scale, n_a)
+    indices = np.arange(reward.size)
+    lhs = identity - beta * transition
+    # Disconnected components need separate levels. A single reference
+    # can otherwise erase a small value in a different absorbing class.
+    count, labels = connected_components(transition, directed=False)
+    keep = np.ones(reward.size, dtype=bool)
+    keep[np.unique(labels, return_index=True)[1]] = False
+    levels = csr_matrix((weights, (indices, labels)), shape=(reward.size, count))
+    system = hstack((lhs[:, keep], levels), format="csc")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MatrixRankWarning)
+        try:
+            value = spsolve(system, reward.ravel())
+        except (MatrixRankWarning, RuntimeError) as exc:
+            raise RuntimeError("policy evaluation failed in the sparse linear solve") from exc
+    relative = np.zeros(reward.size)
+    relative[keep] = value[:-count]
+    gains = value[-count:]
+    anchors = gains / scale
+    V = (relative + anchors[labels]).reshape(n_a, n_z)
+    if not np.all(np.isfinite(V)):
+        raise RuntimeError("policy evaluation returned nonfinite values")
+    # Subtract one common level from all actions. Choosing the level
+    # nearest zero preserves small values in disconnected classes.
+    relative += ((gains - gains[np.argmin(np.abs(gains))]) / scale)[labels]
+    return V, relative.reshape(n_a, n_z), labels
+
+
+def _solve_policy_iteration(R, P, beta, tol, max_iter):
+    """Evaluate each stationary policy by a sparse linear solve, then improve it."""
+    from puremacro.vfi.distribution import joint_transition_matrix
+
+    _, n_ap, n_a, n_z = R.shape
+    states = np.arange(n_a)[:, None]
+    shocks = np.arange(n_z)[None, :]
+    # Write V = c + h with h zero at one reference state. The coefficient
+    # of c is 1-beta for stochastic rows. Keep any row sum deviations
+    # accepted by the grid validator and scale this column to unit size.
+    gap = (1.0 - beta) - beta * (P.sum(axis=1) - 1.0)
+    best_payoff, policy = bellman_step(R, np.zeros((n_ap, n_z)), beta)
+    if not np.all(np.isfinite(best_payoff)):
+        raise RuntimeError("nonfinite best payoff or no feasible action for state")
+
+    for iteration in range(1, max_iter + 1):
+        next_asset = policy % n_ap
+        reward = R[policy // n_ap, next_asset, states, shocks]
+        transition = joint_transition_matrix(next_asset, P, sparse=True)
+        V, relative, labels = _evaluate_sparse_policy(transition, reward, beta, gap)
+        continuation = relative @ P.T
+        improved, greedy = bellman_step(R, continuation, beta)
+        incumbent = reward + beta * continuation[next_asset, shocks]
+        magnitude = np.maximum(np.abs(improved), np.abs(incumbent))
+        # Both centered action values can be zero at an exact tie even
+        # though the policy solve used nonzero flows.
+        magnitude = np.maximum(magnitude, np.abs(gap * V))
+        if labels.max() > 0:
+            # Comparing two independently solved levels also incurs their
+            # rounding error. Within a component this common level cancels.
+            groups = labels.reshape(n_a, n_z)
+            for z, row in enumerate(P):
+                targets = groups[greedy[:, z] % n_ap]
+                cross = np.any((targets != groups[:, z, None]) & (row > 0), axis=1)
+                magnitude[cross, z] = np.maximum(magnitude[cross, z], np.abs(V[cross, z]))
+        # Retain the incumbent on roundoff ties. A fixed absolute cutoff
+        # or tol here can discard genuine gains for small flow payoffs.
+        noise = 16. * np.finfo(float).eps * np.maximum(magnitude, np.abs(reward))
+        greedy = np.where(improved - incumbent > noise, greedy, policy)
+        if np.array_equal(policy, greedy):
+            residual = _bellman_residual(R, V, P, beta, policy=policy, tol=tol)
+            if residual <= tol:
+                return V, policy, n_ap, iteration, residual
+            raise RuntimeError(
+                f"policy iteration reached a stable policy but the Bellman residual "
+                f"{residual:.3e} exceeds tol={tol:.3e}; check numerical precision"
+            )
+        policy = greedy
+    residual = _bellman_residual(R, V, P, beta)
+    raise RuntimeError(
+        f"policy iteration did not converge in {max_iter} evaluations "
+        f"(Bellman residual={residual:.3e}, policy still changed)"
+    )
+
+
+def _bellman_residual(R, V, P, beta, *, policy=None, tol=None):
+    """Full maximization at the returned value, with bounded temporary memory."""
+    n_d, n_ap, n_a, n_z = R.shape
+    V = np.asarray(V, dtype=float)
+    # Form the gap as flow - (1-beta)*V + beta*E[V' - V]. Center
+    # each asset's continuation before averaging shocks, including when
+    # disconnected recurrent classes have very different value levels.
+    mass = P.sum(axis=1)
+    discount = (1.0 - beta) - beta * (mass - 1.0)
+    reference = V[:, np.argmax(P, axis=1)]
+    change = np.empty_like(V)
+    for z, row in enumerate(P):
+        change[:, z] = (V - reference[:, z, None]) @ row
+    # At most a million action-state entries per block, or all actions for
+    # one current asset. This also limits host transfers for GPU backends.
+    block_size = max(1, 1_000_000 // (n_d * n_ap * n_z))
+    residual = 0.0
+    for first in range(0, n_a, block_size):
+        block = slice(first, first + block_size)
+        payoffs = _bk.to_numpy(R[:, :, block, :])
+        drift = change[:, None, :] + mass * (reference[:, None, :] - V[None, block, :])
+        gaps = (payoffs - discount * V[block]) + beta * drift
+        error = float(np.max(np.abs(gaps.max(axis=(0, 1)))))
+        if not np.isfinite(error):
+            raise RuntimeError("nonfinite Bellman residual: check payoffs and feasible actions")
+        if policy is not None:
+            selected = np.take_along_axis(
+                gaps.reshape(n_d * n_ap, -1, n_z), policy[None, block, :], axis=0
+            )
+            evaluation_error = float(np.max(np.abs(selected)))
+            if evaluation_error > tol:
+                raise RuntimeError(
+                    f"policy evaluation residual {evaluation_error:.3e} exceeds "
+                    f"tol={tol:.3e}; check numerical precision"
+                )
+        residual = max(residual, error)
+    return residual
 
 
 def solve_vfi_howard(

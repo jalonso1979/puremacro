@@ -147,3 +147,42 @@ def test_importable_from_package():
 
     assert FHP is FiniteHorizonProblem
     assert FHS is FiniteHorizonSolution
+
+
+def _terminal_problem(terminal_value, *, P=None, survival=None):
+    return FiniteHorizonProblem(
+        a_grid=np.arange(2.), z_grid=np.arange(2.), P_z=np.eye(2) if P is None else P,
+        return_fn=lambda ap, a, z, age, xp: 0 * (ap + a + z),
+        beta=.9, horizon=1, terminal_value=np.asarray(terminal_value), survival=survival,
+    )
+
+
+def test_unreachable_forbidden_terminal_state_does_not_poison_expectations():
+    terminal = [[-np.inf, 3.], [2., 1.]]
+    with np.errstate(invalid="raise"):
+        sol = _terminal_problem(terminal).solve()
+    np.testing.assert_allclose(sol.V[0], [[1.8, 2.7], [1.8, 2.7]])
+    np.testing.assert_array_equal(sol.policy_aprime[0], [[1, 0], [1, 0]])
+
+    # Any strictly positive probability of the forbidden state rules out its action.
+    P = np.array([[1., 0.], [1e-17, 1. - 1e-17]])
+    sol = _terminal_problem(terminal, P=P).solve()
+    np.testing.assert_array_equal(sol.policy_aprime[0], 1)
+
+
+def test_certain_death_removes_even_forbidden_continuations():
+    from puremacro.vfi.olg import stationary_age_weights
+
+    with np.errstate(invalid="raise"):
+        sol = _terminal_problem(np.full((2, 2), -np.inf), survival=[0.]).solve()
+    np.testing.assert_array_equal(sol.V, 0.)
+    from dataclasses import replace
+    myopic = replace(_terminal_problem(np.full((2, 2), -np.inf)), beta=0.).solve()
+    np.testing.assert_array_equal(myopic.V, 0.)
+    np.testing.assert_array_equal(stationary_age_weights(3, survival=[1., 0., .9]), [.5, .5, 0.])
+
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf])
+def test_invalid_terminal_values_are_rejected_even_with_zero_survival(invalid):
+    with pytest.raises(ValueError, match="terminal_value"):
+        _terminal_problem([[invalid, 0.], [0., 0.]], survival=[0.])

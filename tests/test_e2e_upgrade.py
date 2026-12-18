@@ -1416,14 +1416,21 @@ class TestTier2BoundaryTrack4:
     # F14 Boundary
 
     def test_t2_f14_02_fertility_lifecycle_terminal_age_boundary(self):
-        """F14: Lifecycle survival probability drops to 0 at max horizon T."""
+        """Survival to the next age determines which cohorts are present today."""
         from puremacro.vfi.olg import stationary_age_weights
-        with pytest.raises(ValueError, match=r"survival probabilities must lie in \(0, 1\]"):
-            stationary_age_weights(5, survival=[0.95, 0.95, 0.90, 0.85, 0.0])
-        weights = stationary_age_weights(5, survival=[0.95, 0.95, 0.90, 0.85, 0.80])
-        assert len(weights) == 5
-        assert np.isclose(weights.sum(), 1.0)
-        assert weights[-1] < weights[0]
+
+        masses = np.array([1.0, .95, .95**2, .95**2 * .90, .95**2 * .90 * .85])
+        expected = masses / masses.sum()
+        for last_survival in (0.0, 0.80):
+            weights = stationary_age_weights(5, survival=[.95, .95, .90, .85, last_survival])
+            np.testing.assert_allclose(weights, expected, rtol=1e-14, atol=0)
+
+        # Certain death after age one leaves no older cohorts.
+        early = stationary_age_weights(5, survival=[.95, 0., .90, .85, 0.])
+        np.testing.assert_allclose(early, np.array([1., .95, 0., 0., 0.]) / 1.95)
+        for invalid in (-.01, 1.01, np.nan):
+            with pytest.raises(ValueError, match="survival probabilities"):
+                stationary_age_weights(5, survival=[.95, .95, .90, .85, invalid])
 
     def test_t2_f14_03_fertility_zero_child_allowance_subsidy(self):
         """F14: Steady state exists when child subsidy is zero."""

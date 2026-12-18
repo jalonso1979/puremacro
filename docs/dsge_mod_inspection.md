@@ -66,6 +66,29 @@ columns, numeric conversion, duplicates and infinities. NaNs are allowed.
 The likelihood and identification are not evaluated. Without data, the report
 names the missing input. A `datafile` option does not implicitly read a file.
 
+## Beginning-of-period stocks
+
+Following [Dynare's timing convention](https://www.dynare.org/manual/the-model-file.html),
+`predetermined_variables k;` dates capital by when it is available for use.
+PureMacro translates the model to end-of-period dates before it infers states
+and creates auxiliary variables. For example, these two formulations agree.
+
+| With `predetermined_variables k;` | Default timing |
+| --- | --- |
+| `k(+1) = .9*k + e;` | `k = .9*k(-1) + e;` |
+| `y = k;` | `y = k(-1);` |
+
+`read_mod(...).timing["k"]` is `(-1, 0)` in both models. With a unit shock,
+reported capital rises by one on impact and output rises by one a period later.
+The [reference comparison](dsge_parity_surface.md#53-first-order-irfs-from-the-command-line)
+checks both models against Dynare. Other lagged variables remain eligible as
+states. The shift applies inside dynamic equations and model locals. Steady
+state levels and boundary assignments retain their original dates.
+
+If an older PureMacro file used this declaration only to select states while
+writing end-of-period equations, remove the declaration. Use
+`load_mod(..., states=["k", "a"])` for an explicit state order.
+
 ## Opt-in ordered execution
 
 Use ordered loading to reject unsupported programs **before any solve**:

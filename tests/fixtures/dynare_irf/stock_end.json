@@ -1,0 +1,1 @@
+{"format":"puremacro.dynare.irf.v1","dynare_version":"7.2","source_sha256":"21daed6844138973b542b9ad12668c17cab76d569b06e867258068c509240a3c","order":1,"impact":0,"periods":4,"shock":"e","shock_size":1,"steady_state":{"k":0,"y":0},"irfs":{"k":[1,0.9,0.81,0.7290000000000001],"y":[0,1,0.9,0.81]}}
