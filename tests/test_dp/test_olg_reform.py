@@ -1,6 +1,7 @@
 """External accounting, Euler and cohort checks for the declarative pension model."""
 
 from importlib.resources import files
+from math import fsum
 
 import numpy as np
 import pytest
@@ -137,7 +138,13 @@ def test_remaining_lives_and_government_accounts(protect):
     assert cohorts.loc[-4, "cev_percent"] == pytest.approx(1.286646 if protect else -2.080919, abs=2e-5)
     assert cohorts.loc[0, "cev_percent"] == pytest.approx(6.76514 if protect else 7.431579, abs=2e-5)
     assert p.loc[1, "tax"] == pytest.approx(.099856 if protect else .080735, abs=1e-6)
-    assert p.loc[0, "capital"] == result.initial.capital
+    # BLAS can sum the same age contributions in different orders for a dot
+    # product and a matrix-vector product. Check each against an independent
+    # sum, allowing one ULP per age. Inherited assets below must match exactly.
+    inherited = fsum(result.initial.assets * m.age_weights)
+    np.testing.assert_array_max_ulp(
+        [result.initial.capital, p.loc[0, "capital"]], [inherited, inherited], maxulp=m.horizon
+    )
     assert np.max(abs(p.budget_residual)) <= m.tol
     assert np.max(abs(p.resource_residual)) <= m.tol
     assert result.residual <= m.tol and result.tail_error <= m.tol
