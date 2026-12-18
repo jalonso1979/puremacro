@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    # Test the exact candidate commit without merging or deploying Pages.
+    branches: [ main, 'ci/release-*' ]
   pull_request:
     branches: [ main ]
   # release.yml calls this workflow on the tagged commit and publishes to PyPI

@@ -3,7 +3,7 @@
   "entries": [
     {
       "example": "romer_romer_2010_replication",
-      "reason_prefix": "RR2010 baseline: FAIL; h10=-3.08081276, t=-3.52499608",
+      "reason_prefix": "Only t_h10 failed. RR2010 baseline: FAIL; h10=-3.08081276, t=-3.52499608",
       "reason": "The published Romer-Romer (2010) p.781 t statistic -3.53 is missed by about 0.000003925 beyond the 0.005 two-decimal rounding tolerance; independent software parity, the h10 response and the trough horizon pass. The discrepancy is preserved deliberately: the tolerance is not widened, the example exits nonzero and the gallery records it as FAIL.",
       "documented_in": [
         "CHANGELOG.md (5.4.0 Known limitations)",

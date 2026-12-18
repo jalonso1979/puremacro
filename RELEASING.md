@@ -24,7 +24,7 @@ snapshots the repository's package even when another puremacro is installed.*
 
 | file | trigger | what it does |
 |---|---|---|
-| `ci.yml` | push / PR to `main`; also called by `release.yml` (`workflow_call`) | pytest on 9 targets (ubuntu + macos + windows × Python 3.11–3.13; 3.10 is below `requires-python` and was dropped), then `mypy puremacro --ignore-missing-imports` on ubuntu/3.11 and ubuntu/3.12, `release_check.py --no-tests` on ubuntu/3.11 and ubuntu/3.12, and a strict `mkdocs build` on ubuntu/3.12 |
+| `ci.yml` | push to `main` or a `ci/release-*` branch, PR to `main`, also called by `release.yml` (`workflow_call`) | pytest on 9 targets (ubuntu + macos + windows × Python 3.11–3.13; 3.10 is below `requires-python` and was dropped), then `mypy puremacro --ignore-missing-imports` on ubuntu/3.11 and ubuntu/3.12, `release_check.py --no-tests` on ubuntu/3.11 and ubuntu/3.12, and a strict `mkdocs build` on ubuntu/3.12 |
 | `release.yml` | push of a `v*` tag | job `ci` runs the whole `ci.yml` and job `opt-in` runs `opt-in-tests.yml` on the tagged commit; only if both pass (`needs: [ci, opt-in]`) does `build-and-publish` build → `twine check` → publish to PyPI (`environment: pypi`, `id-token: write`). A red suite blocks the upload, and the tag is left in place: fix forward with a new tag, or re-run the failed jobs if the failure was flaky |
 | `pages.yml` | push to `main`, or manual | builds the JupyterLite playground + mkdocs site, deploys to Pages |
 | `opt-in-tests.yml` | Mondays 05:17 UTC; manual; called by `release.yml` (`workflow_call`) | the `slow`, `reference` and `replication` markers that the default `pytest` deselects, on ubuntu / Python 3.12 (job `opt-in`, about an hour on a shared runner; it gates the release). A second job explicitly selects the `showcase` suite (`notebooks/*.py` and `notebooks/course/*.py`) on the schedule and on demand only; frozen `curso/notebooks` editions use their separately validated environments. The notebook execution test accounted for 43 of the 74 local minutes in the measured 2026-10-03 run: 115 passed, 9 skipped. |
@@ -33,6 +33,22 @@ snapshots the repository's package even when another puremacro is installed.*
 the same `v*` trigger; only `release.yml` is registered with the PyPI trusted publisher, so
 `publish.yml` failed on every single tag while publishing nothing. It was deleted in 1.3.1.
 If you ever see two PyPI workflows again, one of them is wrong.
+
+### Qualify a candidate without deploying it
+
+A push to a new branch named `ci/release-<version>` runs the full CI matrix
+on that commit. The branch is public. This event leaves Pages and PyPI alone.
+For the slow tests, dispatch `opt-in-tests.yml` at the same ref and verify that
+both workflows report the intended commit. A PR build can use a merge commit.
+
+Regenerate the gallery in a disposable checkout with
+`python tools/render_examples_gallery.py`. Some examples write into the tree.
+Review the statuses, keep the English and Spanish summaries in sync and run
+`python tools/release_check.py --examples --pyodide`. Gate 5 checks coverage
+and statuses. The RR2010 exception requires a complete numerical report with
+only the documented printed t statistic outside tolerance. The gallery
+retains the failure. The online ShiftShareSE test uses
+`PUREMACRO_SHIFTSHARESE_ADH` or CRAN and is outside the local baseline.
 
 ## 2. The gate
 

@@ -22,7 +22,9 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -180,6 +182,58 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# With no arguments some report CLIs print help and exit successfully.
+# Supply an unused destination even on a repeated gallery run.
+_REPORT_ARGS = {
+    "romer_romer_2010_replication": (),
+    "first_brief_sovereign": ("--scenario", "baseline", "--grid", "61x11",
+                              "--periods", "5000", "--n-seeds", "2"),
+    "sovereign_own_data_brief": ("--demo",),
+    "tariff_composite_lab": (),
+    "study_workflows": (),
+    "household_trade_policy": (),
+    "trade_adjustment_households": (),
+    "sovereign_adaptation": (),
+    "sovereign_banking": (),
+}
+
+
+def _rr2010_only_published_t_missed(report: Path) -> bool:
+    """The two printed numbers cannot reveal a second, independent failure."""
+    try:
+        data = json.loads((report / "benchmark_report.json").read_text(encoding="utf-8"))
+        cases = {row["id"]: row for row in data["cases"]}
+        software = cases["rr2010_baseline_software"]
+        printed = cases["rr2010_published_peak"]
+        metrics = printed["metrics"]
+        return (
+            len(data["cases"]) == 2 and data["passed"] is False
+            and all(not c["error"] and c["negative_control_rejected"] is True
+                    for c in cases.values())
+            and software["passed"] is True
+            and software["provenance"]["atol"] == 1e-11
+            and software["provenance"]["rtol"] == 1e-10
+            and set(software["metrics"]) == {
+                "coefficients", "coefficient_covariance", "irf", "irf_covariance",
+                "standard_errors", "t_statistics", "nobs", "df_resid",
+            }
+            and all(m["passed"] is True for m in software["metrics"].values())
+            and printed["passed"] is False
+            and set(metrics) == {"response_h10", "trough_horizon", "t_h10"}
+            and metrics["response_h10"]["passed"] is True
+            and metrics["response_h10"]["reference"] == -3.08
+            and metrics["trough_horizon"]["passed"] is True
+            and metrics["trough_horizon"]["reference"] == 10
+            and metrics["t_h10"]["passed"] is False
+            and metrics["t_h10"]["reference"] == -3.53
+            and 0 < metrics["t_h10"]["max_tolerance_excess"] < 4e-6
+            and printed["provenance"]["atol"] == .005
+            and printed["provenance"]["rtol"] == 0
+        )
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
 def run_example(
     name: str,
     *,
@@ -216,18 +270,39 @@ def run_example(
     # an interactive backend (macosx, TkAgg) blocks until `timeout` expires and
     # is then recorded as FAIL/timeout, costing that time on every render.
     env = {**os.environ, "MPLBACKEND": "Agg"}
+    env.pop("ANTHROPIC_API_KEY", None)
+    env.pop("OPENAI_API_KEY", None)
+    cmd = [sys.executable, "-m", f"puremacro.examples.{name}"]
     try:
-        proc = subprocess.run(
-            [sys.executable, "-m", f"puremacro.examples.{name}"],
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=timeout,
-            cwd=REPO_ROOT,
-            env=env,
-        )
-        timed_out = False
-        returncode = proc.returncode
-        stderr = proc.stderr or (proc.stdout if proc.returncode else "")
+        destination = TemporaryDirectory() if name in _REPORT_ARGS else nullcontext()
+        with destination as tmp:
+            if tmp is not None:
+                report = Path(tmp) / name
+                cmd.extend([*_REPORT_ARGS[name], "--output", str(report)])
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=timeout,
+                cwd=REPO_ROOT,
+                env=env,
+            )
+            timed_out = False
+            returncode = proc.returncode
+            stderr = proc.stderr or (proc.stdout if proc.returncode else "")
+            if tmp is not None:
+                if (name == "romer_romer_2010_replication" and returncode == 1
+                        and _rr2010_only_published_t_missed(report)):
+                    # Matplotlib may have written a font-cache notice on stderr.
+                    summary = proc.stdout.strip().splitlines()
+                    if summary and summary[-1].startswith("RR2010 baseline: FAIL; "):
+                        stderr = "Only t_h10 failed. " + summary[-1].split("; output=")[0]
+                stderr = stderr.replace(tmp, "<temporary>")
+                if returncode == 0 and not any(
+                    f.is_file() and f.stat().st_size for f in report.rglob("*")
+                ):
+                    returncode = 1
+                    stderr = "Expected a report, but the command produced no files"
     except subprocess.TimeoutExpired as e:
         timed_out = True
         returncode = None
@@ -300,16 +375,21 @@ def render_all(
 
     # If --only was set, preserve any pre-existing entries for other examples.
     json_path = docs_dir / "examples_gallery.json"
+    generated_at = _now_iso()
     if only is not None and json_path.exists():
-        prior = json.loads(json_path.read_text(encoding="utf-8")).get("examples", {})
+        saved = json.loads(json_path.read_text(encoding="utf-8"))
+        prior = saved.get("examples", {})
+        if prior.keys() - entries.keys():
+            # A targeted rerun cannot renew the date of the full gallery.
+            generated_at = saved["generated_at"]
         for k, v in prior.items():
             if k not in entries:
                 entries[k] = _canonical_entry(v, examples_dir / f"{k}.py")
 
     data = {
         "schema_version": 1,
-        "generated_at": _now_iso(),
-        "examples": entries,
+        "generated_at": generated_at,
+        "examples": dict(sorted(entries.items())),
     }
     json_path.write_text(json.dumps(data, indent=2, sort_keys=False) + "\n", encoding="utf-8")
     _emit_markdown(data, docs_dir / "examples_gallery.md")
@@ -386,6 +466,11 @@ def _emit_markdown(data: dict, md_path: Path) -> None:
             f"every status below is from the {data['generated_at']} run."
         )
         lines.append("")
+    lines.append("PASS means the example ran. Some examples use fallback data. "
+                 "Report commands write to temporary directories. "
+                 "The sovereign brief uses a 61 × 11 grid, 5,000 periods and two seeds "
+                 "to test execution. See the [grid study](brief_sovereign_risk.md) for accuracy.")
+    lines.append("")
     lines.append("| Status | Count |")
     lines.append("|---|---|")
     lines.append(f"| PASS | {counts['PASS']} |")
@@ -438,6 +523,12 @@ def _emit_es_markdown(data: dict, md_path: Path) -> None:
             f"todos los estados provienen de la ejecución de {data['generated_at']}."
         )
         lines.append("")
+    lines.append("PASS indica que el ejemplo se ejecutó. Algunos ejemplos usan datos de respaldo. "
+                 "Los informes se generan en carpetas temporales. "
+                 "El informe soberano usa una malla de 61 × 11, 5.000 periodos y dos semillas "
+                 "para probar la ejecución. Consulte el [estudio de mallas](brief_sovereign_risk.md) "
+                 "para evaluar la precisión.")
+    lines.append("")
     lines.append("| Estado | Cantidad |")
     lines.append("|---|---|")
     lines.append(f"| PASS | {counts['PASS']} |")

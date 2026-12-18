@@ -77,10 +77,10 @@ casos internos, 31 analíticos, 15 de paquetes, cinco de SciPy y dos de referenc
 publicada, tres de ellos sobre la tabla de comercio incluida (totales mundiales,
 balance de columnas y el equilibrio base); véase [la galería de validación](VALIDATION.md).
 Por separado, el registro de la [galería de ejemplos](examples_gallery.md)
-(`docs/examples_gallery.json`, generado el 2026-11-05) documenta 95 comprobaciones
-registradas de ejemplos (86 superadas, 8 omitidas y 1 fallo documentado en
-`romer_romer_2010_replication`); los ejemplos más recientes incorporados hasta
-6.7.0 quedan cubiertos por pruebas unitarias hasta que se regenere ese registro JSON.
+(`docs/examples_gallery.json`, generado el 2026-12-18) documenta 110 comprobaciones
+de ejemplos (102 superadas, 7 omitidas y 1 fallo documentado en
+`romer_romer_2010_replication`). La [comparación con el artículo](research_benchmarks.md)
+conserva la diferencia en el estadístico t. Cada ejemplo público tiene una entrada.
 Tiene varias clases de tolerancia. La mayor parte de la evidencia de comercio está en
 las pruebas de comercio enumeradas arriba, no en la galería. La galería no certifica cada función, cada backend
 ni cada despliegue.

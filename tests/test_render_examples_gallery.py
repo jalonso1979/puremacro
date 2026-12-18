@@ -412,3 +412,99 @@ def test_run_example_retains_failure_diagnostic_from_stdout(tmp_path, monkeypatc
         "failed_benchmark", examples_dir=examples_dir, output_dir=tmp_path / "output")
     assert result["status"] == "FAIL"
     assert result["reason"] == "published benchmark FAIL"
+
+
+@pytest.mark.parametrize("name,flags", [
+    ("first_brief_sovereign", ["--scenario", "baseline", "--grid", "61x11",
+                               "--periods", "5000", "--n-seeds", "2"]),
+    ("sovereign_own_data_brief", ["--demo"]),
+    ("tariff_composite_lab", []),
+    ("study_workflows", []),
+    ("household_trade_policy", []),
+    ("trade_adjustment_households", []),
+    ("sovereign_adaptation", []),
+    ("sovereign_banking", []),
+])
+def test_gallery_runs_report_commands_in_fresh_directories(tmp_path, monkeypatch, name, flags):
+    from subprocess import CompletedProcess
+
+    outputs = []
+
+    def run(cmd, **kwargs):
+        assert cmd[:-2] == [sys.executable, "-m", f"puremacro.examples.{name}", *flags]
+        assert cmd[-2] == "--output"
+        folder = Path(cmd[-1])
+        assert not folder.exists()
+        outputs.append(folder)
+        if len(outputs) == 2:
+            folder.mkdir()
+            (folder / "result.csv").write_text("x\n1\n")
+        return CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(render_examples_gallery.subprocess, "run", run)
+    for expected in ("FAIL", "PASS"):
+        result = render_examples_gallery.run_example(
+            name, examples_dir=tmp_path, output_dir=tmp_path)
+        assert result["status"] == expected
+        assert not outputs[-1].exists()
+    assert outputs[0] != outputs[1]
+
+
+@pytest.mark.parametrize("defect", [
+    None, "software", "missing", "trough", "control", "no-report", "tolerance", "software-tolerance",
+])
+def test_rr2010_gallery_recognizes_only_the_documented_miss(tmp_path, monkeypatch, defect):
+    import json
+    from subprocess import CompletedProcess
+
+    from puremacro.validation import research_benchmarks, run_research_benchmarks
+
+    report = run_research_benchmarks(
+        [c for c in research_benchmarks() if c.id.startswith("rr2010_")])
+    report.write(tmp_path)
+    data = json.loads((tmp_path / "benchmark_report.json").read_text())
+    cases = {case["id"]: case for case in data["cases"]}
+    software = cases["rr2010_baseline_software"]
+    published = cases["rr2010_published_peak"]
+    if defect == "software":
+        software["passed"] = software["metrics"]["coefficients"]["passed"] = False
+    elif defect == "missing":
+        del software["metrics"]["irf"]
+    elif defect == "trough":
+        published["metrics"]["trough_horizon"]["passed"] = False
+    elif defect == "control":
+        published["negative_control_rejected"] = False
+    elif defect == "tolerance":
+        published["provenance"]["atol"] = .004
+    elif defect == "software-tolerance":
+        software["provenance"]["rtol"] = .01
+
+    def run(cmd, **kwargs):
+        if "--output" in cmd and defect != "no-report":
+            folder = Path(cmd[cmd.index("--output") + 1])
+            folder.mkdir()
+            (folder / "benchmark_report.json").write_text(json.dumps(data))
+        line = "RR2010 baseline: FAIL; h10=-3.08081276, t=-3.52499608; output=example"
+        return CompletedProcess(cmd, 1, line, "Building font cache" if defect is None else "")
+
+    monkeypatch.setattr(render_examples_gallery.subprocess, "run", run)
+    example = "romer_romer_2010_replication"
+    entry = render_examples_gallery.run_example(
+        example, examples_dir=tmp_path, output_dir=tmp_path)
+    allowlist = json.loads((REPO_ROOT / "tests/known_example_failures.json").read_text())
+    prefix = next(e["reason_prefix"] for e in allowlist["entries"] if e["example"] == example)
+    assert entry["status"] == "FAIL"
+    assert entry["reason"].startswith(prefix) == (defect is None)
+
+
+def test_targeted_render_preserves_full_run_date(tmp_path, monkeypatch):
+    for name in ("first", "second"):
+        (tmp_path / f"{name}.py").write_text("# skip: unavailable data\n")
+    options = dict(examples_dir=tmp_path, output_dir=tmp_path, docs_dir=tmp_path)
+    monkeypatch.setattr(render_examples_gallery, "_now_iso", lambda: "2026-01-01T00:00:00Z")
+    full = render_examples_gallery.render_all(**options)
+    monkeypatch.setattr(render_examples_gallery, "_now_iso", lambda: "2026-02-01T00:00:00Z")
+    new = render_examples_gallery.render_all(**options, only="second")
+    assert new["generated_at"] == full["generated_at"]
+    assert new["examples"]["first"] == full["examples"]["first"]
+    assert new["examples"]["second"]["last_run"] == "2026-02-01T00:00:00Z"

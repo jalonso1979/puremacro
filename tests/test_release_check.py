@@ -648,18 +648,16 @@ def test_main_summary_with_pyodide_flag(capsys, monkeypatch):
 def test_check_external_oracle_fixtures(tmp_path, monkeypatch):
     """External parity oracle warning helper detects missing and present fixtures."""
     monkeypatch.delenv("PUREMACRO_ABDATA", raising=False)
-    monkeypatch.delenv("PUREMACRO_ADH_RDA", raising=False)
     warns = release_check.check_external_oracle_fixtures(tmp_path)
-    assert len(warns) == 2
-    assert any("abdata.dta" in w for w in warns)
-    assert any("ADH.rda" in w for w in warns)
-
+    assert len(warns) == 1 and "abdata.dta" in warns[0]
     ab = tmp_path / "abdata.dta"
     ab.write_bytes(b"stata")
-    adh = tmp_path / "ADH.rda"
-    adh.write_bytes(b"rda")
     monkeypatch.setenv("PUREMACRO_ABDATA", str(ab))
-    monkeypatch.setenv("PUREMACRO_ADH_RDA", str(adh))
+    assert release_check.check_external_oracle_fixtures(tmp_path) == []
+    monkeypatch.delenv("PUREMACRO_ABDATA")
+    fixtures = tmp_path / "tests" / "fixtures"
+    fixtures.mkdir(parents=True)
+    (fixtures / "abdata.csv").write_text("id,year", encoding="utf-8")
     assert release_check.check_external_oracle_fixtures(tmp_path) == []
 
 
@@ -793,3 +791,30 @@ def test_main_runs_gate8_in_the_full_gate_and_only_on_request_with_no_tests(caps
     assert release_check.main([]) == 0
     assert len(calls) == 2, "the full pre-tag gate must run Gate 8 without being asked"
     assert _summary_count_matches_reported_gates(capsys.readouterr().out)
+
+
+def test_gallery_requires_every_public_example(tmp_path):
+    for name in ("_helper", "__init__", "current", "missing"):
+        (tmp_path / f"{name}.py").write_text("", encoding="utf-8")
+    gallery = _gallery_json(tmp_path, {"current": _gallery_entry("PASS"),
+                                       "removed": _gallery_entry("PASS")})
+    result = release_check.gate_examples_gallery(gallery, examples_source_dir=tmp_path)
+    assert not result["passed"]
+    assert "missing" in result["report"] and "removed" in result["report"]
+
+
+@pytest.mark.parametrize("entries", [{}, {"a": {"status": "INVALID"}}, {"a": None},
+                                     {"a": _gallery_entry("SKIP")}])
+def test_gallery_incomplete_results_cannot_qualify(tmp_path, entries):
+    result = release_check.gate_examples_gallery(
+        _gallery_json(tmp_path, entries), examples_source_dir=tmp_path / "absent")
+    assert not result["passed"]
+
+
+def test_gate5_does_not_accept_an_unverified_rr2010_summary(tmp_path):
+    line = "RR2010 baseline: FAIL; h10=-3.08081276, t=-3.52499608; output=example"
+    gallery = _gallery_json(tmp_path, {_RR_EXAMPLE: _gallery_entry("FAIL", line)})
+    result = release_check.gate_examples_gallery(
+        gallery, examples_source_dir=tmp_path / "absent",
+        known_failures_path=REPO_ROOT / "tests" / "known_example_failures.json")
+    assert not result["passed"]

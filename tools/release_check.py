@@ -354,7 +354,8 @@ def gate_examples_gallery(
 ) -> dict:
     """Gate 5 — examples gallery health.
 
-    Reads docs/examples_gallery.json. Fails on any FAIL entry, except one
+    Reads docs/examples_gallery.json. Requires a result for each public
+    example and fails on any FAIL entry, except one
     listed in ``known_failures_path`` (tests/known_example_failures.json)
     whose recorded reason starts with the entry's ``reason_prefix``: that is
     reported as a known, documented FAIL and does not fail the gate. A listed
@@ -384,7 +385,28 @@ def gate_examples_gallery(
     known: dict[str, dict] = {}
     if known_failures_path is not None and Path(known_failures_path).exists():
         known = load_known_example_failures(known_failures_path)
-    examples = data.get("examples", {})
+    examples = data.get("examples") if isinstance(data, dict) else None
+    issues = []
+    if not isinstance(examples, dict) or not examples:
+        issues.append("expected a nonempty examples mapping")
+    else:
+        if examples_source_dir.is_dir():
+            sources = {p.stem for p in examples_source_dir.glob("*.py")
+                       if not p.name.startswith("_")}
+            for missing in sorted(sources - examples.keys()):
+                issues.append(f"no result for {missing}")
+            for removed in sorted(examples.keys() - sources):
+                issues.append(f"no source for {removed}")
+        for key, entry in examples.items():
+            if not isinstance(entry, dict) or entry.get("status") not in ("PASS", "SKIP", "FAIL"):
+                issues.append(f"invalid status for {key}")
+            elif entry["status"] == "SKIP" and (
+                not isinstance(entry.get("reason"), str) or not entry["reason"].strip()
+            ):
+                issues.append(f"missing reason for {key}")
+    if issues:
+        return {"name": name, "passed": False,
+                "report": "  Gate 5 (examples gallery): FAIL — " + ", ".join(issues)}
     counts = {"PASS": 0, "SKIP": 0, "FAIL": 0}
     fails: list[tuple[str, str]] = []
     known_fails: list[tuple[str, str]] = []
@@ -392,7 +414,7 @@ def gate_examples_gallery(
         s = e.get("status", "FAIL")
         counts[s] = counts.get(s, 0) + 1
         if s == "FAIL":
-            reason = e.get("reason") or "(no reason)"
+            reason = e.get("reason") if isinstance(e.get("reason"), str) else "(no reason)"
             prefix = known.get(nm, {}).get("reason_prefix") or ""
             # An empty prefix would match anything, so it never counts as known.
             if prefix and reason.startswith(prefix):
@@ -1058,9 +1080,8 @@ def gate_floor_mypy(
 def check_external_oracle_fixtures(repo_root: Path | None = None) -> list[str]:
     """Return human-readable warnings for absent external parity oracle fixtures (Batch B3c / D14).
 
-    Checks whether the Stata ``abdata.dta`` fixture (``PUREMACRO_ABDATA``) and the
-    Autor-Dorn-Hanson ``ADH.rda`` fixture are configured locally so release runs
-    do not silently overlook skipped external parity tests.
+    Gate 1 excludes network tests, including the ShiftShareSE comparison.
+    Match the fixture lookup in tests/test_dynpanel/conftest.py.
     """
     root = Path(repo_root) if repo_root is not None else REPO_ROOT
     warnings_out: list[str] = []
@@ -1068,21 +1089,11 @@ def check_external_oracle_fixtures(repo_root: Path | None = None) -> list[str]:
     abdata_candidates = [
         Path(abdata_env) if abdata_env else None,
         root / "tests" / "fixtures" / "abdata.dta",
-        root / "data" / "abdata.dta",
+        root / "tests" / "fixtures" / "abdata.csv",
     ]
     if not any(p is not None and p.is_file() for p in abdata_candidates):
         warnings_out.append(
-            "PUREMACRO_ABDATA / abdata.dta not found (test_arellano_bond_matches_stata_xtabond2_on_abdata will skip)"
-        )
-    adh_env = os.environ.get("PUREMACRO_ADH_RDA", "").strip()
-    adh_candidates = [
-        Path(adh_env) if adh_env else None,
-        root / "tests" / "fixtures" / "ADH.rda",
-        root / "data" / "ADH.rda",
-    ]
-    if not any(p is not None and p.is_file() for p in adh_candidates):
-        warnings_out.append(
-            "ADH.rda not found (test_bartik_adh_2sls_matches_r_fixest will skip)"
+            "abdata.dta or abdata.csv missing. Set PUREMACRO_ABDATA to run the Stata panel comparisons."
         )
     return warnings_out
 
@@ -1127,7 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-skipped-oracles",
         action="store_true",
-        help="Suppress warnings when external parity oracle datasets (abdata.dta, ADH.rda) are absent.",
+        help="Suppress warnings when external panel data (abdata.dta or abdata.csv) are absent.",
     )
     args = parser.parse_args(argv)
 

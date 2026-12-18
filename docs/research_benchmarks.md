@@ -101,28 +101,33 @@ that specification supplies the frozen reference; the offline benchmark does
 not execute RATS. All coefficients, covariance entries, cumulative responses,
 SEs, t statistics and sample sizes use `rtol=1e-10, atol=1e-11`.
 
-The separate published case (`rr2010_published_peak`, Gate-5) checks horizon ten,
--3.08 log percent and the t statistic -3.53 from printed page 781 of Romer & Romer (2010 AER).
-Its `rtol=0, atol=0.005` accommodates two-decimal publication rounding; the integer trough
-horizon must agree. This case reproduces one published baseline, without establishing narrative
-exogeneity or reproducing every robustness specification.
+#### Why the printed t statistic still fails
 
-#### Gate-5 RR2010 Error Bound and Publication Rounding Discrepancy
-The frozen original-data result computed directly from the authors' replication vintage is
-`-3.0808127631` with `t = -3.5249960750`. Comparing the computed t-statistic against the
-published two-decimal print `-3.53` yields an absolute difference:
-```text
-|-3.5249960750 - (-3.53)| = 0.0050039250
-```
-Under the standard two-decimal rounding tolerance `atol = 0.005`, the discrepancy excess is:
-```text
-0.0050039250 - 0.0050000000 = 3.925e-6 (3.925 × 10⁻⁶)
-```
-The original RATS databanks corroborate the workbook result. Software parity passes cleanly;
-this published comparison is preserved as a documented and verified publication-rounding
-discrepancy rather than artificially loosening the tolerance. Unit tests in
-`tests/test_research_benchmarks.py` verify both the exact numerical values and the
-strict bound `0 < max_tolerance_excess < 4e-6`.
+The [paper on page 781](https://eml.berkeley.edu/~dromer/papers/RomerandRomerAERJune2010.pdf#page=19)
+reports the GDP trough in quarter ten, a response of −3.08 percent and a
+t statistic of −3.53. The original data yield −3.0808127631 and a standard
+error of 0.8739904095. The response and date agree. The t statistic
+of −3.5249960750 rounds directly to **−3.52**.
+
+The absolute difference from −3.53 is 0.005003925. With `rtol=0` and
+`atol=0.005`, this exceeds the two-decimal interval by **0.000003925**.
+Extracting the [authors' original archive](https://eml.berkeley.edu/~dromer/papers/DataSet.zip)
+again reproduced the packaged CSV byte for byte. The workbook, the RATS
+databanks, an independent fit with R and a calculation using 80 decimal
+digits agree on the displayed discrepancy.
+
+A possible explanation is double rounding. At five decimals the statistic
+is −3.52500. Rounding that intermediate number to two places with ties
+away from zero gives −3.53. The original console output is unavailable,
+so the cause remains unresolved. We compare the unrounded result directly
+with the printed value.
+
+The example exits nonzero. The gallery recognizes this specific discrepancy
+only when all eight software checks, both negative controls, the response
+and the date pass. Any further failure or missing comparison blocks the
+release check. To inspect the evidence, run
+`python -m puremacro.examples.romer_romer_2010_replication --output rr2010`
+and open `rr2010/benchmark_report.json`.
 
 ## Adding a research benchmark
 

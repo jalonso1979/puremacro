@@ -84,18 +84,32 @@ software genera la referencia congelada; el benchmark no ejecuta RATS.
 Coeficientes, covarianzas completas, respuestas, errores estándar, estadísticos
 t y tamaños de muestra usan `rtol=1e-10, atol=1e-11`.
 
-El caso publicado comprueba por separado el horizonte diez, -3.08 log por ciento
-y el estadístico t -3.53 de la página impresa 781. Su `rtol=0, atol=0.005`
-admite únicamente el redondeo a dos decimales; el horizonte entero debe coincidir.
-Se replica una especificación base, sin validar independientemente la exogeneidad
-narrativa ni reproducir todos los ejercicios de robustez.
+#### Por qué sigue fallando el estadístico t publicado
 
-Los datos originales producen -3.0808127631 y t=-3.5249960750. La comparación
-con -3.53 excede la tolerancia 0.005 por 0.000003925. Los bancos RATS originales
-corroboran el resultado del libro. La paridad de software pasa; la comparación
-publicada conserva el fallo. Las pruebas verifican los valores coincidentes y
-la conservación del fallo: aprobar las pruebas no implica aprobar todos los
-benchmarks científicos.
+El [artículo en la página 781](https://eml.berkeley.edu/~dromer/papers/RomerandRomerAERJune2010.pdf#page=19)
+sitúa el mínimo del PIB en el trimestre diez, con una respuesta de −3.08 por
+ciento y un estadístico t de −3.53. Los datos originales arrojan −3.0808127631
+con un error estándar de 0.8739904095. Coinciden la respuesta y el horizonte.
+El estadístico t de −3.5249960750 redondeado directamente da **−3.52**.
+
+La distancia hasta −3.53 es 0.005003925. Con `rtol=0` y `atol=0.005`
+excede el intervalo de redondeo por **0.000003925**. Una nueva extracción
+del [archivo de los autores](https://eml.berkeley.edu/~dromer/papers/DataSet.zip)
+reprodujo el CSV del paquete byte por byte. La hoja de cálculo, los bancos
+de RATS, una estimación independiente en R y un cálculo con 80 dígitos
+decimales confirman la discrepancia.
+
+Una posible explicación es el doble redondeo. A cinco decimales el estadístico
+es −3.52500. Redondear después a dos decimales alejando del cero los empates
+da −3.53. Sin la salida original de la consola, la causa sigue abierta.
+La prueba compara el resultado sin redondear con el valor impreso.
+
+El ejemplo termina con un código distinto de cero. La galería reconoce esta
+discrepancia únicamente si se superan las ocho comprobaciones de software,
+los dos controles negativos y las pruebas de respuesta y horizonte.
+Cualquier fallo adicional o comparación ausente impide aprobar la verificación.
+Ejecute `python -m puremacro.examples.romer_romer_2010_replication --output rr2010`
+y examine `rr2010/benchmark_report.json`.
 
 ## Extensiones y fuentes
 

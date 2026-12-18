@@ -2,12 +2,14 @@
 
 # Galería de ejemplos de puremacro
 
-Generado: 2026-11-05T00:48:27Z
+Generado: 2026-12-18T06:04:31Z
+
+PASS indica que el ejemplo se ejecutó. Algunos ejemplos usan datos de respaldo. Los informes se generan en carpetas temporales. El informe soberano usa una malla de 61 × 11, 5.000 periodos y dos semillas para probar la ejecución. Consulte el [estudio de mallas](brief_sovereign_risk.md) para evaluar la precisión.
 
 | Estado | Cantidad |
 |---|---|
-| PASS | 86 |
-| SKIP | 8 |
+| PASS | 102 |
+| SKIP | 7 |
 | FAIL | 1 |
 
 ## FAIL (1)
@@ -16,19 +18,19 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Original-data Romer–Romer (2010) baseline and independent evidence.
 - **Estado:** FAIL
-- **Motivo:** RR2010 baseline: FAIL; h10=-3.08081276, t=-3.52499608; output=output/romer_romer_2010_replication
-- **Tiempo de ejecución:** 1.458 s
-- **Última ejecución:** 2026-10-19T00:01:39Z
+- **Motivo:** Only t_h10 failed. RR2010 baseline: FAIL; h10=-3.08081276, t=-3.52499608
+- **Tiempo de ejecución:** 1.92 s
+- **Última ejecución:** 2026-12-18T06:04:35Z
 - **Figuras:** ninguna
 
-## PASS (86)
+## PASS (102)
 
 ### anderson_rubin_weak_iv_demo
 
 - **Descripción:** Weak-instrument-robust Anderson-Rubin inference for local projections (LP-IV).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 3.281 s
-- **Última ejecución:** 2026-10-18T23:39:34Z
+- **Tiempo de ejecución:** 2.077 s
+- **Última ejecución:** 2026-12-18T05:53:33Z
 - **Figuras:**
   - `../puremacro/examples/output/anderson_rubin_weak_iv_demo.png`
 
@@ -36,8 +38,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Business cycle filtering comparison: Baxter-King, Christiano-Fitzgerald, Beveridge-Nelson & Hamilton.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.645 s
-- **Última ejecución:** 2026-10-18T23:39:36Z
+- **Tiempo de ejecución:** 1.566 s
+- **Última ejecución:** 2026-12-18T05:53:35Z
 - **Figuras:**
   - `../puremacro/examples/output/bandpass_cycles_comparison.png`
 
@@ -45,16 +47,16 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Berkowitz (2001) joint LR test: a more powerful PIT diagnostic.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.836 s
-- **Última ejecución:** 2026-10-18T23:39:38Z
+- **Tiempo de ejecución:** 0.922 s
+- **Última ejecución:** 2026-12-18T05:53:36Z
 - **Figuras:** ninguna
 
 ### bvar_fan_chart
 
 - **Descripción:** Density forecast (fan chart) from a Minnesota-prior BVAR via Gibbs.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.647 s
-- **Última ejecución:** 2026-10-18T23:39:43Z
+- **Tiempo de ejecución:** 1.438 s
+- **Última ejecución:** 2026-12-18T05:53:39Z
 - **Figuras:**
   - `../puremacro/examples/output/bvar_fan_chart.png`
 
@@ -62,8 +64,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Central Bank Narrative Sentiment & Monetary Policy Transmission.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 3.199 s
-- **Última ejecución:** 2026-10-18T23:39:48Z
+- **Tiempo de ejecución:** 3.242 s
+- **Última ejecución:** 2026-12-18T06:04:49Z
 - **Figuras:**
   - `../puremacro/examples/output/central_bank_narrative_sentiment.png`
 
@@ -71,8 +73,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** DICE Climate-Macroeconomic Simulation & Policy Analysis.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.397 s
-- **Última ejecución:** 2026-10-18T23:39:49Z
+- **Tiempo de ejecución:** 1.858 s
+- **Última ejecución:** 2026-12-18T05:53:44Z
 - **Figuras:**
   - `../puremacro/examples/output/climate_dice_simulation.png`
 
@@ -80,8 +82,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Climate Transition Risk and Sovereign Debt Sustainability.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.486 s
-- **Última ejecución:** 2026-10-18T23:39:51Z
+- **Tiempo de ejecución:** 1.756 s
+- **Última ejecución:** 2026-12-18T05:53:45Z
 - **Figuras:**
   - `../puremacro/examples/output/climate_sovereign_debt_risk.png`
 
@@ -89,16 +91,16 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Engle-Granger and Johansen cointegration on a 3-variable simulated system.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.246 s
-- **Última ejecución:** 2026-10-18T23:39:52Z
+- **Tiempo de ejecución:** 1.037 s
+- **Última ejecución:** 2026-12-18T05:53:46Z
 - **Figuras:** ninguna
 
 ### dcc_volatility
 
 - **Descripción:** Engle (2002) DCC: time-varying correlations among three return series.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.813 s
-- **Última ejecución:** 2026-10-18T23:39:55Z
+- **Tiempo de ejecución:** 2.24 s
+- **Última ejecución:** 2026-12-18T05:53:49Z
 - **Figuras:**
   - `../puremacro/examples/output/dcc_volatility.png`
 
@@ -106,8 +108,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** High-dimensional dynamic factor model: Bai-Ng IC + PCA factors.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.106 s
-- **Última ejecución:** 2026-10-18T23:39:56Z
+- **Tiempo de ejecución:** 0.662 s
+- **Última ejecución:** 2026-12-18T05:53:49Z
 - **Figuras:**
   - `../puremacro/examples/output/dfm_bai_ng.png`
 
@@ -115,8 +117,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Single-factor dynamic factor model via the Kalman filter.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.932 s
-- **Última ejecución:** 2026-10-18T23:39:57Z
+- **Tiempo de ejecución:** 0.645 s
+- **Última ejecución:** 2026-12-18T05:53:50Z
 - **Figuras:**
   - `../puremacro/examples/output/dfm_nowcast_kalman.png`
 
@@ -124,40 +126,40 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Callaway-Sant'Anna + Sun-Abraham staggered DiD demo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.518 s
-- **Última ejecución:** 2026-10-18T23:39:58Z
+- **Tiempo de ejecución:** 1.116 s
+- **Última ejecución:** 2026-12-18T05:53:51Z
 - **Figuras:** ninguna
 
 ### diebold_yilmaz_spillover
 
 - **Descripción:** Diebold-Yilmaz (2012) volatility-spillover index on a synthetic 4-variable VAR.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.279 s
-- **Última ejecución:** 2026-10-18T23:40:00Z
+- **Tiempo de ejecución:** 1.018 s
+- **Última ejecución:** 2026-12-18T05:53:52Z
 - **Figuras:** ninguna
 
 ### distributional_trade_ge
 
 - **Descripción:** Synthetic GE tariff experiment with synthetic household groups.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.769 s
-- **Última ejecución:** 2026-10-18T23:48:28Z
+- **Tiempo de ejecución:** 1.399 s
+- **Última ejecución:** 2026-12-18T05:53:54Z
 - **Figuras:** ninguna
 
 ### dsge_ar1_demo
 
 - **Descripción:** Toy AR(1) state-space — demonstrates puremacro.dsge.estimate_dsge.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 55.334 s
-- **Última ejecución:** 2026-10-18T23:40:56Z
+- **Tiempo de ejecución:** 37.062 s
+- **Última ejecución:** 2026-12-18T05:54:31Z
 - **Figuras:** ninguna
 
 ### dsge_markov_switching
 
 - **Descripción:** Markov-Switching DSGE Perturbation: Monetary Policy Regimes & Analytical GIRFs.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.345 s
-- **Última ejecución:** 2026-10-18T23:40:59Z
+- **Tiempo de ejecución:** 1.686 s
+- **Última ejecución:** 2026-12-18T05:54:32Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_markov_switching.png`
 
@@ -165,8 +167,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** DSGE News & Anticipated Shocks Engine: State Augmentation & Variance Decomposition.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.255 s
-- **Última ejecución:** 2026-10-18T23:41:01Z
+- **Tiempo de ejecución:** 1.869 s
+- **Última ejecución:** 2026-12-18T05:54:34Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_news_shocks.png`
 
@@ -174,16 +176,16 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Three-equation New Keynesian model, written as equations rather than matrices.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.674 s
-- **Última ejecución:** 2026-10-18T23:41:02Z
+- **Tiempo de ejecución:** 1.119 s
+- **Última ejecución:** 2026-12-18T05:54:35Z
 - **Figuras:** ninguna
 
 ### dsge_nuts_estimation
 
 - **Descripción:** Bayesian DSGE Estimation via No-U-Turn Sampler (NUTS) Hamiltonian Monte Carlo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 45.685 s
-- **Última ejecución:** 2026-10-18T23:41:48Z
+- **Tiempo de ejecución:** 32.487 s
+- **Última ejecución:** 2026-12-18T05:55:08Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_nuts_autocorr.png`
   - `../puremacro/examples/output/dsge_nuts_estimation.png`
@@ -194,8 +196,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Optimal Monetary Policy: Markov-Perfect Discretion vs LQ Commitment.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.118 s
-- **Última ejecución:** 2026-10-18T23:41:50Z
+- **Tiempo de ejecución:** 1.741 s
+- **Última ejecución:** 2026-12-18T05:55:09Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_optimal_discretion.png`
 
@@ -203,8 +205,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Nonlinear DSGE Particle Filtering with Stochastic Volatility (BPF vs Constant Baseline).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.324 s
-- **Última ejecución:** 2026-10-18T23:41:53Z
+- **Tiempo de ejecución:** 2.12 s
+- **Última ejecución:** 2026-12-18T05:55:12Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_particle_filter_sv.png`
 
@@ -212,8 +214,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Linearised RBC model solved with the Klein (2000) QZ method.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.751 s
-- **Última ejecución:** 2026-10-18T23:41:54Z
+- **Tiempo de ejecución:** 1.59 s
+- **Última ejecución:** 2026-12-18T05:55:13Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_rbc_klein.png`
 
@@ -221,26 +223,50 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** DSGE-VAR Hybrid Estimation & Marginal Data Density Optimization.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.279 s
-- **Última ejecución:** 2026-10-18T23:41:57Z
+- **Tiempo de ejecución:** 2.063 s
+- **Última ejecución:** 2026-12-18T05:55:15Z
 - **Figuras:**
   - `../puremacro/examples/output/dsge_var_estimation.png`
+
+### dsge_workbench
+
+- **Descripción:** Saved DSGE experiments with an independently known AR(1) response.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 1.471 s
+- **Última ejecución:** 2026-12-18T05:55:17Z
+- **Figuras:** ninguna
 
 ### empirical_benchmark_replications
 
 - **Descripción:** Empirical Benchmark Replications: Galí (1999) & Mertens-Ravn (2013).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.674 s
-- **Última ejecución:** 2026-10-18T23:41:59Z
+- **Tiempo de ejecución:** 2.427 s
+- **Última ejecución:** 2026-12-18T05:55:19Z
 - **Figuras:**
   - `../puremacro/examples/output/empirical_benchmark_replications.png`
+
+### equilibrium_branches
+
+- **Descripción:** Trace a stylized fixed-saving growth model and independently check its folds.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 1.481 s
+- **Última ejecución:** 2026-12-18T05:55:21Z
+- **Figuras:** ninguna
+
+### equilibrium_linearization
+
+- **Descripción:** Run shared derivatives: python -m puremacro.examples.equilibrium_linearization --output /tmp/equilibrium-derivatives.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 2.797 s
+- **Última ejecución:** 2026-12-18T05:55:23Z
+- **Figuras:** ninguna
 
 ### exact_diffuse_kalman
 
 - **Descripción:** Exact-diffuse Kalman initialisation (Koopman-Durbin 2003).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.718 s
-- **Última ejecución:** 2026-10-18T23:42:00Z
+- **Tiempo de ejecución:** 0.418 s
+- **Última ejecución:** 2026-12-18T05:55:24Z
 - **Figuras:**
   - `../puremacro/examples/output/exact_diffuse_kalman.png`
 
@@ -248,8 +274,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Live FRED fetch + LP + markdown report — full pipeline.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.667 s
-- **Última ejecución:** 2026-10-18T23:42:02Z
+- **Tiempo de ejecución:** 22.808 s
+- **Última ejecución:** 2026-12-18T05:55:47Z
 - **Figuras:**
   - `../puremacro/examples/output/fetch_fred_demo.png`
 
@@ -257,24 +283,32 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Fiscal policy brief: the US government spending multiplier at two and four years, with and without slack, on Ramey and Zubairy's historical data.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.705 s
-- **Última ejecución:** 2026-11-05T00:48:27Z
+- **Tiempo de ejecución:** 1.629 s
+- **Última ejecución:** 2026-12-18T05:55:48Z
+- **Figuras:** ninguna
+
+### first_brief_sovereign
+
+- **Descripción:** Sovereign-risk policy brief: reentry, income volatility and persistence.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 1.397 s
+- **Última ejecución:** 2026-12-18T05:55:50Z
 - **Figuras:** ninguna
 
 ### first_brief_tariffs
 
 - **Descripción:** Your first policy brief: a 10% US tariff across all modeled Chinese sectors on the bundled OECD ICIO 2019 table, national EV with its price / factor-income / fiscal split, and synthetic household g...
 - **Estado:** PASS
-- **Tiempo de ejecución:** 6.051 s
-- **Última ejecución:** 2026-10-29T05:09:05Z
+- **Tiempo de ejecución:** 12.609 s
+- **Última ejecución:** 2026-12-18T05:56:02Z
 - **Figuras:** ninguna
 
 ### fm_ols_dols_demo
 
 - **Descripción:** Phillips-Hansen FM-OLS and Stock-Watson DOLS vs naive OLS on a known cointegrating DGP.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.643 s
-- **Última ejecución:** 2026-10-18T23:42:03Z
+- **Tiempo de ejecución:** 1.56 s
+- **Última ejecución:** 2026-12-18T05:56:04Z
 - **Figuras:**
   - `../puremacro/examples/output/fm_ols_dols.png`
 
@@ -282,8 +316,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Density-forecast evaluation: PIT, CRPS, KLIC for two competing models.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.464 s
-- **Última ejecución:** 2026-10-18T23:42:05Z
+- **Tiempo de ejecución:** 1.599 s
+- **Última ejecución:** 2026-12-18T05:56:06Z
 - **Figuras:**
   - `../puremacro/examples/output/forecast_density_eval.png`
 
@@ -291,8 +325,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Gali (1999 AER) technology shocks and the hours debate — BQ long-run SVAR on real US data.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.905 s
-- **Última ejecución:** 2026-10-18T23:42:07Z
+- **Tiempo de ejecución:** 2.161 s
+- **Última ejecución:** 2026-12-18T05:56:08Z
 - **Figuras:**
   - `../puremacro/examples/output/gali_1999_hours.png`
 
@@ -300,8 +334,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** GARCH-MIDAS mixed-frequency volatility model (Engle, Ghysels & Sohn 2013).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.672 s
-- **Última ejecución:** 2026-10-18T23:42:08Z
+- **Tiempo de ejecución:** 1.876 s
+- **Última ejecución:** 2026-12-18T05:56:10Z
 - **Figuras:**
   - `../puremacro/examples/output/garch_midas_macro_volatility.png`
 
@@ -309,16 +343,16 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Diebold-Yilmaz spillover with GFEVD: order-invariance demo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.004 s
-- **Última ejecución:** 2026-10-18T23:42:09Z
+- **Tiempo de ejecución:** 1.125 s
+- **Última ejecución:** 2026-12-18T05:56:11Z
 - **Figuras:** ninguna
 
 ### gk_robust_from_gibbs
 
 - **Descripción:** Posterior-aware sign-restriction bands: Giacomini-Kitagawa 2021 fed by ``minnesota_gibbs`` posterior draws.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 4.633 s
-- **Última ejecución:** 2026-10-18T23:42:14Z
+- **Tiempo de ejecución:** 4.923 s
+- **Última ejecución:** 2026-12-18T05:56:16Z
 - **Figuras:**
   - `../puremacro/examples/output/gk_robust_from_gibbs.png`
 
@@ -326,8 +360,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Giacomini-Kitagawa (2021) robust bands vs RWZ posterior bands on a sign-restricted SVAR.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.787 s
-- **Última ejecución:** 2026-10-18T23:42:17Z
+- **Tiempo de ejecución:** 2.926 s
+- **Última ejecución:** 2026-12-18T05:56:19Z
 - **Figuras:**
   - `../puremacro/examples/output/gk_robust_signs.png`
 
@@ -335,8 +369,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Global fiscal stance — sum of signed narrative magnitudes across the homogeneous IV panel, per quarter.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.943 s
-- **Última ejecución:** 2026-10-18T23:42:18Z
+- **Tiempo de ejecución:** 0.769 s
+- **Última ejecución:** 2026-12-18T05:56:19Z
 - **Figuras:**
   - `../puremacro/examples/output/global_fiscal_stance.csv`
   - `../puremacro/examples/output/global_fiscal_stance.png`
@@ -345,8 +379,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Empirical-Bayes hyperparameter search for a Minnesota BVAR (Giannone-Lenza-Primiceri 2015, simplified).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.551 s
-- **Última ejecución:** 2026-10-18T23:42:19Z
+- **Tiempo de ejecución:** 1.481 s
+- **Última ejecución:** 2026-12-18T05:56:21Z
 - **Figuras:**
   - `../puremacro/examples/output/glp_lambda_search.png`
 
@@ -354,8 +388,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Sequence-Space HANK Model Simulation & Multiplier Decomposition.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.219 s
-- **Última ejecución:** 2026-10-18T23:42:22Z
+- **Tiempo de ejecución:** 2.006 s
+- **Última ejecución:** 2026-12-18T05:56:23Z
 - **Figuras:**
   - `../puremacro/examples/output/hank_sequence_space.png`
 
@@ -363,8 +397,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Heterogeneous-Agent New Keynesian (HANK) Sequence-Space Bridge (.mod).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.263 s
-- **Última ejecución:** 2026-10-18T23:42:24Z
+- **Tiempo de ejecución:** 2.06 s
+- **Última ejecución:** 2026-12-18T05:56:25Z
 - **Figuras:**
   - `../puremacro/examples/output/hank_sequence_space_bridge.png`
 
@@ -372,26 +406,50 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Corsi (2009) HAR-RV regression on simulated intra-day returns.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.624 s
-- **Última ejecución:** 2026-10-18T23:42:26Z
+- **Tiempo de ejecución:** 1.343 s
+- **Última ejecución:** 2026-12-18T05:56:27Z
 - **Figuras:**
   - `../puremacro/examples/output/har_realized_vol.png`
+
+### heterogeneous_expectations
+
+- **Descripción:** Dated Gaussian news and present-value New Keynesian forecasts.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 2.185 s
+- **Última ejecución:** 2026-12-18T05:56:29Z
+- **Figuras:** ninguna
 
 ### hfi_gertler_karadi
 
 - **Descripción:** HFI monetary-policy shock: synthetic Gertler-Karadi 2015-style pipeline.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.564 s
-- **Última ejecución:** 2026-10-18T23:42:27Z
+- **Tiempo de ejecución:** 1.476 s
+- **Última ejecución:** 2026-12-18T05:56:30Z
 - **Figuras:**
   - `../puremacro/examples/output/hfi_gertler_karadi.png`
+
+### household_trade_policy
+
+- **Descripción:** ENIGH 2022: food-price exposure and explicitly financed compensation.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 25.642 s
+- **Última ejecución:** 2026-12-18T05:56:56Z
+- **Figuras:** ninguna
+
+### identification_robust_sets
+
+- **Descripción:** Disconnected structural confidence sets and a grid that misses them.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 1.41 s
+- **Última ejecución:** 2026-12-18T05:56:57Z
+- **Figuras:** ninguna
 
 ### kilian_2009_oil
 
 - **Descripción:** Kilian (2009 AER) "Not All Oil Price Shocks Are Alike" — recursive oil-market VAR with historical decomposition.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.686 s
-- **Última ejecución:** 2026-10-18T23:42:30Z
+- **Tiempo de ejecución:** 2.457 s
+- **Última ejecución:** 2026-12-18T05:57:00Z
 - **Figuras:**
   - `../puremacro/examples/output/kilian_2009_oil.png`
 
@@ -399,8 +457,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Lag-augmented LP (Montiel Olea & Plagborg-Møller 2021) vs Newey-West Jordà LP.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.008 s
-- **Última ejecución:** 2026-10-18T23:42:32Z
+- **Tiempo de ejecución:** 1.323 s
+- **Última ejecución:** 2026-12-18T05:57:01Z
 - **Figuras:**
   - `../puremacro/examples/output/la_lp_pmw.png`
 
@@ -408,40 +466,40 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Labor-force transitions demo using the Shimer 2-state fallback.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.415 s
-- **Última ejecución:** 2026-10-18T23:42:33Z
+- **Tiempo de ejecución:** 0.323 s
+- **Última ejecución:** 2026-12-18T05:57:01Z
 - **Figuras:** ninguna
 
 ### lp_asymmetric_tenreyro
 
 - **Descripción:** Tenreyro-Thwaites (2016)-style asymmetric local projection on synthetic data.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.16 s
-- **Última ejecución:** 2026-10-18T23:42:34Z
+- **Tiempo de ejecución:** 0.96 s
+- **Última ejecución:** 2026-12-18T05:57:02Z
 - **Figuras:** ninguna
 
 ### lp_smooth_demo
 
 - **Descripción:** Barnichon-Brownlees (2019) smoothed local projections on synthetic data.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.178 s
-- **Última ejecución:** 2026-10-18T23:42:36Z
+- **Tiempo de ejecución:** 0.963 s
+- **Última ejecución:** 2026-12-18T05:57:04Z
 - **Figuras:** ninguna
 
 ### lwui_wage_demo
 
 - **Descripción:** LWUI-wage demo: labor x uncertainty x wage triple co-occurrence.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.352 s
-- **Última ejecución:** 2026-10-18T23:42:38Z
+- **Tiempo de ejecución:** 0.939 s
+- **Última ejecución:** 2026-12-18T05:57:05Z
 - **Figuras:** ninguna
 
 ### mcmc_diagnostics
 
 - **Descripción:** MCMC convergence diagnostics on a real Gibbs sampler.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.786 s
-- **Última ejecución:** 2026-10-18T23:42:40Z
+- **Tiempo de ejecución:** 1.335 s
+- **Última ejecución:** 2026-12-18T05:57:07Z
 - **Figuras:**
   - `../puremacro/examples/output/mcmc_diagnostics.png`
 
@@ -449,8 +507,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** MIDAS nowcasting: quarterly y on monthly x.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.703 s
-- **Última ejecución:** 2026-10-18T23:42:41Z
+- **Tiempo de ejecución:** 1.205 s
+- **Última ejecución:** 2026-12-18T05:57:08Z
 - **Figuras:**
   - `../puremacro/examples/output/midas_quarterly_monthly.png`
 
@@ -458,16 +516,16 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Bring-your-own-likelihood: Student-t MLE with sandwich SE.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.773 s
-- **Última ejecución:** 2026-10-18T23:42:43Z
+- **Tiempo de ejecución:** 0.852 s
+- **Última ejecución:** 2026-12-18T05:57:09Z
 - **Figuras:** ninguna
 
 ### ms_var_business_cycle
 
 - **Descripción:** Two-regime MSIH MS-VAR for a recession dating exercise.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.063 s
-- **Última ejecución:** 2026-10-18T23:42:45Z
+- **Tiempo de ejecución:** 1.393 s
+- **Última ejecución:** 2026-12-18T05:57:10Z
 - **Figuras:**
   - `../puremacro/examples/output/ms_var_business_cycle.png`
 
@@ -475,8 +533,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Narrative Macroeconomics: Transcripts, Dynamic Topics, Burst Anomalies, and SVARs.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.846 s
-- **Última ejecución:** 2026-10-18T23:42:47Z
+- **Tiempo de ejecución:** 1.709 s
+- **Última ejecución:** 2026-12-18T05:57:12Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_bursts_and_transcripts.png`
 
@@ -484,8 +542,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Custom-corpus pipeline (workflow A): user-supplied texts → keyword scoring → quarterly IV → diagnostics. No network, no LLM.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.434 s
-- **Última ejecución:** 2026-10-18T23:42:48Z
+- **Tiempo de ejecución:** 1.281 s
+- **Última ejecución:** 2026-12-18T05:57:13Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_custom_corpus.png`
 
@@ -493,8 +551,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** G7 narrative-instrument panel demo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.508 s
-- **Última ejecución:** 2026-10-18T23:42:50Z
+- **Tiempo de ejecución:** 42.613 s
+- **Última ejecución:** 2026-12-18T05:57:56Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_g7_panel.png`
 
@@ -502,8 +560,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Build the homogeneous cross-country fiscal-narrative-IV panel.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.764 s
-- **Última ejecución:** 2026-10-18T23:42:52Z
+- **Tiempo de ejecución:** 5.596 s
+- **Última ejecución:** 2026-12-18T05:58:01Z
 - **Figuras:**
   - `../puremacro/examples/output/homogeneous_panel.png`
   - `../puremacro/examples/output/narrative_iv_panel_consumption.csv`
@@ -516,32 +574,32 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Narrative indices demo — assembles all six indices from a synthetic in-process corpus and prints summary statistics.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.244 s
-- **Última ejecución:** 2026-10-18T23:42:53Z
+- **Tiempo de ejecución:** 1.0 s
+- **Última ejecución:** 2026-12-18T05:58:02Z
 - **Figuras:** ninguna
 
 ### narrative_llm_pipeline
 
 - **Descripción:** End-to-end LLM pipeline (workflow C): a small corpus → LLM scoring → ``NarrativeInstrument``.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.99 s
-- **Última ejecución:** 2026-10-18T23:42:54Z
+- **Tiempo de ejecución:** 0.946 s
+- **Última ejecución:** 2026-12-18T05:58:03Z
 - **Figuras:** ninguna
 
 ### narrative_local_llm
 
 - **Descripción:** Run puremacro's narrative LLM features for FREE on a local model.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.999 s
-- **Última ejecución:** 2026-10-18T23:42:55Z
+- **Tiempo de ejecución:** 0.942 s
+- **Última ejecución:** 2026-12-18T05:58:04Z
 - **Figuras:** ninguna
 
 ### narrative_multilingual_live
 
 - **Descripción:** Live multilingual fetch + IMF Article-IV + Google News across the G7 countries plus the IMF and ECB.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.438 s
-- **Última ejecución:** 2026-10-18T23:42:56Z
+- **Tiempo de ejecución:** 115.962 s
+- **Última ejecución:** 2026-12-18T06:00:00Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_multilingual_live.png`
 
@@ -549,8 +607,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Replication-layer demo (workflow B): Ramey (2011) defense-news narrative instrument → ``proxy_svar`` on a small US-style VAR → spending-multiplier-style IRF.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.808 s
-- **Última ejecución:** 2026-10-18T23:42:58Z
+- **Tiempo de ejecución:** 2.165 s
+- **Última ejecución:** 2026-12-18T06:00:03Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_ramey_2011.png`
 
@@ -558,8 +616,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Replication-layer demo (workflow B): Romer-Romer (2010) US tax narrative shocks → comparison against the Ramey defense-news series.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.478 s
-- **Última ejecución:** 2026-10-18T23:43:00Z
+- **Tiempo de ejecución:** 1.613 s
+- **Última ejecución:** 2026-12-18T06:00:04Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_rr_vs_ramey.png`
 
@@ -567,8 +625,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Narrative sign restrictions (Antolín-Díaz & Rubio-Ramírez 2018) — the October 1979 Volcker episode as an identification input.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.75 s
-- **Última ejecución:** 2026-10-18T23:43:02Z
+- **Tiempo de ejecución:** 1.88 s
+- **Última ejecución:** 2026-12-18T06:00:06Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_sign_adrr.png`
 
@@ -576,8 +634,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Link a user's US narrative-instrument series to the canonical published instruments: Ramey (2011) defense news, Romer-Romer (2010) exogenous tax, Mertens-Ravn (2013) unanticipated tax.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.86 s
-- **Última ejecución:** 2026-10-18T23:43:04Z
+- **Tiempo de ejecución:** 1.974 s
+- **Última ejecución:** 2026-12-18T06:00:08Z
 - **Figuras:**
   - `../puremacro/examples/output/narrative_us_canonical_compare.png`
 
@@ -585,8 +643,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** SVAR identification by non-Gaussianity (Lanne-Meitz-Saikkonen 2017).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.254 s
-- **Última ejecución:** 2026-10-18T23:43:05Z
+- **Tiempo de ejecución:** 1.363 s
+- **Última ejecución:** 2026-12-18T06:00:10Z
 - **Figuras:**
   - `../puremacro/examples/output/non_gaussian_svar.png`
 
@@ -594,8 +652,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Mixed-Frequency GDP Nowcasting & News Decomposition.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.636 s
-- **Última ejecución:** 2026-10-18T23:43:06Z
+- **Tiempo de ejecución:** 1.673 s
+- **Última ejecución:** 2026-12-18T06:00:11Z
 - **Figuras:**
   - `../puremacro/examples/output/nowcasting_gdp_news.png`
 
@@ -603,8 +661,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** High-Dimensional Penalized Macroeconomic Forecasting.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.565 s
-- **Última ejecución:** 2026-10-18T23:43:08Z
+- **Tiempo de ejecución:** 1.577 s
+- **Última ejecución:** 2026-12-18T06:00:13Z
 - **Figuras:**
   - `../puremacro/examples/output/penalized_macro_forecasting.png`
 
@@ -612,8 +670,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Posterior-predictive fan chart from BVAR Gibbs draws.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.34 s
-- **Última ejecución:** 2026-10-18T23:43:09Z
+- **Tiempo de ejecución:** 1.384 s
+- **Última ejecución:** 2026-12-18T06:00:14Z
 - **Figuras:**
   - `../puremacro/examples/output/posterior_predictive_fan.png`
 
@@ -621,8 +679,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Ramey-Zubairy (2018 JPE) spending multipliers — LP-IV with military news shocks on 126 years of US data.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.443 s
-- **Última ejecución:** 2026-10-18T23:43:12Z
+- **Tiempo de ejecución:** 1.707 s
+- **Última ejecución:** 2026-12-18T06:00:16Z
 - **Figuras:**
   - `../puremacro/examples/output/ramey_zubairy_2018_multipliers.png`
 
@@ -630,8 +688,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** End-to-end regime workflow: Bai-Perron breaks → regime indicator → regime-conditional LP.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 2.042 s
-- **Última ejecución:** 2026-10-18T23:43:14Z
+- **Tiempo de ejecución:** 2.062 s
+- **Última ejecución:** 2026-12-18T06:00:18Z
 - **Figuras:**
   - `../puremacro/examples/output/regime_workflow.png`
 
@@ -639,40 +697,80 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Render LP and IRF results as Markdown / LaTeX tables ready to drop into a paper or a Quarto / Jupyter notebook on iPad.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.997 s
-- **Última ejecución:** 2026-10-18T23:43:15Z
+- **Tiempo de ejecución:** 1.011 s
+- **Última ejecución:** 2026-12-18T06:00:19Z
+- **Figuras:** ninguna
+
+### scf_aiyagari
+
+- **Descripción:** Aiyagari (1994) calibrated to the Survey of Consumer Finances.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 39.781 s
+- **Última ejecución:** 2026-12-18T06:01:00Z
 - **Figuras:** ninguna
 
 ### shock_atlas_demo
 
 - **Descripción:** Shock-atlas registry demo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.964 s
-- **Última ejecución:** 2026-10-18T23:43:18Z
+- **Tiempo de ejecución:** 0.866 s
+- **Última ejecución:** 2026-12-18T06:01:01Z
 - **Figuras:** ninguna
 
 ### sigma_decomposition
 
 - **Descripción:** SigmaObject volatility decomposition — Python equivalent of ``MASTER_VolatilityDecomposition_Labor.m``.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.981 s
-- **Última ejecución:** 2026-10-18T23:43:19Z
+- **Tiempo de ejecución:** 0.966 s
+- **Última ejecución:** 2026-12-18T06:01:02Z
 - **Figuras:** ninguna
 
 ### sign_restrictions_uhlig
 
 - **Descripción:** Uhlig (2005)-style sign-restricted SVAR on a synthetic 3-variable DGP.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.075 s
-- **Última ejecución:** 2026-10-18T23:43:20Z
+- **Tiempo de ejecución:** 1.002 s
+- **Última ejecución:** 2026-12-18T06:01:03Z
+- **Figuras:** ninguna
+
+### simulation_aware_smm
+
+- **Descripción:** Simulation uncertainty in a Gaussian mean fit, with AR(1)/Markov checks.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 1.194 s
+- **Última ejecución:** 2026-12-18T06:01:04Z
+- **Figuras:** ninguna
+
+### sovereign_adaptation
+
+- **Descripción:** Synthetic adaptation/debt choices, joint grid refinement and domain checks.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 10.189 s
+- **Última ejecución:** 2026-12-18T06:01:14Z
+- **Figuras:** ninguna
+
+### sovereign_banking
+
+- **Descripción:** Synthetic three-date sovereign-bank equilibria and separately labelled stress.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 3.767 s
+- **Última ejecución:** 2026-12-18T06:01:18Z
+- **Figuras:** ninguna
+
+### sovereign_own_data_brief
+
+- **Descripción:** Own-data sovereign default risk, fiscal reaction, and stochastic DSA brief.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 2.701 s
+- **Última ejecución:** 2026-12-18T06:01:21Z
 - **Figuras:** ninguna
 
 ### spectral_business_cycle
 
 - **Descripción:** Spectral analysis of a synthetic business-cycle-style series.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.686 s
-- **Última ejecución:** 2026-10-18T23:43:21Z
+- **Tiempo de ejecución:** 0.405 s
+- **Última ejecución:** 2026-12-18T06:01:21Z
 - **Figuras:**
   - `../puremacro/examples/output/spectral_business_cycle.png`
 
@@ -680,16 +778,24 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Empirical LPs -> joint sampling covariance -> a three-equation NK model.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.688 s
-- **Última ejecución:** 2026-10-18T23:43:23Z
+- **Tiempo de ejecución:** 1.778 s
+- **Última ejecución:** 2026-12-18T06:01:23Z
+- **Figuras:** ninguna
+
+### study_workflows
+
+- **Descripción:** Three offline workflow templates with recorded assumptions and inputs.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 1.69 s
+- **Última ejecución:** 2026-12-18T06:01:25Z
 - **Figuras:** ninguna
 
 ### svariv_mertens_ravn
 
 - **Descripción:** Mertens-Ravn (2013)-style proxy-SVAR replication on synthetic data.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.372 s
-- **Última ejecución:** 2026-10-18T23:43:24Z
+- **Tiempo de ejecución:** 1.31 s
+- **Última ejecución:** 2026-12-18T06:01:26Z
 - **Figuras:**
   - `../puremacro/examples/output/svariv_mertens_ravn_irf.png`
 
@@ -697,8 +803,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Synthetic control on a simulated treatment.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.958 s
-- **Última ejecución:** 2026-10-18T23:43:25Z
+- **Tiempo de ejecución:** 0.922 s
+- **Última ejecución:** 2026-12-18T06:01:27Z
 - **Figuras:**
   - `../puremacro/examples/output/synthetic_control.png`
 
@@ -706,17 +812,41 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Synthetic Difference-in-Differences causal policy evaluation (Arkhangelsky et al. 2021).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.783 s
-- **Última ejecución:** 2026-10-18T23:43:27Z
+- **Tiempo de ejecución:** 1.639 s
+- **Última ejecución:** 2026-12-18T06:01:29Z
 - **Figuras:**
   - `../puremacro/examples/output/synthetic_did_prop99.png`
+
+### tariff_composite_lab
+
+- **Descripción:** Comparative composite tariff and household distributional policy lab.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 30.876 s
+- **Última ejecución:** 2026-12-18T06:01:59Z
+- **Figuras:** ninguna
+
+### trade_adjustment_households
+
+- **Descripción:** Conditional supplier adjustment linked to observed ENIGH household baskets.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 11.86 s
+- **Última ejecución:** 2026-12-18T06:02:11Z
+- **Figuras:** ninguna
+
+### trade_reallocation
+
+- **Descripción:** Illustrative joint trade transition with three real adjustment costs.
+- **Estado:** PASS
+- **Tiempo de ejecución:** 12.191 s
+- **Última ejecución:** 2026-12-18T06:02:24Z
+- **Figuras:** ninguna
 
 ### tvar_threshold_demo
 
 - **Descripción:** Self-exciting threshold VAR: regime-dependent dynamics.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.585 s
-- **Última ejecución:** 2026-10-18T23:43:28Z
+- **Tiempo de ejecución:** 1.436 s
+- **Última ejecución:** 2026-12-18T06:02:25Z
 - **Figuras:**
   - `../puremacro/examples/output/tvar_threshold.png`
 
@@ -724,8 +854,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Threshold cointegration / TVECM demo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 1.285 s
-- **Última ejecución:** 2026-10-18T23:43:30Z
+- **Tiempo de ejecución:** 1.435 s
+- **Última ejecución:** 2026-12-18T06:02:26Z
 - **Figuras:**
   - `../puremacro/examples/output/tvecm.png`
 
@@ -733,8 +863,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Time-varying-parameter VAR (Primiceri-style FFBS Gibbs).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 3.758 s
-- **Última ejecución:** 2026-10-18T23:43:34Z
+- **Tiempo de ejecución:** 3.317 s
+- **Última ejecución:** 2026-12-18T06:02:30Z
 - **Figuras:**
   - `../puremacro/examples/output/tvp_var.png`
 
@@ -742,8 +872,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** TVP-VAR with stochastic volatility (Primiceri 2005, KSC sampler).
 - **Estado:** PASS
-- **Tiempo de ejecución:** 5.524 s
-- **Última ejecución:** 2026-10-18T23:43:39Z
+- **Tiempo de ejecución:** 5.07 s
+- **Última ejecución:** 2026-12-18T06:02:35Z
 - **Figuras:**
   - `../puremacro/examples/output/tvp_var_sv.png`
 
@@ -751,16 +881,16 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Are GDP revisions news or noise? A cross-country answer.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 33.729 s
-- **Última ejecución:** 2026-10-18T23:49:22Z
+- **Tiempo de ejecución:** 41.042 s
+- **Última ejecución:** 2026-12-18T06:03:16Z
 - **Figuras:** ninguna
 
 ### vintage_revisions
 
 - **Descripción:** Real-time vintages and forecast revisions.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.831 s
-- **Última ejecución:** 2026-10-18T23:43:45Z
+- **Tiempo de ejecución:** 1.035 s
+- **Última ejecución:** 2026-12-18T06:03:17Z
 - **Figuras:**
   - `../puremacro/examples/output/vintage_revisions.png`
 
@@ -768,8 +898,8 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Adrian-Boyarchenko-Giannone (2019) vulnerable-growth demo.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 56.654 s
-- **Última ejecución:** 2026-10-18T23:44:42Z
+- **Tiempo de ejecución:** 73.163 s
+- **Última ejecución:** 2026-12-18T06:04:30Z
 - **Figuras:**
   - `../puremacro/examples/output/vulnerable_growth.png`
 
@@ -777,20 +907,20 @@ Generado: 2026-11-05T00:48:27Z
 
 - **Descripción:** Wavelet variance decomposition of a synthetic GDP-like series.
 - **Estado:** PASS
-- **Tiempo de ejecución:** 0.632 s
-- **Última ejecución:** 2026-10-18T23:44:42Z
+- **Tiempo de ejecución:** 0.794 s
+- **Última ejecución:** 2026-12-18T06:04:31Z
 - **Figuras:**
   - `../puremacro/examples/output/wavelet_business_cycle.png`
 
-## SKIP (8)
+## SKIP (7)
 
 ### asset_composition_dynamics
 
 - **Descripción:** Investment composition over time, per country, from the augmented asset-breakdown panel.
 - **Estado:** SKIP
 - **Motivo:** local data file missing
-- **Tiempo de ejecución:** 0.738 s
-- **Última ejecución:** 2026-10-18T23:39:35Z
+- **Tiempo de ejecución:** 0.434 s
+- **Última ejecución:** 2026-12-18T05:53:34Z
 - **Figuras:** ninguna
 
 ### bloom2009
@@ -798,8 +928,8 @@ Generado: 2026-11-05T00:48:27Z
 - **Descripción:** Bloom (2009)-style uncertainty-shock VAR replication on quarterly USA data.
 - **Estado:** SKIP
 - **Motivo:** local data file missing
-- **Tiempo de ejecución:** 2.231 s
-- **Última ejecución:** 2026-10-18T23:39:40Z
+- **Tiempo de ejecución:** 1.109 s
+- **Última ejecución:** 2026-12-18T05:53:37Z
 - **Figuras:** ninguna
 
 ### caldara_iacoviello
@@ -807,8 +937,8 @@ Generado: 2026-11-05T00:48:27Z
 - **Descripción:** Caldara-Iacoviello (2022)-style geopolitical-risk shock VAR on USA quarterly data.
 - **Estado:** SKIP
 - **Motivo:** local data file missing
-- **Tiempo de ejecución:** 1.707 s
-- **Última ejecución:** 2026-10-18T23:39:45Z
+- **Tiempo de ejecución:** 1.417 s
+- **Última ejecución:** 2026-12-18T05:53:40Z
 - **Figuras:** ninguna
 
 ### govt_vs_private_investment
@@ -816,8 +946,8 @@ Generado: 2026-11-05T00:48:27Z
 - **Descripción:** Government vs private investment shares from the augmented panel.
 - **Estado:** SKIP
 - **Motivo:** local data file missing
-- **Tiempo de ejecución:** 0.377 s
-- **Última ejecución:** 2026-10-18T23:42:20Z
+- **Tiempo de ejecución:** 0.33 s
+- **Última ejecución:** 2026-12-18T05:56:21Z
 - **Figuras:** ninguna
 
 ### lp_panel_dk
@@ -825,8 +955,8 @@ Generado: 2026-11-05T00:48:27Z
 - **Descripción:** Panel local projection of GDP on uncertainty with Driscoll-Kraay SE.
 - **Estado:** SKIP
 - **Motivo:** local data file missing
-- **Tiempo de ejecución:** 1.474 s
-- **Última ejecución:** 2026-10-18T23:42:35Z
+- **Tiempo de ejecución:** 0.999 s
+- **Última ejecución:** 2026-12-18T05:57:03Z
 - **Figuras:** ninguna
 
 ### narrative_event_study
@@ -835,7 +965,7 @@ Generado: 2026-11-05T00:48:27Z
 - **Estado:** SKIP
 - **Motivo:** requires local narrative-IV panel + MAV wedges file (not shipped)
 - **Tiempo de ejecución:** 0.0 s
-- **Última ejecución:** 2026-10-18T23:42:48Z
+- **Última ejecución:** 2026-12-18T05:57:13Z
 - **Figuras:** ninguna
 
 ### narrative_panel_lp
@@ -843,15 +973,6 @@ Generado: 2026-11-05T00:48:27Z
 - **Descripción:** Cross-country fiscal-multiplier panel local projection using the homogeneous narrative-IV panel as the shock series and the wedges-panel RGDP as the outcome.
 - **Estado:** SKIP
 - **Motivo:** local data file missing
-- **Tiempo de ejecución:** 0.329 s
-- **Última ejecución:** 2026-10-18T23:42:57Z
-- **Figuras:** ninguna
-
-### scf_aiyagari
-
-- **Descripción:** Aiyagari (1994) calibrated to the Survey of Consumer Finances.
-- **Estado:** SKIP
-- **Motivo:** network unavailable
-- **Tiempo de ejecución:** 1.193 s
-- **Última ejecución:** 2026-10-18T23:43:17Z
+- **Tiempo de ejecución:** 0.402 s
+- **Última ejecución:** 2026-12-18T06:00:01Z
 - **Figuras:** ninguna

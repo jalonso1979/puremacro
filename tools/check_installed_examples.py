@@ -20,6 +20,7 @@ import zipfile
 SMOKE = r'''
 import hashlib
 import importlib.metadata
+from importlib.resources import files
 import json
 from pathlib import Path
 import socket
@@ -38,6 +39,21 @@ def offline(*args, **kwargs):
 socket.create_connection = offline
 socket.socket.connect = offline
 socket.getaddrinfo = offline
+
+# Exercise the wheel's Bellman file and the Dynare equations linked by a .pm companion.
+growth = files('puremacro.dp').joinpath('_examples', 'growth.mod')
+solution = puremacro.load(growth, params={'nodes': 101}).solve()
+solution.validate(required=['optimality'], strict=True)
+print('PASS: installed growth model and discrete Bellman optimality', flush=True)
+
+companion = files('puremacro.dsge').joinpath('_references', 'planner_floor.pm')
+bounded = puremacro.load(companion).compare(audit_tol=.002, strict=True)
+bounded.validate(required=['kkt'], strict=True)
+# Full depreciation and log utility give an exact policy on either side of the floor.
+capital = np.array([.05, .4])
+exact = np.maximum(.15, .36 * .95 * capital**.36)
+np.testing.assert_allclose(bounded.global_solution(capital[:, None])[:, 0], exact, atol=.002, rtol=0)
+print('PASS: installed Dynare companion, KKT conditions and capital floor', flush=True)
 
 from puremacro.examples.exact_diffuse_kalman import run_demo
 kalman = run_demo()

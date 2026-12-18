@@ -74,10 +74,11 @@ The 116-case validation gallery (16 subsystems, all passing) contains 63 interna
 them on the bundled trade table (world totals, column balance and the base
 equilibrium); see [the validation gallery](VALIDATION.md). Separately, the
 [examples gallery](examples_gallery.md) ledger (`docs/examples_gallery.json`,
-generated 2026-11-05) tracks 95 recorded example checks (86 passing, 8 skipped,
-and 1 documented failure on `romer_romer_2010_replication`); newer examples
-added through 6.7.0 remain covered by unit tests until that JSON ledger is
-re-rendered. It has multiple tolerance classes. Most trade evidence lives in the
+generated 2026-12-18) tracks 110 recorded example checks (102 passing, 7 skipped,
+and 1 documented failure on `romer_romer_2010_replication`). The [published
+comparison](research_benchmarks.md) retains the t statistic discrepancy.
+Every public example has an entry.
+It has multiple tolerance classes. Most trade evidence lives in the
 trade tests listed above, not in the gallery. The gallery does not certify every
 feature, every backend or every deployment.
 
