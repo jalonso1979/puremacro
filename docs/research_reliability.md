@@ -5,6 +5,8 @@ models and policy applications**, then **teaching and usability**.
 
 ## Published corrections and current release
 
+[Version 7.1.0 on PyPI](https://pypi.org/project/puremacro/7.1.0/) was published on 2026-12-19 (UTC). The [validation guide](model_validation.md) compares on-grid optimality with the change in policy under grid refinement. Review [Dynare timing changes](1.0_path.md) before repeating an estimation.
+
 Version **7.0.0** (published to [PyPI](https://pypi.org/project/puremacro/7.0.0/) on 2026-12-06) succeeds published versions 6.7.0 (2026-12-01), 6.6.0 (2026-11-15), 6.5.0 (2026-11-14), 6.4.0 (2026-11-12), 6.3.0 (2026-11-10), 6.2.0
 and 6.1.0 (published to PyPI on 2026-11-03 after 6.0.1 on 2026-10-29),
 incorporating the corrections below and those recorded in the

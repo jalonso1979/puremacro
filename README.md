@@ -19,7 +19,7 @@ python -m pip install puremacro
 
 **Citing PureMacro**
 
-For 7.1.0, use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) and name the version in your paper. If you used 6.7.0, cite that release as follows.
+For 7.1.0, use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/v7.1.0/CITATION.cff) and name the version in your paper. If you used 6.7.0, cite that release as follows.
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 6.7.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
 
@@ -33,7 +33,7 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Version guide:** This documentation covers **7.1.0**. Check [PyPI](https://pypi.org/project/puremacro/) for available releases. To reproduce these examples, use `python -m pip install puremacro==7.1.0` or run `python -m pip install .` from the root of this source tree.
+**Status checked 2026-12-19:** **7.1.0** is published on [PyPI](https://pypi.org/project/puremacro/7.1.0/). Install with `python -m pip install puremacro==7.1.0`.
 
 **New in 7.1.0.** [Compare four solution methods](docs/methods_lab.md) and [check accuracy](docs/model_validation.md) as you refine the grid. If your Dynare file uses `predetermined_variables`, review any manual timing adjustments made for earlier versions and [check the responses](docs/dsge_parity_surface.md).
 

@@ -5,6 +5,8 @@ aplicaciones de política**, y finalmente **docencia y facilidad de uso**.
 
 ## Correcciones publicadas y versión actual
 
+La [versión 7.1.0 en PyPI](https://pypi.org/project/puremacro/7.1.0/) se publicó el 2026-12-19 (UTC). La [guía de validación](model_validation.md) compara el error de optimalidad en la malla con la variación de la política al refinarla. Consulte los [cambios de convención temporal de Dynare](1.0_path.md) antes de repetir una estimación.
+
 La versión **7.0.0** (publicada en [PyPI](https://pypi.org/project/puremacro/7.0.0/) el 2026-12-06) sucede a las versiones publicadas 6.7.0 (2026-12-01), 6.6.0 (2026-11-15), 6.5.0 (2026-11-14), 6.4.0 (2026-11-12), 6.3.0
 (2026-11-10), 6.2.0 y 6.1.0 (publicada en PyPI el 2026-11-03 tras la 6.0.1 del
 2026-10-29), incorporando las correcciones siguientes y las registradas en el

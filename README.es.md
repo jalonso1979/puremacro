@@ -20,7 +20,7 @@ python -m pip install puremacro
 
 **Cómo citar PureMacro**
 
-Para 7.1.0 use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) e indique la versión utilizada. Para 6.7.0, la referencia es la siguiente.
+Para 7.1.0 use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/v7.1.0/CITATION.cff) e indique la versión utilizada. Para 6.7.0, la referencia es la siguiente.
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (versión 6.7.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
 
@@ -34,7 +34,7 @@ Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-**Guía de versiones:** Esta documentación corresponde a **7.1.0**. Consulte las versiones disponibles en [PyPI](https://pypi.org/project/puremacro/). Para reproducir los ejemplos con esta versión, use `python -m pip install puremacro==7.1.0` o ejecute `python -m pip install .` desde la raíz del código fuente.
+**Estado comprobado 2026-12-19:** **7.1.0** está publicada en [PyPI](https://pypi.org/project/puremacro/7.1.0/). Instale con `python -m pip install puremacro==7.1.0`.
 
 **Novedades de 7.1.0.** [Compare cuatro métodos](docs/es/methods_lab.md) y [compruebe la precisión](docs/es/model_validation.md) al refinar la malla. Si su archivo de Dynare usa `predetermined_variables`, retire cualquier ajuste manual que compensara el tratamiento anterior de las fechas y [verifique las respuestas](docs/es/dsge_parity_surface.md).
 
