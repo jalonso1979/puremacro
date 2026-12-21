@@ -6,7 +6,7 @@ models and policy applications**, then **teaching and usability**.
 ## Recheck two DSGE results before using 7.1.0 estimates
 
 These numerical errors were reproduced in 7.1.0. They may also affect older
-versions. The fixes are in the 7.1.1 source candidate. Record your package
+versions. Version 7.1.1 corrects both errors. Record your package
 version and rerun affected models from their original files.
 
 - **Correlated innovations.** If the shock covariance has off-diagonal

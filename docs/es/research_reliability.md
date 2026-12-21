@@ -6,8 +6,7 @@ aplicaciones de política**, y finalmente **docencia y facilidad de uso**.
 ## Revise dos resultados DSGE antes de usar estimaciones de la versión 7.1.0
 
 Reprodujimos estos errores numéricos en la versión 7.1.0. También podrían
-afectar versiones anteriores. El código candidato para 7.1.1 incluye las
-correcciones. Registre la versión del paquete y vuelva a resolver los modelos
+afectar versiones anteriores. La versión 7.1.1 corrige ambos errores. Registre la versión del paquete y vuelva a resolver los modelos
 afectados desde sus archivos originales.
 
 - **Innovaciones correlacionadas.** Si hay covarianzas distintas de cero
