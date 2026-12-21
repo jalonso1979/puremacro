@@ -18,16 +18,16 @@ python -m pip install puremacro
 
 | Start with your task | First steps |
 |---|---|
-| **Cite the software** | Use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/v7.1.0/CITATION.cff) for 7.1.0. If you used PureMacro 6.7.0, copy or export the [citation for this release](https://doi.org/10.5281/zenodo.24791178). |
+| **Cite the software** | Use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/v7.1.1/CITATION.cff) for 7.1.1. If you used PureMacro 6.7.0, copy or export the [citation for this release](https://doi.org/10.5281/zenodo.24791178). |
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](first_brief_fiscal.md), or a shock response with the [quickstart](quickstart.md); then explore [data sources](micro_data.md) and [research workflows](research_workflows.md). |
 | **Solve dynamic models** | [13 chapters and three extensions with runnable notebooks](dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. [Compare four methods](methods_lab.md) · [Validate a model](model_validation.md) |
 | **Simulate policy** | Declare a household model with [dynamic programming](dp.md), study [monetary transmission](monetary_transmission.md), or build a [trade counterfactual](trade_accounting.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-**Version guide:** This branch contains the source for **7.1.1**. See [which DSGE results to recompute](research_reliability.md). Check [PyPI](https://pypi.org/project/puremacro/) for published versions.
+**Status checked 2026-12-21:** **7.1.1** is published on [PyPI](https://pypi.org/project/puremacro/7.1.1/). Install with `python -m pip install puremacro==7.1.1`.
 
-To test the fixes, run `python -m pip install .` from this checkout in a fresh environment. To reproduce the previous release, use `python -m pip install puremacro==7.1.0`.
+If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](research_reliability.md).
 
 **New in 7.1.0.** [Compare four solution methods](methods_lab.md) and [check accuracy](model_validation.md) as you refine the grid. If your Dynare file uses `predetermined_variables`, review any manual timing adjustments made for earlier versions and [check the responses](dsge_parity_surface.md).
 

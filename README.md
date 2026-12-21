@@ -19,7 +19,7 @@ python -m pip install puremacro
 
 **Citing PureMacro**
 
-For 7.1.0, use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/v7.1.0/CITATION.cff) and name the version in your paper. If you used 6.7.0, cite that release as follows.
+For 7.1.1, use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/v7.1.1/CITATION.cff) and name the version in your paper. If you used 6.7.0, cite that release as follows.
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 6.7.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
 
@@ -33,9 +33,9 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Version guide:** This branch contains the source for **7.1.1**. See [which DSGE results to recompute](docs/research_reliability.md). Check [PyPI](https://pypi.org/project/puremacro/) for published versions.
+**Status checked 2026-12-21:** **7.1.1** is published on [PyPI](https://pypi.org/project/puremacro/7.1.1/). Install with `python -m pip install puremacro==7.1.1`.
 
-To test the fixes, run `python -m pip install .` from this checkout in a fresh environment. To reproduce the previous release, use `python -m pip install puremacro==7.1.0`.
+If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](docs/research_reliability.md).
 
 **New in 7.1.0.** [Compare four solution methods](docs/methods_lab.md) and [check accuracy](docs/model_validation.md) as you refine the grid. If your Dynare file uses `predetermined_variables`, review any manual timing adjustments made for earlier versions and [check the responses](docs/dsge_parity_surface.md).
 
@@ -1201,7 +1201,7 @@ command that rebuilds the file, ships as `puremacro/trade/_datafiles/SOURCES.md`
 
 ## Status
 
-The **7.1.0 source tree** includes `puremacro.trade` and its MRIO modules, restored in
+The **7.1.1 source tree** includes `puremacro.trade` and its MRIO modules, restored in
 5.2.0, plus the additions and fixes listed in the [changelog](CHANGELOG.md).
 For published distributions, check [PyPI](https://pypi.org/project/puremacro/).
 Release 4.8.1 is the last one with the research

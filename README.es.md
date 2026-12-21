@@ -20,7 +20,7 @@ python -m pip install puremacro
 
 **Cómo citar PureMacro**
 
-Para 7.1.0 use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/v7.1.0/CITATION.cff) e indique la versión utilizada. Para 6.7.0, la referencia es la siguiente.
+Para 7.1.1 use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/v7.1.1/CITATION.cff) e indique la versión utilizada. Para 6.7.0, la referencia es la siguiente.
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (versión 6.7.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
 
@@ -34,9 +34,9 @@ Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-**Guía de versiones:** El código fuente de esta rama corresponde a **7.1.1**. Revise [qué resultados DSGE debe recalcular](docs/es/research_reliability.md). Consulte las versiones publicadas en [PyPI](https://pypi.org/project/puremacro/).
+**Estado comprobado 2026-12-21:** **7.1.1** está publicada en [PyPI](https://pypi.org/project/puremacro/7.1.1/). Instálela con `python -m pip install puremacro==7.1.1`.
 
-Para probar las correcciones, ejecute `python -m pip install .` desde la raíz de esta rama en un entorno nuevo. Para reproducir la versión anterior, use `python -m pip install puremacro==7.1.0`.
+Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](docs/es/research_reliability.md).
 
 **Novedades de 7.1.0.** [Compare cuatro métodos](docs/es/methods_lab.md) y [compruebe la precisión](docs/es/model_validation.md) al refinar la malla. Si su archivo de Dynare usa `predetermined_variables`, retire cualquier ajuste manual que compensara el tratamiento anterior de las fechas y [verifique las respuestas](docs/es/dsge_parity_surface.md).
 
@@ -921,7 +921,7 @@ verificación y la orden que reconstruye el archivo, se distribuye como
 
 ## Estado
 
-El **código fuente 7.1.0** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
+El **código fuente 7.1.1** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
 en 5.2.0, junto con las adiciones y correcciones del
 [historial de cambios](CHANGELOG.md). Instale la
 [distribución disponible en PyPI](https://pypi.org/project/puremacro/). La versión 4.8.1 es la última con los estudios de investigación
