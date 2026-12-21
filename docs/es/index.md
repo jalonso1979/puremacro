@@ -25,7 +25,9 @@ python -m pip install puremacro
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |
 
-**Estado comprobado 2026-12-19:** **7.1.0** está publicada en [PyPI](https://pypi.org/project/puremacro/7.1.0/). Instale con `python -m pip install puremacro==7.1.0`.
+**Guía de versiones:** El código fuente de esta rama corresponde a **7.1.1**. Revise [qué resultados DSGE debe recalcular](research_reliability.md). Consulte las versiones publicadas en [PyPI](https://pypi.org/project/puremacro/).
+
+Para probar las correcciones, ejecute `python -m pip install .` desde la raíz de esta rama en un entorno nuevo. Para reproducir la versión anterior, use `python -m pip install puremacro==7.1.0`.
 
 **Novedades de 7.1.0.** [Compare cuatro métodos](methods_lab.md) y [compruebe la precisión](model_validation.md) al refinar la malla. Si su archivo de Dynare usa `predetermined_variables`, retire cualquier ajuste manual que compensara el tratamiento anterior de las fechas y [verifique las respuestas](dsge_parity_surface.md).
 

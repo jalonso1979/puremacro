@@ -33,7 +33,9 @@ For a reference to the project across releases, use the [DOI for all versions](h
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Status checked 2026-12-19:** **7.1.0** is published on [PyPI](https://pypi.org/project/puremacro/7.1.0/). Install with `python -m pip install puremacro==7.1.0`.
+**Version guide:** This branch contains the source for **7.1.1**. See [which DSGE results to recompute](docs/research_reliability.md). Check [PyPI](https://pypi.org/project/puremacro/) for published versions.
+
+To test the fixes, run `python -m pip install .` from this checkout in a fresh environment. To reproduce the previous release, use `python -m pip install puremacro==7.1.0`.
 
 **New in 7.1.0.** [Compare four solution methods](docs/methods_lab.md) and [check accuracy](docs/model_validation.md) as you refine the grid. If your Dynare file uses `predetermined_variables`, review any manual timing adjustments made for earlier versions and [check the responses](docs/dsge_parity_surface.md).
 
