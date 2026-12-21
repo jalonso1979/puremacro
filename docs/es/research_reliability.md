@@ -3,6 +3,35 @@
 El orden acordado es **fiabilidad y replicaciones**, después **modelos y
 aplicaciones de política**, y finalmente **docencia y facilidad de uso**.
 
+## Revise dos resultados DSGE antes de usar estimaciones de la versión 7.1.0
+
+Reprodujimos estos errores numéricos en la versión 7.1.0. También podrían
+afectar versiones anteriores. El código candidato para 7.1.1 incluye las
+correcciones. Registre la versión del paquete y vuelva a resolver los modelos
+afectados desde sus archivos originales.
+
+- **Innovaciones correlacionadas.** Si hay covarianzas distintas de cero
+  entre choques, recalcule las respuestas de `stoch_simul` y las
+  descomposiciones de varianza del modelo. Antes podían usarse solo las
+  desviaciones estándar marginales. En los órdenes 1 a 3 se aplica cada
+  columna del factor inferior de Cholesky en el orden de `varexo`. Con dos
+  desviaciones estándar de 0.007 y correlación de 0.66, el primer impulso
+  mueve la segunda innovación en 0.00462. Las participaciones se calculan
+  con la solución de primer orden. Use `irf(shock, size=...)` para mover
+  una sola innovación. La función independiente `compute_fevd` sigue
+  requiriendo una matriz de covarianzas diagonal.
+- **Expectativas no lineales a más de un periodo.** Recalcule las soluciones
+  estocásticas de segundo y tercer orden con expresiones como `x(+2)^2` o
+  `x(+2)*y(+2)`. Pronosticar los factores por separado podía eliminar
+  varianzas o covarianzas condicionales. Para un AR(1) estacionario de media
+  cero, persistencia 0.5 y desviación estándar de la innovación de 0.1,
+  la media incondicional del pronóstico de `x(+2)^2` debe ser
+  `0.1^2/(1-0.5^2)`, cerca de 0.013333. La versión 7.1.0 daba 0.003333.
+  Compare las variables económicas por nombre porque los auxiliares pueden
+  cambiar. Las expresiones conjuntas admiten adelantos de hasta 64 periodos.
+  Los adelantos lineales y los comandos explícitos de previsión perfecta
+  conservan su convención temporal.
+
 ## Correcciones publicadas y versión actual
 
 La [versión 7.1.0 en PyPI](https://pypi.org/project/puremacro/7.1.0/) se publicó el 2026-12-19 (UTC). La [guía de validación](model_validation.md) compara el error de optimalidad en la malla con la variación de la política al refinarla. Consulte los [cambios de convención temporal de Dynare](1.0_path.md) antes de repetir una estimación.

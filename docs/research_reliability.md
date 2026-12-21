@@ -3,6 +3,32 @@
 The agreed order is **research reliability and replications**, then **economic
 models and policy applications**, then **teaching and usability**.
 
+## Recheck two DSGE results before using 7.1.0 estimates
+
+These numerical errors were reproduced in 7.1.0. They may also affect older
+versions. The fixes are in the 7.1.1 source candidate. Record your package
+version and rerun affected models from their original files.
+
+- **Correlated innovations.** If the shock covariance has off-diagonal
+  entries, recompute `stoch_simul` impulse responses and model variance
+  shares. Previously the calculations could use marginal standard
+  deviations alone. Orders 1–3 now apply each lower Cholesky column jointly
+  in `varexo` order. With two standard deviations of 0.007 and correlation
+  0.66, the first impulse moves the second innovation by 0.00462. The
+  reported shares use the first-order solution. Use `irf(shock, size=...)`
+  to move just one innovation. The standalone `compute_fevd` continues to
+  require diagonal shock covariance.
+- **Nonlinear expectations beyond one period.** Recompute second- and
+  third-order stochastic solutions containing expressions such as
+  `x(+2)^2` or `x(+2)*y(+2)`. Forecasting each factor separately could
+  discard conditional variance or covariance. For a stationary AR(1)
+  with persistence 0.5, mean zero and innovation standard deviation 0.1,
+  the unconditional mean of the forecast of `x(+2)^2` must equal
+  `0.1^2/(1-0.5^2)`, about 0.013333. Version 7.1.0 returned 0.003333.
+  Compare economic variables by name because auxiliary names can change.
+  Joint expressions support leads up to 64 periods. Linear leads and
+  explicit perfect-foresight commands retain their previous timing.
+
 ## Published corrections and current release
 
 [Version 7.1.0 on PyPI](https://pypi.org/project/puremacro/7.1.0/) was published on 2026-12-19 (UTC). The [validation guide](model_validation.md) compares on-grid optimality with the change in policy under grid refinement. Review [Dynare timing changes](1.0_path.md) before repeating an estimation.

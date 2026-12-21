@@ -9,6 +9,21 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## 7.1.1 (unreleased)
+
+### Fixed
+
+- Recompute `stoch_simul` responses and model variance decompositions if the
+  declared shock covariance has off-diagonal entries. Orders 1–3 now use
+  Cholesky columns in shock declaration order. Variance shares remain
+  first-order approximations. Explicit single-innovation `irf` calls retain
+  their meaning.
+- Recompute stochastic second- and third-order solutions if .mod equations
+  include nonlinear combinations of leads of two or more periods. Separate
+  forecasts could lose conditional variance and covariance. The parser now
+  forecasts the joint expression. See the [research advisory](docs/research_reliability.md)
+  or [aviso en español](docs/es/research_reliability.md).
+
 ## 7.1.0 (2026-12-18)
 
 **Solve and validate dynamic models from a file, compare Dynare policies

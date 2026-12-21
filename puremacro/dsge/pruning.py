@@ -70,7 +70,7 @@ import scipy.linalg
 from ._results import TheoreticalMomentsResult
 if TYPE_CHECKING:
     from ._results import StochSimulResult
-from ._moments import compute_autocorr_matrices, conditional_fevd, first_order_moments
+from ._moments import _ordered_impulses, compute_autocorr_matrices, conditional_fevd, first_order_moments
 from ._pruned_moments import (
     MAX_PRUNED_STATE_DIM,
     pruned_order2_moments,
@@ -830,12 +830,17 @@ class PrunedDSGESolution(SolutionQuality):
         else:
             s_idx = int(shock)
 
-        n_e = self.n_shocks
-        t_steps = horizon + 1
+        impulse = np.zeros(self.n_shocks)
+        impulse[s_idx] = size
+        return self._impulse_path(impulse, horizon, sigma, x0)
 
-        eps_base = np.zeros((t_steps, n_e))
-        eps_shock = np.zeros((t_steps, n_e))
-        eps_shock[0, s_idx] = size
+    def _impulse_path(self, impulse: np.ndarray, horizon: int, sigma: float,
+                      x0: np.ndarray | None) -> pd.DataFrame:
+        """Apply the full impact at once, retaining nonlinear cross-shock terms."""
+        t_steps = horizon + 1
+        eps_base = np.zeros((t_steps, self.n_shocks))
+        eps_shock = np.zeros_like(eps_base)
+        eps_shock[0] = impulse
 
         def run_path(e_mat: np.ndarray) -> np.ndarray:
             x1, x2, y1, y2 = self._pruned_path(e_mat, sigma, x0=x0)
@@ -1172,11 +1177,12 @@ class PrunedDSGESolution(SolutionQuality):
                 df_autocorr[f"Lag {k}"] = np.where(variances > 1e-14, np.diag(gamma_k) / variances, np.nan)
         _, autocorr_mats = compute_autocorr_matrices(cov_mat, gammas, all_names)
 
-        sd = np.sqrt(np.clip(np.diag(sigma_e), 0.0, None))
+        impulses = _ordered_impulses(sigma_e)
         C = np.asarray(self.ghx, dtype=float)
         D = np.asarray(self.ghu, dtype=float)
         df_fevd = conditional_fevd(
-            self.G, self.N, C, D, sd, list(fevd_horizons), all_names, list(self.shock_names)
+            self.G, self.N @ impulses, C, D @ impulses, np.ones(self.n_shocks),
+            list(fevd_horizons), all_names, list(self.shock_names),
         ) * 100.0
 
         return TheoreticalMomentsResult(
@@ -1224,8 +1230,9 @@ class PrunedDSGESolution(SolutionQuality):
             Number of simulation periods. If > 0, generates simulated moments.
         sigma : float, default 1.0
             Perturbation scale σ applied to the declared shock covariance
-            ``shock_cov`` (innovations ``N(0, σ² Σ_u)``, IRFs of size
-            ``σ sqrt(Σ_u[j, j])``). A per-shock mapping is rejected: it
+            ``shock_cov`` (innovations ``N(0, σ² Σ_u)``). IRFs and first-order
+            variance shares use lower Cholesky columns in shock declaration
+            order. A per-shock mapping is rejected: it
             changes the risk correction, so re-solve through
             ``LinearModel.stoch_simul(order=2, sigma=...)`` instead.
         seed : int, default 0
@@ -1254,11 +1261,11 @@ class PrunedDSGESolution(SolutionQuality):
         theo = self.theoretical_moments(sigma=sigma, lags=lags, pruning=pruning)
 
         vars_tuple = self.variable_names if self.variable_names is not None else (self.state_names + self.control_names)
-        sd = self._shock_sd(sigma)
         irfs: dict[str, pd.Series] = {}
         if irf > 0:
+            impulses = _ordered_impulses(self._sigma_u(sigma, None))
             for j, sh in enumerate(self.shock_names):
-                df_irf = self.irf(shock=sh, horizon=irf, size=float(sd[j]), sigma=0.0)
+                df_irf = self._impulse_path(impulses[:, j], irf, 0.0, None)
                 for v in vars_tuple:
                     irfs[f"{v}_{sh}"] = df_irf[v]
 
@@ -2140,12 +2147,17 @@ class Order3PrunedSolution(SolutionQuality):
         else:
             s_idx = int(shock)
 
-        n_e = self.n_shocks
-        t_steps = horizon + 1
+        impulse = np.zeros(self.n_shocks)
+        impulse[s_idx] = size
+        return self._impulse_path(impulse, horizon, sigma, x0)
 
-        eps_base = np.zeros((t_steps, n_e))
-        eps_shock = np.zeros((t_steps, n_e))
-        eps_shock[0, s_idx] = size
+    def _impulse_path(self, impulse: np.ndarray, horizon: int, sigma: float,
+                      x0: np.ndarray | None) -> pd.DataFrame:
+        """Apply the full impact at once, retaining nonlinear cross-shock terms."""
+        t_steps = horizon + 1
+        eps_base = np.zeros((t_steps, self.n_shocks))
+        eps_shock = np.zeros_like(eps_base)
+        eps_shock[0] = impulse
 
         def run_path(e_mat: np.ndarray) -> np.ndarray:
             x1, x2, x3, y1, y2, y3 = self._pruned_path(e_mat, sigma, x0=x0)
@@ -2450,11 +2462,12 @@ class Order3PrunedSolution(SolutionQuality):
             with np.errstate(divide="ignore", invalid="ignore"):
                 df_autocorr[f"Lag {k}"] = np.where(variances > 1e-14, np.diag(gamma_k) / variances, np.nan)
 
-        sd = np.sqrt(np.clip(np.diag(sigma_e), 0.0, None))
+        impulses = _ordered_impulses(sigma_e)
         C = np.asarray(self.ghx, dtype=float)
         D = np.asarray(self.ghu, dtype=float)
         df_fevd = conditional_fevd(
-            self.G, self.N, C, D, sd, list(fevd_horizons), all_names, list(self.shock_names)
+            self.G, self.N @ impulses, C, D @ impulses, np.ones(self.n_shocks),
+            list(fevd_horizons), all_names, list(self.shock_names),
         ) * 100.0
 
         return Order3TheoreticalMomentsResult(
@@ -2540,11 +2553,11 @@ class Order3PrunedSolution(SolutionQuality):
             theo = None
 
         vars_tuple = self.variable_names if self.variable_names is not None else (self.state_names + self.control_names)
-        sd = self._shock_sd(sigma)
         irfs: dict[str, pd.Series] = {}
         if irf > 0:
+            impulses = _ordered_impulses(self._sigma_u(sigma, None))
             for j, sh in enumerate(self.shock_names):
-                df_irf = self.irf(shock=sh, horizon=irf, size=float(sd[j]), sigma=sigma)
+                df_irf = self._impulse_path(impulses[:, j], irf, sigma, None)
                 for v in vars_tuple:
                     irfs[f"{v}_{sh}"] = df_irf[v]
 

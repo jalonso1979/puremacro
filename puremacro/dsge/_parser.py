@@ -548,6 +548,10 @@ def _eval_steady_state_defs(
     for aux, info in auxiliary.items():
         if info.get("kind") in ("exo_lag", "exo_lead"):
             steady_state[aux] = 0.0
+        elif info.get("kind") == "joint_lead":
+            # As for exo_lag and exo_lead above, shocks are zero at steady state.
+            scope_aux = {**steady_state, **dict.fromkeys(info["shocks"], 0.0)}
+            steady_state[aux] = float(info["expression"].eval(scope_aux, param_values))
         else:
             steady_state[aux] = steady_state.get(info["root"], 0.0)
     return steady_state
@@ -587,6 +591,13 @@ def _eval_initval_defs(
     for aux, info in auxiliary.items():
         if info.get("kind") in ("exo_lag", "exo_lead"):
             guess[aux] = 0.0
+        elif info.get("kind") == "joint_lead":
+            try:
+                scope_aux = dict.fromkeys(info["shocks"], 0.0) | init_scope | guess
+                guess[aux] = float(info["expression"].eval(scope_aux, param_values))
+                init_scope[aux] = guess[aux]
+            except (ArithmeticError, KeyError, ValueError, TypeError):
+                guess[aux] = 1.0
         else:
             guess[aux] = guess.get(info["root"], 1.0)
     return guess
@@ -1004,6 +1015,64 @@ class ParsedModelDAG:
             "perfect_foresight_options": dict(self.perfect_foresight_options),
             "commands": list(self.commands),
         }
+
+
+def _joint_leads(p: Parser) -> dict[str, dict[str, Any]]:
+    """Turn multi-period expectations into one-step forecasts of joint payoffs.
+
+    For example, E_t[x(+2)*y(+2)] requires an auxiliary whose equation
+    contains x(+1)*y(+1). Using a separate forecast for each variable would
+    discard their conditional covariance at order two. Deterministic paths
+    retain the usual variable-by-variable boundary representation.
+    """
+    if any(c["command"].startswith("perfect_foresight") or c["command"] == "simul"
+           for c in p.commands):
+        return {}
+    auxiliary: dict[str, dict[str, Any]] = {}
+    rows: list[Node] = []
+    names: dict[Node, str] = {}
+
+    def forecast(n: Node) -> Node | None:
+        if isinstance(n, (Const, Param, Var)):
+            return n  # Linear leads keep the existing variable auxiliaries.
+        if isinstance(n, Call) and n.func.lower() == "steady_state":
+            return n
+        if isinstance(n, UnaryOp) or (isinstance(n, BinOp) and n.op in ("+", "-")):
+            return None  # Expectations distribute over sums.
+        if not any(t >= 2 for _, t in n.variables()):
+            return n
+        if isinstance(n, BinOp):
+            # At t+1 the known factor can be taken outside the inner
+            # conditional expectation. Preserve existing linear chains.
+            if n.op in ("*", "/") and not any(t >= 2 for _, t in n.right.variables()):
+                return None
+            if n.op == "*" and not any(t >= 2 for _, t in n.left.variables()):
+                return None
+        if any(t > 64 for _, t in n.variables()):
+            raise ValueError("joint conditional lead horizon exceeds 64 periods")
+        if n in names:
+            return Var(names[n], 1)
+        shifted = _substitute_node(n.shift(-1), forecast)
+        label = f"AUX_EXPECTED_{len(auxiliary)+1}"
+        if label in p.variables + p.parameters + p.shocks:
+            raise ValueError(f"reserved auxiliary variable {label}")
+        names[n] = label
+        auxiliary[label] = {
+            "root": label, "kind": "joint_lead", "expression": shifted,
+            "shocks": tuple(p.shocks),
+        }
+        rows.append(BinOp("-", Var(label), shifted))
+        return Var(label, 1)
+
+    def rewrite(eq: Node) -> Node:
+        if isinstance(eq, BinOp) and eq.op == "-":
+            return BinOp("-", _substitute_node(eq.left, forecast),
+                         _substitute_node(eq.right, forecast))
+        return _substitute_node(eq, forecast)
+
+    p.equations = [rewrite(eq) for eq in p.equations] + rows
+    p.variables = list(p.variables) + list(auxiliary)
+    return auxiliary
 
 
 class Parser:
@@ -2615,6 +2684,9 @@ class Parser:
         # ---------------------------------------------------------------------
         # Post-Processing: Multi-Period Lead/Lag & Dated Exogenous Shock Expansion
         # ---------------------------------------------------------------------
+        auxiliary: dict[str, dict[str, Any]] = {}
+        if any(t >= 2 for eq in self.equations for _, t in eq.variables()):
+            auxiliary = _joint_leads(self)
         lag_leads_needed: set[tuple[str, int]] = set()
         exo_lag_leads_needed: set[tuple[str, int]] = set()
         for eq in self.equations:
@@ -2627,7 +2699,6 @@ class Parser:
         aux_vars: list[str] = []
         aux_eqs: list[Node] = []
         replacements: dict[tuple[str, int], Node] = {}
-        auxiliary: dict[str, dict[str, Any]] = {}
 
         for v, offset in sorted(lag_leads_needed, key=lambda x: (x[0], abs(x[1]))):
             if offset <= -2:

@@ -464,6 +464,40 @@ def _shock_variances(sigmas: np.ndarray, shocks: Sequence[str]) -> np.ndarray:
     return np.clip(diag, 0.0, None)
 
 
+def _ordered_impulses(cov: np.ndarray) -> np.ndarray:
+    """Cholesky impacts in declaration order, including inactive shock columns."""
+    from .build import ModelError
+
+    cov = np.asarray(cov, dtype=float)
+    cov = 0.5 * (cov + cov.T)
+    variance = np.diag(cov)
+    if np.any(variance < 0) or not np.isfinite(cov).all():
+        raise ModelError("Shock covariance needs finite entries and nonnegative variances.")
+    if np.array_equal(cov, np.diag(variance)):
+        return np.diag(np.sqrt(variance))
+    active = variance > 0
+    if np.any(cov[~active]):
+        raise ModelError("A zero-variance shock cannot have nonzero covariances.")
+    ix = np.ix_(active, active)
+    block = cov[ix]
+    try:
+        lower = np.linalg.cholesky(block)
+    except np.linalg.LinAlgError:
+        # Dynare retries on the active block for perfectly correlated shocks.
+        try:
+            lower = np.linalg.cholesky(block + 1e-14 * np.eye(len(block)))
+        except np.linalg.LinAlgError as exc:
+            raise ModelError("Shock covariance must be positive semidefinite.") from exc
+        warnings.warn(
+            "Singular shock covariance. Cholesky decomposition used a 1e-14 "
+            "diagonal adjustment for active shocks.",
+            RuntimeWarning, stacklevel=3,
+        )
+    impulses = np.zeros_like(cov)
+    impulses[ix] = lower
+    return impulses
+
+
 def conditional_fevd(
     A: np.ndarray,
     B: np.ndarray,

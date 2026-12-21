@@ -120,7 +120,7 @@ from puremacro.dsge._results import (
     OSRResult,
     DynareCommandResults,
 )
-from puremacro.dsge._moments import conditional_fevd, first_order_moments
+from puremacro.dsge._moments import _ordered_impulses, conditional_fevd, first_order_moments
 
 __all__ = [
     "ModelError",
@@ -666,6 +666,13 @@ class LinearModel(SolutionQuality):
         sd = self._shock_sd(sigma)
         return np.diag(sd ** 2)
 
+    def _ordered_impulses(self, sigma) -> np.ndarray:
+        """Impact columns in declaration order, preserving inactive shocks."""
+        if sigma is not None or self._shock_cov is None:
+            return np.diag(self._shock_sd(sigma))
+        cov = self._shock_covariance(None)
+        return _ordered_impulses(cov)
+
     def _reported_loadings(self) -> tuple[np.ndarray, np.ndarray]:
         """``(M_x, M_u)`` such that the reported vector ``[states; controls]``
         at ``t`` is ``M_x x_t + M_u u_t`` with ``x_t`` the Klein state."""
@@ -909,8 +916,9 @@ class LinearModel(SolutionQuality):
         Dynare's conditional variance decomposition: the ``h``-step-ahead
         forecast error ``sum_{j=0}^{h-1} Psi_j u_{t+h-j}`` built from the
         ``ghx`` / ``ghu`` decision rules (states in Dynare's end-of-period
-        timing). Identical, up to the factor 100, to
-        :func:`puremacro.dsge.compute_fevd`.
+        timing). Correlated shocks use the lower Cholesky factor in
+        declaration order. For diagonal covariances this matches
+        :func:`puremacro.dsge.compute_fevd` up to the factor 100.
 
         Parameters
         ----------
@@ -927,10 +935,11 @@ class LinearModel(SolutionQuality):
             each shock. Rows with zero forecast-error variance are NaN.
         """
         self._require_solution("fevd()")
-        sd = self._shock_sd(sigma)
+        impulses = self._ordered_impulses(sigma)
         A, B, C, D = self._dynare_companion()
         table = conditional_fevd(
-            A, B, C, D, sd, list(horizons), list(self.variables), list(self.shocks)
+            A, B @ impulses, C, D @ impulses, np.ones(len(self.shocks)),
+            list(horizons), list(self.variables), list(self.shocks),
         )
         return table * 100.0
 
@@ -1288,6 +1297,9 @@ class LinearModel(SolutionQuality):
         self._require_solution("irf()")
         impulse = np.zeros(len(self.shocks))
         impulse[self.shocks.index(shock)] = size
+        return self._impulse_frame(horizon, impulse)
+
+    def _impulse_frame(self, horizon: int, impulse: np.ndarray) -> pd.DataFrame:
         paths = self._paths(horizon, impulse)
         frame = pd.DataFrame(
             paths, columns=list(self.states) + list(self.controls),
@@ -1553,6 +1565,9 @@ class LinearModel(SolutionQuality):
             :meth:`Order3PrunedSolution.stoch_simul`.
         irf : int, default 40
             Horizon for impulse response functions. Set to 0 to skip IRFs.
+            At first order correlated shocks use Cholesky columns in shock
+            declaration order. Use ``irf(shock, size=...)`` for an isolated
+            innovation in one shock, holding all others fixed.
         periods : int, default 0
             Number of simulation periods. If > 0, generates simulated moments.
         sigma : float | Mapping[str, float], optional
@@ -1680,8 +1695,9 @@ class LinearModel(SolutionQuality):
 
         irfs: dict[str, pd.Series] = {}
         if irf > 0:
+            impulses = self._ordered_impulses(sigma)
             for j, sh in enumerate(self.shocks):
-                df_irf = self.irf(shock=sh, horizon=irf, size=float(sd[j]))
+                df_irf = self._impulse_frame(irf, impulses[:, j])
                 for v in self.variables:
                     irfs[f"{v}_{sh}"] = df_irf[v]
 
