@@ -66,6 +66,13 @@ which a result was wrong and the condition under which it stands.
 
 **DSGE solution and moments**
 
+- First-order models whose variables are in very different units, about 1e5 apart
+  or more, solve instead of raising `LinAlgError` or `KleinResidualError`, and
+  so do models in which a zero coefficient is written as an expression that
+  leaves rounding, such as `0.3-0.1-0.2`.
+- A shock that feeds an explosive process is reported as "no stable solution"
+  also when the count of unstable roots matches. `check()` no longer calls that
+  case a unique equilibrium.
 - Decision rules and theoretical moments at orders 1 to 3 no longer depend on
   the units of the variables. Second- and third-order curvature terms could be
   wrong when variables whose units differ by about 1e4 (order 2) or 1e3 (order
@@ -218,6 +225,14 @@ which a result was wrong and the condition under which it stands.
   such draw no longer stops `smc_sample` or `estimate_dsge_bayesian`. The
   samplers raise if no prior draw has a likelihood, and `smc_sample` if a custom
   schedule stops before the posterior.
+- A correlation declared with `corr a, b = c;` stays constant when the standard
+  deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
+  correlation moved with every draw. A covariance declared with `var a, b = c;`
+  stays constant. `identification()` follows the same rule. A draw whose
+  variances and correlations do not form a covariance matrix is rejected.
+- `method="particle_smc"` uses an estimated measurement error, which had no
+  effect, and gives the same result for the same `seed`.
+- The default mode search warns when it stops short of the mode.
 - Particle filters warn when they add measurement error you did not specify and
   report the observations that no particle comes near. They no longer modify the
   matrix passed as `measurement_error`, and `bootstrap_particle_filter` raises
