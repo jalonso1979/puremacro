@@ -403,8 +403,14 @@ which a result was wrong and the condition under which it stands.
   instrument coarser than the data, several values per row, no matching row, or
   a time zone on one side only raise.
 - VARs, VECMs, Granger tests and cointegrating regressions keep every coefficient
-  when one variable is about 1e13 times larger than another, such as GDP in pesos
-  next to an interest rate. One was lost without a warning.
+  when one variable is much larger than another, such as GDP in pesos or in
+  millions of rupiah next to an interest rate. One was lost without a warning;
+  this could start at a level of about 1e9 in monthly data and 1e7 in long daily
+  samples.
+- `engle_granger`, `fm_ols` and `dols` accept GDP in pesos or in millions of
+  pesos next to a rate. They refused it, or refused it on one side of the
+  equation only. An accounting identity in `engle_granger` and a constant
+  regressor in `fm_ols` raise an error that says so.
 - `proxy_svar` returns a full impact matrix `B` that reproduces the residual
   covariance in any unit; columns were dropped when residual variances were near
   1e-8 or smaller.
@@ -442,20 +448,46 @@ which a result was wrong and the condition under which it stands.
   critical values and capped at 0.5. KPSS and Zivot-Andrews p-values stop at
   0.01 and 0.10, and `p_value_note` says so. For DF-GLS with a trend and fewer
   than about 200 observations read `decision`.
-- `dfgls_test` uses the critical values of its own finite-sample distribution.
-  With a constant and 40 observations, the 5% test rejected a true unit root 12%
-  of the time.
+- `dfgls_test` uses the critical values of its own finite-sample distribution, so
+  it rejects a unit root less often. Earlier decisions not to reject stand
+  with 23 observations or more. With a constant and 40 observations, the 5% test
+  rejected a true unit root 12% of the time.
 - `phillips_ouliaris` corrects for serial correlation as Phillips and Ouliaris
   (1990) do; its size could be 0 or 80% instead of 5%. An exact relation between
   the series gives NaN instead of a test of rounding error.
 - Unit-root, cointegration and structural-break tests raise an error that counts
   the missing values, instead of deciding on NaN. The decision of a unit-root
   test on a series without variation is `undefined`.
+- `adf_test`, `dfgls_test` and `ng_perron_test` no longer choose so many lags that
+  the regression fits a short series almost exactly. With fewer than 23
+  observations the statistic could be of the order of -1e12, with a rejection.
+  These tests and `zivot_andrews_test` raise an error when `lags` or `max_lag`
+  uses up all the observations. `engle_granger` gives NaN with fewer than 12
+  observations instead of an error about a singular matrix.
 - `bayesian_lp` gives default credible bands of a sensible width: the prior VAR
   uses a pre-sample, the tightness has the published Gamma hyperprior, and the
   posterior variance allows for serial correlation. It warns when prior and
   likelihood use the same data, and when the selected tightness lies on the edge
   of its grid.
+- `lp_iv`, `la_lp_iv`, `lp_state_dep_iv`, `olea_pflueger_f`, `anderson_rubin_test`
+  and `instrument_influence` no longer change with the units of the data. With
+  100 times the log of GDP, or GDP in levels next to a rate, the effective
+  first-stage F and the Anderson-Rubin bounds could be wrong without a warning.
+- `mean_group_panel_lp` keeps the countries whose variables have very different
+  sizes; it left them out without a message. `cce_panel_lp`, `smooth_lp`,
+  `bai_perron_regression`, `quandt_andrews_supF`, `romer_romer_clean` and
+  `monthly_dl` keep every coefficient in any unit. The penalty that `smooth_lp`
+  chooses does not depend on the units either.
+- `lp_hac`, `la_lp`, `lp_iv`, `lp_asymmetric`, `lp_state_dep`,
+  `lp_state_dependent`, `lp_moment_targets`, `panel_lp`, `panel_lp_dk`,
+  `panel_lp_iv`, `lp_panel`, `lp_iv_lewbel`, `lp_did`, `bayesian_lp` and
+  `estimate_distributional_lp` accept GDP in pesos next to a rate instead of
+  raising "Try rescaling regressors". So do `cragg_donald_f`,
+  `kleibergen_paap_f`, `hansen_j`, `lewbel_iv` and `weak_iv_summary`.
+- Panel local projections, `lp_did`, `cragg_donald_f`, `kleibergen_paap_f` and
+  `olea_pflueger_f` raise an error when the fixed effects or the controls explain a
+  shock, a control or an instrument completely. Some of these calls returned numbers
+  made of rounding error.
 - Panel local projections and LP-DiD measure lags and horizons in periods, so an
   absent row gives the same result as a row with NaN. A period that no unit
   observes raises in most of them, and so do duplicated rows. Calendar codes
@@ -495,7 +527,9 @@ which a result was wrong and the condition under which it stands.
 **Growth at risk and regression tests**
 
 - `f_test` returns NaN with a warning when the covariance of the restrictions is
-  not valid. It could return a negative F with a p-value of 1. Restrictions
+  not valid. It could return a negative F with a p-value of 1. It also keeps
+  every restriction when the coefficients have very different sizes, such as those
+  of GDP in millions and of a rate. Restrictions
   accept names that contain a comma, such as `"L(x, 1) = 0"`.
 - `skewt_cdf`, `skewt_ppf` and `SkewTFit.expected_shortfall` are accurate in
   heavy tails, and `fit_skewt_to_quantiles` reaches the best fit instead of

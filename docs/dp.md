@@ -65,7 +65,9 @@ persistence is 0.93. The same economy then has `r` near 0.0305, capital near 7.5
 and a wealth Gini of 0.62. `dp.AR1`, `ar1(...)` in a `.mod` file and
 `vfi.tauchen` raise a `UserWarning` with the implied moments when the standard
 deviation is off by more than 5% or the persistence by more than 10% of
-`1 - rho`. Tauchen needs about 15 states at `rho=0.9` and 30 at `rho=0.98`.
+`1 - rho`. With 15 states at `rho=0.9`, or 30 at `rho=0.98`, Tauchen gives no
+warning, but its standard deviation is still 3% too high and mean assets were
+11% and 35% too high in a household model with a fixed interest rate.
 
 **Units of account.** Policies do not depend on whether income is written in
 units of one, in dollars or in millions. The additive constant `-1/(1-gamma)` of

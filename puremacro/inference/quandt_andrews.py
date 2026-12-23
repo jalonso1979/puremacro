@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from puremacro._linalg import scaled_lstsq
 from puremacro.tests.breaks import bai_perron_regression
 
 
@@ -97,7 +98,7 @@ def quandt_andrews_supF(
     one_break = bp["breaks"].get(1, [])
     breakdate = int(one_break[0]) if one_break else int(T // 2)
     # Restricted SSR: full-sample OLS
-    beta_full = np.linalg.lstsq(X, y, rcond=None)[0]
+    beta_full = scaled_lstsq(X, y)
     ssr_restricted = float(((y - X @ beta_full) ** 2).sum())
     # Unrestricted SSR: total SSR at the optimal one-break partition.
     ssr_unrestricted = float(bp["ssrs"].get(1, ssr_restricted))

@@ -296,3 +296,70 @@ def test_dfgls_critical_values_match_simulated_quantiles(regression, T, simulate
     cv = dfgls_test(y, lags=0, regression=regression)["crit_values"]
     for ours, value in zip((cv["1%"], cv["5%"], cv["10%"]), simulated):
         assert ours == pytest.approx(value, abs=0.07)
+
+
+# --------------------------------------------------------------------------- #
+# Short samples                                                                #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("regression", ["c", "ct"])
+@pytest.mark.parametrize("test", [adf_test, dfgls_test, ng_perron_test])
+def test_automatic_lag_leaves_residual_degrees_of_freedom(test, regression):
+    """With 10 to 22 observations the criterion chose lags that fitted the sample exactly."""
+    terms = {"c": 1, "ct": 2}[regression] if test is adf_test else 0
+    for periods in (10, 12, 15, 18, 19, 20, 21, 22):
+        for seed in range(40):
+            out = test(np.cumsum(np.random.default_rng(seed).standard_normal(periods)), regression=regression)
+            k = out["lag_used"]
+            assert k == 0 or (periods - 1 - k) - (terms + 1 + k) >= 3
+            assert test is ng_perron_test or abs(out["stat"]) < 60  # up to 1e10 before
+
+
+@pytest.mark.parametrize("test", [adf_test, dfgls_test])
+def test_automatic_lag_in_a_short_sample_is_the_best_sic_among_those_allowed(test):
+    api = pytest.importorskip("statsmodels.api")
+    for seed in range(10):
+        y = np.cumsum(np.random.default_rng(seed).standard_normal(20))
+        level, change = y, np.diff(y)
+        if test is dfgls_test:
+            abar = 1.0 - 7.0 / 20
+            quasi = np.r_[1.0, np.full(19, 1.0 - abar)]
+            level = y - quasi @ np.r_[y[0], y[1:] - abar * y[:-1]] / (quasi @ quasi)
+            change = np.diff(level)
+        fits = []
+        for k in range(8):
+            X = np.column_stack([level[k:19]] + [change[k - j:19 - j] for j in range(1, k + 1)])
+            if test is adf_test:
+                X = np.column_stack([X, np.ones(19 - k)])
+            if k == 0 or len(X) - X.shape[1] >= 3:
+                fits.append(api.OLS(change[k:], X).fit())
+        # The criterion of the tests: log(RSS/n) + log(n) * regressors / n.
+        best = int(np.argmin([np.log(f.ssr / f.nobs) + np.log(f.nobs) * len(f.params) / f.nobs for f in fits]))
+        out = test(y, regression="c")
+        assert out["lag_used"] == best
+        assert out["stat"] == pytest.approx(fits[best].tvalues[0], rel=1e-8)
+
+
+@pytest.mark.parametrize("test, lags, fits", [(adf_test, 9, 8), (dfgls_test, 10, 9), (ng_perron_test, 10, 9)])
+def test_too_many_lags_for_the_sample_raise(test, lags, fits):
+    y = np.cumsum(np.random.default_rng(0).standard_normal(21))
+    with pytest.raises(ValueError, match=rf"{test.__name__}: {lags} lags leave no residual degrees of freedom "
+                                         rf"with 21 observations; use at most {fits}"):
+        test(y, lags=lags)
+    assert np.isfinite(test(y, lags=fits)["stat"])
+
+
+def test_zivot_andrews_with_too_many_lags_raises():
+    y = np.cumsum(np.random.default_rng(0).standard_normal(12))
+    with pytest.raises(ValueError, match="zivot_andrews_test: 4 lags leave no residual degrees of freedom"):
+        zivot_andrews_test(y)
+    assert np.isfinite(zivot_andrews_test(y, max_lag=1)["stat"])
+
+
+@pytest.mark.parametrize("n", [8, 9, 10, 11, 12, 20])
+def test_engle_granger_needs_residual_degrees_of_freedom(n):
+    """Its regression has four lags, a constant and the level: 12 observations leave one."""
+    y, x = np.random.default_rng(3).normal(size=(2, n)).cumsum(axis=1)
+    result = engle_granger(y, x)
+    assert np.isfinite(result["adf_t"]) == np.isfinite(result["adf_p"]) == (n >= 12)

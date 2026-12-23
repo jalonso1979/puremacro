@@ -11,6 +11,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .._linalg import scaled_lstsq
+
 
 def romer_romer_clean(narrative_series, controls_df) -> pd.Series:
     """Project a narrative-shock series onto pre-determined controls and
@@ -39,7 +41,7 @@ def romer_romer_clean(narrative_series, controls_df) -> pd.Series:
         return pd.Series(np.nan, index=s.index)
     y = df["__y__"].values
     Xmat = np.column_stack([np.ones(len(df)), df.drop(columns="__y__").values])
-    beta, *_ = np.linalg.lstsq(Xmat, y, rcond=None)
+    beta = scaled_lstsq(Xmat, y)
     resid = y - Xmat @ beta
     out = pd.Series(np.nan, index=s.index, dtype=float)
     out.loc[df.index] = resid
@@ -80,7 +82,7 @@ def gertler_karadi_surprise(
     if df.empty:
         return pd.Series(np.nan, index=s.index)
     Xmat = np.column_stack([np.ones(len(df)), df["__m__"].values])
-    beta, *_ = np.linalg.lstsq(Xmat, df["__y__"].values, rcond=None)
+    beta = scaled_lstsq(Xmat, df["__y__"].values)
     resid = df["__y__"].values - Xmat @ beta
     out = pd.Series(np.nan, index=s.index, dtype=float)
     out.loc[df.index] = resid

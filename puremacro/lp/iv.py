@@ -18,6 +18,7 @@ import pandas as pd
 from scipy.optimize import brentq, minimize_scalar
 from scipy.stats import chi2, ncx2, norm
 
+from .._linalg import _column_norms, partial_out, scaled_pinv_xtx
 from ..inference._ols_helpers import ols_hac, tsls_hac
 from ._common import (
     _DEFAULT_ALPHA_10,
@@ -108,9 +109,8 @@ def compute_mop_effective_f(
     W_ctl_arr = np.asarray(W_ctl, dtype=float)
 
     # Partial out controls W_ctl
-    W_inv = np.linalg.pinv(W_ctl_arr.T @ W_ctl_arr)
-    x_tilde = x_arr - W_ctl_arr @ (W_inv @ (W_ctl_arr.T @ x_arr))
-    Z_tilde = Z_arr - W_ctl_arr @ (W_inv @ (W_ctl_arr.T @ Z_arr))
+    x_tilde = partial_out(W_ctl_arr, x_arr)
+    Z_tilde = partial_out(W_ctl_arr, Z_arr / _column_norms(Z_arr))  # F does not depend on units
 
     ZtZ = Z_tilde.T @ Z_tilde
     ZtZ_inv = np.linalg.pinv(ZtZ)
@@ -139,7 +139,7 @@ def _compute_anderson_rubin_ci(
     alpha: float,
 ) -> tuple[float, float, str]:
     """Exact closed-form Anderson-Rubin (1949) confidence interval for LP-IV."""
-    MtM_inv = np.linalg.pinv(W_mat.T @ W_mat)
+    MtM_inv = scaled_pinv_xtx(W_mat)
     w_z = MtM_inv[1, :]
 
     res_y = ols_hac(y_target, W_mat, lags=lags)
@@ -433,10 +433,9 @@ def _compute_anderson_rubin_multi(
     """
     k_z = Z_mat.shape[1]
     crit = float(chi2.ppf(1.0 - alpha, df=k_z))
-    W_inv = np.linalg.pinv(W_ctl.T @ W_ctl)
-    y_tilde = y_target - W_ctl @ (W_inv @ (W_ctl.T @ y_target))
-    x_tilde = x - W_ctl @ (W_inv @ (W_ctl.T @ x))
-    Z_tilde = Z_mat - W_ctl @ (W_inv @ (W_ctl.T @ Z_mat))
+    y_tilde = partial_out(W_ctl, y_target)
+    x_tilde = partial_out(W_ctl, x)
+    Z_tilde = partial_out(W_ctl, Z_mat / _column_norms(Z_mat))  # AR does not depend on units
     ZtZ_inv = np.linalg.pinv(Z_tilde.T @ Z_tilde)
 
     delta_y = ZtZ_inv @ (Z_tilde.T @ y_tilde)

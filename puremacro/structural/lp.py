@@ -8,7 +8,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from puremacro._linalg import inv_xtx
+from puremacro._linalg import scaled_inv_xtx
 from puremacro.inference._ols_helpers import ols_hac
 from .bridge import MomentTargets
 
@@ -170,7 +170,7 @@ def lp_moment_targets(
             if len(t) <= x.shape[1] or bw >= len(t):
                 raise ValueError("not enough observations for the requested LP design/horizon/bandwidth")
             fit = ols_hac(y[t + h] - y[t - 1], x, lags=int(bw))
-            bread = inv_xtx(x, name="lp_moment_targets")
+            bread = scaled_inv_xtx(x, name="lp_moment_targets")
             j = len(estimates)
             scores[t, j] = (x @ bread[:, 1]) * fit["residuals"] * shock_sz
             estimates.append(fit["beta"][1] * shock_sz)

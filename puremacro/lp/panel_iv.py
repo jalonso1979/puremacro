@@ -8,7 +8,7 @@ import pandas as pd
 from scipy.stats import norm
 from scipy.stats import t as student_t
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 from ._common import (
     _DEFAULT_ALPHA_10,
     _DEFAULT_HORIZONS_21,
@@ -31,12 +31,13 @@ def _demean_two_way(
 ) -> np.ndarray:
     """Iteratively remove entity and time means on an exact estimation sample."""
     out = arr.astype(float, copy=True)
+    limit = tol * np.maximum(1.0, np.abs(out).max(axis=0, initial=0.0))
     for _ in range(max_iter):
         ent_means = pd.DataFrame(out).groupby(entity_idx).transform("mean").to_numpy()
         out = out - ent_means
         t_means = pd.DataFrame(out).groupby(time_idx).transform("mean").to_numpy()
         out_new = out - t_means
-        if np.max(np.abs(out_new - out)) < tol:
+        if np.all(np.abs(out_new - out) < limit):
             return out_new
         out = out_new
     return out
@@ -183,7 +184,8 @@ def panel_lp_iv(
 
         entity_idx = sub.index.get_level_values(entity_level).to_numpy()
         time_idx = t_idx_index.to_numpy()
-        dm = _demean_two_way(sub.to_numpy(dtype=float), entity_idx, time_idx)
+        raw = sub.to_numpy(dtype=float)
+        dm = _demean_two_way(raw, entity_idx, time_idx)
         col_pos = {c: idx for idx, c in enumerate(unique_cols)}
 
         y_w = dm[:, col_pos[col_dy]]
@@ -209,7 +211,8 @@ def panel_lp_iv(
 
         # First stage on within-transformed sample: x_w ~ [Z_w, W_w]
         M_fs = np.column_stack([Z_w, W_w])
-        MfMf_inv = inv_xtx(M_fs, name=f"panel_lp_iv(first_stage, h={h})")
+        M_raw = raw[:, [col_pos[c] for c in [*z_names, *exog_cols]]]
+        MfMf_inv = scaled_inv_xtx(M_fs, name=f"panel_lp_iv(first_stage, h={h})", before=M_raw)
         pi_hat = MfMf_inv @ (M_fs.T @ x_w)
         x_hat_w = M_fs @ pi_hat
         v_fs = x_w - x_hat_w
@@ -226,15 +229,16 @@ def panel_lp_iv(
                 f_stat = float((pi_z[0] ** 2) / var_z) if var_z > 0.0 else float("nan")
             else:
                 try:
-                    V_zz_inv = np.linalg.pinv(V_zz)
-                    f_stat = float((pi_z @ V_zz_inv @ pi_z) / k_z)
+                    se_z = np.sqrt(np.diag(V_zz))  # t ratios, for instruments in any units
+                    t_z = pi_z / se_z
+                    f_stat = float(t_z @ np.linalg.pinv(V_zz / np.outer(se_z, se_z)) @ t_z / k_z)
                 except np.linalg.LinAlgError:
                     f_stat = float("nan")
 
         # Second stage 2SLS with structural residuals u_2sls = y_w - X_actual_w @ beta
         X_hat_w = np.column_stack([x_hat_w, W_w])
         X_actual_w = np.column_stack([x_w, W_w])
-        XhXh_inv = inv_xtx(X_hat_w, name=f"panel_lp_iv(second_stage, h={h})")
+        XhXh_inv = scaled_inv_xtx(X_hat_w, name=f"panel_lp_iv(second_stage, h={h})")
         beta_vec = XhXh_inv @ (X_hat_w.T @ y_w)
         beta_h = float(beta_vec[0])
         u_2sls = y_w - X_actual_w @ beta_vec

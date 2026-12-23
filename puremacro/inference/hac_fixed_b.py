@@ -78,7 +78,7 @@ from statistics import NormalDist
 
 import numpy as np
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 
 # Bandwidth ratios b = M/T of KV (2005) Table I: 0.02, 0.04, ..., 1.00.
 # k/50 is correctly rounded, so each entry equals the decimal literal.
@@ -238,7 +238,7 @@ def hac_fixed_b(y, X, b: float = 0.10) -> dict:
     L = max(1, int(np.floor(b * T + 1e-9)))
     M = L + 1
     b_eff = min(1.0, M / T)
-    XtX_inv = inv_xtx(X, name="hac_fixed_b")
+    XtX_inv = scaled_inv_xtx(X, name="hac_fixed_b")
     beta = XtX_inv @ X.T @ y
     u = y - X @ beta
     S = (X * u[:, None]).T @ (X * u[:, None])  # ell=0

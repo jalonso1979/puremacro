@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import chi2
 
-from .._linalg import inv_xtx
+from .._linalg import _column_norms, partial_out, scaled_inv_xtx, scaled_lstsq
 from ._results import ARTestResult
 
 
@@ -147,7 +147,7 @@ def cragg_donald_f(
             f"Need at least as many instruments (l={l}) as endogenous regressors (k={k})."
         )
 
-    m = 0
+    m, Z_raw = 0, Z
     if W is not None:
         W = np.asarray(W, dtype=float)
         W = W.reshape(-1, 1) if W.ndim == 1 else W
@@ -156,7 +156,7 @@ def cragg_donald_f(
                 f"cragg_donald_f: X has {n} rows but W has {W.shape[0]}"
             )
         m = W.shape[1]
-        WtW_inv = inv_xtx(W, name="cragg_donald_f (partialling W)")
+        WtW_inv = scaled_inv_xtx(W, name="cragg_donald_f (partialling W)")
         X = X - W @ (WtW_inv @ (W.T @ X))
         Z = Z - W @ (WtW_inv @ (W.T @ Z))
 
@@ -166,8 +166,9 @@ def cragg_donald_f(
             f"cragg_donald_f: n - l - m = {dof} <= 0; not enough observations"
         )
 
-    # First stage: X = Z Pi + V  (on the partialled variables).
-    ZtZ_inv = inv_xtx(Z, name="cragg_donald_f")
+    # First stage: X = Z Pi + V  (on the partialled variables, in units of their own length).
+    X = X / _column_norms(X)
+    ZtZ_inv = scaled_inv_xtx(Z, name="cragg_donald_f", before=Z_raw)
     X_hat = Z @ (ZtZ_inv @ (Z.T @ X))          # P_Z X
     V = X - X_hat                              # first-stage residuals
 
@@ -184,8 +185,9 @@ def cragg_donald_f(
             "instruments/controls, or two endogenous regressors are collinear)"
         )
     S_m12 = (U * w ** -0.5) @ U.T
-    G = S_m12 @ (X_hat.T @ X_hat) @ S_m12 / l
-    return float(np.min(np.linalg.eigvalsh(G)))
+    # The smallest eigenvalue of S_m12 X_hat'X_hat S_m12 / l, from singular values: it is
+    # then zero, not a rounding error of the largest one, when the instruments miss a direction.
+    return float(np.linalg.svd(X_hat @ S_m12, compute_uv=False)[-1] ** 2 / l)
 
 
 def kleibergen_paap_f(
@@ -239,7 +241,7 @@ def kleibergen_paap_f(
             f"Need at least as many instruments (l={l}) as endogenous regressors (k={k})."
         )
 
-    m = 0
+    m, Z_raw = 0, Z_arr
     if W is not None:
         W_arr = np.asarray(W, dtype=float)
         W_arr = W_arr.reshape(-1, 1) if W_arr.ndim == 1 else W_arr
@@ -248,7 +250,7 @@ def kleibergen_paap_f(
                 f"kleibergen_paap_f: X has {n} rows but W has {W_arr.shape[0]}"
             )
         m = W_arr.shape[1]
-        WtW_inv = inv_xtx(W_arr, name="kleibergen_paap_f (partialling W)")
+        WtW_inv = scaled_inv_xtx(W_arr, name="kleibergen_paap_f (partialling W)")
         X_arr = X_arr - W_arr @ (WtW_inv @ (W_arr.T @ X_arr))
         Z_arr = Z_arr - W_arr @ (WtW_inv @ (W_arr.T @ Z_arr))
 
@@ -258,9 +260,10 @@ def kleibergen_paap_f(
             f"kleibergen_paap_f: n - l - m = {dof} <= 0; not enough observations"
         )
 
-    # Validate full column rank of Z via inv_xtx so singular designs surface a
+    # Validate full column rank of Z via scaled_inv_xtx so singular designs surface a
     # named diagnostic ("kleibergen_paap_f").
-    _ = inv_xtx(Z_arr, name="kleibergen_paap_f")
+    _ = scaled_inv_xtx(Z_arr, name="kleibergen_paap_f", before=Z_raw)
+    X_arr, Z_arr = X_arr / _column_norms(X_arr), Z_arr / _column_norms(Z_arr)  # F does not depend on units
 
     # Orthonormalize partialled instruments: Z_arr = Q_Z @ R_Z, Q_Z' Q_Z = I_l.
     Q_Z, _ = np.linalg.qr(Z_arr, mode="reduced")
@@ -357,6 +360,7 @@ def olea_pflueger_f(
         raise ValueError(
             f"olea_pflueger_f: x_endog length {x.shape[0]} != z_inst rows {T}"
         )
+    Z_raw = Z
     if controls is None:
         x = x - x.mean()
         Z = Z - Z.mean(axis=0, keepdims=True)
@@ -369,11 +373,10 @@ def olea_pflueger_f(
                 f"olea_pflueger_f: controls rows {W.shape[0]} != z_inst rows {T}"
             )
         W_ctl = np.column_stack([np.ones(T), W])
-        W_inv = np.linalg.pinv(W_ctl.T @ W_ctl)
-        x = x - W_ctl @ (W_inv @ (W_ctl.T @ x))
-        Z = Z - W_ctl @ (W_inv @ (W_ctl.T @ Z))
+        x = partial_out(W_ctl, x)
+        Z = partial_out(W_ctl, Z)
 
-    ZtZ_inv = inv_xtx(Z, name="olea_pflueger_f")
+    ZtZ_inv = scaled_inv_xtx(Z, name="olea_pflueger_f", before=Z_raw)
     Pi = ZtZ_inv @ (Z.T @ x)              # shape (k,)
     resid = x - Z @ Pi
     if lags_int is not None:
@@ -474,9 +477,8 @@ def anderson_rubin_test(
     df_den = T - (X_r.shape[1] + df_num)
 
     if lags_int is not None:
-        W_inv = np.linalg.pinv(X_r.T @ X_r)
-        w_tilde = w - X_r @ (W_inv @ (X_r.T @ w))
-        Z_tilde = z - X_r @ (W_inv @ (X_r.T @ z))
+        w_tilde = partial_out(X_r, w)
+        Z_tilde = partial_out(X_r, z / _column_norms(z))  # the statistic does not depend on units
         ZtZ_inv = np.linalg.pinv(Z_tilde.T @ Z_tilde)
         delta = ZtZ_inv @ (Z_tilde.T @ w_tilde)
         u_hat = w_tilde - Z_tilde @ delta
@@ -502,12 +504,12 @@ def anderson_rubin_test(
             residual_ss=float(rss_u),
         )
 
-    beta_r, *_ = np.linalg.lstsq(X_r, w, rcond=None)
+    beta_r = scaled_lstsq(X_r, w)
     rss_r = float(np.sum((w - X_r @ beta_r) ** 2))
 
     # Unrestricted: w = α + (controls) γ + z δ + ε
     X_u = np.column_stack([X_r, z])
-    beta_u, *_ = np.linalg.lstsq(X_u, w, rcond=None)
+    beta_u = scaled_lstsq(X_u, w)
     rss_u = float(np.sum((w - X_u @ beta_u) ** 2))
 
     if df_den <= 0 or rss_u <= 0:
@@ -650,8 +652,7 @@ def instrument_influence(
     if valid.any():
         Xv = X_eff[valid]
         zv = z_eff[valid]
-        X_inv = np.linalg.pinv(Xv.T @ Xv)
-        z_tilde[valid] = zv - Xv @ (X_inv @ (Xv.T @ zv))
+        z_tilde[valid] = partial_out(Xv, zv)
     z_sq = z_tilde ** 2
     total = float(np.nansum(z_sq))
     share = z_sq / total if total > 0 else np.zeros_like(z_sq)

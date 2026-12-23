@@ -19,12 +19,12 @@ import warnings
 import numpy as np
 
 from ._results import LewbelIVResult
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 
 
 def _residualise(X: np.ndarray, W: np.ndarray) -> np.ndarray:
     """Return X minus its OLS projection onto W. Assumes W has a constant."""
-    XtX_inv = inv_xtx(W, name="lewbel_iv Frisch-Waugh")
+    XtX_inv = scaled_inv_xtx(W, name="lewbel_iv Frisch-Waugh")
     return X - W @ (XtX_inv @ W.T @ X)
 
 
@@ -59,7 +59,7 @@ def _lewbel_diagnostic(X_endog_res: np.ndarray, Z: np.ndarray) -> dict:
     u2 = (X_endog_res ** 2).reshape(-1)
     Z_stack = np.tile(Z, (k_e, 1))
     Z_aug = np.column_stack([np.ones(Z_stack.shape[0]), Z_stack])
-    XtX_inv = inv_xtx(Z_aug, name="lewbel_iv BP")
+    XtX_inv = scaled_inv_xtx(Z_aug, name="lewbel_iv BP")
     beta = XtX_inv @ Z_aug.T @ u2
     pred = Z_aug @ beta
     ss_tot = float(np.sum((u2 - u2.mean()) ** 2))
@@ -168,13 +168,13 @@ def lewbel_iv(
     Z_full = np.column_stack([Z_constructed, X_exog])  # instruments: constructed + exogenous
 
     # First stage: regress each X_endog column on Z_full
-    ZtZ_inv = inv_xtx(Z_full, name="lewbel_iv first stage")
+    ZtZ_inv = scaled_inv_xtx(Z_full, name="lewbel_iv first stage")
     Pi = ZtZ_inv @ Z_full.T @ X_endog  # shape (n_iv + k_exog, k_endog)
     X_endog_hat = Z_full @ Pi
     X_full_hat = np.column_stack([X_endog_hat, X_exog])
 
     # Second stage: regress y on (X_endog_hat | X_exog)
-    XhX_inv = inv_xtx(X_full_hat, name="lewbel_iv second stage")
+    XhX_inv = scaled_inv_xtx(X_full_hat, name="lewbel_iv second stage")
     beta = XhX_inv @ X_full_hat.T @ y
     resid = y - X_full @ beta  # residuals from original X, not projection
     sigma2 = float(resid @ resid / max(T - X_full.shape[1], 1))
@@ -188,7 +188,7 @@ def lewbel_iv(
     kU = Z_full.shape[1]
     ssr_u = float(((X_endog[:, 0] - X_endog_hat[:, 0]) ** 2).sum())
     Z_restr = X_exog
-    XtX_r = inv_xtx(Z_restr, name="lewbel_iv F restricted")
+    XtX_r = scaled_inv_xtx(Z_restr, name="lewbel_iv F restricted")
     pi_r = XtX_r @ Z_restr.T @ X_endog[:, 0]
     ssr_r = float(((X_endog[:, 0] - Z_restr @ pi_r) ** 2).sum())
     if ssr_u > 0 and q > 0 and (T - kU) > 0:

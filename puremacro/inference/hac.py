@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 
 
 def newey_west_se(X: np.ndarray, resid: np.ndarray, bw: int) -> np.ndarray:
@@ -17,7 +17,7 @@ def newey_west_se(X: np.ndarray, resid: np.ndarray, bw: int) -> np.ndarray:
     bw    : non-negative integer bandwidth (Bartlett kernel).
     """
     n, k = X.shape
-    XtX_inv = inv_xtx(X, name="newey_west_se")
+    XtX_inv = scaled_inv_xtx(X, name="newey_west_se")
     u = X * resid[:, None]
     S = u.T @ u
     for lag in range(1, bw + 1):

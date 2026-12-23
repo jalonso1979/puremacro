@@ -84,7 +84,7 @@ def kernel_matrix(D: np.ndarray, cutoff: float, kernel: str = "bartlett") -> np.
 
 
 def _xtx_inv(X: np.ndarray, name: str) -> np.ndarray:
-    from ..inference.hac import inv_xtx
+    from .._linalg import inv_xtx
     return inv_xtx(X, name=name)
 
 

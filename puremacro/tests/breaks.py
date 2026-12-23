@@ -36,6 +36,7 @@ from typing import Callable
 
 import numpy as np
 
+from .._linalg import _column_norms
 from ._bp_tables import (
     LEVELS,
     MAX_COEFFICIENTS,
@@ -358,6 +359,7 @@ def bai_perron_regression(y, X, max_breaks: int = 5, trim: float = 0.15,
     X = np.atleast_2d(X if np.asarray(X).ndim > 1 else np.asarray(X)[:, None]).astype(float)
     _require_finite(y, "bai_perron_regression (y)")
     _require_finite(X, "bai_perron_regression (X)")
+    X = X / _column_norms(X)  # the residuals do not depend on the units of the regressors
     T = len(y)
     k = X.shape[1]
     min_len = max(k + 1, int(np.floor(trim * T)))

@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from .._linalg import _column_norms, partial_out
 from ..inference._ols_helpers import ols_hac, tsls_hac
 from ._common import check_regular_index, cumulative_windows, resolve_lp_kwargs
 from ._results import LPResult
@@ -142,11 +143,11 @@ def _sanderson_windmeijer_f(
     with Newey-West Bartlett-HAC errors for two endogenous regime regressors
     ``(x_H, x_L)`` instrumented by ``(z_H, z_L)`` given exogenous design ``E``.
     """
-    E_inv = np.linalg.pinv(E.T @ E)
+    # The statistics do not depend on units; the thresholds below are for columns of length one.
     Z = np.column_stack([z_H, z_L])
-    Z_tilde = Z - E @ (E_inv @ (E.T @ Z))
-    xH_tilde = x_H - E @ (E_inv @ (E.T @ x_H))
-    xL_tilde = x_L - E @ (E_inv @ (E.T @ x_L))
+    X = np.column_stack([x_H, x_L])
+    Z_tilde = partial_out(E, Z / _column_norms(Z))
+    xH_tilde, xL_tilde = partial_out(E, X / _column_norms(X)).T
 
     ZtZ = Z_tilde.T @ Z_tilde
     ZtZ_inv = np.linalg.pinv(ZtZ)
