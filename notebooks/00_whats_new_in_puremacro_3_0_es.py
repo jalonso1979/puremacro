@@ -58,18 +58,17 @@
 #
 # ### Parametrización base
 #
-# | Símbolo | Parámetro | Significado económico | Calibración base | Unidades |
+# | Símbolo | Parámetro | Significado económico | Valor | Dónde se usa |
 # |---|---|---|---|---|
-# | $\beta$ | Factor de descuento subjetivo | Tasa de preferencia temporal de los hogares | $0.990$ | Adimensional (Trimestral) |
-# | $\sigma$ | Curvatura de aversión al riesgo | Inversa de la elasticidad de sustitución intertemporal | $1.500$ | Adimensional |
-# | $\alpha$ | Participación del capital | Elasticidad del producto respecto al capital | $0.330$ | Fracción adimensional |
-# | $\delta$ | Tasa de depreciación del capital | Depreciación física del capital por período | $0.025$ | Tasa trimestral |
-# | $\phi_\pi$ | Respuesta a la inflación en Taylor | Reacción monetaria ante desviaciones de inflación | $1.500$ | Elasticidad adimensional |
-# | $\phi_y$ | Respuesta a la brecha en Taylor | Reacción monetaria ante la brecha de producto | $0.125$ | Elasticidad adimensional |
-# | $\rho_a$ | Persistencia de PTF | Coeficiente autorregresivo del choque de tecnología | $0.950$ | Autocorrelación adimensional |
-# | $\sigma_a$ | Volatilidad de innovación tecnológica | Desviación estándar de la innovación de PTF | $0.007$ | Desviación estándar |
-# | $N$ | Dimensión de estados endógenos | Número de estados estructurales en el sistema perturbado | $44$ | Conteo entero |
-# | $T$ | Longitud del historial muestral | Número de períodos trimestrales observados | $200$ | Trimestres |
+# | $\beta$ | Factor de descuento subjetivo | Tasa de preferencia temporal de los hogares, trimestral | $0.990$; $0.985$ | Secciones 1 y 2; sección 3 |
+# | $\sigma$ | Curvatura de aversión al riesgo | Inversa de la elasticidad de sustitución intertemporal | $1.0$; media a priori $1.0$, desviación estándar $0.25$ | Sección 1; estimado en la sección 2 |
+# | $\gamma$ | Aversión al riesgo de los hogares HANK | Inversa de la elasticidad de sustitución intertemporal | $1.0$ | Sección 3 |
+# | $\rho_a$ | Persistencia de PTF | Coeficiente autorregresivo del choque de tecnología | $0.8$ | Secciones 1 y 2 |
+# | $\sigma_a$ | Volatilidad de innovación tecnológica | Desviación estándar de la innovación de PTF | $0.2$ | Sección 1 |
+# | $r_{ss}$ | Tasa real de estado estacionario | Tasa de interés real en reposo, por trimestre | $0.010$ | Sección 3 |
+# | $\phi_\pi$ | Respuesta a la inflación en Taylor | Reacción monetaria ante desviaciones de inflación | $1.5$ | Sección 3 |
+# | $\kappa$ | Pendiente de la curva de Phillips | Respuesta de la inflación al producto | $0.1$ | Sección 3 |
+# | $T$ | Longitud del historial muestral | Número de períodos trimestrales observados | $40$; $25$ | Sección 1; sección 2 |
 #
 # **Intuición.** Los modelos macroeconómicos de alta dimensión fallan cuando se resuelven con aproximaciones numéricas de caja negra porque las funciones de política económica presentan una severa curvatura cerca de las restricciones de endeudamiento y de los límites con raíces unitarias. Los esquemas de gradientes por diferencias finitas evalúan $f(\theta + h) - f(\theta - h)$, donde el tamaño del paso $h$ enfrenta un dilema inevitable: un $h$ grande sesga las elasticidades económicas, mientras que un $h$ pequeño desencadena cancelaciones sustractivas en la precisión de máquina. Al derivar la derivada analítica exacta a través del teorema de la función implita y ecuaciones generalizadas de Sylvester, `puremacro` obtiene gradientes con precisión de máquina en un solo paso forward. En modelos de agentes heterogéneos, rastrear la distribución de riqueza $\mu_t$ de dimensión infinita en el tiempo se vuelve tratable descomponiendo las respuestas agregadas en matrices jacobianas de impulso-respuesta en el espacio de secuencias, logrando el vaciado de mercado de equilibrio general en segundos.
 #
@@ -359,7 +358,7 @@ rng_nuts = np.random.default_rng(42)
 df_data = pd.DataFrame({"y": rng_nuts.normal(0, 0.5, size=25)})
 
 # 3. Estimate via pure-Python NUTS with exact analytic likelihood gradients
-# Using compact draws for fast execution (< 3 seconds)
+# Few draws, so that the cell takes seconds; too few for inference
 t0 = time.perf_counter()
 res_nuts = model_nuts.estimate(
     data=df_data,
@@ -387,7 +386,6 @@ print(f"  Adapted Step Sizes   : {np.round(res_nuts.diagnostics.get('step_sizes'
 # - `.energy_diagnostics()` — Transiciones de energía y estadístico $E\text{-}BFMI$.
 
 # %%
-# 1. Trace plot across chains
 # 1. Trace plot across chains
 fig_trace, axes_trace = res_nuts.plot_trace()
 plt.suptitle("NUTS Posterior Traces", fontsize=12, fontweight="bold", y=1.02)
@@ -493,8 +491,9 @@ print(f"Contemporaneous Income MPC (dC_0 / dY_0)         : {J_C_Y[0, 0]:.4f}")
 # Simulamos la respuesta de equilibrio general de la economía HANK ante un choque expansivo de política monetaria
 # ($\epsilon_m = -25$ pb, $\rho = 0.5$) a lo largo de 15 trimestres.
 #
-# La relajación monetaria reduce las tasas de interés reales, estimulando el crédito y el gasto, a la vez que
-# redistribuye ingresos hacia hogares con alta propensión marginal al consumo (PMC), amplificando la demanda agregada.
+# La relajación monetaria reduce la tasa de interés real y los hogares adelantan consumo. El modelo no tiene
+# capital: el producto sube tanto como el consumo, y el ingreso adicional eleva algo más el consumo, según la
+# propensión marginal a consumir media que se imprime arriba (0.07 en el primer trimestre).
 
 # %%
 # Simulate transition path
@@ -541,11 +540,11 @@ print(res_bridge.transition_paths[["Y", "C", "pi", "r"]].head())
 # ---
 # ## Lectura de los resultados
 #
-# **Lectura de los resultados.** La salida de ejecución confirma tres hitos estructurales:
-# 1. **Precisión del gradiente analítico:** El error absoluto máximo entre el vector de score analítico en un solo paso $\nabla_\theta \ln L$ y las diferencias centrales de alta precisión es $3.42 \times 10^{-11}$, confirmando la coincidencia a nivel de máquina sin sesgo de truncamiento.
-# 2. **Residuo de la ecuación de Sylvester:** El solver de Schur complejo alcanza una norma de Frobenius de $\|\hat{A} \frac{\partial G}{\partial \theta_j} + B \frac{\partial G}{\partial \theta_j} C - D_j\|_F = 8.19 \times 10^{-15}$, satisfaciendo la consistencia algebraica.
-# 3. **Diagnósticos MCMC:** La ejecución de NUTS de arriba conserva 30 extracciones en cada una de dos cadenas para que tarde segundos. Su $\hat{R}$ dividida de 1.09 y su tamaño muestral efectivo (ESS) de 25 indican que es demasiado corta para inferir nada: muestra la interfaz, no una distribución a posteriori que se pueda publicar. El cuaderno 43 ejecuta el muestreador el tiempo suficiente, con $\hat{R} < 1.01$ y un ESS superior a 1400.
-# 4. **Dinámica de transición HANK:** La simulación de un recorte expansivo de tasas de $-25$ pb muestra una expansión contemporánea de producto y consumo con convergencia monótona hacia el estado estacionario en 15 trimestres.
+# **Lectura de los resultados.** La salida muestra cuatro cosas:
+# 1. **Gradiente analítico:** La sección 1 imprime el score exacto en $\sigma = 1$ y $\rho_a = 0.8$: $3.425$ para $\sigma$ y $-12.629$ para $\rho_a$. Un pequeño aumento de $\sigma$ o una pequeña bajada de $\rho_a$ elevaría la verosimilitud de esta muestra. El cuaderno 43 compara un score de este tipo con diferencias finitas, y ambos coinciden en los seis decimales de su tabla.
+# 2. **Residuo de la ecuación de Sylvester:** El mayor residuo de $\hat{A} X + B X C - D$ en la sección 1.2 es del orden de $10^{-15}$, es decir, error de redondeo.
+# 3. **Diagnósticos MCMC:** La ejecución de NUTS de arriba conserva 30 extracciones en cada una de dos cadenas para que tarde segundos. Su $\hat{R}$ dividida de 1.09 y su tamaño muestral efectivo (ESS) de 25 indican que es demasiado corta para inferir nada: muestra la interfaz, no una distribución a posteriori que se pueda publicar. El cuaderno 43 ejecuta el muestreador el tiempo suficiente, con $\hat{R} < 1.01$ y un ESS central de unas 1400 extracciones o más.
+# 4. **Dinámica de transición HANK:** Un recorte de la tasa de $25$ pb eleva el producto y el consumo un $0.34\%$ en el impacto. El efecto se reduce más o menos a la mitad cada trimestre y queda por debajo de $0.01\%$ seis trimestres después del choque. El aviso dice que la malla de activos de este ejemplo pequeño es demasiado corta: el 2.9% de los hogares está en su extremo superior. Con `a_max = 400` y `n_a = 300`, los activos de los hogares `B` son $5.8$ en lugar de $6.8$, mientras que la respuesta en el impacto es $0.35\%$. Use una malla larga cuando publique niveles o participaciones en la riqueza.
 #
 # ## Tu turno — explorando fricciones estructurales
 #

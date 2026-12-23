@@ -25,7 +25,7 @@
 #
 # With **puremacro 3.0.0**, the entire gradient-based Bayesian workflow is unified in **100% pure Python** under the Pyodide four-package contract (`numpy`, `scipy`, `pandas`, `matplotlib`), requiring zero MATLAB licenses and zero C++ compilers:
 # - **Single-Pass Forward Kalman Score Recursion**: Exact analytical log-likelihood gradients $\nabla_\theta \log L(Y \mid \theta)$ via implicit decision-rule differentiation (generalized Sylvester solver with complex Schur back-substitution) and discrete Lyapunov differentiation.
-# - **The No-U-Turn Sampler (NUTS)**: Autonomous trajectory termination via Betancourt (2017) generalized U-turn stopping, Hoffman-Gelman (2014) dual averaging step-size adaptation targeting $\delta^* = 0.80$, and Welford online diagonal mass matrix adaptation.
+# - **The No-U-Turn Sampler (NUTS)**: Trajectories that stop by themselves with the no-U-turn rule of Hoffman and Gelman (2014), multinomial sampling of the states of each trajectory (Betancourt 2017), Hoffman-Gelman dual averaging step-size adaptation targeting $\delta^* = 0.80$, and Welford online diagonal mass matrix adaptation.
 # - **Full MCMC Diagnostic Suite**: Split-$\hat{R}$, bulk/tail Effective Sample Size (ESS), Energy Bayesian Fraction of Missing Information (E-BFMI), divergence tracking, and automated publication reporting in Markdown, LaTeX, and Typst.
 
 # %% [markdown]
@@ -132,7 +132,7 @@ varexo eps_r eps_g;
 
 parameters beta sigma kappa phi_pi rho_g;
 beta   = 0.99;    // Quarterly discount factor
-sigma  = 1.00;    // Intertemporal elasticity of substitution (IES)
+sigma  = 1.00;    // Inverse of the intertemporal elasticity of substitution
 kappa  = 0.10;    // Slope of New Keynesian Phillips Curve
 phi_pi = 1.50;    // Taylor rule inflation coefficient
 rho_g  = 0.80;    // Persistence of demand shock
@@ -156,6 +156,11 @@ steady_state_model;
   pi = 0;
   r  = 0;
   g  = 0;
+end;
+
+shocks;
+  var eps_r; stderr 1;    // One percentage point
+  var eps_g; stderr 1;
 end;
 
 varobs y pi;
@@ -186,7 +191,7 @@ assert model._varobs == ("y", "pi")
 # %% [markdown]
 # ## Section 2: Simulating Observable Economy
 #
-# We generate $T = 120$ quarters (30 years) of macroeconomic time series for the output gap $y_t$ and inflation $\pi_t$ under known true structural parameters: $\sigma^* = 1.00$ and $\kappa^* = 0.10$.
+# We generate $T = 120$ quarters (30 years) of macroeconomic time series for the output gap $y_t$ and inflation $\pi_t$ under known true structural parameters: $\sigma^* = 1.00$ and $\kappa^* = 0.10$. Both shocks have a standard deviation of one percentage point.
 
 # %%
 # Simulate synthetic quarterly time series
@@ -362,9 +367,9 @@ assert np.all(np.isfinite(res.draws))
 # ## Section 6: Publication-Ready Diagnostic Visualizations
 #
 # We generate a comprehensive 4-panel diagnostic gallery:
-# - **Panel A: Trace Plots**: Multi-chain stationarity and rapid mixing without random-walk stickiness.
-# - **Panel B: Posterior Densities**: Prior vs posterior distribution updates alongside estimated modes and true structural values.
-# - **Panel C: Autocorrelation Functions**: Near-immediate ACF decay across lags, demonstrating decorrelated proposals.
+# - **Panel A: Trace Plot of $\sigma$**: The four chains, with the true value and the mode.
+# - **Panel B: Trace Plot of $\kappa$**: The same for the slope of the Phillips curve.
+# - **Panel C: Posterior Density of $\sigma$**: The retained draws against the prior, with the true value and the mode.
 # - **Panel D: Energy Diagnostics**: Overlaid marginal energy $E$ and energy transition $\Delta E$ distributions validating phase-space exploration.
 
 # %%
@@ -380,7 +385,7 @@ for c in range(n_chains):
 ax1.axhline(true_vals["sigma"], color=_nbstyle.TINTA, linestyle="--", lw=1.2, label=r"True $\sigma^* = 1.00$")
 if res.mode is not None and "sigma" in res.mode:
     ax1.axhline(res.mode["sigma"], color=_nbstyle.NOTA, linestyle=":", lw=1.2, label=f"Mode ({res.mode['sigma']:.3f})")
-ax1.set_title(r"(a) Multi-Chain Trace Plot: Intertemporal Elasticity $\sigma$", fontweight="bold")
+ax1.set_title(r"(a) Multi-Chain Trace Plot: Inverse Intertemporal Elasticity $\sigma$", fontweight="bold")
 ax1.set_xlabel("MCMC Iteration (Post-Warmup)")
 ax1.set_ylabel(r"$\sigma$")
 ax1.legend(loc="upper right", fontsize=8)
@@ -428,14 +433,14 @@ ax4.legend(loc="upper right", fontsize=8)
 # ## Read the output
 #
 # **Read the output.**
-# 1. **Exact Analytical Score vs Numerical Finite Differences**: puremacro's single-pass Kalman score evaluates exact likelihood derivatives in under $25\text{ ms}$, matching central finite difference approximations closely while requiring only a single forward recursion. This avoids the $2K$ expensive full-model resolving passes and eliminates floating-point cancellation errors.
-# 2. **Hamiltonian Exploration without Tuning**: Unlike traditional HMC, where step size and path length must be tuned by trial and error, NUTS automatically selects optimal trajectory lengths at every step (averaging tree depths of $\approx 2\text{--}3$ doubling steps) while adapting step sizes to achieve the target acceptance probability ($\approx 80\%$).
+# 1. **Exact Analytical Score vs Numerical Finite Differences**: The score of the Kalman filter takes a few tens of milliseconds and agrees with the five-point finite differences to the six decimals of the table. It needs one forward pass, while the finite differences solve the model and filter the data again at four points for each parameter.
+# 2. **Hamiltonian Exploration without Tuning**: NUTS chooses the length of each trajectory, on average about two doublings of the tree here, and adapts the step size of each chain during warmup. The mean acceptance statistic after warmup is $0.92$, above the target of $0.80$: the steps are somewhat shorter than necessary, which costs time but does not bias the draws.
 # 3. **Convergence and Diagnostics**:
 #    - **Split-$\hat{R}$**: Compare the reported values with the unchanged $1.05$ threshold. A pass is finite-sample diagnostic evidence, not proof of convergence; investigate failures before using the posterior summaries.
 #    - **Effective Sample Size**: Read bulk and tail ESS alongside the 4,000 total post-warmup draws. ESS accounts for dependence, so the retained draw count alone does not measure Monte Carlo precision.
 #    - **Zero Divergences**: This example requires zero reported Hamiltonian divergences ($\Delta_{\max} = 1000$). Investigate any divergence even when the R-hat check passes.
 #    - **E-BFMI**: Compare each chain's reported energy diagnostic with the unchanged $0.30$ threshold. Consider it together with the trace plots, ESS and R-hat rather than as a guarantee of adequate sampling.
-# 4. **Structural Parameter Identification**: The posterior distributions tightly encompass the true data-generating values ($\sigma^* = 1.00$, $\kappa^* = 0.10$). The data successfully update the prior distributions, yielding informative posterior standard deviations and well-centered modes.
+# 4. **Structural Parameter Identification**: The posterior means are $0.939$ for $\sigma$ and $0.098$ for $\kappa$, and the 95% bands of the last cell, $[0.83, 1.05]$ and $[0.092, 0.104]$, contain the values that generated the data ($\sigma^* = 1.00$, $\kappa^* = 0.10$). The data are informative: the standard deviation of $\sigma$ falls from $0.20$ in the prior to $0.06$, and that of $\kappa$ from $0.03$ to $0.003$.
 
 # %%
 # Your turn: customize posterior analysis and credible intervals
@@ -464,6 +469,6 @@ assert (upper_ci > lower_ci).all()
 #
 # `puremacro.dsge.nuts` brings state-of-the-art gradient-based Hamiltonian Monte Carlo sampling to macroeconomic DSGE models in 100% pure Python:
 # - **Analytic Kalman Score**: Forward state-space sensitivity recursion with complex Schur Sylvester solvers provides exact likelihood gradients without finite-difference noise or model re-solving overhead.
-# - **No-U-Turn Sampler**: Stan-style recursive binary tree generation with Betancourt (2017) generalized U-turn stopping eliminates manual trajectory calibration.
+# - **No-U-Turn Sampler**: Recursive binary trees with the stopping rule of Hoffman and Gelman (2014) and the multinomial sampling of Betancourt (2017) eliminate manual trajectory calibration.
 # - **Dual Averaging & Mass Adaptation**: Nesterov step-size adaptation and Welford online diagonal metric estimation automatically balance anisotropic parameter scales.
 # - **Zero Dependencies**: Runs fully in standard Python and in-browser via WebAssembly / Pyodide using only `numpy`, `scipy`, `pandas`, and `matplotlib`.

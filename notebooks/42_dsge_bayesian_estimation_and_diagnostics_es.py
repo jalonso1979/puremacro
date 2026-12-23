@@ -184,6 +184,9 @@ r_hats = {p: gelman_rubin(res_bayes.draws[:, :, p_indices[p]], split=True)["R_ha
 esses = {p: effective_sample_size(res_bayes.draws[0, :, p_indices[p]]) for p in summary_tbl.index}
 
 assert res_bayes.draws.shape == (2, 100, 36)
+print(f"Acceptance rates: {', '.join(f'{rate:.2f}' for rate in res_bayes.accept_rates)} | "
+      f"Split R-hat of these parameters: {min(r_hats.values()):.1f} to {max(r_hats.values()):.1f}")
+
 assert np.isfinite(res_bayes.draws).all()
 assert all(0.05 <= rate <= 0.65 for rate in res_bayes.accept_rates)
 
@@ -206,12 +209,24 @@ recon = (
 )
 np.testing.assert_allclose(recon, df_decomp["actual"], atol=1e-8)
 
+# Average contributions to quarterly growth in two episodes
+dated = df_decomp.set_axis(pd.period_range("1966Q1", periods=len(df_decomp), freq="Q"))
+episodes = {f"{a}-{b}": dated.loc[a:b, [*m.shocks, "steady_state", "actual"]].mean()
+            for a, b in [("1973Q4", "1975Q1"), ("1996Q1", "2000Q2")]}
+print("\n--- Shock Decomposition of Output Growth: Episode Averages (% per quarter) ---")
+print(pd.DataFrame(episodes).T.round(2).to_string())
+
 # ---------------------------------------------------------------------------
 # Section 6: Out-of-Sample Forecasting with Fan Charts
 # ---------------------------------------------------------------------------
 fc = m.forecast(12, data=data_sw07, ci=0.90)
 assert fc.mean.shape == (12, 7)
 assert (fc.upper.values >= fc.lower.values).all()
+half_band = (fc.upper["dy"] - fc.lower["dy"]) / 2
+print(f"\nForecast of dy: {fc.mean['dy'].iloc[0]:.2f}% in quarter 1, {fc.mean['dy'].iloc[-1]:.2f}% in quarter 12 "
+      f"| steady state {m.steady_state['dy']:.2f}%")
+print(f"Half-width of the 90% band: {half_band.iloc[0]:.1f} to {half_band.iloc[-1]:.1f} points "
+      f"| standard deviation of dy in the data: {data_sw07['dy'].std():.2f}")
 
 # ---------------------------------------------------------------------------
 # Section 7: Marginal Data Density (MDD) & Model Comparison
@@ -226,9 +241,15 @@ with np.load(files("puremacro.replication.data") / "sw07_parity_seed0_200draws.n
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         hm_res = harmonic_mean_mdd(sw07_mode["draws"], sw07_mode["log_posterior_trace"])
+    i_sigma = list(sw07_mode["param_names"]).index("csigma")
+    csigma_mode = float(sw07_mode["mode_values"][i_sigma])
+    csigma_mean = float(sw07_mode["draws"][:, :, i_sigma].mean())
+    log_post_mode = float(sw07_mode["log_post_mode"])
 print("\n--- SW07 Log Marginal Likelihood at the Optimised Mode ---")
 print(f"Laplace {log_mdd_lap:.2f} | Modified harmonic mean {hm_res.estimate:.2f} "
       f"(spread {hm_res.spread:.2f}, converged: {hm_res.converged})")
+print(f"Negative log-posterior at the mode {-log_post_mode:.2f} | csigma: mode {csigma_mode:.2f}, "
+      f"mean of the 200 draws {csigma_mean:.2f}")
 
 # Two priors for the persistence of inflation in an AR(1), each scored at its own mode.
 AR1 = """
@@ -285,9 +306,9 @@ for i, p in enumerate(key_params):
     norm_val = (df_slice["value"] - df_slice["value"].iloc[1]) / np.std(df_slice["value"])
     norm_obj = df_slice["objective"] - df_slice["objective"].min()
     ax2.plot(norm_val, norm_obj, marker="o", label=p, color=palette_lines[i], lw=1.8)
-ax2.set_xlabel("Normalized Distance from Mode (SD units)")
+ax2.set_xlabel("Distance from the Initial Value (SD units)")
 ax2.set_ylabel("Objective Penalty Relative to Min")
-ax2.set_title("Visual Mode Diagnostics: 1-D Parameter Slices")
+ax2.set_title("Mode Check at the Initial Values: 1-D Slices")
 ax2.legend(loc="upper center", ncol=2, frameon=True)
 
 # Subplot 3: Prior vs Posterior Kernel Density Distributions
@@ -302,8 +323,8 @@ prior_dens = prior_dens / np.max(prior_dens)
 
 ax3.hist(post_sigma, bins=15, density=True, alpha=0.5, color=colors_bar[0], label="Posterior MCMC (csigma)")
 ax3.plot(x_grid, prior_dens * (1.0 / (np.std(post_sigma) * np.sqrt(2 * np.pi))),
-         color=_nbstyle.TINTA, lw=2, linestyle="--", label="Prior Density (Normal)")
-ax3.set_xlabel("Intertemporal Elasticity parameter (csigma)")
+         color=_nbstyle.TINTA, lw=2, linestyle="--", label="Prior Density (Normal, rescaled)")
+ax3.set_xlabel("csigma (inverse of the intertemporal elasticity)")
 ax3.set_ylabel("Density")
 ax3.set_title("Prior vs Posterior Distribution: Risk Aversion (csigma)")
 ax3.legend(frameon=True)
@@ -357,11 +378,12 @@ ax5.legend(loc="upper left", frameon=True)
 # ## Lectura de los resultados
 #
 # **Lectura de los resultados.**
-# 1. **Búsqueda Multi-Algoritmo del Modo Posterior**: El log-posterior negativo inicial evaluado en el modo a priori es $1940.141$. La optimización cuasi-Newton con reinicios en la búsqueda lineal (`csminwel`) y la adaptación de matriz de covarianzas (`cmaes`) garantizan convergencia robusta en superficies no convexas sin colapsar por valores no finitos.
-# 2. **Diagnósticos Visuales de Modo (`mode_check`)**: Los cortes paramétricos unidimensionales evalúan la curvatura local en los 36 parámetros estimados. Los parámetros estructurales clave—como el coeficiente de aversión relativa al riesgo ($\sigma_c$), el hábito de consumo ($\lambda$) y la respuesta de la regla de Taylor a la inflación ($r_\pi$)—exhiben segundas derivadas positivas y pozos locales convexos bien definidos, confirmando su identificación.
-# 3. **Actualización de Prior a Posterior**: Las cadenas MCMC alcanzan tasas de aceptación estacionarias en la banda objetivo del $20\% \text{--} 50\%$. Para la elasticidad de sustitución intertemporal $\sigma_c$, la distribución posterior se desplaza desde la media a priori de $1.50$ hacia aproximadamente $1.15$, reflejando que los datos agregados de posguerra en EE.UU. sustentan una mayor disposición a suavizar el consumo intertemporal.
-# 4. **Descomposición Histórica de Choques**: Las contribuciones acumuladas verifican con precisión de máquina la identidad contable aditiva frente al crecimiento observado del PIB (`dy`). Se identifican claramente los episodios históricos críticos: la desaceleración de la productividad y los choques de oferta petrolera explican las contracciones de mediados de los años setenta, mientras que las mejoras tecnológicas en la inversión ($\varepsilon_{qs}$) y los choques de política monetaria impulsaron la expansión de finales de los noventa.
-# 5. **Conos de Pronóstico y Selección de Modelos**: La proyección a 12 trimestres muestra una convergencia suave del crecimiento hacia su tasa de estado estacionario de largo plazo de aproximadamente $0.43\%$ trimestral, con un cono de incertidumbre al 90% que se amplía en función de la volatilidad estructural. Finalmente, la densidad marginal de datos vía Laplace proporciona un criterio cuantitativo objetivo para la selección de modelos y cálculo de factores de Bayes.
+# 1. **Búsqueda Multi-Algoritmo del Modo Posterior**: La búsqueda parte de los valores iniciales que da el archivo `.mod`, donde el log-posterior negativo es $921.4$. Tres iteraciones llevan a L-BFGS-B hasta $877.7$ y a `csminwel` hasta $881.8$; las tres primeras generaciones de `cmaes` no encuentran un punto mejor. Ninguno de los tres está en el modo, donde el valor es $822.0$: solo muestran los primeros pasos de cada método, para que el cuaderno se ejecute en segundos. Para estimar, deje que la búsqueda converja.
+# 2. **Diagnósticos Visuales de Modo (`mode_check`)**: Los cortes se toman alrededor de esos mismos valores iniciales, y 14 de los 36 parámetros no superan la prueba. En la figura, la función objetivo de `csigma`, `chabb` y `crpi` sigue bajando a la derecha del cero; solo `cprobp` tiene ahí su mínimo. Por tanto, los valores iniciales no son el modo, y para detectarlo sirve esta comprobación. Tras una búsqueda que haya convergido, todos los cortes deberían tener su mínimo en cero.
+# 3. **Distribución a Priori y a Posteriori**: Las dos cadenas conservan 100 extracciones cada una y parten de los valores iniciales del archivo. Aceptan el 20% y el 18% de las propuestas, pero el R-hat dividido de los parámetros de la tabla está entre 2.0 y 5.2, muy por encima de 1.05, y el histograma de $\sigma_c$ es un bloque estrecho junto a su valor de partida, $1.23$. Esto muestra cómo se hace la llamada, no una distribución posterior que se pueda publicar. Las 200 extracciones que trae el paquete parten del modo optimizado; en ellas $\sigma_c$ tiene un modo de $1.40$ y una media de $1.35$, por debajo de la media a priori de $1.50$. Un $\sigma_c$ menor significa que los hogares trasladan consumo de un período a otro con más facilidad.
+# 4. **Descomposición Histórica de Choques**: Las contribuciones de los siete choques, la condición inicial y el estado estacionario suman el crecimiento observado del PIB (`dy`) con precisión de máquina. Entre 1973Q4 y 1975Q1 el crecimiento medio es de $-0.88\%$ trimestral; el choque de margen de precios resta $0.58$ puntos, la tecnología específica de la inversión $0.32$ y la productividad $0.24$. Entre 1996Q1 y 2000Q2 no domina ningún choque: los de margen de precios y de salarios suman $0.20$ y $0.13$ puntos, la política monetaria $0.10$ y la tecnología específica de la inversión $0.09$. La figura dibuja cuatro de los siete choques. Estos números usan la calibración del archivo, no parámetros estimados.
+# 5. **Conos de Pronóstico**: El crecimiento esperado baja de $1.37\%$ en el primer trimestre a $0.08\%$ en el duodécimo, por debajo de su estado estacionario de $0.40\%$, al que solo vuelve al cabo de unos diez años. La banda del 90% supera los diez puntos a cada lado desde el primer trimestre, aunque la desviación estándar del crecimiento en los datos es $0.85$. La razón es la calibración: el bloque `shocks` del archivo da al choque de prima de riesgo `eb` una desviación estándar de $1.8513$, mientras que su encabezado cita una estimación de $0.24$. Con $0.24$ la banda es de unos dos puntos a cada lado. Estime el tamaño de los choques antes de usar un gráfico como este.
+# 6. **Verosimilitud Marginal y Comparación de Modelos**: En el modo optimizado, la aproximación de Laplace del logaritmo de la verosimilitud marginal de SW07 es $-902.83$. La media armónica modificada es $-908.03$, pero varía $2.66$ puntos logarítmicos entre niveles de truncamiento, de modo que 200 extracciones son pocas para publicarla. En la comparación de los dos modelos AR(1), los datos favorecen la distribución a priori con inflación persistente por $15.9$ puntos logarítmicos.
 
 # %% [markdown]
 # ## Filtro de Partículas Temperado (Herbst y Schorfheide 2019) y Ejecución Nativa de Bloques `.mod`
