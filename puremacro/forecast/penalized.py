@@ -84,7 +84,7 @@ class PenalizedForecastResult:
         if not top.empty:
             for feat, val in top.items():
                 number = f"{val:+8.4f}" if abs(val) >= 1e-3 else f"{val:+.3e}"
-                lines.append(f"  {feat:<30s}: {number}")
+                lines.append(f"  {str(feat):<30s}: {number}")
         else:
             lines.append("  (All candidate features penalized to zero)")
         return "\n".join(lines)

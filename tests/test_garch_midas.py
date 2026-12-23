@@ -157,6 +157,20 @@ def test_garch_midas_does_not_depend_on_the_unit_of_the_driver():
         np.testing.assert_allclose(
             [res.theta * b, res.m + res.theta * a, res.w2, res.loglik],
             [base.theta, base.m, base.w2, base.loglik], rtol=1e-4, atol=1e-6)
+        np.testing.assert_allclose(res.tau, base.tau, rtol=1e-3)
+        np.testing.assert_allclose(res.sigma, base.sigma, rtol=1e-3)
+
+
+def test_garch_midas_fills_the_lags_before_the_sample():
+    """A driver near 6, such as an unemployment rate: tau must not start at a driver of zero."""
+    r, x = _simulate(4)
+    x = 6.0 + x
+    res = garch_midas(r, x, K=_K, L=_L)
+    first = _L * _K
+    for t in (0, 2, _L - 1, _L, 40):
+        lags = [x[max(t - 1 - j, 0)] for j in range(_L)]
+        assert res.tau[t * _K] == pytest.approx(np.exp(res.m + res.theta * (res.weights @ lags)), rel=1e-9)
+    assert res.sigma[:first].mean() == pytest.approx(r[:first].std(), rel=0.15)
 
 
 @pytest.mark.parametrize("seed", [1, 6])
@@ -172,6 +186,18 @@ def test_garch_midas_reaches_the_best_likelihood_of_a_grid(seed):
                   method="Nelder-Mead", options={"maxiter": 400, "xatol": 1e-4, "fatol": 1e-4}).fun
         for th in (-0.02, 0.02) for w2 in (2.0, 15.0))
     assert res.loglik >= best - 1e-3
+
+
+@pytest.mark.parametrize("driver, better", [
+    (True, (-0.0139, -0.0233, 0.3409, 2.5009, 0.1463, 0.0)),
+    (False, (-0.0251, 0.9174, -0.0433, 1.0, 0.1639, 0.0)),
+], ids=["driver", "realised volatility"])
+def test_garch_midas_finds_a_maximum_with_little_persistence(driver, better):
+    """Eighteen months of data whose likelihood is highest at beta = 0, far from the usual 0.9."""
+    r, x = _simulate(4, T=24, theta=0.0)
+    res = garch_midas(r, x if driver else None, K=_K, L=_L)
+    z = x if driver else _realised_variance(r)
+    assert res.loglik >= _loglik(better, r, z) - 1e-3
 
 
 def test_garch_midas_shows_a_small_theta():

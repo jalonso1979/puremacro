@@ -128,6 +128,25 @@ def test_tests_of_equal_accuracy_need_the_same_dates(test):
             test(a, other)
 
 
+@pytest.mark.parametrize("label", [
+    lambda q: q.to_timestamp(how="end"),
+    lambda q: pd.Index([str(p) for p in q]),
+    lambda q: pd.Index([d.date() for d in q.to_timestamp()]),
+    lambda q: q.to_timestamp().tz_localize("UTC"),
+], ids=["last day", "text", "date objects", "time zone"])
+def test_labels_of_another_kind_can_be_converted_as_the_message_says(label):
+    """The rows may be the same periods, and joining the series would leave no rows."""
+    a, b = _errors(seed=1), _errors(seed=2)
+    want = diebold_mariano(a, b)
+    a.index, b.index = a.index.to_timestamp(), label(b.index)
+    with pytest.raises(ValueError, match="e1 and e2 have different row labels") as error:
+        diebold_mariano(a, b)
+    advice = 'pd.PeriodIndex(e1.index, freq="Q")'
+    assert advice in str(error.value)
+    a.index, b.index = (eval(advice, {"pd": pd, "e1": e}) for e in (a, b))
+    assert diebold_mariano(a, b) == want
+
+
 @pytest.mark.parametrize("test", _PAIRED)
 def test_tests_of_equal_accuracy_count_the_missing_values(test):
     a, b = _errors(seed=1), _errors(seed=2)

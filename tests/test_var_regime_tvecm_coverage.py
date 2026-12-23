@@ -483,6 +483,23 @@ class TestTVECMCriterionAndDelay:
         assert res.n_low + res.n_high == n_rows
         assert res.criterion == criterion
 
+    @pytest.mark.parametrize("p", [1, 2, 4])
+    def test_covariances_count_every_coefficient(self, p):
+        """Residual cross-product over observations minus coefficients, as in a regression."""
+        sm = pytest.importorskip("statsmodels.api")
+        Y = _simulate_tvecm(1, T=120)
+        beta = np.array([1.0, -1.0])
+        res = tvecm_fit(Y, p=p, beta=beta, n_threshold_grid=20)
+        w = Y @ beta
+        for low, Sigma in ((True, res.Sigma_low), (False, res.Sigma_high)):
+            rows = [t for t in range(p, len(Y)) if (w[t - 1] <= res.threshold) == low]
+            X = np.array([np.r_[1.0, w[t - 1], *(Y[t - j] - Y[t - j - 1] for j in range(1, p))]
+                          for t in rows])
+            for i in range(2):
+                dep = np.array([Y[t, i] - Y[t - 1, i] for t in rows])
+                fit = sm.OLS(dep, X).fit()
+                assert Sigma[i, i] == pytest.approx(fit.mse_resid, rel=1e-9)
+
     def test_the_true_delay_fits_best(self):
         for true in (1, 2):
             Y = _simulate_tvecm(3, T=1500, delay=true)

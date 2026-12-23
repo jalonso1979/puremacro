@@ -175,8 +175,9 @@ def tvecm_fit(
 
     int_lo, alpha_lo, Gamma_lo = _unpack(best["B_lo"])
     int_hi, alpha_hi, Gamma_hi = _unpack(best["B_hi"])
-    Sigma_lo = (best["r_lo"].T @ best["r_lo"]) / max(1, best["n_lo"] - 2)
-    Sigma_hi = (best["r_hi"].T @ best["r_hi"]) / max(1, best["n_hi"] - 2)
+    k = best["B_lo"].shape[0]      # coefficients per equation
+    Sigma_lo = (best["r_lo"].T @ best["r_lo"]) / max(1, best["n_lo"] - k)
+    Sigma_hi = (best["r_hi"].T @ best["r_hi"]) / max(1, best["n_hi"] - k)
 
     return TVECMResult(
         beta=beta,

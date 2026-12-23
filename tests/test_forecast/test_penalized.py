@@ -266,3 +266,12 @@ def test_selected_features_do_not_depend_on_the_units(k):
     assert "Selected Predictors             : 2 / 10" in res.summary()
     top = res.summary().split("Coefficients:")[1]
     assert "x0" in top and "x1" in top and "x2" not in top
+
+
+def test_predictors_without_names_have_a_summary(synthetic_sparse_macro):
+    """A table built from an array numbers its columns."""
+    X, y = synthetic_sparse_macro
+    named = forecast_penalized(X, y).summary()
+    numbered = forecast_penalized(pd.DataFrame(X.to_numpy()), y).summary()
+    assert "Pred_1  " in named and "\n  0  " in numbered
+    assert numbered.splitlines()[:9] == named.splitlines()[:9]

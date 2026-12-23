@@ -62,8 +62,9 @@ which a result was wrong and the condition under which it stands.
 - **`jk_median_target` and `fetch_realized_vol`**: every value. Compute the
   shocks and download the volatility again.
 - **`garch_midas`**: the fit could stop far from the maximum and still report
-  convergence. With decimal returns and realized volatility as the driver,
-  `theta` was always zero. Fit again, also if your returns are in percent.
+  convergence. `theta` was zero with decimal returns and realized volatility as
+  the driver, and with an external driver in small units, such as growth in
+  decimals. Fit again, also if your returns are in percent.
 - **`tvar_fit` and `tvecm_fit` with two or more variables**: the threshold
   depended on the units of the variables, and `tvecm_fit` dated its threshold
   variable one period too early. Estimate again.
@@ -398,7 +399,8 @@ which a result was wrong and the condition under which it stands.
   matter. The sum of squared residuals used before was dominated by the
   variables with the largest numbers. In `tvecm_fit`, `delay=1` now means the
   error-correction term of the previous period, as documented; it used the one
-  before.
+  before. Its regime covariances count the lagged differences among the
+  coefficients; with `p` of 2 or more they were slightly too small.
 
 **Local projections, tests and forecast evaluation**
 
@@ -452,7 +454,8 @@ which a result was wrong and the condition under which it stands.
   deviation raises.
 - `forecast_penalized` lists the selected predictors by their standardized
   coefficients. The list was empty for growth rates in decimals explained by
-  variables in thousands, although the forecast was right.
+  variables in thousands, although the forecast was right. Its `summary()` also
+  works when the columns have numbers instead of names.
 - `bai_perron`, `bai_perron_regression` and `bai_perron_breaks` use the
   published sequential critical values and respect `alpha` (0.10, 0.05, 0.025 or
   0.01), so they find fewer spurious breaks. They warn when the residuals are
@@ -501,11 +504,14 @@ which a result was wrong and the condition under which it stands.
   surprises too small. Missing announcement dates raise.
 - `fetch_realized_vol` returns annual units at both frequencies. Earlier values
   were too large by about 4.6 times (monthly) and 8 times (quarterly).
-- `garch_midas` finds the maximum of the likelihood in any unit of the returns
-  and of the driver: it works on standardized data and starts from positive and
-  negative values of `theta`. Missing or infinite values and a constant driver
-  raise. `bekk_fit` standardizes its series as well; with decimal returns it
-  stopped near its starting values.
+- `garch_midas` gives the same fit in any unit of the returns and of the driver:
+  it works on standardized data. It starts from several values of `theta`, `w2`
+  and the persistence and keeps the highest likelihood; in short samples it can
+  still end at a local maximum. In the first `L` periods `tau` and `sigma` follow
+  the first value of the driver; they were computed as if the driver were zero.
+  Missing or infinite values and a constant driver raise. `bekk_fit`
+  standardizes its series as well; with decimal returns it stopped near its
+  starting values.
 - Tables and summaries of `garch_midas`, `beta_midas` and `u_midas` show small
   coefficients instead of 0.0000.
 - `fit_stochastic_dsa_from_data` warns when it scales down an estimated VAR and

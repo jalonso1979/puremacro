@@ -73,10 +73,12 @@ def require_same_rows(func: str, **inputs: Any) -> None:
         first, reference = labelled[0]
         if not _same_periods(reference, index):
             raise ValueError(
-                f"{func}: {first} and {name} have different row labels, so their rows are not "
-                "the same periods. Put them in one table and drop the incomplete rows, for "
-                f"example pd.concat([{first}, {name}], axis=1).dropna(), or pass arrays if "
-                "the order is right."
+                f"{func}: {first} and {name} have different row labels, so their rows cannot be "
+                "paired. If the labels are different names of the same periods, such as the first "
+                "and the last day of a quarter, convert both, for example "
+                f'{first}.index = pd.PeriodIndex({first}.index, freq="Q"). Then put them in one '
+                f"table and drop the incomplete rows, for example pd.concat([{first}, {name}], "
+                "axis=1).dropna(). If the order is already right, pass arrays."
             )
 
 

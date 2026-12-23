@@ -29,6 +29,7 @@ Foroni, C., Marcellino, M. and Schumacher, C. (2015). Unrestricted
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import product
 from typing import Any
 
 import numpy as np
@@ -400,6 +401,8 @@ class GarchMidasResult:
         Beta polynomial weights across the L low-frequency lags, sum to 1.
     tau : pd.Series | np.ndarray
         Low-frequency long-run variance component ``tau_t`` (expanded to HF length).
+        The first ``L`` periods are not in the likelihood; the lags they need from
+        before the sample are set to the first value of the driver.
     g : pd.Series | np.ndarray
         High-frequency short-run variance component ``g_{i,t}``.
     sigma : pd.Series | np.ndarray
@@ -518,9 +521,11 @@ def _garch_midas_nll(
 
 # Starting values of garch_midas for data in standard-deviation units. The
 # likelihood has a local maximum on each side of theta = 0 and moves little with
-# w2, so a single start can stop at the wrong one.
+# w2, and in short samples it can have one at high and one at low persistence, so
+# a single start can stop at the wrong one.
 _GARCH_MIDAS_THETA_STARTS = (-0.3, 0.3)
 _GARCH_MIDAS_W2_STARTS = (1.5, 4.0, 12.0, 30.0)
+_GARCH_MIDAS_SHORT_RUN_STARTS = ((0.05, 0.90), (0.10, 0.30))     # alpha, beta
 
 
 def garch_midas(
@@ -564,10 +569,14 @@ def garch_midas(
     The fit does not depend on the units of the returns or of the driver. The
     search works on the returns divided by their standard deviation and on the
     standardised driver, starts from positive and negative values of ``theta``
-    with several values of ``w2``, and keeps the highest likelihood. Returns
-    multiplied by ``k`` give the same ``w2``, ``alpha`` and ``beta``. If the driver
-    is the realised volatility, ``theta`` is then divided by ``k**2``, because
-    the driver is in squared units of the returns.
+    with several values of ``w2`` and of the persistence, and keeps the highest
+    likelihood. Returns multiplied by ``k`` give the same ``w2``, ``alpha`` and
+    ``beta``. If the driver is the realised volatility, ``theta`` is then divided
+    by ``k**2``, because the driver is in squared units of the returns.
+
+    With few low-frequency periods the likelihood can have several local maxima,
+    and the search can still end at one that is not the highest. Fit again with
+    other values of ``w2_init`` and keep the fit with the highest ``loglik``.
 
     References
     ----------
@@ -633,8 +642,11 @@ def garch_midas(
     # --- estimate in standard-deviation units --------------------------------
     r_s = r_arr / r_sd
     x_s = (x_used - x_mean) / x_sd
-    x_lags = np.array([x_s[t - L: t][::-1] for t in range(L, T)])
-    args = (r_s[L * K - 1:], x_lags, K)
+    # Lags before the sample take the first value of the driver; they matter only
+    # for tau in the first L periods, which are not in the likelihood.
+    x_padded = np.concatenate((np.full(L, x_s[0]), x_s))
+    all_lags = np.array([x_padded[t: t + L][::-1] for t in range(T)])
+    args = (r_s[L * K - 1:], all_lags[L:], K)
     bounds = [
         (None, None),
         (None, None),
@@ -644,12 +656,15 @@ def garch_midas(
         (1e-6, 0.999),
     ]
     opt = None
-    for w2_0 in dict.fromkeys((float(w2_init), *_GARCH_MIDAS_W2_STARTS)):
-        for theta_0 in _GARCH_MIDAS_THETA_STARTS:
-            x0 = [float(np.mean(r_s)), 0.0, theta_0, w2_0, 0.05, 0.90]
-            trial = minimize(_garch_midas_nll, x0, args=args, bounds=bounds, method="L-BFGS-B")
-            if opt is None or trial.fun < opt.fun:
-                opt = trial
+    for w2_0, theta_0, short_run_0 in product(
+        dict.fromkeys((float(w2_init), *_GARCH_MIDAS_W2_STARTS)),
+        _GARCH_MIDAS_THETA_STARTS,
+        _GARCH_MIDAS_SHORT_RUN_STARTS,
+    ):
+        x0 = [float(np.mean(r_s)), 0.0, theta_0, w2_0, *short_run_0]
+        trial = minimize(_garch_midas_nll, x0, args=args, bounds=bounds, method="L-BFGS-B")
+        if opt is None or trial.fun < opt.fun:
+            opt = trial
     assert opt is not None
     # L-BFGS-B stops early where the likelihood is flat in theta and w2.
     polish = minimize(
@@ -667,8 +682,7 @@ def garch_midas(
     weights = _beta_weights_decay(L, w2)
     loglik = -float(opt.fun) - (T - L) * K * np.log(r_sd)
 
-    tau_full = np.full(T, np.exp(m))
-    tau_full[L:] = r_sd ** 2 * np.exp(m_s + theta_s * (x_lags @ weights))
+    tau_full = r_sd ** 2 * np.exp(m_s + theta_s * (all_lags @ weights))
     tau_hf = np.repeat(tau_full, K)
     g_full = _garch_midas_short_run(r_arr, r_arr[0], tau_hf, mu, alpha, beta)
     sigma = np.sqrt(tau_hf * g_full)
