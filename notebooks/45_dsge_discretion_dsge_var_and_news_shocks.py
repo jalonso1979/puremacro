@@ -339,13 +339,17 @@ print(sim_data.describe().round(4))
 # %%
 lambda_grid = [0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00]
 
-res_dvar = estimate_dsge_var(
-    model=m_dsge_var,
-    data=sim_data,
-    p=1,
-    lamb="optimal",
-    lambda_grid=lambda_grid,
-)
+with warnings.catch_warnings():
+    # The search ends at its upper bound because the data come from the prior model itself;
+    # the call warns about it and the summary below reports it.
+    warnings.filterwarnings("ignore", message="estimate_dsge_var: the marginal data density is highest")
+    res_dvar = estimate_dsge_var(
+        model=m_dsge_var,
+        data=sim_data,
+        p=1,
+        lamb="optimal",
+        lambda_grid=lambda_grid,
+    )
 
 print(res_dvar.summary())
 
@@ -454,7 +458,7 @@ axes[1, 1].legend()
 # %% [markdown]
 # ### Forecast Error Variance Decomposition: Surprise vs. News Leads
 #
-# What fraction of the forecast-error variance of each variable comes from the surprise component and from each news lead $k \in \{1, 2, 3, 4\}$? `decompose_news` gives the surprise and every lead a **unit innovation variance**, so these shares describe the propagation of equally sized innovations, not an estimate of how important news is in the data.
+# What fraction of the forecast-error variance of each variable comes from the surprise component and from each news lead $k \in \{1, 2, 3, 4\}$? With `news_std=1.0` the surprise and every lead have a **unit innovation variance**, so these shares describe the propagation of equally sized innovations, not an estimate of how important news is in the data. For that, pass the estimated standard deviation of each component in `news_std`.
 
 # %%
 decomp = decompose_news(m_dsge_var, shock="eps_a", max_lead=4, horizon=16, news_std=1.0)
@@ -543,6 +547,6 @@ assert np.isclose(a_n[lead_yt], 1.0, atol=1e-6) and np.max(np.abs(a_n[:lead_yt])
 # `puremacro.dsge` unifies the advanced frontier of structural rational expectations modeling in 100% pure Python:
 # - `optimal_policy`: Solves Markov-perfect discretionary policy (Dennis 2007; Oudiz & Sachs 1985) via matrix Riccati policy iteration and compares it with commitment from the steady state (Clarida, Galí & Gertler 1999), quantifying inflation and stabilization bias. Notebook 66 checks these solvers against the closed forms of Clarida, Galí & Gertler (1999).
 # - `estimate_dsge_var`: Implements Del Negro & Schorfheide (2004) DSGE-VAR($\lambda$) modeling, linking analytical cross-equation moments to inverted Wishart priors for formal model misspecification testing.
-# - `news_irf` and `decompose_news`: Provides state-space nilpotent companion augmentation for anticipated news shocks (Beaudry & Portier 2006; Schmitt-Grohé & Uribe 2012) and news-versus-surprise variance decompositions under equal innovation variances.
+# - `news_irf` and `decompose_news`: Provides state-space nilpotent companion augmentation for anticipated news shocks (Beaudry & Portier 2006; Schmitt-Grohé & Uribe 2012) and news-versus-surprise variance decompositions for the innovation standard deviations given in `news_std`.
 # - `preprocess_macro`: Pure-Python Dynare macro preprocessor resolving `@#define`, `@#for`, `@#if`, and variable interpolation before AST compilation.
 # - `identification`: Computes Iskrev (2010) and Komunjer & Ng (2011) rank identification criteria across dynamic Jacobians, autocovariance moments, and spectral transfer functions.
