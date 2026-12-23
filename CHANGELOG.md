@@ -72,7 +72,9 @@ which a result was wrong and the condition under which it stands.
   leaves rounding, such as `0.3-0.1-0.2`.
 - A shock that feeds an explosive process is reported as "no stable solution"
   also when the count of unstable roots matches. `check()` no longer calls that
-  case a unique equilibrium.
+  case a unique equilibrium, whatever the value of `qz_criterium`, and it no
+  longer calls a model singular because its variables are in very different
+  units.
 - First-order models in which two states move together, such as a stock and its
   value in the credit cycles of Kiyotaki and Moore (1997), have accurate decision
   rules, responses and variances. The rules then have large coefficients that

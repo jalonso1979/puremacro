@@ -12,6 +12,7 @@ from puremacro.dsge._qz import (
     solver_threshold,
     SingularPencilError,
     _check_regular,
+    _largest_coefficient_scales,
     ordqz_sorted,
 )
 from puremacro.dsge._results import (
@@ -20,6 +21,7 @@ from puremacro.dsge._results import (
     ModelDiagnosticsResult,
 )
 from puremacro.dsge.build import _Vec
+from puremacro.dsge.klein import KleinResidualError, klein_solve
 
 if TYPE_CHECKING:
     from puremacro.dsge.build import LinearModel
@@ -95,7 +97,7 @@ def check(
 
     # Generalised Schur decomposition: A = Q S Z', B = Q T Z'
     S, T, alpha, beta, Q, Z = ordqz_sorted(
-        A, B, lambda a, b: abs(b) < qz_criterium * abs(a)
+        *_solver_units(A, B), lambda a, b: abs(b) < qz_criterium * abs(a)
     )
 
     is_pencil_regular = True
@@ -173,10 +175,9 @@ def check(
                 f"{', '.join(top_vars)} (indeterminacy)."
             )
 
-    # Equal counts do not make the solution unique. The solver also checked the rank condition.
-    solution = getattr(model, "solution", None)
-    eu = tuple(getattr(solution, "eu", (1, 1)))
-    if is_determinate and eu != (1, 1) and qz_criterium == getattr(solution, "div", None):
+    # Equal counts do not make the solution unique: the rank condition must hold too.
+    eu = _rank_verdict(model, A, B, qz_criterium) if is_determinate else (1, 1)
+    if eu != (1, 1):
         is_determinate = False
         verdict = "several stable solutions" if eu[0] else "no stable solution"
         bk_status = (
@@ -199,6 +200,37 @@ def check(
         variables=tuple(model.variables),
         qz_criterium=qz_criterium,
     )
+
+
+def _solver_units(A: np.ndarray, B: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The pencil in the units of the solver.
+
+    The roots do not depend on units, but their rounding error does: with variables in units
+    a million times apart a regular pencil can look singular.
+    """
+    rows, cols = _largest_coefficient_scales(A, B)
+    if rows is None or cols is None:
+        return A, B
+    return rows[:, None] * A * cols, rows[:, None] * B * cols
+
+
+def _rank_verdict(
+    model: LinearModel, A: np.ndarray, B: np.ndarray, qz_criterium: float
+) -> tuple[int, int]:
+    """``(exists, unique)`` of the stable solution when roots below ``qz_criterium`` are stable.
+
+    The solver checked it at its own threshold. At another one the model is solved again.
+    """
+    solution = getattr(model, "solution", None)
+    eu = getattr(solution, "eu", (1, 1))
+    if qz_criterium != getattr(solution, "div", qz_criterium):
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                eu = klein_solve(A, B, len(model.states), C=model.C, div=qz_criterium).eu
+        except (np.linalg.LinAlgError, KleinResidualError):
+            pass                       # no better verdict than the solver's
+    return int(eu[0]), int(eu[1])
 
 
 def _compute_loadings(model: LinearModel, mu: complex) -> dict[str, float]:
@@ -640,7 +672,8 @@ def model_diagnostics(
     ):
         try:
             S, T, alpha, beta, Q, Z = ordqz_sorted(
-                p_A, p_B, lambda a, b: abs(b) < (1.0 + 1e-6) * abs(a)
+                *_solver_units(np.asarray(p_A, dtype=float), np.asarray(p_B, dtype=float)),
+                lambda a, b: abs(b) < (1.0 + 1e-6) * abs(a),
             )
             _check_regular(S, T, where="model_diagnostics", tol=tol)
         except SingularPencilError as exc:
