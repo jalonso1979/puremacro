@@ -500,7 +500,10 @@ def _markets(s, audit):
         else:
             tail = getattr(s, "tail_error", None)
             if tail is None:
-                tail = [s.terminal_total_variation, s.terminal_asset_gap]
+                # The asset gap as a share of consumption per period, as in the solver.
+                end = s.terminal
+                spending = float(np.sum(end.distribution * end.consumption))
+                tail = [s.terminal_total_variation, s.terminal_asset_gap / spending]
             audit.error(
                 "tail", tail, opts.get("tail_tol", 0.001), "Terminal discrepancy"
             )

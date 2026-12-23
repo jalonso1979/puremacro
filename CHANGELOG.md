@@ -68,7 +68,8 @@ which a result was wrong and the condition under which it stands.
   wrong when variables whose units differ by about 1e4 (order 2) or 1e3 (order
   3) share an oscillating block, and third-order moments when a state was in
   units about 1e3 or more away from the others. Coefficients that are only
-  rounding error do not influence the scaling.
+  rounding error do not influence the scaling. If the covariance equation of the
+  states has no accurate solution, the moments raise `LinAlgError`.
 - `load_mod` and `build_dynare` solve models whose levels are in dollars,
   persons or billions: a lag inside a ratio is no longer lost, well-posed models
   are no longer called singular, and a correct steady state is no longer
@@ -315,6 +316,10 @@ which a result was wrong and the condition under which it stands.
   EGM and continuous-time solutions, and reports the largest Euler error between
   grid nodes. When no test is possible it says
   `NOT VERIFIED (optimality not checked)` and does not pass.
+- The terminal check of a household-economy transition compares the asset gap with
+  consumption per period, so `tail_tol` means the same in any currency unit. The
+  gap used to be absolute: one economy could pass in millions and fail in
+  dollars. A path that ends close to the tolerance can now be judged differently.
 - The HANK `.mod` bridge returns NaN, not zero, for variables its built-in
   closure does not solve, and warns about equations in your `model` block that
   the results do not satisfy. `HANKModel` uses one asset grid for the steady

@@ -473,9 +473,12 @@ class Economy:
         path, markets, checks = self._report(data, final)
         tv = float(0.5 * np.sum(abs(mu[-1] - final.distribution)))
         gap = abs(float(np.sum((mu[-1] - final.distribution) * a[:, None])))
-        if not np.isfinite(gap + tv) or max(tv, gap) > self.tail_tol:
+        # An asset gap is judged as a share of consumption, so the unit of account is irrelevant.
+        spending = float(np.sum(final.distribution * final.consumption))
+        if not np.isfinite(gap + tv) or max(tv, gap / spending) > self.tail_tol:
             raise RuntimeError(
-                f"terminal mismatch (assets {gap:.3g}, total variation {tv:.3g}). Increase periods"
+                f"terminal mismatch (assets {gap:.3g}, {gap / spending:.3g} times consumption per "
+                f"period; total variation {tv:.3g}). Increase periods"
             )
         _, _, _, c, s = data
         v = _value(self, final.consumption, final.savings)

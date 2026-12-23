@@ -7,6 +7,9 @@ S = 1, plus the exact power form of utility that has no additive constant.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -277,3 +280,21 @@ def test_epstein_zin_and_entry_exit_values_scale_with_the_unit():
     ref, stay_ref = firm_value_with_exit(profit, P, 0.9)
     np.testing.assert_array_equal(stay, stay_ref)
     np.testing.assert_allclose(value / 1e-13, ref, rtol=1e-9)
+
+
+@pytest.mark.parametrize("S", [1e-3, 30.0])
+def test_the_terminal_check_of_a_transition_in_any_unit(S):
+    # Capital in units of S and productivity S^(1-alpha) describe one economy, so a path
+    # that converged at S = 1 has converged in every unit.
+    from puremacro.dp.economy import load_economy
+
+    text = (Path(dp.__file__).parent / "_examples" / "redistribution.mod").read_text(encoding="utf-8")
+    text = (text.replace("nodes=240;", "nodes=60;").replace("    A=1;", f"    A={S ** (1 - .36)!r};")
+            .replace("K=4.9;", f"K={4.9 * S!r};").replace("rebate=.06;", f"rebate={.06 * S!r};")
+            .replace("amax*linspace", f"{S!r}*amax*linspace"))
+    path = load_economy(text).solve()
+    assert path.terminal_asset_gap / S == pytest.approx(8.1e-5, rel=1e-2)
+    assert path.validate().passed
+    # A gap of 1% of consumption per period is ten times the tolerance.
+    missed = replace(path, terminal_asset_gap=0.01 * path.terminal.levels["C"])
+    assert not missed.validate().passed
