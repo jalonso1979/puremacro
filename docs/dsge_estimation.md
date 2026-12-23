@@ -92,6 +92,12 @@ print({s.name: s.kind for s in ep.specs})
 
 That `kind` is not cosmetic. Only `"param"` enters the model's equations, so only `"param"` forces a re-solve; a shock standard deviation, a shock correlation and a measurement-error standard deviation are written straight into `Q` and `H`.
 
+A parameter can also set the size of a shock, as `se` in `var e; stderr se;`. The `shocks` block is evaluated at every draw, so estimating `se` is the same as declaring `stderr e` in `estimated_params`. Dynare refuses such a file, so use `stderr e` in files that Dynare must read. Up to 7.1.1 the shock kept its calibrated size and the posterior of `se` was its prior.
+
+The steady state follows every draw. It is the one the `steady_state_model` block gives there. Without a block it is searched for from the calibrated steady state, never from the previous draw, so a draw always gives the same result. That search can fail, and the draw is then refused; if the model has several steady states it can also reach another one. Write a `steady_state_model` block for a model you estimate. A parameter assigned inside the block keeps its declared value in the equations and in the `shocks` block, unlike in Dynare; `load_mod` and `read_mod` warn when a file does this.
+
+In a model with a unit root, the variable that carries it keeps its calibrated level, and the levels that depend on it follow the parameters: with technology as a random walk, technology stays and output and capital move with the discount factor. The order of the `var` line does not matter. Up to 7.1.1 those levels moved from draw to draw, and the likelihood of a parameter vector depended on the vectors evaluated before it.
+
 ## The measurement equation
 
 A solved model reports `v_t = ys + C x_t + D u_t`, so an observable loads the **contemporaneous** innovation, while a standard state space assumes measurement noise independent of the state shock. There is no exact way to write `D u_t` as measurement noise, so the innovation is carried in the state:
@@ -148,7 +154,7 @@ Carrying the innovation in the state makes the predicted covariance structurally
 
 ## Checking the mode
 
-`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`.
+`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`. The default search goes on from the point it reached when it runs out of iterations, or when a step along one parameter would still gain more than 0.01 log points, for up to five rounds or until a round gains less than 0.001. If it still warns that it stopped before converging, start again from its result with `initial_params=fit.mode`.
 
 The cheapest way to see that a reported mode is not one is to look at it along each parameter:
 
@@ -268,12 +274,13 @@ Computing deterministic steady states in medium- and large-scale DSGE models fre
 1. **Hopcroft-Karp Bipartite Matching**: finds a maximum cardinality matching between equations and variables in $O(|E|\sqrt{|V|})$ time.
 2. **Dulmage-Mendelsohn Singularity Decomposition**: decomposes the incidence bipartite graph into over-determined, under-determined and well-determined subsets. When a complete matching does not exist at the guess, `steady()` runs one full-system `hybr` solve and checks the matching again at the point it reaches. If the matching is complete there, the gap was local to the guess and the root is returned (`info["fallback_reason"] == "incomplete_matching_at_guess"`). Otherwise the model is structurally singular and its steady state is not locally unique:
 
-   - If every over-determined equation reads `0 = 0` (the static form of a unit-root law of motion such as `z = z(-1) + e`), the point is returned with a `StructuralSingularityWarning` naming the free variables and `info["structurally_singular"] = True`, as Dynare does for unit-root models.
+   - If every over-determined equation reads `0 = 0` (the static form of a unit-root law of motion such as `z = z(-1) + e`), a steady state is returned with a `StructuralSingularityWarning` naming the free variables and `info["structurally_singular"] = True`, as Dynare does for unit-root models. In a `.mod` file or with `build_dynare()`, the variable with the unit root keeps the level of `initval`, the others follow, and `info["levels_kept"]` names it. `solve(params=...)` and `steady(params=...)` keep the level of the model they start from.
+   - The same holds when the equations determine every variable once leads, current values and lags count separately, and one level is lost only because its dates cancel: a price level that cumulates inflation, `p = p(-1) + pi`, which in the steady state only says `pi = 0`.
    - Any other structure (structurally duplicated equations, i.e. a subset of equations involving fewer variables than equations, or a variable that enters no equation) raises `StructuralSingularityError`. The error names the over- and under-determined subsets and carries the checked root as `hybr_point`. To accept the point instead, pass `allow_singular=True` to `steady()`, `build()`, `build_dynare()` or `load_mod()`, or wrap the call in `with allow_structural_singularity():` after `from puremacro.dsge.steady import allow_structural_singularity`. The context manager's setting applies to the current thread (or asyncio task) only.
    - `allow_singular=False` makes unit roots raise too.
    - An inconsistent system raises in every mode.
 
-   The check is structural, like Dynare's `dmperm`: numerically collinear equations with a complete incidence (e.g. `x + y = 2` and `2x + 2y = 4`) are not detected. When the block pass leaves a residual above `tol`, a full-system `hybr` polish runs and is recorded in `info["full_system_polish"]`, as well as in an INFO log record. A model built by `build()`, `build_dynare()` or `load_mod()` keeps that `info` dict as `model.steady_state_info` (`None` when the steady state was supplied rather than solved for).
+   The check is structural, like Dynare's `dmperm`: numerically collinear equations with a complete incidence (e.g. `x + y = 2` and `2x + 2y = 4`) are not detected. When the block pass leaves a residual above `tol`, a full-system `hybr` polish runs and is recorded in `info["full_system_polish"]`, as well as in an INFO log record. A model built by `build()`, `build_dynare()` or `load_mod()` keeps that `info` dict as `model.steady_state_info` (`None` when the steady state was supplied rather than solved for). `solve(params=...)` fills it in too, with `solve_algo` equal to `"newton"`.
 
    ```python
    # requires: standalone snippet
@@ -552,7 +559,7 @@ All DSGE result objects (`EigenvalueTable`, `ModelDiagnosticsResult`, `Identific
 - **Parameters are re-read only where Dynare re-reads them.** The `.mod` reader parses `STEADY_STATE()`, `normcdf` and model-local `#` variables, over parameters or over endogenous variables. Locals are substituted symbolically, never frozen at the calibration, so an estimated parameter that enters the model only through them (SW07's `constebeta`, via `cbeta`, `cbetabar`, `cr`, `conster`, ...) moves the likelihood at every draw; up to and including 4.3.0 such locals were folded to numbers at load time and `constebeta`'s likelihood was exactly flat. Top-level assignments such as `cbeta = 1/(1+constebeta/100);` outside the model block are evaluated once when the file is read and do **not** follow the draws — the same as in Dynare — so write a parameter-derived quantity as a `#` local. `EXPECTATION(k)(...)` is parsed but its compiled residual raises `NameError`.
 - **First order in the Kalman filter; higher-order models use the particle filter.** `estimate_dsge` and `kalman_loglik` refuse a second- or third-order solution rather than silently linearising it; pass higher-order solutions (`PrunedDSGESolution`, `Order3PrunedSolution`) to `particle_filter` or `tempered_particle_filter` instead.
 - **The sampler adapts a scalar, not a covariance** — and its adaptation fires only every 100 iterations, so a `burn_in` below 100 never adapts at all and can leave the chain stuck with a 0% acceptance rate. Give it at least a few hundred.
-- **`mode_compute` defaults to `"lbfgs"`**, not to the better `csminwel`, because changing it changes every posterior previously produced.
+- **`mode_compute` defaults to `"lbfgs"`.** Try `"csminwel"` or `"cmaes"` as a check and keep the mode with the higher log posterior (`fit.log_post_mode`). No method is best for every model.
 - **`observation_trends` is applied by detrending the data**, since the state space is time-invariant by construction.
 - **Marginal likelihoods from before 2.5.0 are not comparable** to these or to each other: the Kalman recursion then started from a diffuse `P0`, worth about 114 log points on Smets–Wouters.
 

@@ -471,10 +471,10 @@ def test_build_forwards_allow_singular_and_keeps_the_info():
     kw2 = dict(variables=["k", "w", "c"], states=["k", "w"], shocks=["eps"], params={},
                guess={"k": 0.3, "w": 1.0, "c": 0.2}, linearize="level")
     with pytest.raises(D.StructuralSingularityError):
-        build(_duplicated, **kw2)
+        build(_duplicated, allow_singular=False, **kw2)
     with pytest.warns(D.StructuralSingularityWarning):
-        m2 = build(_duplicated, allow_singular=True, **kw2)
-    assert m2.steady_state_info["singularity_kind"] == "general"
+        m2 = build(_duplicated, **kw2)
+    assert m2.steady_state_info["singularity_kind"] == "unit_root"
 
 
 def test_build_dynare_and_load_mod_forward_allow_singular():

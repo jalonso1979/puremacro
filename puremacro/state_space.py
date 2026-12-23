@@ -365,6 +365,16 @@ def _innovation_factor(
     return F, np.linalg.cholesky(F), True
 
 
+def _covariance_rank(cov: np.ndarray) -> int:
+    """Rank of a covariance matrix with every series in units of its own standard deviation.
+
+    A series in millions does not hide one in fractions, as the rank of ``cov`` itself does.
+    """
+    size = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    size[size == 0.0] = 1.0
+    return int(np.linalg.matrix_rank(cov / np.outer(size, size)))
+
+
 def _singular_innovation_message(caller: str, periods: np.ndarray, n_periods: int) -> str:
     return (
         f"{caller}: the innovation covariance F_t is singular in {len(periods)} of "

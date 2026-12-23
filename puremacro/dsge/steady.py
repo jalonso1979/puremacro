@@ -27,9 +27,17 @@ at the point it reaches, and decides as follows.
    over-determined equation involves no variable at all, i.e. it reads ``0 = 0`` in
    the steady state. This is the static form of a unit-root law of motion
    (``z = z(-1) + e``), which leaves the level of ``z`` (and of whatever depends on
-   it) free. The ``hybr`` point is returned by default with a
+   it) free. A steady state is returned by default with a
    :class:`StructuralSingularityWarning` naming the free variables and
    ``info["structurally_singular"] = True``; ``allow_singular=False`` raises instead.
+   When the equations come with leads and lags (a .mod file, ``build_dynare``), the
+   variable with the unit root keeps the level of the guess and the others follow
+   (``info["levels_kept"]``), whatever the order of the variables; otherwise it is
+   the ``hybr`` point.
+   So is the point of a model whose equations determine every variable when leads,
+   current values and lags count as different unknowns, and lose one only because the
+   dates add up to nothing: a price level that cumulates inflation, ``p = p(-1) + pi``
+   (``info["singularity_kind"] == "unit_root"``).
 3. Any other structure (structurally duplicated equations, i.e. a subset of equations
    that involves fewer variables than equations, such as ``x = 1`` and ``2x = 2``; a
    variable that enters no equation; inconsistent equations):
@@ -48,8 +56,10 @@ at the point it reaches, and decides as follows.
    every mode.
 
 In cases 2 and 3 the returned point is one element of a continuum of steady states and
-depends on the guess (``hybr`` moves the free variables as well: in a random walk
-``y = y(-1) + e`` with ``c = 2y``, the guess ``(y, c) = (4, 3)`` returns ``(1.5, 3)``).
+depends on the guess. In a random walk ``y = y(-1) + e`` with ``c = 2y``, the guess
+``(y, c) = (4, 3)`` gives ``(4, 8)`` when the lag is written as such. Written as
+``xp.y - x.y - e.e``, for :func:`~puremacro.dsge.build`, it gives the ``hybr`` point
+``(1.5, 3)``: ``hybr`` moves the free variables as well.
 
 What the check does not catch: it is structural (it looks only at which variables
 enter which equation). Equations that are numerically collinear but have a complete
@@ -88,6 +98,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 import numpy as np
 import scipy.optimize
 
+from ._qz import _equilibration
 from .build import SteadyStateError
 
 _LOG = logging.getLogger(__name__)
@@ -154,7 +165,7 @@ class StructuralSingularityError(SteadyStateError):
 class StructuralSingularityWarning(RuntimeWarning):
     """Emitted when :func:`steady` returns a point of a structurally singular model.
 
-    Raised by default for the identity-row (unit-root) case and under the opt-in
+    Raised by default for a unit root and under the opt-in
     (``allow_singular=True`` or :func:`allow_structural_singularity`) for any other
     structure; see the module docstring. The returned steady state is one point of a
     continuum and depends on the guess; ``info`` carries the Dulmage-Mendelsohn sets
@@ -166,13 +177,18 @@ class StructuralSingularityWarning(RuntimeWarning):
 # structural-singularity warning to the caller's frame.
 _PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
 
-# Ambient default for ``steady(allow_singular=None)``: None (identity rows only),
+# Ambient default for ``steady(allow_singular=None)``: None (unit roots only),
 # True (any structure hybr can satisfy) or False (always raise). A ContextVar rather
 # than a module global so that the setting is scoped to one ``with`` block, thread
 # and task.
 _ALLOW_SINGULAR: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
     "puremacro_dsge_allow_structural_singularity", default=None
 )
+
+
+def _singular_policy(allow_singular: bool | None) -> bool | None:
+    """``allow_singular``, or the setting of :func:`allow_structural_singularity` when it is None."""
+    return _ALLOW_SINGULAR.get() if allow_singular is None else bool(allow_singular)
 
 
 @contextlib.contextmanager
@@ -191,8 +207,8 @@ def allow_structural_singularity(allow: bool | None = True) -> Iterator[None]:
         ``True`` accepts the full-system ``hybr`` point of any structurally singular
         model it can solve (with a :class:`StructuralSingularityWarning`);
         ``False`` raises :class:`StructuralSingularityError` for every structurally
-        singular model, the unit-root identity case included; ``None`` restores the
-        default (accept identity rows with a warning, raise otherwise).
+        singular model, unit roots included; ``None`` restores the default
+        (accept a unit root with a warning, raise otherwise).
 
     Examples
     --------
@@ -563,6 +579,11 @@ def _last_digit_noise(
     return noise
 
 
+# A direction in which the Jacobian of the static model, with its coefficients scaled to one,
+# is this small relative to its largest one is a level that the steady state leaves free.
+FREE_LEVEL_TOL = 1e-10
+
+
 def _steady_violation(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x: np.ndarray,
@@ -597,21 +618,166 @@ def _steady_violation(
     return size
 
 
+def _level_order(
+    blocks: Sequence[np.ndarray], states: Sequence[int], variables: Sequence[str],
+) -> list[int]:
+    """The variables in the order in which they keep their level where a unit root leaves it free.
+
+    ``blocks`` are the derivatives of the equations with respect to the variables at each date.
+    The level that stays is that of the variable with the unit root, and those that depend on
+    it follow: technology ``z = z(-1) + e`` stays, output and capital move with the parameters.
+    So the ``states`` go first, because the free level is an initial condition; among them, the
+    variable that the fewest others determine; then one whose law of motion is written in
+    changes. The name decides what is left, so the order of the variables never matters.
+    """
+    n = len(variables)
+    by_date = np.array([np.asarray(block, dtype=float) for block in blocks])
+    total, size = by_date.sum(axis=0), np.abs(by_date).sum(axis=0)
+    enters = size > 0.0
+    _, equation = hopcroft_karp(n, n, [list(np.flatnonzero(row)) for row in enters])
+    behind = np.eye(n, dtype=bool)
+    for j, i in equation.items():
+        behind[j] |= True if i is None else enters[i]
+    for _ in range(max(n, 2).bit_length()):
+        behind = (behind.astype(float) @ behind.astype(float)) > 0.0
+    in_changes = np.any(enters & (np.abs(total) <= 1e-6 * size), axis=0)
+    first = set(states)
+    return sorted(range(n), key=lambda j: (
+        j not in first, int(behind[j].sum()), not in_changes[j], str(variables[j])))
+
+
+def _held_levels(
+    jacobian: np.ndarray, scales: tuple[np.ndarray, np.ndarray], order: Sequence[int],
+) -> list[int]:
+    """The variables that keep their level where the static ``jacobian`` leaves one free."""
+    rows, cols = scales
+    _, s, vt = np.linalg.svd(rows[:, None] * jacobian * cols)
+    free = ~(s > FREE_LEVEL_TOL * s[0])
+    return _pinning_variables(vt[free].T, order) if np.any(free) else []
+
+
+def _pinning_variables(null: np.ndarray, order: Sequence[int]) -> list[int]:
+    """The first variables of ``order`` whose levels fix every direction in the columns of ``null``."""
+    rest, candidates = null.copy(), np.asarray(order)
+    held: list[int] = []
+    for _ in range(null.shape[1]):
+        size = np.linalg.norm(rest[candidates], axis=1)
+        held.append(int(candidates[np.argmax(size > 0.01 * size.max())]))
+        unit = rest[held[-1]] / np.linalg.norm(rest[held[-1]])
+        rest = rest - np.outer(rest @ unit, unit)
+    return held
+
+
+def _newton_in_own_units(
+    residual_fn: Callable[[np.ndarray], np.ndarray],
+    jacobian_fn: Callable[[np.ndarray], np.ndarray],
+    start: np.ndarray,
+    scales: tuple[np.ndarray, np.ndarray],
+    tol: float,
+    *,
+    levels: tuple[np.ndarray, Sequence[int]] | None = None,
+    regular: bool = False,
+) -> np.ndarray | None:
+    """Steady state by damped Newton steps from ``start``, or ``None``.
+
+    ``scales`` are the row and column factors that bring the coefficients of the Jacobian close
+    to one: whether it is singular, how long a step is and whether the residuals fall is judged
+    in those units, so that writing a variable in millions changes nothing. The steps go on
+    until rounding stops them, and the point is accepted by :func:`_steady_violation`.
+
+    Where the static Jacobian is singular the model leaves a level free (a unit root), and a
+    least-squares step would leave it wherever ``start`` had it. With ``levels = (values,
+    order)``, the first variables of ``order`` that fix such a level keep their ``values``, so
+    the answer does not depend on ``start``. ``regular=True`` gives ``None`` there instead.
+    """
+    rows, cols = scales
+
+    def step_at(x: np.ndarray) -> tuple[float, np.ndarray]:
+        try:
+            with np.errstate(all="ignore"):
+                f = rows * np.asarray(residual_fn(x), dtype=float)
+                u, s, vt = np.linalg.svd(rows[:, None] * jacobian_fn(x) * cols)
+        except Exception:
+            return np.inf, x
+        free = ~(s > FREE_LEVEL_TOL * s[0])
+        if regular and np.any(free):
+            return np.inf, x
+        step = vt[~free].T @ ((u.T[~free] @ f) / s[~free])
+        size = np.max(np.abs(f), initial=0.0)
+        if levels is not None and np.any(free):
+            null, held = vt[free].T, _pinning_variables(vt[free].T, levels[1])
+            off = ((x - levels[0]) / cols)[held]
+            step = step + null @ np.linalg.solve(null[held], off - step[held])
+            size = max(size, np.max(np.abs(off)))
+        return (float(size), cols * step) if np.isfinite(size) else (np.inf, x)
+
+    start = np.asarray(start, dtype=float)
+    x = start
+    size, step = step_at(x)
+    for _ in range(30):
+        if not 0.0 < size < np.inf:
+            break
+        short = np.max(np.abs(step / cols)) <= 1e-7 * np.max(np.abs(x / cols))
+        share = 1.0
+        ahead = step_at(x - step)
+        while not ahead[0] < size and not short and share > 1e-3:
+            share *= 0.5
+            ahead = step_at(x - share * step)
+        if not ahead[0] < size:
+            break
+        done = short and ahead[0] > 0.5 * size
+        x = x - share * step
+        size, step = ahead
+        if done:
+            break
+    if not np.isfinite(size):
+        return None
+    # A level of zero that only rounding moved is zero: a positive one would be read in logs.
+    x = np.where((start == 0.0) & (np.abs(x / cols) < 1e-15 * np.max(np.abs(x / cols), initial=0.0)), 0.0, x)
+    violation = _steady_violation(residual_fn, x, np.asarray(residual_fn(x), dtype=float), tol)
+    return x if np.max(violation, initial=0.0) <= tol else None
+
+
+def _units_at(residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(height, unit)``: the size of each equation's terms and of each variable where a level
+    is large, one elsewhere."""
+    large = np.isfinite(x) & (np.abs(x) > _LARGE_LEVEL)
+    by_variable = _term_sizes(residual_fn, x, len(x))
+    terms = by_variable.sum(axis=1)
+    height = np.where(np.any(by_variable[:, large] > 0.0, axis=1) & (terms > 0.0), terms, 1.0)
+    return height, np.where(large, np.abs(x), 1.0)
+
+
+def _difference_jacobian(residual_fn: Callable[[np.ndarray], np.ndarray], y: np.ndarray) -> np.ndarray:
+    """Derivatives by central differences relative to each level."""
+    steps = 1e-6 * np.where(y != 0.0, np.abs(y), 1.0)
+    return np.column_stack([
+        (np.asarray(residual_fn(y + e), dtype=float) - np.asarray(residual_fn(y - e), dtype=float))
+        / (2.0 * h) for h, e in zip(steps, np.diag(steps))])
+
+
+def _newton_from(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
+    units: tuple[np.ndarray, np.ndarray],
+) -> np.ndarray | None:
+    """:func:`_newton_in_own_units` with derivatives by differences relative to each level."""
+    height, unit = units
+    return _newton_in_own_units(
+        residual_fn, lambda y: _difference_jacobian(residual_fn, y), x, (1.0 / height, unit), tol)
+
+
 def _solve_in_own_units(
     residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
 ) -> np.ndarray | None:
     """Root of the system from ``x`` with large levels and their equations scaled to one.
 
-    ``None`` when no level is large or the scaled system does not solve either.
+    ``None`` when no level is large or the scaled system does not solve either, by ``hybr``
+    or by damped Newton steps.
     """
     x = np.asarray(x, dtype=float)
-    large = np.isfinite(x) & (np.abs(x) > _LARGE_LEVEL)
-    if not np.any(large) or not np.all(np.isfinite(x)):
+    if not np.any(np.abs(x) > _LARGE_LEVEL) or not np.all(np.isfinite(x)):
         return None
-    by_variable = _term_sizes(residual_fn, x, len(x))
-    terms = by_variable.sum(axis=1)
-    height = np.where(np.any(by_variable[:, large] > 0.0, axis=1), terms, 1.0)
-    unit = np.where(large, np.abs(x), 1.0)
+    height, unit = _units_at(residual_fn, x)
     try:
         with np.errstate(all="ignore"):
             sol = scipy.optimize.root(
@@ -619,11 +785,28 @@ def _solve_in_own_units(
                 x / unit, method="hybr", tol=1e-12)
             found = np.asarray(sol.x, dtype=float) * unit
             residuals = np.asarray(residual_fn(found), dtype=float)
+        if np.all(np.isfinite(found)) and np.max(_steady_violation(residual_fn, found, residuals, tol)) <= tol:
+            return found
     except (ValueError, ArithmeticError, np.linalg.LinAlgError):
-        return None
-    if not np.all(np.isfinite(found)) or np.max(_steady_violation(residual_fn, found, residuals, tol)) > tol:
-        return None
-    return found
+        pass
+    return _newton_from(residual_fn, x, tol, (height, unit))
+
+
+def _warn_if_singular(info: Mapping[str, Any]) -> None:
+    """Show the diagnosis of a structurally singular steady state."""
+    # Attribute the warning to the first frame outside the puremacro package
+    # (the user's steady()/build()/load_mod() call), so the default filter
+    # shows it once per call site rather than once per library line.
+    if info.get("structurally_singular"):
+        frame: Any = sys._getframe(0)
+        level = 1
+        while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE_DIR):
+            frame = frame.f_back
+            level += 1
+        warnings.warn(
+            StructuralSingularityWarning(info.get("singularity_diagnosis", "structurally singular")),
+            stacklevel=level,
+        )
 
 
 def _params_to_dict(params: Any) -> dict[str, float]:
@@ -634,13 +817,28 @@ def _params_to_dict(params: Any) -> dict[str, float]:
     return {}
 
 
+def _real_residuals(values: Any) -> np.ndarray:
+    """``values`` as floats, NaN where an equation has no real value.
+
+    A power of a negative number, such as ``(1/bet - 1)^0.33`` with ``bet > 1``, is complex.
+    """
+    out = np.asarray(values)
+    if np.iscomplexobj(out):
+        out = np.where(out.imag == 0.0, out.real, np.nan)
+    return np.asarray(out, dtype=float)
+
+
 def _create_residual_evaluator(
     equations: Callable,
     variables: Sequence[str],
     shocks: Sequence[str] | None,
     default_params: Any,
-) -> tuple[Callable[[np.ndarray, Mapping[str, float] | None], np.ndarray], int]:
-    """Wrap equations into a standard (x_arr, params) -> resid callable."""
+) -> tuple[Callable[..., np.ndarray], int]:
+    """Wrap equations into a standard (x_arr, params) -> resid callable.
+
+    With ``dated=True`` the callable takes the levels at each date one after the other: lead,
+    current and lag (call mode 5) or next and current (call mode 4).
+    """
     var_tuple = tuple(variables)
     shock_tuple = tuple(shocks or ())
     def_params = _params_to_dict(default_params)
@@ -679,18 +877,19 @@ def _create_residual_evaluator(
     if call_mode == 0:
         call_mode = 1
 
-    def evaluate(x_arr: np.ndarray, params: Mapping[str, float] | None = None) -> np.ndarray:
+    def evaluate(
+        x_arr: np.ndarray, params: Mapping[str, float] | None = None, dated: bool = False,
+    ) -> np.ndarray:
         p_dict = def_params if params is None else _params_to_dict(params)
+        dates = [_Vec(var_tuple, level, "variable") for level in np.reshape(x_arr, (-1, len(var_tuple)))]
         if call_mode == 5:
-            x_vec = _Vec(var_tuple, x_arr, "variable")
             e_vec = _Vec(shock_tuple, np.zeros(len(shock_tuple)), "shock")
             p_vec = _Vec(list(p_dict.keys()), list(p_dict.values()), "parameter")
-            return np.asarray(equations(x_vec, x_vec, x_vec, e_vec, p_vec), dtype=float)
+            return _real_residuals(equations(*(dates if dated else dates * 3), e_vec, p_vec))
         elif call_mode == 4:
-            x_vec = _Vec(var_tuple, x_arr, "variable")
             e_vec = _Vec(shock_tuple, np.zeros(len(shock_tuple)), "shock")
             p_vec = _Vec(list(p_dict.keys()), list(p_dict.values()), "parameter")
-            return np.asarray(equations(x_vec, x_vec, e_vec, p_vec), dtype=float)
+            return _real_residuals(equations(*(dates if dated else dates * 2), e_vec, p_vec))
         elif call_mode == 2:
             return np.asarray(equations(x_arr, p_dict), dtype=float)
         else:
@@ -799,11 +998,15 @@ def _solve_coupled_block(
     return np.asarray(sol.x, dtype=float)
 
 
+#: Incidence lists, the two sides of the maximum matching, and its size (:func:`_structure_at`).
+_Structure = tuple[list[list[int]], dict[int, "int | None"], dict[int, "int | None"], int]
+
+
 def _structure_at(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x: np.ndarray,
     n_vars: int,
-) -> tuple[list[list[int]], dict[int, int | None], dict[int, int | None], int]:
+) -> _Structure:
     """Numeric incidence (5-point union) and maximum matching at ``x``."""
     inc = numeric_incidence_matrix(residual_fn, x, n_points=5)
     adj = [[j for j in range(n_vars) if inc[i, j]] for i in range(n_vars)]
@@ -878,6 +1081,21 @@ def _is_identity_rows_only(report: Mapping[str, Any]) -> bool:
     return bool(report["overdetermined_equations"]) and not report["overdetermined_variables"]
 
 
+def _dates_determine_every_variable(
+    dated_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, n_dates: int,
+) -> bool:
+    """True when the equations match every variable once each date counts as an unknown.
+
+    A static system without a complete matching then lacks one only because the coefficients
+    of a variable at different dates add up to zero: a unit root.
+    """
+    n = len(x)
+    by_date = numeric_incidence_matrix(dated_fn, np.tile(x, n_dates), n_points=5)
+    incidence = by_date.reshape(n, n_dates, n).any(axis=1)
+    pairs, _ = hopcroft_karp(n, n, [list(np.flatnonzero(row)) for row in incidence])
+    return all(match is not None for match in pairs.values())
+
+
 def _resolve_incomplete_matching(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x_init: np.ndarray,
@@ -885,8 +1103,9 @@ def _resolve_incomplete_matching(
     eq_names: Sequence[str],
     tol: float,
     allow_singular: bool | None,
-    structure_at_guess: tuple | None,
+    structure_at_guess: _Structure | None,
     reason: str,
+    dated: tuple[Callable[[np.ndarray], np.ndarray], int] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Full-system hybr solve when the block decomposition cannot be used.
 
@@ -895,54 +1114,37 @@ def _resolve_incomplete_matching(
     The structure is re-checked at the hybr point: a complete matching there
     returns the root as a regular steady state; an incomplete one is accepted
     (``info["structurally_singular"] = True``) when ``allow_singular`` is True, or
-    when it is None and the singularity is identity rows only; otherwise
-    :class:`StructuralSingularityError` is raised.
+    when it is None and the singularity is that of a unit root (identity rows, or
+    :func:`_dates_determine_every_variable`); otherwise
+    :class:`StructuralSingularityError` is raised. ``dated`` is the residual of
+    the levels at each date, and the number of dates.
     """
     n_vars = len(variables)
     x_fb: np.ndarray | None = None
-    info_fb: dict | None = None
+    info_fb: dict = {}
     fb_error: BaseException | None = None
     try:
         x_fb, info_fb = _solve_direct_system(residual_fn, x_init, method="hybr", tol=tol)
     except (SteadyStateError, ValueError, ArithmeticError, np.linalg.LinAlgError, Exception) as exc:
         fb_error = exc
 
-    if x_fb is None:
-        if structure_at_guess is None:
-            # Non-finite residual at the guess and hybr did not converge: nothing
-            # structural can be said, keep the solver's own error.
-            assert fb_error is not None
-            raise fb_error
-        report, diagnosis = _singularity_report(
-            structure_at_guess[0],
-            structure_at_guess[1],
-            structure_at_guess[2],
-            structure_at_guess[3],
-            variables,
-            eq_names,
-        )
-        raise StructuralSingularityError(
-            diagnosis
-            + "\n(A full-system hybr solve from the guess did not converge either.)",
-            n_equations=n_vars,
-            n_variables=n_vars,
-            hybr_point=None,
-            **report,
-        ) from fb_error
-
-    assert info_fb is not None
-    structure_at_root = _structure_at(residual_fn, x_fb, n_vars)
-    matching_at_root = structure_at_root[3]
+    if x_fb is None and structure_at_guess is None:
+        # Non-finite residual at the guess and hybr did not converge: nothing
+        # structural can be said, keep the solver's own error.
+        assert fb_error is not None
+        raise fb_error
+    structure = _structure_at(residual_fn, x_fb, n_vars) if x_fb is not None else structure_at_guess
+    assert structure is not None
     info_fb["fallback_from_block"] = True
     info_fb["fallback_reason"] = reason
     if structure_at_guess is not None:
         info_fb["matching_size_at_guess"] = int(structure_at_guess[3])
 
-    if matching_at_root == n_vars:
+    if x_fb is not None and structure[3] == n_vars:
         # Regular at the root: the incomplete matching was local to the guess
         # (or the guess could not be evaluated). The root is structurally regular.
         info_fb["structurally_singular"] = False
-        info_fb["matching_size"] = int(matching_at_root)
+        info_fb["matching_size"] = int(structure[3])
         if reason == "structural_singularity":
             info_fb["fallback_reason"] = "incomplete_matching_at_guess"
         _LOG.info(
@@ -952,42 +1154,129 @@ def _resolve_incomplete_matching(
         )
         return x_fb, info_fb
 
-    report, diagnosis = _singularity_report(*structure_at_root, variables, eq_names)
-    identity_rows = _is_identity_rows_only(report)
-    kind = "identity_rows" if identity_rows else "general"
-    if identity_rows:
-        diagnosis += (
+    kind, report, diagnosis = _singularity_kind(
+        structure, x_init if x_fb is None else x_fb, variables, eq_names, dated)
+    held: list[int] = []
+    if dated is not None and dated[1] == 3 and kind != "general" and allow_singular is not False:
+        kept = _at_the_levels_of_the_guess(
+            residual_fn, [x for x in (x_fb, x_init) if x is not None], x_init, dated[0], variables, tol)
+        if kept is not None:
+            if x_fb is None:
+                info_fb.update(solve_algo="newton", converged=True)
+            x_fb, held = kept
+            info_fb["max_residual"] = float(np.max(np.abs(residual_fn(x_fb))))
+    if x_fb is None:
+        raise StructuralSingularityError(
+            _singularity_report(*structure, variables, eq_names)[1]
+            + "\n(A full-system hybr solve from the guess did not converge either.)",
+            n_equations=n_vars,
+            n_variables=n_vars,
+            hybr_point=None,
+            **report,
+        ) from fb_error
+    info_fb.update(_accepted_singularity(
+        kind, report, diagnosis, allow_singular, x_fb, float(info_fb["max_residual"]),
+        "the level of the guess (initval)", [variables[j] for j in held]))
+    return x_fb, info_fb
+
+
+def _singularity_kind(
+    structure: _Structure, x: np.ndarray, variables: Sequence[str], eq_names: Sequence[str],
+    dated: tuple[Callable[[np.ndarray], np.ndarray], int] | None,
+) -> tuple[str, dict[str, Any], str]:
+    """``(kind, report, diagnosis)`` of an incomplete matching at ``x``."""
+    report, diagnosis = _singularity_report(*structure, variables, eq_names)
+    if _is_identity_rows_only(report):
+        return "identity_rows", report, diagnosis + (
             "\nEvery over-determined equation involves no variable (0 = 0 in the steady "
             "state), the static form of a unit-root law of motion such as z = z(-1) + e: "
             "the levels of the under-determined variables are free."
         )
-    accept = allow_singular is True or (allow_singular is None and identity_rows)
-    if not accept:
+    if dated is not None and _dates_determine_every_variable(dated[0], x, dated[1]):
+        return "unit_root", report, diagnosis + (
+            "\nEvery variable is determined once its dates count separately, as in "
+            "p = p(-1) + pi, which only says pi = 0 in the steady state: the model has a unit "
+            "root and the levels of the under-determined variables are free."
+        )
+    return "general", report, diagnosis
+
+
+def _accepts_singular(kind: str, allow_singular: bool | None) -> bool:
+    """Whether a structurally singular model of this ``kind`` is solved, with a warning."""
+    return allow_singular is True or (allow_singular is None and kind != "general")
+
+
+def _accepted_singularity(
+    kind: str, report: Mapping[str, Any], diagnosis: str, allow_singular: bool | None,
+    x: np.ndarray, max_residual: float, which_level: str, kept: Sequence[str],
+) -> dict[str, Any]:
+    """What ``info`` says of a structurally singular point ``x``, or :class:`StructuralSingularityError`.
+
+    ``kept`` are the variables that keep the level a unit root leaves free, and ``which_level``
+    says where that level comes from.
+    """
+    if not _accepts_singular(kind, allow_singular):
         raise StructuralSingularityError(
             diagnosis
             + f"\nA full-system hybr solve from the guess reached a point with max residual "
-            f"{float(info_fb['max_residual']):.3e}, where the matching is still incomplete. "
+            f"{max_residual:.3e}, where the matching is still incomplete. "
             + _OPT_IN_HINT,
-            n_equations=n_vars,
-            n_variables=n_vars,
-            hybr_point=x_fb,
+            n_equations=len(x),
+            n_variables=len(x),
+            hybr_point=x,
             **report,
         )
-
-    info_fb["structurally_singular"] = True
-    info_fb["singularity_kind"] = kind
-    info_fb.update(report)
-    info_fb["singularity_diagnosis"] = (
-        diagnosis
-        + "\nThe steady state is not unique: the returned point is the one a full-system "
-        "hybr solve reached from the guess, and it depends on the guess."
+    return {
+        "structurally_singular": True,
+        "singularity_kind": kind,
+        **report,
+        "levels_kept": list(kept),
+        "singularity_diagnosis": diagnosis
+        + "\nThe steady state is not unique: "
+        + (f"{', '.join(kept)} {'keeps' if len(kept) == 1 else 'keep'} {which_level}, and the "
+           "levels that depend on it follow." if kept else
+           "the returned point is the one a full-system hybr solve reached from the guess, and "
+           "it depends on the guess.")
         + ("" if allow_singular is True else
            " Pass allow_singular=False to steady(), build(), build_dynare() or "
            "load_mod(), or wrap the call in "
            "`with allow_structural_singularity(False):` "
-           "(from puremacro.dsge), to raise instead.")
-    )
-    return x_fb, info_fb
+           "(from puremacro.dsge), to raise instead."),
+    }
+
+
+def _at_the_levels_of_the_guess(
+    residual_fn: Callable[[np.ndarray], np.ndarray], starts: Sequence[np.ndarray], guess: np.ndarray,
+    dated_fn: Callable[[np.ndarray], np.ndarray], variables: Sequence[str], tol: float,
+) -> tuple[np.ndarray, list[int]] | None:
+    """The steady state in which the level a unit root leaves free is that of ``guess``.
+
+    ``hybr`` moves such a level too, by an amount that depends on the order of the variables.
+    Returns the levels and the variables that keep theirs (:func:`_level_order`), or ``None``
+    when Newton steps from none of the ``starts`` arrive. ``dated_fn`` takes lead, current and
+    lagged levels.
+    """
+    n = len(variables)
+    for start in starts:
+        try:
+            with np.errstate(all="ignore"):
+                by_date = _difference_jacobian(dated_fn, np.tile(start, 3)).reshape(n, 3, n)
+                blocks = [by_date[:, date] for date in range(3)]
+                order = _level_order(blocks, np.flatnonzero(np.any(blocks[2] != 0.0, axis=0)).tolist(), variables)
+                rows, cols = _equilibration(*blocks, ratio=1.0)
+                scales = (np.ones(n) if rows is None else rows, np.ones(n) if cols is None else cols)
+                held = _held_levels(_difference_jacobian(residual_fn, start), scales, order)
+                if held and np.allclose(start[held], guess[held], rtol=1e-12, atol=0.0) and np.max(
+                        _steady_violation(residual_fn, start, residual_fn(start), tol)) <= tol:
+                    return start, held
+                found = _newton_in_own_units(
+                    residual_fn, lambda y: _difference_jacobian(residual_fn, y), start, scales, tol,
+                    levels=(guess, order))
+                if found is not None:
+                    return found, _held_levels(_difference_jacobian(residual_fn, found), scales, order)
+        except Exception:
+            continue
+    return None
 
 
 def _solve_block_system(
@@ -998,6 +1287,7 @@ def _solve_block_system(
     tol: float,
     max_iter: int = 100,
     allow_singular: bool | None = None,
+    dated: tuple[Callable[[np.ndarray], np.ndarray], int] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Execute Hopcroft-Karp + Tarjan block-triangular steady-state solve.
 
@@ -1022,7 +1312,7 @@ def _solve_block_system(
     if not finite_init:
         return _resolve_incomplete_matching(
             residual_fn, x_init, variables, eq_names, tol, allow_singular,
-            structure_at_guess=None, reason="nonfinite_initial_residual",
+            structure_at_guess=None, reason="nonfinite_initial_residual", dated=dated,
         )
 
     # 1-2. 5-point numeric incidence matrix and Hopcroft-Karp maximum matching
@@ -1034,7 +1324,7 @@ def _solve_block_system(
         return _resolve_incomplete_matching(
             residual_fn, x_init, variables, eq_names, tol, allow_singular,
             structure_at_guess=(adj, pair_u, pair_v, matching_size),
-            reason="structural_singularity",
+            reason="structural_singularity", dated=dated,
         )
 
     # 4. Dependency graph on variables: variable j depends on variable k if k enters pair_v[j]
@@ -1088,6 +1378,8 @@ def _solve_block_system(
 
     if np.max(_steady_violation(residual_fn, x_curr, r_final, tol)) > tol:
         scaled = _solve_in_own_units(residual_fn, x_curr, tol)
+        if scaled is None:
+            scaled = _solve_in_own_units(residual_fn, x_init, tol)
         if scaled is not None:
             x_curr, polished = scaled, True
             r_final = residual_fn(x_curr)
@@ -1097,6 +1389,12 @@ def _solve_block_system(
             f"steady state did not converge from the supplied guess: "
             f"max residual {max_res:.3e} > tol {tol:.3e}."
         )
+    if np.any(np.abs(x_curr) > _LARGE_LEVEL):
+        # The marginal utility of a consumption in billions is below tol at any capital stock.
+        finer = _newton_from(residual_fn, x_curr, tol, _units_at(residual_fn, x_curr))
+        if finer is not None:
+            x_curr = finer
+            max_res = float(np.max(np.abs(residual_fn(x_curr))))
 
     info = {
         "solve_algo": "block",
@@ -1134,6 +1432,8 @@ def _solve_direct_system(
     x_out = np.asarray(sol.x, dtype=float)
     if not np.isfinite(max_res) or np.max(_steady_violation(residual_fn, x_out, sol.fun, tol)) > tol:
         scaled = _solve_in_own_units(residual_fn, x_out, tol)
+        if scaled is None:
+            scaled = _solve_in_own_units(residual_fn, x0, tol)
         if scaled is not None:
             x_out = scaled
             max_res = float(np.max(np.abs(residual_fn(x_out))))
@@ -1212,9 +1512,9 @@ def steady(
         model. ``None`` (default) uses the ambient setting of
         :func:`allow_structural_singularity` (``from puremacro.dsge.steady
         import allow_structural_singularity``); outside such a block it accepts,
-        with the warning, only the identity-row case (every over-determined
-        equation reads ``0 = 0``: a unit-root law of motion) and raises for any
-        other structure. In every mode an incomplete matching that is an
+        with the warning, only a unit root (every over-determined equation reads
+        ``0 = 0``, or the dates of the equations determine every variable, as
+        in ``p = p(-1) + pi``) and raises for any other structure. In every mode an incomplete matching that is an
         artefact of the guess neighbourhood (complete at the root ``hybr``
         finds) is not an error.
 
@@ -1226,17 +1526,20 @@ def steady(
         ``solve_algo``, ``converged``, ``max_residual`` and, for the block solver:
 
         - ``structurally_singular`` (bool): the matching is incomplete at the
-          returned point. When ``True`` (identity rows by default, anything
+          returned point. When ``True`` (unit roots by default, anything
           under ``allow_singular=True``) there are also ``singularity_kind``
-          (``"identity_rows"`` or ``"general"``),
+          (``"identity_rows"``, ``"unit_root"`` or ``"general"``),
           ``underdetermined_variables``, ``underdetermined_equations``,
           ``overdetermined_equations``, ``overdetermined_variables``,
           ``well_determined_equations``, ``well_determined_variables``,
-          ``matching_size`` and ``singularity_diagnosis`` (the warning text).
+          ``matching_size``, ``levels_kept`` (the variables that keep the level
+          of the guess, empty for a ``hybr`` point) and
+          ``singularity_diagnosis`` (the warning text).
         - ``fallback_from_block`` (bool): the answer came from a full-system
           ``hybr`` solve instead of the block pass; ``fallback_reason`` is then
           ``"structural_singularity"``, ``"incomplete_matching_at_guess"`` or
-          ``"nonfinite_initial_residual"`` (with ``solve_algo == "hybr"``).
+          ``"nonfinite_initial_residual"`` (with ``solve_algo == "hybr"``, or
+          ``"newton"`` where only Newton steps at a kept level arrive).
         - ``full_system_polish`` (bool): the block pass left ``max|f| > tol`` and
           a full-system ``hybr`` polish from its end point produced the answer
           (Dynare's "Call solver on the full nonlinear problem."). The matching
@@ -1277,9 +1580,10 @@ def steady(
     a guess-dependent point without a warning. Dynare's ``dynare_solve``
     (``solve_algo`` 2 or 4) skips non-square Dulmage-Mendelsohn blocks that
     hold at the initial value and solves under-determined ones, so it too
-    returns a guess-dependent point for unit-root models; here that point
-    comes with a warning, and any other singular structure requires the
-    opt-in. For unit-root models the usual way to pin the level is to supply
+    returns a guess-dependent point for unit-root models; here the point
+    comes with a warning, the variable with the unit root keeps the level of
+    the guess when the equations have leads and lags, and any other singular
+    structure requires the opt-in. For unit-root models the usual way to pin the level is to supply
     the steady state (``steady_state=`` in ``build`` or a
     ``steady_state_model`` block).
     """
@@ -1297,7 +1601,7 @@ def steady(
             f"equation_names length {len(equation_names)} does not match number of variables {n_vars}"
         )
 
-    allow: bool | None = _ALLOW_SINGULAR.get() if allow_singular is None else bool(allow_singular)
+    allow = _singular_policy(allow_singular)
 
     # Initial guess array
     if isinstance(guess, Mapping):
@@ -1312,7 +1616,8 @@ def steady(
                 f"guess length {len(x0)} does not match number of variables {n_vars}"
             )
 
-    evaluator, _ = _create_residual_evaluator(equations, var_list, shocks, params)
+    evaluator, call_mode = _create_residual_evaluator(equations, var_list, shocks, params)
+    n_dates = {5: 3, 4: 2}.get(call_mode)
 
     def _solve_at_p(p_current: Mapping[str, float] | None, x_start: np.ndarray) -> tuple[np.ndarray, dict]:
         res_fn = lambda x: evaluator(x, p_current)
@@ -1325,6 +1630,7 @@ def steady(
                 tol=tol,
                 max_iter=max_iter,
                 allow_singular=allow,
+                dated=None if n_dates is None else (lambda z: evaluator(z, p_current, dated=True), n_dates),
             )
         else:
             return _solve_direct_system(
@@ -1332,21 +1638,6 @@ def steady(
                 x_start,
                 method=solve_algo,
                 tol=tol,
-            )
-
-    def _warn_if_singular(info: dict) -> None:
-        # Attribute the warning to the first frame outside the puremacro package
-        # (the user's steady()/build()/load_mod() call), so the default filter
-        # shows it once per call site rather than once per library line.
-        if info.get("structurally_singular"):
-            frame: Any = sys._getframe(0)
-            level = 1
-            while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE_DIR):
-                frame = frame.f_back
-                level += 1
-            warnings.warn(
-                StructuralSingularityWarning(info.get("singularity_diagnosis", "structurally singular")),
-                stacklevel=level,
             )
 
     # Path 1: Direct solve (no homotopy)
@@ -1478,7 +1769,7 @@ def steady(
             "overdetermined_equations", "overdetermined_variables",
             "underdetermined_equations", "underdetermined_variables",
             "well_determined_equations", "well_determined_variables",
-            "matching_size", "singularity_kind", "singularity_diagnosis",
+            "matching_size", "singularity_kind", "levels_kept", "singularity_diagnosis",
         )
         if info["structurally_singular"]:
             # The target point itself is singular: its diagnosis at top level.

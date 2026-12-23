@@ -47,6 +47,7 @@ from puremacro.dsge._results import DSGEForecastResult, SmootherResult
 from puremacro.dsge.observation import make_state_space_from_varobs
 from puremacro.state_space import (
     StateSpaceModel,
+    _covariance_rank,
     _kalman_filter,
     _kalman_smoother,
     _singular_innovation_message,
@@ -332,7 +333,7 @@ def _check_generated_by_model(
         return
     assert ssm.R is not None and ssm.d is not None
     generated = ssm.Z @ ssm.R @ ssm.Q @ ssm.R.T @ ssm.Z.T + ssm.H
-    rank = int(np.linalg.matrix_rank(generated))
+    rank = _covariance_rank(generated)
     if rank == len(names):
         # Singular in some periods only, because of the initial condition supplied.
         warnings.warn(_singular_innovation_message(caller, singular_periods, len(y)),

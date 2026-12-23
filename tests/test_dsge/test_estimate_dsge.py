@@ -405,6 +405,8 @@ def test_mode_search_keeps_the_best_point_when_it_hits_the_iteration_cap(monkeyp
         return out
 
     monkeypatch.setattr(mode_mod, "_scipy_minimize", capped_minimize)
+    # The search now goes on from there; what is under test is a budget that is spent.
+    monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
     data = _simulate_ar1(0.7, 0.5, T=200, seed=0)
     init = {"rho": 0.05, "sigma": 1.5}
     with pytest.warns(UserWarning, match="stopped before converging"):

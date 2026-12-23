@@ -98,8 +98,7 @@ def _fast_resolve(
     ``build_dynare`` / ``load_mod`` and ``build`` models go through the same
     re-solve as ``osr`` and estimation (:func:`puremacro.dsge.dynare.
     _resolve_dynare_model`, :func:`puremacro.dsge.build._resolve_build_model`):
-    the steady state follows the parameters, the declared shock covariance is
-    kept and a lag calibrated to 0 stays a state when a slider makes it live.
+    the steady state and the declared shock covariance follow the parameters and a lag calibrated to 0 stays a state when a slider makes it live.
     A parsed model (``ParsedModelDAG``) goes through
     :func:`puremacro.dsge.dynare._resolve_parsed_dag_model`, with the same
     guarantees.
@@ -120,8 +119,8 @@ def _fast_resolve(
 
     # 2. Parsed Model DAG / AST equations: the sliders are merged with the
     # file's calibration (a DAG has no ``_params``, so they used to be the
-    # only parameters passed), the steady_state_model block is re-evaluated
-    # at the merged values and the shocks; block is kept.
+    # only parameters passed), and the steady_state_model and shocks; blocks
+    # are re-evaluated at the merged values.
     elif hasattr(model, "compile_equations") and hasattr(model, "variables"):
         from puremacro.dsge.dynare import _resolve_parsed_dag_model
 

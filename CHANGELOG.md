@@ -28,6 +28,15 @@ which a result was wrong and the condition under which it stands.
 - **`log_mdd("laplace")` and `model_comparison`** after `mode_compute="none"`, a
   search that started at the mode or a failed Hessian: the value was built from
   prior variances. Run the estimation again.
+- **Estimates of a model with a unit root and an observed level**, such as log
+  output: the likelihood of a parameter vector depended on the vectors evaluated
+  before it. Estimate again.
+- **Models with a unit root and no `steady_state_model` block, solved at other
+  parameters** with `load_mod(params=...)` or `solve(params=...)`: the levels
+  could depend on the order of the `var` line. Solve again.
+- **Estimates of a parameter that the `shocks` block uses**, such as `se` in
+  `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
+  was its prior and the other parameters were biased. Estimate again.
 - **`stoch_simul` with `hp_filter` or `bandpass_filter` at order 2 or 3**: the
   moments were not filtered. Use `order=1`, or set `periods` for simulated
   moments.
@@ -122,6 +131,31 @@ which a result was wrong and the condition under which it stands.
   equation, because an Euler equation with tiny terms could pass at the wrong
   capital stock without a message. The solver tries again in the variables' own
   units and raises `SteadyStateError` if it cannot finish.
+- `solve(params=...)`, `steady(params=...)` and every estimation compute the
+  steady state at the new parameters to the last digits, in any units. Without a
+  `steady_state_model` block it is searched for from the calibration. A large
+  change of parameters is now taken in steps, so the search fails less often. It
+  can still fail, or reach another steady state if there are several: write the
+  block for a model you estimate.
+- In a model with a unit root and no `steady_state_model` block, the variable with
+  the unit root keeps its level when the parameters change, and the levels that
+  depend on it follow. `load_mod(params=...)`, `solve(params=...)` and
+  `steady(params=...)` moved it, by an amount that depended on the order of the
+  `var` line. A warning names the variable, and so does
+  `steady_state_info["levels_kept"]`, which `solve(params=...)` now fills in.
+- Parameters at which an equation has no real value, such as a fractional power
+  of a negative number, raise `SteadyStateError`. `solve(params=...)` and
+  `load_mod(params=...)` could raise a `TypeError` about complex numbers.
+- `load_mod` and `read_mod` warn when the `steady_state_model` block assigns a
+  parameter. Dynare uses that value everywhere; puremacro keeps the declared one
+  in the equations and in the `shocks` block.
+- A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
+  the warning about unit roots when its starting values come from `initval`.
+  `load_mod`, `build_dynare`, `solve()` and `steady()` raised
+  `StructuralSingularityError` unless `allow_singular=True` was passed.
+- The derivatives of a model with `STEADY_STATE()` terms
+  (`compute_decision_rule_derivatives`, `kalman_score`, the gradient of NUTS)
+  include the steady state inside those terms, which they left out.
 - `stoch_simul`, `LinearModel.solve` and `.mod` commands at orders 2 and 3 keep
   a state whose lag enters only through a product or a power, such as `z*w(-1)`;
   its means, variances and responses used to be zero. Expectations of nonlinear
@@ -281,10 +315,22 @@ which a result was wrong and the condition under which it stands.
   such draw no longer stops `smc_sample` or `estimate_dsge_bayesian`. The
   samplers raise if no prior draw has a likelihood, and `smc_sample` if a custom
   schedule stops before the posterior.
+- Estimating a model with a unit root gives every parameter vector the same
+  likelihood whenever it is evaluated. The variable with the unit root keeps its
+  calibrated level, or the one of the `steady_state_model` block; it used to move
+  from draw to draw. The block is now used at every draw. Whether a draw is
+  refused does not depend on earlier draws either.
+- A parameter that the `shocks` block uses moves the variances, correlations and
+  calibrated measurement errors when it is estimated, drawn or moved by a widget:
+  `model.estimate`, `SMCSampler`, `identification` and `prior_predictive` kept
+  those of the calibration. Dynare refuses such a file.
+  `load_mod(params=...)` and `solve(params=...)` still keep the covariance of the
+  file and warn.
 - A correlation declared with `corr a, b = c;` stays constant when the standard
   deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
   correlation moved with every draw. A covariance declared with `var a, b = c;`
-  stays constant. `identification()` follows the same rule. A draw whose
+  stays constant. A matrix passed as `shock_cov=` declares its correlations,
+  whatever the file says. `identification()` follows the same rule. A draw whose
   variances and correlations do not form a covariance matrix is rejected.
 - A model solved with `read_mod(file).solve()` keeps the `estimated_params` block
   of the file, as `load_mod(file)` does. Without it `prior_predictive()` and
@@ -326,6 +372,19 @@ which a result was wrong and the condition under which it stands.
   solve the model. A sample may end at the bound.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
+- The default mode search of `model.estimate` and `estimate_dsge` goes on when it
+  runs out of iterations, until it gains less than 0.001 log points. It stopped
+  after 100 iterations and warned. It also goes on when a step along one parameter
+  would still gain more than 0.01 log points, which happened with a unit root and
+  log data in decimals. `estimate_sw07()` now reaches the documented mode,
+  0.3 log points higher, and its search takes about three times as long. Warnings
+  about ill-conditioned matrices at the trial points of the search are no longer
+  shown; those at the reported mode are.
+- `mode_compute="csminwel"` searches in prior standard deviations, so it no longer
+  stops far from the mode when parameters have different sizes: in the same New
+  Keynesian model it stopped 437 log points short of Dynare's mode, with a warning.
+- Observables in very different units, such as output in pesos next to hours as a
+  fraction, are no longer refused as stochastically singular.
 - The default mode search warns when it stops short of the mode.
 - Particle filters warn when they add measurement error you did not specify and
   report the observations that no particle comes near. They no longer modify the

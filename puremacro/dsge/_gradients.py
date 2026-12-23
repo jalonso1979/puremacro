@@ -585,8 +585,9 @@ def _steady_state_derivative(
     With ``f(ys, theta) = 0`` the static model (every lead and lag at the
     steady state, shocks at zero), ``d ys / d theta = -J^{-1} df/dtheta``,
     where ``J = df/dys`` is taken at the model's steady state (``A_+ + A_0 +
-    A_-`` for a ``build_dynare`` model) and ``df/dtheta`` is a central
-    difference in ``theta`` alone at that fixed steady state. Unlike the
+    A_-`` for a ``build_dynare`` model without ``STEADY_STATE()``) and
+    ``df/dtheta`` is a central difference in ``theta`` alone at that fixed
+    steady state. Unlike the
     difference of two re-solved steady states it does not depend on the
     re-solve deciding whether the old steady state still solves the model: a
     parameter that moves the static residual by less than the re-solve's
@@ -595,57 +596,35 @@ def _steady_state_derivative(
     the level free) or anything is not finite; the caller then differences
     the re-solved steady states.
     """
-    from puremacro.dsge.build import _Vec, _jacobian
+    from puremacro.dsge.dynare import _static_jacobian, _static_residuals, _steady_reference
+    from puremacro.dsge.steady import FREE_LEVEL_TOL
 
     variables = list(model.variables)
-    shocks = list(model.shocks)
     ys = np.asarray(pd.Series(model.steady_state).reindex(variables), dtype=float)
     if not np.all(np.isfinite(ys)) or param_name not in params:
         return None
-    dyn = getattr(model, "_dynare_equations", None)
-    klein = getattr(model, "_equations", None)
-    if dyn is None and klein is None:
+    if getattr(model, "_dynare_equations", None) is None and getattr(model, "_equations", None) is None:
         return None
-    names = list(params)
-    base_vals = [float(params[k]) for k in names]
-
-    def static(y, par_values):
-        dtype = np.asarray(y).dtype
-        y_v = _Vec(variables, y)
-        e_v = _Vec(shocks, np.zeros(len(shocks), dtype=dtype), "shock")
-        p_v = _Vec(names, par_values, "parameter")
-        if dyn is not None:
-            return dyn(y_v, y_v, y_v, e_v, p_v)
-        return klein(y_v, y_v, e_v, p_v)
-
-    j = names.index(param_name)
-    up = list(base_vals)
-    up[j] += h
-    dn = list(base_vals)
-    dn[j] -= h
-    with np.errstate(all="ignore"):
-        f_theta = (np.asarray(static(ys, up), dtype=float)
-                   - np.asarray(static(ys, dn), dtype=float)) / (2.0 * h)
+    theta = float(params[param_name])
+    f_theta = (_static_residuals(model, {**params, param_name: theta + h})(ys)
+               - _static_residuals(model, {**params, param_name: theta - h})(ys)) / (2.0 * h)
     if f_theta.shape != (len(variables),) or not np.all(np.isfinite(f_theta)):
         return None
     if not np.any(f_theta):
         return np.zeros(len(variables))
 
-    c0 = getattr(model, "_A_plus", None)
-    c1 = getattr(model, "_A_0", None)
-    c2 = getattr(model, "_A_minus", None)
-    if dyn is not None and c0 is not None and c1 is not None and c2 is not None:
-        J = np.asarray(c0 + c1 + c2, dtype=np.float64)
-    else:
-        with np.errstate(all="ignore"):
-            J = np.asarray(_jacobian(lambda y: static(y, base_vals), ys, len(variables),
-                                    getattr(model, "method", "complex")), dtype=np.float64)
-    if J.shape != (len(variables), len(variables)) or not np.all(np.isfinite(J)):
+    with np.errstate(all="ignore"):
+        J = np.asarray(_static_jacobian(model, params)(ys), dtype=np.float64)
+    reference = _steady_reference(model)
+    if J.shape != (len(variables), len(variables)) or not np.all(np.isfinite(J)) or reference is None:
         return None
-    sv = np.linalg.svd(J, compute_uv=False)
-    if sv.size == 0 or not (sv[-1] > 1e-10 * sv[0]):
+    # The rank is that of the model, not of its units.
+    _, rows, cols, _ = reference
+    scaled = rows[:, None] * J * cols
+    sv = np.linalg.svd(scaled, compute_uv=False)
+    if sv.size == 0 or not (sv[-1] > FREE_LEVEL_TOL * sv[0]):
         return None
-    dys = -np.linalg.solve(J, f_theta)
+    dys = -cols * np.linalg.solve(scaled, rows * f_theta)
     return dys if np.all(np.isfinite(dys)) else None
 
 
@@ -852,6 +831,7 @@ def build_state_space_sensitivities(
     """
     from puremacro.dsge.observation import declared_measurement_error, make_state_space_from_varobs
 
+    declared_errors = measurement_errors is None
     if measurement_errors is None:
         measurement_errors = declared_measurement_error(model, varobs)
     if getattr(model, "_dynare_equations", None) is not None:
@@ -907,13 +887,32 @@ def build_state_space_sensitivities(
             sh_nm = name[7:]
             k = shocks.index(sh_nm)
             sigma_s = math.sqrt(max(base_ssm.Q[k, k], 0.0))
+            if shock_cov is None and sigma_s > 0.0:
+                # What the file declares between two shocks stays; quadratic, so the difference is exact.
+                from puremacro.dsge.dynare import _draw_shock_cov
+
+                double, none = (_draw_shock_cov(model, base_ssm.Q, {sh_nm: s}, {}) for s in (2.0 * sigma_s, 0.0))
+                dQ = (double - none) / (2.0 * sigma_s)
             dQ[k, k] = 2.0 * sigma_s
             sens_dict[name] = StateSpaceSensitivity(
                 dT=dT, dZ=dZ, dR=dR, dQ=dQ, dH=dH, dc=dc, dd=dd
             )
             continue
 
-        # Case 3: Structural parameter
+        # Case 3: Structural parameter, which the shocks block may use too
+        if shock_cov is None or declared_errors:
+            from puremacro.dsge.dynare import _shock_moments_at
+
+            theta = float((getattr(model, "_params", None) or {}).get(name, 0.0))
+            h = max(1e-6, 1e-5 * abs(theta))
+            (cov_up, me_up, at_up), (cov_dn, me_dn, at_dn) = (
+                _shock_moments_at(model, {name: theta + step}) for step in (h, -h))
+            if at_up != at_dn:
+                if shock_cov is None and cov_up is not None and cov_dn is not None:
+                    dQ = (np.asarray(cov_up) - np.asarray(cov_dn)) / (2.0 * h)
+                if declared_errors:
+                    for k, o in enumerate(obs):
+                        dH[k, k] = ((me_up or {}).get(o, 0.0) ** 2 - (me_dn or {}).get(o, 0.0) ** 2) / (2.0 * h)
         dghx, dghu, dys = _decision_rule_and_ss_derivatives(model, name)
 
         state_indices = [variables.index(s) for s in states]
@@ -1101,6 +1100,7 @@ def log_posterior_and_gradient(
     g_prior = grad_log_prior(vec, priors, names)
 
     # 2. Re-solve model at current parameters
+    from puremacro.dsge.dynare import _require_covariance
     from puremacro.dsge.observation import make_state_space_from_varobs
 
     try:
@@ -1109,6 +1109,8 @@ def log_posterior_and_gradient(
         # build() branch used to pass check_steady_state=, which build() does
         # not take, so every draw of a build() model raised and scored -inf.
         m_curr = _re_solve_model(model_template, param_dict)
+        if getattr(m_curr, "_shock_cov", None) is not None:
+            _require_covariance(np.asarray(m_curr._shock_cov, dtype=float))
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         return -math.inf, np.zeros(len(names))
 
