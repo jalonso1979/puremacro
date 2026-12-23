@@ -367,7 +367,8 @@ which a result was wrong and the condition under which it stands.
 - VARs, VECMs, Granger tests and cointegrating regressions keep every coefficient
   when one variable is much larger than another, such as GDP in pesos or in
   millions of rupiah next to an interest rate. One was lost without a warning;
-  this could start at a ratio of about 1e11.
+  this could start at a level of about 1e9 in monthly data and 1e7 in long daily
+  samples.
 - `engle_granger`, `fm_ols` and `dols` accept GDP in pesos or in millions of
   pesos next to a rate. They refused it, or refused it on one side of the
   equation only. An accounting identity in `engle_granger` and a constant
@@ -402,7 +403,8 @@ which a result was wrong and the condition under which it stands.
   critical values and capped at 0.5. KPSS and Zivot-Andrews p-values stop at
   0.01 and 0.10, and `p_value_note` says so. For DF-GLS with a trend and fewer
   than about 200 observations read `decision`.
-- `dfgls_test` uses the critical values of its own finite-sample distribution.
+- `dfgls_test` uses the critical values of its own finite-sample distribution, so
+  it rejects a unit root less often. Earlier decisions not to reject stand.
   With a constant and 40 observations, the 5% test rejected a true unit root 12%
   of the time.
 - `phillips_ouliaris` corrects for serial correlation as Phillips and Ouliaris
