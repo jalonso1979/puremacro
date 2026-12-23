@@ -492,6 +492,14 @@ which a result was wrong and the condition under which it stands.
   no longer treats rows on either side of missing data as consecutive.
   `spillover_index` reports missing rows and failed windows.
 
+**Minimum versions of the dependencies**
+
+- With NumPy 1.26, SciPy 1.10 and pandas 2.0, the oldest versions that the
+  package accepts, `conditional_forecast()` and the `conditional_forecast` command
+  of `.mod` files work instead of raising `AttributeError`. So do the dynamic
+  trade solver with SciPy before 1.12, and `bartik` industry shares and reading
+  stored results with a period index with pandas before 2.2.
+
 **Documentation**
 
 - The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show calls that run: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13` (the tables named a removed argument order and `unit_root`, `sa.stl_sa` and `sa.x11_sa`, which do not exist).

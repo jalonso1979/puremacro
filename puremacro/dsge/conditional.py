@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
+import scipy.linalg
 from scipy.stats import norm
 
 from .._warnings import _caller_stacklevel
@@ -281,7 +282,7 @@ def conditional_forecast(
     gain = np.zeros((H * n_ctrl, K))
     weighted = method == "covariance_weighted"
     if K > 0:
-        rank_A = int(np.sum(np.linalg.svdvals(A) > 1e-11))
+        rank_A = int(np.sum(scipy.linalg.svdvals(A) > 1e-11))
         pinv_A = np.linalg.pinv(A, rcond=1e-12)
         proj_err = float(np.max(np.abs(b - A @ (pinv_A @ b))))
         if (rank_A < K or K > H * n_ctrl) and proj_err > 1e-7:

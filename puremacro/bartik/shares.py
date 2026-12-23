@@ -78,9 +78,8 @@ def build_rolling_shares(
     """
     _assert_suppressed_dtype(industry_panel)
     panel = industry_panel[~industry_panel["suppressed"].astype(bool)].copy()
-    panel["period"] = pd.PeriodIndex.from_fields(
-        year=panel["year"], quarter=panel["qtr"], freq="Q"
-    )
+    quarters = 4 * (panel["year"].astype("int64") - 1970) + panel["qtr"].astype("int64") - 1
+    panel["period"] = pd.PeriodIndex(pd.arrays.PeriodArray(quarters.to_numpy(), dtype=pd.PeriodDtype("Q")))
     all_periods = sorted(panel["period"].unique())
 
     frames = []
