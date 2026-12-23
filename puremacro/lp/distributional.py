@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from puremacro._linalg import inv_xtx
+from puremacro._linalg import scaled_inv_xtx
 from puremacro.inference.dk import driscoll_kraay
 from puremacro.lp._common import (
     _DefaultFloat,
@@ -664,7 +664,7 @@ def estimate_distributional_lp(
             X_mat = np.column_stack([np.ones(n_obs, dtype=np.float64), sub[reg_base_cols].values])
             Y_mat = sub[y_cols_h].values  # shape (n_obs, B)
 
-            XtX_inv = inv_xtx(X_mat, name="estimate_distributional_lp")
+            XtX_inv = scaled_inv_xtx(X_mat, name="estimate_distributional_lp")
             # Joint OLS across all bins: B_hat has shape (k, B)
             B_hat = XtX_inv @ (X_mat.T @ Y_mat)
             beta_raw = B_hat[1, :]  # focal regressor shock is col 1

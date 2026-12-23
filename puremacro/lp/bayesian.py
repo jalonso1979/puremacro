@@ -64,7 +64,7 @@ from scipy.optimize import minimize_scalar
 from scipy.special import gammaln
 from scipy.stats import t as student_t
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx, scaled_lstsq
 from ._common import (
     _DefaultFloat,
     _DefaultInt,
@@ -469,7 +469,7 @@ def _univariate_ar_sigma(series: np.ndarray, p: int) -> float:
     mat_ok = mat[ok]
     y_ok = mat_ok[:, 0]
     X_ok = np.column_stack([np.ones(len(y_ok)), mat_ok[:, 1:]])
-    coef, *_ = np.linalg.lstsq(X_ok, y_ok, rcond=None)
+    coef = scaled_lstsq(X_ok, y_ok)
     resid = y_ok - X_ok @ coef
     df_res = max(1, len(y_ok) - X_ok.shape[1])
     res_sd = float(np.sqrt(np.dot(resid, resid) / df_res))
@@ -516,7 +516,7 @@ def _fit_prior_var(
         )
 
     try:
-        ZtZ_inv = inv_xtx(Z_ok, name="bayesian_lp prior VAR")
+        ZtZ_inv = scaled_inv_xtx(Z_ok, name="bayesian_lp prior VAR")
     except np.linalg.LinAlgError as exc:
         raise ValueError(f"bayesian_lp: auxiliary VAR design matrix is singular: {exc}") from exc
 
@@ -715,7 +715,7 @@ def _prepare_horizon_precomp(
     G = X.T @ X
     G = 0.5 * (G + G.T)
     XtY = X.T @ Y
-    b_ols, *_ = np.linalg.lstsq(X, Y, rcond=None)
+    b_ols = scaled_lstsq(X, Y)
     u_ols = Y - X @ b_ols
     s_ols = max(0.0, float(np.dot(u_ols, u_ols)))
 
@@ -801,30 +801,32 @@ def _eval_nig_from_precomp(
             v_mat = gamma * (pre.L_omega[:, None] * A_inv) * pre.L_omega[None, :]
             V_post = 0.5 * (v_mat + v_mat.T)
     else:
-        # Large-tau regime: direct posterior precision P = gamma^{-1} Omega_0^{-1} + X'X
+        # Large-tau regime: direct posterior precision P = gamma^{-1} Omega_0^{-1} + X'X,
+        # factored with a unit diagonal so that the units of the regressors do not matter.
         inv_gamma = 1.0 / gamma
         P_diag_prior = inv_gamma * pre.omega0_inv_diag
         P = pre.G.copy()
         P.flat[:: k + 1] += P_diag_prior
+        size = np.sqrt(np.diag(P))
+        P /= np.outer(size, size)
         try:
             L_P = np.linalg.cholesky(P)
         except np.linalg.LinAlgError:
-            eig_floor = 1e-15 * max(float(np.max(np.diag(P))), 1.0)
             P_reg = P.copy()
-            P_reg.flat[:: k + 1] += eig_floor
+            P_reg.flat[:: k + 1] += 1e-15
             L_P = np.linalg.cholesky(P_reg)
 
-        logdet_P = 2.0 * float(np.sum(np.log(np.diag(L_P))))
+        logdet_P = 2.0 * float(np.sum(np.log(np.diag(L_P)) + np.log(size)))
         logdet_M = k * float(np.log(gamma)) + pre.logdet_omega0 + logdet_P
 
         rhs = P_diag_prior * pre.b0 + pre.XtY
-        tmp = np.linalg.solve(L_P, rhs)
-        b_post = np.linalg.solve(L_P.T, tmp)
+        tmp = np.linalg.solve(L_P, rhs / size)
+        b_post = np.linalg.solve(L_P.T, tmp) / size
         diff_pri = b_post - pre.b0
         prior_pen = max(0.0, float(np.dot(diff_pri * P_diag_prior, diff_pri)))
         if need_posterior:
             L_P_inv = np.linalg.solve(L_P, np.eye(k, dtype=float))
-            v_mat = L_P_inv.T @ L_P_inv
+            v_mat = (L_P_inv.T @ L_P_inv) / np.outer(size, size)
             V_post = 0.5 * (v_mat + v_mat.T)
 
     diff_ols = b_post - pre.b_ols
@@ -1275,7 +1277,7 @@ def bayesian_lp(
 
         # Fail closed on rank-deficient design matrix (e.g. constant shock or y == shock)
         try:
-            inv_xtx(X_h, name="bayesian_lp")
+            scaled_inv_xtx(X_h, name="bayesian_lp")
         except np.linalg.LinAlgError as exc:
             raise ValueError(
                 f"bayesian_lp: design matrix at horizon {h} is singular or near-collinear: {exc}"

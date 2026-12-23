@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from puremacro.dsge import load_mod
+from puremacro.dsge import build, load_mod, read_mod
 
 MOD = """
 var x; varexo e; parameters r; r = 0.9;
@@ -27,6 +27,18 @@ def test_new_covariance_reaches_the_moments(solved, options):
     assert variance == pytest.approx(4.0 / (1 - 0.81), rel=1e-10)
     # The model it came from keeps its own covariance.
     assert solved.theoretical_moments().moments.loc["x", "Variance"] == pytest.approx(1 / (1 - 0.81), rel=1e-10)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: read_mod(MOD.replace("shocks;", "initval; x = 0; end; shocks;")).solve(),
+    lambda: load_mod(MOD),
+    lambda: build(lambda ahead, now, e, p: [ahead.x - p.r * now.x - e.e], variables=["x"], states=["x"],
+                  shocks=["e"], params={"r": 0.9}, steady_state={"x": 0.0}, linearize="level"),
+], ids=["result of solve()", "load_mod", "build"])
+def test_every_kind_of_solved_model_uses_the_new_covariance(make):
+    for again in (make().solve(shock_cov=np.array([[4.0]])), make().solve(shock_cov=np.array([[4.0]]), params={})):
+        variance = again.theoretical_moments().moments.loc["x", "Variance"]
+        assert variance == pytest.approx(4.0 / (1 - 0.81), rel=1e-10)
 
 
 def test_wrong_shape_is_an_error(solved):

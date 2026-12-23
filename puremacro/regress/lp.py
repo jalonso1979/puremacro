@@ -26,7 +26,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 from ..lp._panel_helpers import fill_panel_gaps_long
 
 
@@ -60,6 +60,7 @@ def _ols_with_dk_se(
     X: np.ndarray,           # (N, K)
     time_idx: np.ndarray,    # (N,) integer time-period codes
     dk_lag: int,
+    before: np.ndarray | None = None,  # (N, K) regressors before the fixed effects are taken out
 ) -> tuple[np.ndarray, np.ndarray]:
     """Pooled OLS with Driscoll-Kraay covariance.
 
@@ -69,7 +70,7 @@ def _ols_with_dk_se(
     # Route the normal-equations inverse through the package helper, per
     # CONTRIBUTING: a rank-deficient X'X gets a named diagnostic here instead
     # of a silently wrong `inv`.
-    XtX_inv = inv_xtx(X, name="lp_panel")
+    XtX_inv = scaled_inv_xtx(X, name="lp_panel", before=before)
     beta = XtX_inv @ X.T @ Y
     resid = Y - X @ beta
     # h_t: time-aggregated moment conditions (1xK per period). Summing the
@@ -150,7 +151,7 @@ def lp_panel(
 
         Y = df_h["y_lead"].to_numpy(dtype=float)
         X_cols = [df_h[c].to_numpy(dtype=float).reshape(-1, 1) for c in regressor_names]
-        X = np.hstack(X_cols)
+        X = X_raw = np.hstack(X_cols)
 
         if unit_fe:
             Y = _within_demean(Y, df_h["_unit_idx"].to_numpy())
@@ -161,7 +162,7 @@ def lp_panel(
 
         lag = dk_lag if dk_lag is not None else _dk_default_lag(h)
         beta, var_beta = _ols_with_dk_se(
-            Y, X, df_h["_date_idx"].to_numpy(), lag,
+            Y, X, df_h["_date_idx"].to_numpy(), lag, before=X_raw,
         )
         b = float(beta[0])
         se_b = float(np.sqrt(max(var_beta[0, 0], 0.0)))

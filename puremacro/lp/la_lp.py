@@ -133,7 +133,7 @@ def _compute_white_ar_ci(
 
     z_t = Z_tilde[:, 0]
     ztz = float(z_t @ z_t)
-    if ztz <= 1e-14:
+    if ztz <= 1e-16 * float(Z_mat[:, 0] @ Z_mat[:, 0]):  # the controls explain the instrument
         return np.nan, np.nan, "empty"
     gamma_y = float(z_t @ y_tilde / ztz)
     gamma_x = float(z_t @ x_tilde / ztz)

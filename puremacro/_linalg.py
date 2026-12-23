@@ -147,14 +147,24 @@ def scaled_lstsq(X: np.ndarray, Y: np.ndarray) -> np.ndarray:
     return beta / (norms if beta.ndim == 1 else norms[:, None])
 
 
-def scaled_inv_xtx(X: np.ndarray, *, name: str = "OLS") -> np.ndarray:
+def scaled_inv_xtx(X: np.ndarray, *, name: str = "OLS", before: np.ndarray | None = None) -> np.ndarray:
     """``(X'X)^{-1}`` for regressors in any units.
 
     :func:`inv_xtx` refuses GDP in dollars next to an interest rate, because the
     condition number of ``X'X`` grows with the ratio of their units. When it refuses,
     the inverse is computed from columns of length one and scaled back. Regressors
     that are collinear, or almost, raise ``LinAlgError`` in any units.
+
+    ``before`` holds the same columns before fixed effects or controls were taken out
+    of them. A column that these explain is only rounding error in ``X``, and raises.
     """
+    if before is not None:
+        left = np.linalg.norm(X, axis=0) <= 1e-8 * np.linalg.norm(before, axis=0)
+        if left.any():
+            raise np.linalg.LinAlgError(
+                f"{name}: X'X is singular. The fixed effects or the controls explain "
+                f"column(s) {np.flatnonzero(left).tolist()} completely. Drop them."
+            )
     try:
         return inv_xtx(X, name=name)
     except np.linalg.LinAlgError:

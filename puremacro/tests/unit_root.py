@@ -28,7 +28,9 @@ from .._unit_root_core import (
     _DF_CV_RS,
     _DFGLS_CT_PVALUE_SURFACE,
     _KPSS_CV,
+    _MIN_RESIDUAL_DF,
     _censored_table_pvalue,
+    _check_lag,
     _decision,
     _interpolate_pvalue,
     _mackinnon_cv,
@@ -201,7 +203,8 @@ def _adf_gls_regression(yd: np.ndarray, k: int) -> dict:
 
 def _select_lag_sic_gls(yd: np.ndarray, max_lag: int) -> int:
     """Auto-select the DF-GLS augmenting-lag order by minimum SIC on the
-    detrended series (no deterministic terms in the regression)."""
+    detrended series (no deterministic terms in the regression), among the lags
+    that leave at least ``_MIN_RESIDUAL_DF`` residual degrees of freedom."""
     T = len(yd)
     dyd = np.diff(yd)
     best_lag, best_sic = 0, np.inf
@@ -216,6 +219,8 @@ def _select_lag_sic_gls(yd: np.ndarray, max_lag: int) -> int:
         ydep = dyd[k:]
         m = min(X.shape[0], ydep.shape[0])
         X = X[:m]; ydep = ydep[:m]
+        if k > 0 and len(ydep) - X.shape[1] < _MIN_RESIDUAL_DF:
+            break
         try:
             beta, *_ = np.linalg.lstsq(X, ydep, rcond=None)
             resid = ydep - X @ beta
@@ -311,6 +316,7 @@ def zivot_andrews_test(y, regression: str = "c", trim: float = 0.15,
     _require_finite_series(y, "zivot_andrews_test")
     y = _unit_scale(y)
     T = len(y)
+    _check_lag("zivot_andrews_test", T, max_lag, 3 if regression == "ct" else 2)
     start = int(np.floor(trim * T)); end = int(np.floor((1 - trim) * T))
     best_t = np.inf; best_break = start
     dy = np.diff(y)
@@ -389,6 +395,7 @@ def dfgls_test(y, lags: str | int = "auto", regression: str = "c",
             k = _select_lag_sic_gls(yd, max_lag=max_lag)
         else:
             k = int(lags)
+            _check_lag("dfgls_test", T, k, 0)
         t_stat = _adf_gls_regression(yd, k)["t_stat"]
     cv = _dfgls_cv(T, regression)
     p_value = _dfgls_pvalue(t_stat, regression)
@@ -437,6 +444,8 @@ def ng_perron_test(y, lags: str | int = "auto", regression: str = "c",
     if float(np.mean(yd ** 2)) > _rounding_variance(y):
         if isinstance(lags, str) and lags == "auto":
             k = _select_lag_sic_gls(yd, max_lag=max_lag)
+        else:
+            _check_lag("ng_perron_test", T, k, 0)
         reg = _adf_gls_regression(yd, k)
         # Autoregressive long-run variance (Ng-Perron 2001, eq. for s²_AR).
         denom = (1.0 - reg["sum_gamma"]) ** 2

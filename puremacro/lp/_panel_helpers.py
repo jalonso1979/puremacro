@@ -14,7 +14,7 @@ import pandas as pd
 from scipy.stats import norm
 from scipy.stats import t as student_t
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 from ._common import check_regular_index
 
 
@@ -418,26 +418,27 @@ def two_way_fe_within(
     if sub.index.nlevels < 2:
         raise ValueError("two_way_fe_within requires a (entity, time) MultiIndex")
     sub.index = sub.index.set_names([entity_level, time_level])
-    arr = sub.values.astype(float)
+    arr = raw = sub.values.astype(float)
     n_rows = arr.shape[0]
 
     entity_idx = sub.index.get_level_values(entity_level).values
     time_idx = sub.index.get_level_values(time_level).values
 
-    # Iterative demeaning by entity then by time.
+    # Iterative demeaning by entity then by time, to a precision that a large variable can reach.
+    limit = tol * np.maximum(1.0, np.abs(arr).max(axis=0, initial=0.0))
     for _ in range(max_iter):
         ent_means = pd.DataFrame(arr).groupby(entity_idx).transform("mean").values
         arr = arr - ent_means
         t_means = pd.DataFrame(arr).groupby(time_idx).transform("mean").values
         arr_new = arr - t_means
-        if np.max(np.abs(arr_new - arr)) < tol:
+        if np.all(np.abs(arr_new - arr) < limit):
             arr = arr_new
             break
         arr = arr_new
 
     y = arr[:, 0]
     X = arr[:, 1:]
-    XtX_inv = inv_xtx(X, name="two_way_fe_within")
+    XtX_inv = scaled_inv_xtx(X, name="two_way_fe_within", before=raw[:, 1:])
     beta = XtX_inv @ X.T @ y
     u = y - X @ beta
 

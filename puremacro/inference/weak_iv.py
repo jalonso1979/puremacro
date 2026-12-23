@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import chi2
 
-from .._linalg import _column_norms, inv_xtx, partial_out, scaled_lstsq
+from .._linalg import _column_norms, partial_out, scaled_inv_xtx, scaled_lstsq
 from ._results import ARTestResult
 
 
@@ -147,7 +147,7 @@ def cragg_donald_f(
             f"Need at least as many instruments (l={l}) as endogenous regressors (k={k})."
         )
 
-    m = 0
+    m, Z_raw = 0, Z
     if W is not None:
         W = np.asarray(W, dtype=float)
         W = W.reshape(-1, 1) if W.ndim == 1 else W
@@ -156,7 +156,7 @@ def cragg_donald_f(
                 f"cragg_donald_f: X has {n} rows but W has {W.shape[0]}"
             )
         m = W.shape[1]
-        WtW_inv = inv_xtx(W, name="cragg_donald_f (partialling W)")
+        WtW_inv = scaled_inv_xtx(W, name="cragg_donald_f (partialling W)")
         X = X - W @ (WtW_inv @ (W.T @ X))
         Z = Z - W @ (WtW_inv @ (W.T @ Z))
 
@@ -166,8 +166,9 @@ def cragg_donald_f(
             f"cragg_donald_f: n - l - m = {dof} <= 0; not enough observations"
         )
 
-    # First stage: X = Z Pi + V  (on the partialled variables).
-    ZtZ_inv = inv_xtx(Z, name="cragg_donald_f")
+    # First stage: X = Z Pi + V  (on the partialled variables, in units of their own length).
+    X = X / _column_norms(X)
+    ZtZ_inv = scaled_inv_xtx(Z, name="cragg_donald_f", before=Z_raw)
     X_hat = Z @ (ZtZ_inv @ (Z.T @ X))          # P_Z X
     V = X - X_hat                              # first-stage residuals
 
@@ -239,7 +240,7 @@ def kleibergen_paap_f(
             f"Need at least as many instruments (l={l}) as endogenous regressors (k={k})."
         )
 
-    m = 0
+    m, Z_raw = 0, Z_arr
     if W is not None:
         W_arr = np.asarray(W, dtype=float)
         W_arr = W_arr.reshape(-1, 1) if W_arr.ndim == 1 else W_arr
@@ -248,7 +249,7 @@ def kleibergen_paap_f(
                 f"kleibergen_paap_f: X has {n} rows but W has {W_arr.shape[0]}"
             )
         m = W_arr.shape[1]
-        WtW_inv = inv_xtx(W_arr, name="kleibergen_paap_f (partialling W)")
+        WtW_inv = scaled_inv_xtx(W_arr, name="kleibergen_paap_f (partialling W)")
         X_arr = X_arr - W_arr @ (WtW_inv @ (W_arr.T @ X_arr))
         Z_arr = Z_arr - W_arr @ (WtW_inv @ (W_arr.T @ Z_arr))
 
@@ -258,9 +259,10 @@ def kleibergen_paap_f(
             f"kleibergen_paap_f: n - l - m = {dof} <= 0; not enough observations"
         )
 
-    # Validate full column rank of Z via inv_xtx so singular designs surface a
+    # Validate full column rank of Z via scaled_inv_xtx so singular designs surface a
     # named diagnostic ("kleibergen_paap_f").
-    _ = inv_xtx(Z_arr, name="kleibergen_paap_f")
+    _ = scaled_inv_xtx(Z_arr, name="kleibergen_paap_f", before=Z_raw)
+    X_arr, Z_arr = X_arr / _column_norms(X_arr), Z_arr / _column_norms(Z_arr)  # F does not depend on units
 
     # Orthonormalize partialled instruments: Z_arr = Q_Z @ R_Z, Q_Z' Q_Z = I_l.
     Q_Z, _ = np.linalg.qr(Z_arr, mode="reduced")
@@ -357,6 +359,7 @@ def olea_pflueger_f(
         raise ValueError(
             f"olea_pflueger_f: x_endog length {x.shape[0]} != z_inst rows {T}"
         )
+    Z_raw = Z
     if controls is None:
         x = x - x.mean()
         Z = Z - Z.mean(axis=0, keepdims=True)
@@ -372,7 +375,7 @@ def olea_pflueger_f(
         x = partial_out(W_ctl, x)
         Z = partial_out(W_ctl, Z)
 
-    ZtZ_inv = inv_xtx(Z, name="olea_pflueger_f")
+    ZtZ_inv = scaled_inv_xtx(Z, name="olea_pflueger_f", before=Z_raw)
     Pi = ZtZ_inv @ (Z.T @ x)              # shape (k,)
     resid = x - Z @ Pi
     if lags_int is not None:

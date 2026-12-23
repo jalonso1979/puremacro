@@ -11,18 +11,29 @@ import pytest
 
 from puremacro.climate.monthly_dl import monthly_dl
 from puremacro.inference import anderson_rubin_test, olea_pflueger_f, quandt_andrews_supF
-from puremacro.inference.weak_iv import instrument_influence
+from puremacro.inference.lewbel_iv import lewbel_iv
+from puremacro.inference.over_id import hansen_j
+from puremacro.inference.weak_iv import cragg_donald_f, instrument_influence, kleibergen_paap_f
 from puremacro.lp import (
+    bayesian_lp,
     cce_panel_lp,
+    estimate_distributional_lp,
     la_lp,
     la_lp_iv,
+    lp_did,
     lp_iv,
+    lp_iv_lewbel,
     lp_state_dep_iv,
     mean_group_panel_lp,
+    panel_lp,
+    panel_lp_dk,
+    panel_lp_iv,
     smooth_lp,
 )
 from puremacro.lp.iv_helpers import romer_romer_clean
+from puremacro.narrative.validate import weak_iv_summary
 from puremacro.regress import ols
+from puremacro.regress.lp import lp_panel
 from puremacro.structural.lp import lp_moment_targets
 from puremacro.tests.breaks import bai_perron_regression
 from puremacro.uncertainty.lp_long import lp_state_dependent
@@ -68,6 +79,27 @@ def test_lp_iv_with_gdp_as_control_and_as_outcome(sample, estimator, instruments
     _assert_same(estimator(large, y="y", controls=["gdp"], **options),
                  estimator(sample, y="y", controls=["gdp"], **options), 1.0)
     _assert_same(estimator(large, y="gdp", **options), estimator(sample, y="gdp", **options), unit)
+
+
+@pytest.mark.parametrize("unit", [1e-12, 1e-9, 1e9])
+@pytest.mark.parametrize("instruments", ["z", ["z", "z2"]])
+@pytest.mark.parametrize("estimator", [lp_iv, la_lp_iv])
+def test_lp_iv_with_an_instrument_in_any_units(sample, estimator, instruments, unit):
+    options = dict(y="y", x="x", z=instruments, horizons=[0, 4], n_lags=2, controls=["gdp"], anderson_rubin=True)
+    reference = estimator(sample, **options)
+    assert np.isfinite(reference[["ar_lo", "ar_hi"]].to_numpy()).all()
+    _assert_same(estimator(sample.assign(z=sample["z"] * unit), **options), reference, 1.0)
+
+
+@pytest.mark.parametrize("unit", [1e-12, 1e-9, 1e9])
+@pytest.mark.parametrize("selection", ["aic", "bic", "gcv", "cv"])
+def test_smooth_projection_with_a_chosen_penalty(sample, selection, unit):
+    def beta(data):
+        return smooth_lp(data, "y", "x", horizons=8, controls=["gdp"], selection=selection)["beta"].to_numpy()
+
+    reference = beta(sample)
+    np.testing.assert_allclose(beta(sample.assign(x=sample["x"] * unit)) * unit, reference, rtol=1e-6)
+    np.testing.assert_allclose(beta(sample.assign(y=sample["y"] * unit)) / unit, reference, rtol=1e-6)
 
 
 @pytest.mark.parametrize("unit", UNITS)
@@ -172,3 +204,131 @@ def test_monthly_distributed_lag_of_emissions_in_tonnes():
     small, large = monthly_dl(data, **options), monthly_dl(data.assign(shock=data["shock"] * 1e10), **options)
     np.testing.assert_allclose(np.array(large["shock_betas"]) * 1e10, small["shock_betas"], rtol=1e-8)
     np.testing.assert_allclose(np.array(large["shock_ses"]) * 1e10, small["shock_ses"], rtol=1e-8)
+
+
+def _panel() -> pd.DataFrame:
+    """Ten countries with absent quarters, a treatment that starts at different dates and GDP in trillions."""
+    rng = np.random.default_rng(1)
+    blocks = []
+    for i in range(10):
+        block = _sample(i, 50).assign(code=f"c{i}", date=pd.date_range("2000", periods=50, freq="QS"))
+        block["treat"] = (np.arange(50) >= (15 + 4 * i if i < 5 else 99)).astype(float)
+        blocks.append(block[(rng.random(50) > 0.1) | (np.arange(50) < 5)])
+    return pd.concat(blocks, ignore_index=True)
+
+
+PANEL_ESTIMATORS = {
+    "panel_lp": lambda d, **k: panel_lp(d.set_index(["code", "date"]), x="x", horizons=[0, 4], **k),
+    "panel_lp_dk": lambda d, **k: panel_lp_dk(d.set_index(["code", "date"]), x="x", horizons=[0, 4], **k),
+    "panel_lp_iv": lambda d, **k: panel_lp_iv(d.set_index(["code", "date"]), x="x", z=["z", "z2"],
+                                              horizons=[0, 4], **k),
+    "lp_iv_lewbel": lambda d, **k: lp_iv_lewbel(d, x_endog="x", heterosk_source="state", horizons=[0, 4], **k),
+    "lp_panel": lambda d, **k: lp_panel(d, shock="x", horizons=[0, 4], unit="code", date="date",
+                                        controls=list(k.pop("controls", ())), **k),
+    "lp_did": lambda d, **k: lp_did(d, treat="treat", unit="code", time="date", horizons=[0, 4], **k).estimates,
+}
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("unit", UNITS)
+@pytest.mark.parametrize("name", PANEL_ESTIMATORS)
+def test_panel_projections_with_gdp_as_control_and_as_outcome(name, unit):
+    estimator, panel = PANEL_ESTIMATORS[name], _panel()
+    options = {"allow_index_gaps": True} if name.startswith("panel_lp") else {}
+    large = panel.assign(gdp=panel["gdp"] * unit)
+    for y, controls, factor in (("y", ["gdp"], 1.0), ("gdp", [], unit)):
+        got, reference = (pd.DataFrame(estimator(d, y=y, controls=controls, **options)) for d in (large, panel))
+        for column in ("beta", "se"):
+            np.testing.assert_allclose(got[column] / factor, reference[column], rtol=1e-6, err_msg=column)
+        for column in {"first_stage_f", "first_stage_F"} & set(reference.columns):
+            np.testing.assert_allclose(got[column], reference[column], rtol=1e-6)
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_panel_iv_first_stage_with_instruments_in_different_units(unit):
+    panel = _panel().set_index(["code", "date"])
+    options = dict(y="y", x="x", z=["z", "z2"], horizons=[0, 4], allow_index_gaps=True)
+    _assert_same(panel_lp_iv(panel.assign(z=panel["z"] * unit), **options), panel_lp_iv(panel, **options), 1.0, 1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("unit", UNITS)
+def test_iv_statistics_with_gdp_in_any_role(sample, unit):
+    y, x, x2, gdp = (sample[c].to_numpy() for c in ("y", "x", "state", "gdp"))
+    Z = sample[["z", "z2"]].to_numpy()
+    Z = np.column_stack([Z, Z[:, 0] * x2])
+    one = np.ones(len(y))
+
+    def statistics(u):
+        W, X = np.column_stack([one, gdp * u]), np.column_stack([x, x2 * u])
+        yield "cragg_donald_f", cragg_donald_f(y, X, Z * [1.0, u, 1.0], W)
+        yield "kleibergen_paap_f", kleibergen_paap_f(y, X, Z * [1.0, u, 1.0], W)
+        for robust in (True, False):
+            yield f"hansen_j {robust}", hansen_j(y, X, Z * [1.0, u, 1.0], W, robust=robust)["stat"]
+        yield "olea_pflueger_f", olea_pflueger_f(x, Z * [1.0, u, 1.0], controls=gdp)
+        lewbel = lewbel_iv(y, x, W, x2)
+        yield "lewbel_iv", lewbel.t[0]
+        yield "lewbel_iv F", lewbel.first_stage_F
+        summary = weak_iv_summary(Z[:, 0], x, y, controls=gdp * u)
+        yield from ((key, summary[key]) for key in ("first_stage_f_cd", "first_stage_f_kp", "beta_2sls"))
+
+    for (name, got), (_, reference) in zip(statistics(unit), statistics(1.0)):
+        assert got == pytest.approx(reference, rel=1e-6), name
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_bayesian_and_distributional_projections_with_gdp(sample, unit):
+    large = sample.assign(gdp=sample["gdp"] * unit)
+
+    def bayesian(data):
+        fit = bayesian_lp(data["y"], data["x"], controls=data[["gdp"]], horizons=[0, 4], lags=2)
+        return np.concatenate([np.ravel(fit.beta), np.ravel(fit.se)])
+
+    def shares(data):
+        data = data.assign(top=0.3 + 0.01 * data["y"], bottom=0.7 - 0.01 * data["y"])
+        fit = estimate_distributional_lp(data, "x", ["top", "bottom"], horizons=[0, 4], controls=["gdp"])
+        return np.concatenate([fit.irf_matrix.ravel(), fit.se_matrix.ravel()])
+
+    for f in (bayesian, shares):
+        np.testing.assert_allclose(f(large), f(sample), rtol=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("name", PANEL_ESTIMATORS)
+def test_regressors_that_the_effects_absorb_are_still_refused(name):
+    """After the means are taken out they are rounding error, which must not be rescaled to a regressor."""
+    panel = _panel()
+    options = {"allow_index_gaps": True} if name.startswith("panel_lp") else {}
+    # The effects are those of countries in lp_panel and of periods in lp_did; the others have both.
+    absorbed = panel["date"].dt.year / 7.0 if name == "lp_did" else panel.groupby("code")["gdp"].transform("mean")
+    for unit in (1.0, 1e13):
+        with pytest.raises(np.linalg.LinAlgError):
+            PANEL_ESTIMATORS[name](panel.assign(fixed=absorbed * unit), y="y", controls=["fixed"], **options)
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e13])
+def test_instruments_that_the_controls_explain_are_still_refused(sample, unit):
+    y, x, z, gdp = (sample[c].to_numpy() for c in ("y", "x", "z", "gdp"))
+    W = np.column_stack([np.ones(len(y)), gdp])
+    Z = np.column_stack([z, (3.0 + gdp / 7.0) * unit])
+    for f in (lambda: cragg_donald_f(y, x, Z, W), lambda: kleibergen_paap_f(y, x, Z, W),
+              lambda: olea_pflueger_f(x, Z, controls=gdp), lambda: hansen_j(y, x, Z, W),
+              lambda: cragg_donald_f(y, x, Z[:, 1], W), lambda: kleibergen_paap_f(y, x, Z[:, 1], W),
+              lambda: olea_pflueger_f(x, Z[:, 1], controls=gdp)):
+        with pytest.raises((np.linalg.LinAlgError, ValueError), match="singular|rank deficient"):
+            f()
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e13])
+def test_a_shock_that_the_fixed_effects_explain_is_an_error(unit):
+    """A single regressor passes any check of collinearity, so it needs its own."""
+    panel = _panel()
+    panel["fixed"] = panel.groupby("code")["gdp"].transform("mean") * unit
+    wide = panel.set_index(["code", "date"])
+    options = {"horizons": [0, 4], "n_lags": 0, "allow_index_gaps": True}
+    for f in (lambda: panel_lp(wide, y="y", x="fixed", **options),
+              lambda: panel_lp_dk(wide, y="y", x="fixed", **options),
+              lambda: panel_lp_iv(wide, y="y", x="x", z="fixed", **options),
+              lambda: lp_panel(panel, y="y", shock="fixed", horizons=[0, 4], unit="code", date="date")):
+        with pytest.raises(np.linalg.LinAlgError, match="fixed effects or the controls explain"):
+            f()

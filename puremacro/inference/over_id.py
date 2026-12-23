@@ -37,7 +37,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.stats import chi2
 
-from .._linalg import inv_xtx
+from .._linalg import _column_norms, scaled_inv_xtx
 
 
 def hansen_j(
@@ -102,6 +102,8 @@ def hansen_j(
         if not np.all(np.isfinite(_arr)):
             raise ValueError(f"{_name} contains NaN/inf entries")
 
+    # J does not depend on the units of the regressors or of the instruments.
+    X, Z, W = X / _column_norms(X), Z / _column_norms(Z), W / _column_norms(W)
     full_Z = np.column_stack([W, Z])       # (T, m + l) instrument set
     _rank = np.linalg.matrix_rank(full_Z)
     if _rank < full_Z.shape[1]:
@@ -114,7 +116,7 @@ def hansen_j(
     XW = np.column_stack([X, W])           # (T, k + m) regressors
 
     # Step 1: 2SLS.  X_hat = P_Z X without forming the T x T projection.
-    ZtZ_inv = inv_xtx(full_Z, name="hansen_j (Z'Z)")
+    ZtZ_inv = scaled_inv_xtx(full_Z, name="hansen_j (Z'Z)")
     X_hat = full_Z @ (ZtZ_inv @ (full_Z.T @ X))
     XW_hat = np.column_stack([X_hat, W])
     beta_2sls = np.linalg.solve(XW_hat.T @ XW, XW_hat.T @ y)

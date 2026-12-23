@@ -57,7 +57,7 @@ import pandas as pd
 from scipy.stats import norm
 from scipy.stats import t as student_t
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 from ._common import resolve_lp_kwargs
 from ._panel_helpers import cluster_small_sample, fill_panel_gaps_long
 
@@ -497,7 +497,7 @@ def lp_did(
         sqw = np.sqrt(w)
         Xw = X_til * sqw[:, None]
         yw = y_til * sqw
-        XtX_inv = inv_xtx(Xw, name="lp_did")
+        XtX_inv = scaled_inv_xtx(Xw, name="lp_did", before=np.column_stack(cols[1:]) * sqw[:, None])
         beta_vec = XtX_inv @ (Xw.T @ yw)
         resid = yw - Xw @ beta_vec
 

@@ -21,6 +21,9 @@ from ._linalg import inv_xtx
 
 # Residuals below this fraction of the largest value of a series are rounding error.
 _ROUNDING_TOL = 1e-12
+# Smallest number of residual degrees of freedom of a lag that the criterion may choose.
+# With one or two the variance of a t statistic is infinite.
+_MIN_RESIDUAL_DF = 3
 
 # ADF / PP critical values — MacKinnon (1996), asymptotic intercepts (1%, 5%, 10%).
 _DF_CV: dict[str, tuple[float, float, float]] = {
@@ -241,8 +244,22 @@ def _build_adf_design(
     return X[:m], ydep[:m]
 
 
+def _check_lag(name: str, T: int, k: int, terms: int) -> None:
+    """Refuse a regression with ``k`` lags and ``terms`` deterministic terms that fits exactly."""
+    most = (T - 3 - terms) // 2
+    if k > most:
+        raise ValueError(
+            f"{name}: {k} lags leave no residual degrees of freedom with {T} observations; "
+            f"use at most {max(most, 0)}."
+        )
+
+
 def _select_lag_sic(y: np.ndarray, max_lag: int, regression: str) -> int:
-    """Auto-select ADF lag order by minimum Schwarz Information Criterion (SIC)."""
+    """Auto-select ADF lag order by minimum Schwarz Information Criterion (SIC).
+
+    Lags that leave fewer than ``_MIN_RESIDUAL_DF`` residual degrees of freedom are not
+    candidates: their residuals are close to zero, so the criterion would choose them.
+    """
     T = len(y)
     best_lag, best_sic = 0, np.inf
     exact = _rounding_variance(y)
@@ -250,6 +267,8 @@ def _select_lag_sic(y: np.ndarray, max_lag: int, regression: str) -> int:
         if T - k - 2 < 5:
             break
         X, ydep = _build_adf_design(y, k, regression)
+        if k > 0 and len(ydep) - X.shape[1] < _MIN_RESIDUAL_DF:
+            break
         dof = max(1, len(ydep) - X.shape[1])
         try:
             beta, *_ = np.linalg.lstsq(X, ydep, rcond=None)
@@ -278,9 +297,12 @@ def adf_test(
     the statistic with the finite-sample 5% critical value, which is a little further
     from zero in small samples, so the two can disagree when the statistic lies
     between that value and the asymptotic one (-3.45 and -3.41 with a trend and 100
-    observations). A series with missing values
-    raises ``ValueError``; a series without residual variation returns a NaN
-    statistic and ``decision="undefined"``.
+    observations). In short samples the automatic lag makes the test reject a true unit
+    root too often at the 5% level: 20% of random walks with 20 observations and 10%
+    with 30 (15% with a trend), against 5% with ``lags=1``. A series with missing values
+    raises ``ValueError``, and so does a number of lags that leaves no residual degrees
+    of freedom; a series without residual variation returns a NaN statistic and
+    ``decision="undefined"``.
     """
     y_arr = np.asarray(y, dtype=float).ravel()
     _require_finite_series(y_arr, "adf_test")
@@ -294,6 +316,7 @@ def adf_test(
         k = _select_lag_sic(y_arr, max_lag=max_lag, regression=regression)
     else:
         k = int(lags)
+        _check_lag("adf_test", T, k, {"n": 0, "c": 1, "ct": 2}[regression])
     X, ydep = _build_adf_design(y_arr, k, regression)
     beta, *_ = np.linalg.lstsq(X, ydep, rcond=None)
     resid = ydep - X @ beta

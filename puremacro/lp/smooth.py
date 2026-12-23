@@ -505,7 +505,7 @@ def _prepare_lp_data(
         coef_y = np.linalg.lstsq(Zh, yh, rcond=1e-12)[0]
         y_t = yh - Zh @ coef_y
         s_k = float(w_t @ w_t)
-        if s_k < 1e-12:
+        if s_k <= 1e-16 * float(x_r[idx] @ x_r[idx]):
             raise ValueError("Shock variable x has near-zero variance after partialling out controls.")
         b_k = float(w_t @ y_t) / s_k
         W[idx, k] = w_t
@@ -586,7 +586,7 @@ def _select_lambda(
         for fold in fold_indices:
             train_idx = np.setdiff1d(np.arange(T0), fold)
             W_tr = W[train_idx]
-            if np.any(np.sum(W_tr**2, axis=0) < 1e-12):
+            if np.any(np.sum(W_tr**2, axis=0) <= 1e-12 * s):
                 continue
             A_tr, c_tr = _normal_equations(W_tr, Y[train_idx], Omega_inv)
             folds.append((B.T @ A_tr @ B, B.T @ c_tr, W[fold], Y[fold]))
@@ -605,6 +605,8 @@ def _select_lambda(
                 cv_err += float(np.sum(pred_err**2))
             scores[i] = cv_err
     else:
+        # Smallest residual variance that is told apart from an exact fit, in the units of y.
+        exact = max(1e-12 * (rss_ols_total + float(np.sum(s * b_ols**2))) / N, np.finfo(float).tiny)
         for i, lam_val in enumerate(grid):
             try:
                 inv_M = np.linalg.solve(BtAB + lam_val * P, np.eye(n_basis))
@@ -615,9 +617,9 @@ def _select_lambda(
             rss = rss_ols_total + float(np.sum(s * (b_ols - fit_beta) ** 2))
             df_lam = float(np.trace(inv_M @ BtAB))
             if selection == "aic":
-                scores[i] = float(np.log(max(1e-12, rss / N)) + 2.0 * df_lam / N)
+                scores[i] = float(np.log(max(exact, rss / N)) + 2.0 * df_lam / N)
             elif selection == "bic":
-                scores[i] = float(np.log(max(1e-12, rss / N)) + np.log(N) * df_lam / N)
+                scores[i] = float(np.log(max(exact, rss / N)) + np.log(N) * df_lam / N)
             else:  # gcv
                 denom = max(1e-10, (1.0 - df_lam / N) ** 2)
                 scores[i] = float((rss / N) / denom)

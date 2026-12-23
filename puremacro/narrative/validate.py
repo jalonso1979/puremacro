@@ -58,7 +58,7 @@ def weak_iv_summary(
         - Anderson-Rubin p-value at 2SLS estimate,
         - Montiel Olea-Stock-Watson identification-robust band.
     """
-    from .._linalg import inv_xtx
+    from .._linalg import scaled_inv_xtx
     from ..inference.weak_iv import (
         cragg_donald_f, kleibergen_paap_f,
         anderson_rubin_test, msw_bands,
@@ -84,7 +84,7 @@ def weak_iv_summary(
     kp = kleibergen_paap_f(y_arr, x_arr, z_arr, W=ctl)
 
     # Exact FWL-partialled 2SLS slope β̂ for the excluded instrument z_arr:
-    ctl_inv = inv_xtx(ctl, name="weak_iv_summary (controls)")
+    ctl_inv = scaled_inv_xtx(ctl, name="weak_iv_summary (controls)")
     z_tilde = z_arr - ctl @ (ctl_inv @ (ctl.T @ z_arr))
     x_tilde = x_arr - ctl @ (ctl_inv @ (ctl.T @ x_arr))
     y_tilde = y_arr - ctl @ (ctl_inv @ (ctl.T @ y_arr))
