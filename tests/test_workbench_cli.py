@@ -719,6 +719,23 @@ def test_cli_preflight_subcommand_formats_and_exit_codes(
     capsys.readouterr()
 
 
+def test_cli_lines_that_end_in_a_comma_do_not_move_the_columns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A last comma that the header lacks used to give each column the values of the next one."""
+    df = _make_ts_df(n=60, as_date_col=True).assign(unused=1.0)
+    df["date"] = df["date"].astype(str)
+    header, *lines = df.to_csv(index=False).splitlines()
+    reports = []
+    for name, sep, ending in (("clean.csv", ",", ""), ("comma.csv", ",", ","), ("tab.tsv", "\t", ",")):
+        text = "\n".join([header, *(line + ending for line in lines)]) + "\n"
+        (tmp_path / name).write_text(text.replace(",", sep), encoding="utf-8")
+        assert pm_cli.main(["lp-grid", str(tmp_path / name), "--y", "y", "--x", "x", "--time-col", "date",
+                            "--horizons", "0,1,2", "--format", "json"]) == 0
+        reports.append(json.loads(capsys.readouterr().out))
+    assert reports[1] == reports[0] and reports[2] == reports[0]
+
+
 def test_cli_lp_grid_and_workbench_mode(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

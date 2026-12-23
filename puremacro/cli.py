@@ -181,6 +181,8 @@ def _dataframe_from_json_obj(obj: Any, *, source: str) -> Any:
 def _load_dataframe(path_str: str) -> Any:
     import pandas as pd
 
+    from puremacro._csv import read_named_columns
+
     path = Path(path_str)
     if not path.exists():
         raise FileNotFoundError(f"Input file not found: {path}")
@@ -189,9 +191,9 @@ def _load_dataframe(path_str: str) -> Any:
 
     suffix = path.suffix.lower()
     if suffix == ".csv":
-        return pd.read_csv(path)
+        return read_named_columns(path)
     if suffix == ".tsv":
-        return pd.read_csv(path, sep="\t")
+        return read_named_columns(path, sep="\t")
     if suffix == ".json":
         obj = _load_json_raw(path)
         return _dataframe_from_json_obj(obj, source=str(path))

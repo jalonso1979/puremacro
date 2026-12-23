@@ -2573,7 +2573,7 @@ class LinearModel(SolutionQuality):
                 )
             if undeclared:
                 _command_without_variances("shock_decomposition")
-            decomp_res = self.shock_decomposition(data, sigma=sigma)
+            decomp_res = self.shock_decomposition(data, sigma=sigma, varobs=self._varobs)
             executed.append("shock_decomposition")
 
         # 6. perfect_foresight_solver / simul

@@ -24,7 +24,10 @@ class ModCompatibilityError(ValueError):
 
 
 class ModExecutionError(RuntimeError):
-    """A numerical command failed; ``results`` retains completed and failed entries."""
+    """A command, or a statement between two commands, failed.
+
+    ``results`` retains the completed commands and the one that failed.
+    """
 
     def __init__(self, message: str, results: DynareCommandResults,
                  report: ModInspectionReport):
@@ -131,7 +134,20 @@ def _execute_ordered(model: Any, data: pd.DataFrame | None, sigma: Any) -> Dynar
     from .inspection import _PF_COMMANDS
     if isinstance(model, NonlinearModel) or any(s.name in _PF_COMMANDS for s in report.statements):
         from ._deterministic_execution import _execute_deterministic
-        return _execute_deterministic(model, data, sigma, report)
+        journal: dict[str, Any] = {}
+        try:
+            return _execute_deterministic(model, data, sigma, report, journal)
+        except ModExecutionError:
+            raise
+        except Exception as exc:
+            if "statement" not in journal:          # No command had started: the inputs were refused.
+                raise
+            statement = journal["statement"]
+            where = statement.location
+            what = (" ".join(statement.excerpt.split()) if statement.category == "calibration assignment"
+                    else statement.name)
+            raise ModExecutionError(f"{where.source}:{where.line}: {what} failed: {exc}",
+                                    journal["results"](), report) from exc
     commands = [s for s in report.statements if s.name in _ORDERED_OPTIONS]
     # Validate all data and effective options before the first numerical call.
     planned = []
@@ -199,7 +215,7 @@ def _execute_ordered(model: Any, data: pd.DataFrame | None, sigma: Any) -> Dynar
                 covariance = model._shock_covariance(sigma) if sigma is not None else None
                 result = model.smoother(frame, prefilter=bool(opts["prefilter"]), shock_cov=covariance)
             else:
-                result = model.shock_decomposition(frame, sigma=sigma)
+                result = model.shock_decomposition(frame, sigma=sigma, varobs=model._varobs)
             result = deepcopy(result)
             selected = _selected_result(result, statement.variables, statement.name)
             invocations.append(DynareCommandInvocation(**common, status="success", result=result,

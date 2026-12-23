@@ -83,7 +83,12 @@ def _block_parser(text: str, model: NonlinearModel, config: dict[str, Any]) -> P
 
 
 def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
-                           report: Any) -> DynareCommandResults:
+                           report: Any, journal: dict[str, Any]) -> DynareCommandResults:
+    """Run the statements in order.
+
+    ``journal`` keeps the statement in course after the first command, and
+    ``results``, which returns what the commands before it produced.
+    """
     from ._mod_execution import ModExecutionError, _command_without_variances, _selected_result
     from .perfect_foresight import solve_perfect_foresight
 
@@ -208,7 +213,10 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                     moments.update((key,) if isinstance(key, str) else (key, key[::-1]))
         return parameters, moments, False
 
+    journal["results"] = results
     for position, statement in enumerate(records):
+        if phase_started:
+            journal["statement"] = statement
         name = statement.name
         options = dict(statement.effective_options)
         current_result: Any = None
@@ -469,7 +477,8 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                         prefilter=bool(options["prefilter"]), shock_cov=covariance)
                     aliases["smoother"] = deepcopy(current_result)
                 else:
-                    current_result = local.shock_decomposition(frames[statement.index], sigma=sigma)
+                    current_result = local.shock_decomposition(
+                        frames[statement.index], sigma=sigma, varobs=local._varobs)
                     aliases["shock_decomposition"] = deepcopy(current_result)
             current_result = deepcopy(current_result)
             if name in _PF_COMMANDS or name == "steady":

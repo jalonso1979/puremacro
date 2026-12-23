@@ -29,10 +29,10 @@ Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try
 
 ## Run your first comparison
 
-Install PureMacro in a Python 3.11 or newer virtual environment. Use the same environment for Jupyter. The Python examples include the models and require no separate installation of Dynare. Each notebook starts fresh and runs from top to bottom.
+Install PureMacro 7.1 or later in a Python 3.11 or newer virtual environment. `-U` installs the latest version, with its corrections. Use the same environment for Jupyter. The Python examples include the models and require no separate installation of Dynare. Each notebook starts fresh and runs from top to bottom.
 
 ```bash
-python -m pip install puremacro==7.1.0 matplotlib jupyterlab
+python -m pip install -U "puremacro>=7.1" matplotlib jupyterlab
 python -m jupyter lab
 ```
 

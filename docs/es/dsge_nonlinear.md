@@ -494,6 +494,8 @@ else:
 
 Cuando comienza un comando numérico, un fallo lanza `ModExecutionError` con
 `.report` y `.results`. Se conservan las entradas completadas y la fallida.
+También lo lanza una asignación de parámetros o un bloque que falla entre dos
+comandos, y el mensaje indica su línea.
 Un resultado PF fallido se retiene cuando el solver lo devolvió; un fallo
 estático no necesariamente tiene resultado numérico. Esta ecuación estática
 sin solución real muestra la diferencia:

@@ -469,6 +469,13 @@ def test_tool_lp_hac_and_sensitivity_grid(tmp_path: Path) -> None:
     assert len(hac["table"]) == 4
     assert all(math.isfinite(row["beta"]) and math.isfinite(row["se"]) for row in hac["table"])
 
+    # Lines that end in a comma keep each value under its own name.
+    header, *lines = pd.DataFrame(rows).assign(unused=1.0).to_csv(index=False).splitlines()
+    (tmp_path / "comma.csv").write_text("\n".join([header, *(line + "," for line in lines)]) + "\n", encoding="utf-8")
+    request = {"y": "y", "x": "x", "controls": ["z"], "time_col": "date", "horizons": [0, 1, 2, 3], "n_lags": 2,
+               "ci": 0.90}
+    assert call_tool("lp_hac", {"data_path": "comma.csv", **request}, allowed_root=tmp_path)["table"] == hac["table"]
+
     grid_out = call_tool(
         "lp_sensitivity_grid",
         {
