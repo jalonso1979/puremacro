@@ -224,6 +224,30 @@ recalcularse por este aviso.
 
 ---
 
+## 2026-12-22 — `forecast_penalized` dependía de las unidades de la variable objetivo, versiones 1.1.0 a 5.2.0
+
+**Corregido en 5.4.2.** `forecast.forecast_penalized` estandarizaba los
+predictores pero no la variable objetivo, mientras que la parte ridge de la red
+elástica, los pesos adaptativos y la rejilla de penalizaciones tienen una escala
+fija. Por eso los mismos datos en porcentaje y en decimales podían dar otra
+penalización, otro conjunto de predictores y otro pronóstico. Ahora también se
+estandariza la variable objetivo, de modo que el resultado no depende de sus
+unidades, y `optimal_lambda` se refiere a datos estandarizados.
+
+Medido en 5.2.0 con 120 observaciones y 30 predictores simulados, de los que
+importan cuatro, multiplicando la variable objetivo por 0.001, 0.01, 1 y 100 y
+dividiendo el pronóstico por el mismo número: la red elástica con
+`alpha=0.5, adaptive=False` conservaba 9, 6, 16 y 30 predictores y pronosticaba
+3.55, 3.54, 3.34 y 2.89; ahora conserva 9 y pronostica 3.49 en los cuatro casos.
+Con los argumentos por defecto el pronóstico iba de 3.22 a 3.65; ahora es 3.65
+en los cuatro.
+
+| Superficie | Condición afectada | No afectada cuando | Recomendación |
+|---|---|---|---|
+| `forecast_penalized`: `forecast`, `coefficients`, `selected_features`, `optimal_lambda` | La desviación estándar de la variable objetivo no es cercana a uno, y `0 < alpha < 1` o `adaptive=True`. Los argumentos por defecto cumplen la segunda condición. | La variable objetivo tenía una desviación estándar de uno. En el ejemplo anterior, el Lasso simple (`alpha=1, adaptive=False`) y la ridge simple (`alpha=0, adaptive=False`) daban el mismo pronóstico, salvo el Lasso con una desviación estándar de alrededor de 0.003; el Lasso adaptativo daba el mismo pronóstico con una desviación estándar de uno o más. | Vuelva a ejecutar con 5.4.2 o posterior. En una versión anterior, divida la variable objetivo por su desviación estándar antes de la llamada y multiplique después por ella el pronóstico y los coeficientes. |
+
+---
+
 ## 2026-11-12 — Correcciones econométricas, estructurales y de procedencia de datos en 6.4.0, versiones hasta 6.3.0
 
 **Corregido en la [versión 6.4.0 publicada](https://pypi.org/project/puremacro/6.4.0/)** (véase `CHANGELOG.md` para el detalle completo).

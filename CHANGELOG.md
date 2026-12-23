@@ -2732,6 +2732,7 @@ This release extends `puremacro.dp`, `puremacro.dsge`, and the heterogeneous-age
 ### Fixed
 
 - `puremacro.dp`: Fixed life-cycle (`T=N`) policy and value indexing when `DPSolution.local(...)` or `DPSolution.simulate()` evaluates expressions referencing endogenous choices (`sol.policy[name][t]` and `sol.V[t]` instead of indexing along the exogenous shock axis), and routed `Panel` derived-column evaluation through the model's registered `functions`.
+- `puremacro.forecast`: `forecast_penalized` standardizes the target as well as the predictors. The penalty, the selected predictors and the forecast depended on the units of the target, for example percent or decimals, when `0 < alpha < 1` or `adaptive=True`. `optimal_lambda` now refers to standardized data, so it changes even where the forecast does not. See the [correctness advisory](docs/ADVISORY.md).
 - `puremacro.dsge`: Fixed `steady_state_model;` local helper assignments that shadow `#` model-local expression names so analytical steady-state evaluation preserves local assignments before evaluating dynamic equations.
 
 ## 5.2.0 (2026-10-16)

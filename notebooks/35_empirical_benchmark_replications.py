@@ -174,7 +174,7 @@ print(f"Federal funds rate (pp), tax shock: h=0: {ffr_tax[0]:+.3f}"
 #
 # The Proxy SVAR dynamic responses demonstrate:
 # - **Left Panel (Output Contraction)**: An unanticipated tax increase is followed by a prolonged fall in real output: GDP is about $-0.74\%$ below baseline on impact, reaches a trough of about $-1.13\%$ in quarter 3, and is still about $-0.96\%$ below baseline after 12 quarters, with the 90% band below zero at every horizon. The first-stage F of 6.79 flags a weak instrument, so these bootstrap bands are not weak-IV robust and may overstate the precision. The notebook does not compute a tax multiplier.
-# - **Right Panel (Monetary Policy Reaction)**: The federal funds rate rises by about $+0.15$ pp on impact (90% band $[+0.03, +0.29]$), then turns negative from the next quarter, between $-0.31$ and $-0.04$ pp through $h=12$. The band includes zero after impact (its upper end reaches $+0.17$), so the data do not pin down an easing response; read it as suggestive only.
+# - **Right Panel (Monetary Policy Reaction)**: The federal funds rate rises by about $+0.15$ pp on impact (90% band $[-0.26, +0.38]$), then turns negative from the next quarter, between $-0.31$ and $-0.04$ pp through $h=12$. The band includes zero at every horizon (after impact its upper end reaches $+0.33$), so the data pin down neither the rise on impact nor the later easing; read both as suggestive only.
 
 # %%
 fig, (ax1, ax2) = _nbstyle.figura(1, 2, figsize=(11.0, 4.5))

@@ -64,6 +64,11 @@ from puremacro.forecast import forecast_penalized
 # normalizados por su mediana. Los predictores con coeficientes Ridge preliminares pequeños
 # reciben penalizaciones mayores.
 #
+# La función expresa primero la variable objetivo y los predictores en desviaciones estándar,
+# de modo que la $\lambda$ que reporta se refiere a datos estandarizados y el ajuste no depende
+# de las unidades de la variable objetivo. Los coeficientes y los pronósticos se devuelven en
+# las unidades originales.
+#
 # **Intuición.** La contracción acepta algo de sesgo a cambio de menor varianza de estimación.
 # Los pesos adaptativos penalizan más las señales inicialmente débiles. Un buen ajuste o un
 # modelo parsimonioso no demuestran habilidad predictiva: la muestra reservada la evalúa aparte.

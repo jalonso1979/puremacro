@@ -160,7 +160,7 @@ axes[2].legend(loc="upper left", fontsize=8.5)
 #
 # 1. **Elevación del Piso de Volatilidad**: En períodos macroeconómicos tranquilos (meses 1–14), $\sqrt{\tau_t} \approx 1.0$. Los picos de volatilidad diaria son transitorios y revierten rápidamente al piso.
 # 2. **Cambios de Régimen en Volatilidad**: Cuando impacta la crisis macroeconómica (meses 15–26), el piso secular $\sqrt{\tau_t}$ se expande más del 100%. Incluso en días donde el mercado no recibe noticias de corto plazo ($g_{i,t} \approx 1$), la volatilidad del activo permanece estructuralmente elevada.
-# 3. **Parsimonia Paramétrica**: Un GARCH(1,1) estándar requeriría persistencia de raíz unitaria ($\alpha + \beta > 0.999$) para ajustar este perfil, haciendo que los pronósticos sean excesivamente sensibles a shocks transitorios. GARCH-MIDAS logra rápida reversión a la media diaria ($\alpha + \beta = 0.93$) mientras captura el régimen macroeconómico a través de $\theta$.
+# 3. **Parsimonia Paramétrica**: Un GARCH(1,1) estándar ajustado a estos rendimientos necesita una persistencia cercana a la raíz unitaria ($\alpha + \beta \approx 0.99$) para seguir este perfil, de modo que un pico transitorio permanece durante meses en sus pronósticos de volatilidad. GARCH-MIDAS estima una reversión diaria a la media más rápida ($\alpha + \beta = 0.92$, frente al $0.93$ plantado) mientras captura el régimen macroeconómico a través de $\theta$.
 
 # %% [markdown]
 # ## Tu Turno — Análisis del Polinomio Beta MIDAS

@@ -13,7 +13,7 @@
 # %% [markdown]
 # # Identificación de choques estructurales: SVAR
 #
-# **¿Cómo se propaga un ajuste monetario imprevisto sobre la producción y la inflación, y por qué la conclusión causal depende de si la política reacciona dentro del trimestre?** Un VAR en forma reducida captura la dinámica pero no la estructura *causal*. Aquí plantamos un choque monetario contractivo conocido en un VAR(2) sintético y lo recuperamos de dos formas — identificación recursiva por **Cholesky** y **restricciones de signo** — usando `puremacro.var.identify`. Todo se ejecuta en el navegador con datos sintéticos.
+# **¿Cómo se propaga un ajuste monetario imprevisto sobre la producción y la inflación, y por qué la conclusión causal depende de si la política reacciona dentro del trimestre?** Un VAR en forma reducida captura la dinámica pero no la estructura *causal*. Aquí plantamos un choque monetario contractivo conocido en un VAR(2) sintético y lo buscamos de dos formas — identificación recursiva por **Cholesky**, cuyo supuesto temporal esta economía no cumple, y **restricciones de signo** — usando `puremacro.var.identify`. Todo se ejecuta en el navegador con datos sintéticos.
 
 # %% [markdown]
 # ## El método en matemáticas: de la forma reducida a la estructura
@@ -32,7 +32,8 @@
 #
 # - **Cholesky** establece $B=\operatorname{chol}(\Sigma_u)$, el factor triangular inferior único.
 #   Sus $n(n-1)/2$ ceros sobre la diagonal *son* las restricciones: un ordenamiento recursivo en el
-#   que la variable 1 no reacciona a ningún choque en el impacto, la variable 2 solo al choque 1, y así sucesivamente.
+#   que, en el impacto, la variable 1 reacciona solo a su propio choque, la variable 2 solo a los
+#   choques 1 y 2, y así sucesivamente.
 # - **Restricciones de signo** utilizan que para *cualquier* matriz ortogonal $Q$ ($QQ'=I$), $\tilde B = BQ$
 #   también satisface $\Sigma_u = \tilde B\tilde B'$. En lugar de ceros, se retienen todas las rotaciones
 #   cuyas respuestas de impacto coinciden con una prior de signos. Muchas $B$ son admisibles, por lo que
@@ -175,19 +176,25 @@ assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
 # ## Lectura de los resultados
 #
 # **Lectura de los resultados.** Las tablas de resumen impresas y los vectores de impacto revelan
-# cómo los dos esquemas de identificación recuperan el choque monetario contractivo plantado:
+# cómo ven los dos esquemas de identificación el choque monetario contractivo plantado:
 #
 # 1. **Ordenamiento recursivo de Cholesky (`chol.summary()`)**: Con la tasa de política ordenada
 # al final, la retroalimentación contemporánea de la política hacia la producción y los precios
-# se restringe a cero por construcción. La tasa de política salta +0.58 en el impacto y empuja
-# tanto la producción como los precios a la baja con un decaimiento suave y sin joroba. Debido a
-# que los ceros recursivos identifican puntualmente la matriz de impacto $B$, las iteraciones de
-# bootstrap de residuos producen intervalos de confianza estrechamente acotados.
+# se restringe a cero por construcción. La tasa de política salta +0.58 en el impacto; la
+# producción y los precios parten de cero. La producción toca su mínimo un trimestre después y
+# luego se recupera, mientras que los precios bajan poco a poco durante cinco o seis trimestres
+# antes de dar la vuelta, y ambas caídas son mucho menores que las plantadas. El choque plantado
+# mueve la producción y los precios dentro del trimestre, así que los ceros son falsos en esta
+# economía: el "choque monetario" recursivo es una mezcla de los tres choques verdaderos. Sus
+# bandas bootstrap son estrechas porque los ceros identifican $B$ puntualmente, no porque el
+# choque sea el correcto.
 # 2. **Restricciones de signo (`sgn.summary()`)**: Imponer únicamente direcciones cualitativas
 # (producción $\le 0$, precios $\le 0$, tasa $\ge 0$ en $h=0$) retiene cerca del 20% de los
 # sorteos. Dado que las restricciones de signo producen
 # identificación de conjunto en lugar de identificación puntual, no existe un único vector de
-# impacto estructural $B$, sino un conjunto de modelos admisibles.
+# impacto estructural, sino un conjunto de modelos admisibles. El impacto mediano tiene los signos
+# plantados porque la prior los impone; sus magnitudes quedan cerca de las plantadas,
+# $(-0.5, -0.4, +0.4)$, que están dentro de las bandas.
 # 3. **Bandas de respuesta al impulso de la figura principal**: En la figura principal que sigue,
 # normalizar la respuesta de la tasa de cada esquema a un impacto de +1 sitúa ambas trayectorias
 # en la misma escala. La respuesta mediana con restricciones de signo se desvanece antes que la de
@@ -200,7 +207,7 @@ assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
 # ### Figura principal — un choque, dos identificaciones
 # Normalizar la FIR de la tasa de política de cada esquema a un impacto de `+1`
 # pone las respuestas recursiva y con restricciones de signo en la misma escala.
-# Ambas trazan un decaimiento sin joroba, pero la banda con restricciones de
+# Ambas respuestas de la tasa caen desde el primer trimestre, sin joroba, pero la banda con restricciones de
 # signo es *más amplia* — la identificación de conjunto deja la forma sólo
 # parcialmente determinada.
 
@@ -219,13 +226,15 @@ ax.fill_between(hgrid, sL, sU, color=cols[1], alpha=0.18)
 ax.plot(hgrid, sP, color=cols[1], linestyle="--", label="Sign restrictions")
 ax.set_xlabel("Horizon (quarters)")
 ax.set_ylabel("Policy rate response (impact = +1)")
-ax.set_title("Monetary-policy shock: two identifications, one response")
+ax.set_title("Policy-rate response under two identifications")
 ax.legend(loc="upper right")
 
 # %% [markdown]
 # ### Apoyo — patrón de signos en el impacto (h=0)
-# En el impacto, ambos esquemas reproducen los signos plantados: producción a la
-# baja, precios a la baja y tasa al alza.
+# Las restricciones de signo reproducen los signos plantados — producción a la baja,
+# precios a la baja, tasa al alza — porque la prior los exige. Las barras de Cholesky para
+# la producción y los precios son cero por supuesto, aunque el choque plantado mueve ambas
+# variables en el impacto.
 
 # %%
 x, w = np.arange(3), 0.38

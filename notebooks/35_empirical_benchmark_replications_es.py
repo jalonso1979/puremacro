@@ -174,7 +174,7 @@ print(f"Tasa de fondos federales (pp), choque fiscal: h=0: {ffr_tax[0]:+.3f}"
 #
 # Las respuestas dinámicas estimadas mediante Proxy SVAR demuestran:
 # - **Panel Izquierdo (Contracción del Producto)**: Un alza impositiva imprevista va seguida de una caída duradera del producto real: el PIB queda en torno a $-0.74\%$ por debajo de su nivel base en el impacto, alcanza un mínimo de alrededor de $-1.13\%$ en el trimestre 3 y sigue en torno a $-0.96\%$ por debajo tras 12 trimestres, con la banda del 90% por debajo de cero en todos los horizontes. El estadístico F de primera etapa de 6.79 señala un instrumento débil, de modo que estas bandas bootstrap no son robustas a instrumentos débiles y pueden exagerar la precisión. El cuaderno no calcula un multiplicador fiscal.
-# - **Panel Derecho (Reacción de la Política Monetaria)**: La tasa de fondos federales sube unos $+0.15$ pp en el impacto (banda del 90% $[+0.03, +0.29]$) y se vuelve negativa desde el trimestre siguiente, entre $-0.31$ y $-0.04$ pp hasta $h=12$. Después del impacto la banda incluye el cero (su extremo superior llega a $+0.17$), así que los datos no identifican con precisión una relajación; léase solo como indicio.
+# - **Panel Derecho (Reacción de la Política Monetaria)**: La tasa de fondos federales sube unos $+0.15$ pp en el impacto (banda del 90% $[-0.26, +0.38]$) y su respuesta es negativa desde el trimestre siguiente, entre $-0.31$ y $-0.04$ pp hasta $h=12$. La banda incluye el cero en todos los horizontes (después del impacto su extremo superior llega a $+0.33$), así que los datos no determinan con precisión ni el alza en el impacto ni la relajación posterior; léanse ambas solo como indicios.
 
 # %%
 fig, (ax1, ax2) = _nbstyle.figura(1, 2, figsize=(11.0, 4.5))

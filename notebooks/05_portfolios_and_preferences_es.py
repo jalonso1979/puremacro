@@ -30,7 +30,7 @@
 # **Restricción presupuestaria de dos activos.** Los hogares mantienen un activo
 # líquido $m$ (de libre ajuste, rendimiento bajo $r_m$) y un activo ilíquido $k$
 # (rendimiento mayor $r_k>r_m$, pero reequilibrarlo cuesta $\kappa\,|k'-k|$ por
-# unidad movida). Con renta AR(1) $e^{z}$ (discretizada por Tauchen) y sin
+# unidad movida). Con renta AR(1) $e^{z}$ (discretizada como cadena de Markov) y sin
 # posibilidad de endeudarse, el consumo es
 # $$ c = (1+r_m)\,m + (1+r_k)\,k + e^{z} - m' - k' - \kappa\,|k'-k|,\qquad m',k'\ge 0. $$
 # El estado es el *par* $(m,k)$ — dos estados endógenos continuos optimizados de forma conjunta.
@@ -60,16 +60,16 @@
 #
 # | Parámetro | Símbolo | Interpretación Económica | Valor Base | Unidades |
 # |---|---|---|---|---|
-# | Factor de descuento trimestral | $\beta$ | Tasa subjetiva de preferencia temporal | 0.990 | Adimensional (trimestral) |
-# | Aversión al riesgo | $\gamma$ | Coeficiente Epstein-Zin de aversión relativa al riesgo | 2.0 - 8.0 | Adimensional |
-# | Sustitución intertemporal | $\psi$ | Elasticidad de sustitución intertemporal (EIS) | 0.500 | Adimensional |
-# | Rendimiento del activo líquido | $r_m$ | Tasa de rendimiento libre de riesgo en saldos líquidos | 0.010 | Tasa trimestral |
-# | Rendimiento del activo ilíquido | $r_k$ | Tasa de retorno sobre el capital ilíquido | 0.030 | Tasa trimestral |
+# | Factor de descuento | $\beta$ | Peso del valor del próximo período | 0.96 (0.95 en la sección 2) | Adimensional (por período) |
+# | Aversión al riesgo | $\gamma$ | Coeficiente de aversión relativa al riesgo | 2.0 (2.0 y 8.0 en la sección 2) | Adimensional |
+# | Sustitución intertemporal | $\psi$ | Elasticidad de sustitución intertemporal (EIS), sección 2 | 1.5 | Adimensional |
+# | Rendimiento del activo líquido | $r_m$ | Tasa de rendimiento libre de riesgo en saldos líquidos | 0.010 | Tasa por período |
+# | Rendimiento del activo ilíquido | $r_k$ | Tasa de retorno sobre el capital ilíquido | 0.030 | Tasa por período |
 # | Costo de ajuste de cartera | $\kappa$ | Penalización lineal por rebalanceo de activo ilíquido | 0.050 | Fracción del volumen |
 # | Persistencia del ingreso | $\rho_z$ | Autocorrelación AR(1) de la productividad laboral | 0.900 | Adimensional |
-# | Volatilidad de innovación | $\sigma_z$ | Desviación estándar de innovación idiosincrática | 0.200 | Desviación estándar |
-# | Puntos de grilla líquida | $n_m$ | Puntos de discretización de activos líquidos | 40 | Recuento entero |
-# | Puntos de grilla ilíquida | $n_k$ | Puntos de discretización de activos ilíquidos | 30 | Recuento entero |
+# | Volatilidad de innovación | $\sigma_z$ | Desviación estándar de innovación idiosincrática | 0.25 (0.20 en las secciones 2 y 3) | Desviación estándar |
+# | Puntos de grilla líquida | $n_m$ | Puntos de discretización de activos líquidos | 21 | Recuento entero |
+# | Puntos de grilla ilíquida | $n_k$ | Puntos de discretización de activos ilíquidos | 41 | Recuento entero |
 #
 # **Intuición.** Separar $\gamma$ de $\psi$ importa porque el riesgo y el tiempo
 # son distintos: $\gamma$ gobierna cuánto le disgusta al hogar una *apuesta* sobre
@@ -106,7 +106,7 @@ _nbstyle.apply_style()
 
 from puremacro.vfi import (
     two_asset_profile, EpsteinZinProblem, solve_egm, VFIProblem,
-    tauchen, markov_stationary, stationary_distribution,
+    rouwenhorst, markov_stationary, stationary_distribution,
 )
 
 # %% [markdown]
@@ -117,16 +117,17 @@ from puremacro.vfi import (
 # **múltiples estados endógenos** — dos activos continuos optimizados a la vez.
 
 # %%
-ta = two_asset_profile(n_m=18, n_k=20, n_z=5, r_illiquid=0.03, k_max=25.0)
+n_m, n_k, m_max, k_max = 21, 41, 10.0, 100.0
+ta = two_asset_profile(n_m=n_m, n_k=n_k, n_z=15, r_illiquid=0.03, m_max=m_max, k_max=k_max)
 print(f"E[liquid]={ta['mean_liquid']:.2f}, E[illiquid]={ta['mean_illiquid']:.2f}, "
       f"illiquid share={ta['illiquid_share']:.2f}, wealth Gini={ta['wealth_gini']:.2f}")
 assert 0.0 < ta["illiquid_share"] < 1.0
 assert 0.0 < ta["wealth_gini"] < 1.0
 
-n_m, n_k = 18, 20
-m_grid = np.linspace(0.0, 15.0, n_m)
-k_grid = np.linspace(0.0, 25.0, n_k)
+m_grid = np.linspace(0.0, m_max, n_m)
+k_grid = np.linspace(0.0, k_max, n_k)
 mk = ta["distribution"].sum(axis=1).reshape(n_m, n_k)     # joint (m,k) mass, marginal over income
+print(f"households with no liquid balance: {mk[0].sum():.0%}")
 
 # %% [markdown]
 # ### Figura central — la distribución conjunta de cartera
@@ -141,6 +142,7 @@ im = ax.imshow(mk.T, origin="lower", aspect="auto", cmap=_nbstyle.CMAP_SEQ,
                extent=[m_grid[0], m_grid[-1], k_grid[0], k_grid[-1]])
 ax.scatter([ta["mean_liquid"]], [ta["mean_illiquid"]], color=_nbstyle.TINTA, marker="x", s=70,
            label=f"mean (m={ta['mean_liquid']:.1f}, k={ta['mean_illiquid']:.1f})")
+ax.set_ylim(0.0, 60.0)
 ax.set_xlabel("Liquid m"); ax.set_ylabel("Illiquid k")
 ax.set_title("Two-asset stationary distribution")
 ax.legend(loc="upper right")
@@ -152,11 +154,14 @@ fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="mass")
 # guardan la mayor parte de su riqueza en el activo ilíquido de mayor rendimiento
 # y mantienen solo un saldo líquido $m$ reducido. Esa pequeña porción líquida es
 # *precautoria* — les permite suavizar las perturbaciones de renta sin pagar el
-# coste de ajuste $\kappa$ por tocar $k$. El índice de Gini de riqueza,
-# estrictamente entre 0 y 1, confirma una distribución genuinamente dispersa
-# sobre la cuadrícula conjunta $(m,k)$: la cruz de la figura marca la tenencia
-# media, y la masa se inclina hacia $k$ alto y $m$ bajo, exactamente el rincón
-# que la prima de rendimiento premia.
+# coste de ajuste $\kappa$ por tocar $k$ — y alrededor de un tercio de los hogares
+# no tiene ningún saldo líquido. El índice de Gini de riqueza, estrictamente entre
+# 0 y 1, confirma una distribución genuinamente dispersa sobre la cuadrícula
+# conjunta $(m,k)$: la cruz de la figura marca la tenencia media, y la masa recorre
+# el borde de $m$ bajo, más densa con $k$ pequeño y cada vez más escasa a medida que
+# $k$ crece. La cuadrícula de $k$ termina en 100, muy por encima de lo que tiene casi
+# cualquier hogar, así que su límite superior no condiciona la distribución; la
+# figura muestra $k$ hasta 60.
 
 # %% [markdown]
 # ## 2. Epstein–Zin: aversión al riesgo frente a la elasticidad de sustitución
@@ -166,18 +171,18 @@ fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="mass")
 # ahorran más.
 
 # %%
-z_g, Pz = tauchen(n=5, rho=0.9, sigma=0.2)
-a_g = np.linspace(0.01, 30.0, 120)
+z_g, Pz = rouwenhorst(5, 0.9, 0.2)
+a_ez = np.linspace(0.01, 10.0, 200)
 psi = 1.5                                                 # EIS (fixed)
 
 def ez_mean_assets(gamma):
     def felicity(ap, a, z, xp=np):                        # period felicity must be > 0
         c = 1.0 + 0.5 * xp.exp(z) + 1.03 * a - ap
         return xp.where(c > 0.0, c, -np.inf)
-    sol = EpsteinZinProblem(a_grid=a_g, z_grid=z_g, P_z=Pz, return_fn=felicity,
+    sol = EpsteinZinProblem(a_grid=a_ez, z_grid=z_g, P_z=Pz, return_fn=felicity,
                             beta=0.95, gamma=gamma, psi=psi).solve()
     mu = stationary_distribution(sol.policy_aprime, Pz)
-    return float(np.sum(mu * a_g[:, None])), a_g[sol.policy_aprime]
+    return float(np.sum(mu * a_ez[:, None])), a_ez[sol.policy_aprime]
 
 mean_lo, pol_lo = ez_mean_assets(2.0)
 mean_hi, pol_hi = ez_mean_assets(8.0)
@@ -186,9 +191,9 @@ assert mean_hi > mean_lo                                  # more risk aversion �
 
 mid = len(z_g) // 2
 fig, ax = _nbstyle.figura()
-ax.plot(a_g, a_g, color=_nbstyle.SPINE, linewidth=0.8, linestyle=":", label="45°")
-ax.plot(a_g, pol_lo[:, mid], **_nbstyle.S1, label="risk aversion 2")
-ax.plot(a_g, pol_hi[:, mid], **_nbstyle.S2, label="risk aversion 8")
+ax.plot(a_ez, a_ez, color=_nbstyle.SPINE, linewidth=0.8, linestyle=":", label="45°")
+ax.plot(a_ez, pol_lo[:, mid], **_nbstyle.S1, label="risk aversion 2")
+ax.plot(a_ez, pol_hi[:, mid], **_nbstyle.S2, label="risk aversion 8")
 ax.set_xlabel("Assets today"); ax.set_ylabel("Assets tomorrow")
 ax.set_title("Epstein–Zin: precautionary saving (EIS fixed)"); ax.legend(loc="upper left")
 
@@ -197,10 +202,14 @@ ax.set_title("Epstein–Zin: precautionary saving (EIS fixed)"); ax.legend(loc="
 # entre las dos resoluciones es la aversión al riesgo ($\gamma=2$ frente a
 # $\gamma=8$), y aun así los activos medios aumentan — un efecto precautorio puro
 # que un único parámetro CRRA no podría aislar, ya que elevar la CRRA también
-# habría movido la EIS. En la figura, la política de ahorro con $\gamma=8$ se
-# sitúa *por encima* de la de $\gamma=2$ y más arriba aún de la línea de 45°: en
-# cada nivel de activos, el hogar más averso al riesgo lleva más riqueza al
-# próximo período como auto-seguro frente a la perturbación de renta AR(1).
+# habría movido la EIS. Las dos medias son pequeñas porque este hogar es
+# impaciente ($\beta(1+r)<1$) y una parte de su renta es segura: la mayoría de los
+# hogares termina en el nivel de activos más bajo, y la aversión al riesgo decide
+# qué colchón conservan los demás. En la figura, las dos políticas de ahorro quedan
+# por debajo de la línea de 45° con la renta mediana, así que la riqueza se va
+# gastando, y la política con $\gamma=8$ nunca queda por debajo de la de
+# $\gamma=2$: el hogar más averso al riesgo gasta su riqueza más despacio, como
+# autoseguro frente a la perturbación de renta AR(1).
 
 # %% [markdown]
 # ## 3. EGM frente a VFI: misma solución, distintos algoritmos
@@ -211,6 +220,7 @@ ax.set_title("Epstein–Zin: precautionary saving (EIS fixed)"); ax.legend(loc="
 
 # %%
 gamma, r, beta = 2.0, 0.03, 0.96
+a_g = np.linspace(0.01, 30.0, 120)
 income = np.exp(z_g)
 egm = solve_egm(a_g, z_g, income, Pz, beta=beta, r=r, gamma=gamma)
 
@@ -237,8 +247,8 @@ ax.set_title("EGM vs. VFI consumption policy"); ax.legend(loc="upper left")
 
 # %% [markdown]
 # **Lectura de los resultados.** La brecha máxima entre las políticas de consumo del EGM y
-# de la VFI (impresa arriba) es una fracción pequeña del consumo — los dos
-# algoritmos coinciden. El residuo no es error del EGM sino *discretización* de la
+# de la VFI (impresa arriba) es poco más de la mitad de la distancia entre dos
+# nodos de activos (0.25) — los dos algoritmos coinciden. El residuo no es error del EGM sino *discretización* de la
 # VFI: la política del EGM es continua (interpola a partir de la ecuación de Euler
 # invertida), mientras que la VFI debe elegir $a'$ entre los 120 nodos de la
 # cuadrícula, de modo que su consumo es constante a tramos y ambas divergen más
@@ -260,8 +270,8 @@ ax.set_title("EGM vs. VFI consumption policy"); ax.legend(loc="upper left")
 # `gamma_you`.
 #
 # Consejo: mantén `gamma_you` muy por encima de 0 (la CRRA exige $\gamma>0$). Los
-# valores muy grandes (digamos 20+) aplanan la política de consumo a medida que la
-# precaución domina, pero el EGM y la VFI siguen acompañándose — la coincidencia
+# valores muy grandes (digamos 20+) desplazan la política de consumo hacia abajo a
+# medida que la precaución domina, pero el EGM y la VFI siguen acompañándose — la coincidencia
 # es sobre los *algoritmos*, no sobre el parámetro.
 
 # %%
@@ -292,10 +302,11 @@ assert min_slope >= -1e-9                                  # EGM consumption ris
 # **Ejercicios.** (1) Fija `gamma_you = 1.5` y `gamma_you = 10.0`; la brecha sigue
 # siendo pequeña en ambos casos — confirma que el EGM y la VFI coinciden
 # independientemente de la curvatura. (2) Con `gamma_you` alto la política de
-# consumo del EGM se aplana (la precaución domina): compara `egm_you.c[:, mid]` en
-# la base frente al tope de `a_g` para `gamma=2` y `gamma=10`. (3) *Extensión:* lee
-# `egm_you.n_iter` para varios `gamma_you` — *aumenta* con la curvatura (el punto fijo
-# se vuelve más rígido), pero cada iteración sigue siendo $O(n)$ en la malla (sin
+# consumo del EGM se desplaza hacia abajo (la precaución domina): compara
+# `egm_you.c[:, mid]` en la base y en el tope de `a_g` para `gamma=2` y `gamma=10` —
+# es menor en ambos extremos. (3) *Extensión:* lee `egm_you.n_iter` para varios
+# `gamma_you` — *aumenta* con la curvatura hasta cerca de 5 y luego se estabiliza, y
+# cada iteración sigue siendo $O(n)$ en la malla (sin
 # búsqueda de raíces por estado), que es la verdadera ventaja de velocidad del EGM.
 #
 # **¿Qué tan exhaustivo es esto?** `puremacro.vfi` es un kit de
