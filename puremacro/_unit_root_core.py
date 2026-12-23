@@ -166,6 +166,11 @@ def _rounding_variance(y: np.ndarray) -> float:
     return (_ROUNDING_TOL * float(np.max(np.abs(y), initial=0.0))) ** 2
 
 
+def _fits_exactly(resid: np.ndarray, y: np.ndarray) -> bool:
+    """Whether the residuals of a regression of ``y`` are only rounding error."""
+    return float(np.abs(resid).max()) <= 1e-10 * float(np.abs(y).max())
+
+
 def _unit_scale(y: np.ndarray) -> np.ndarray:
     """``y`` divided by the power of two that brings its largest value near one.
 

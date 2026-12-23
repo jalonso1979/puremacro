@@ -21,7 +21,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from ._linalg import inv_xtx
+from ._linalg import inv_xtx, scaled_lstsq
+from ._unit_root_core import _fits_exactly
 from .inference._ols_helpers import ols_hac
 
 
@@ -199,7 +200,7 @@ def fm_ols(y, X, lags: int | None = None) -> FMOLSResult:
     X = X.astype(float)
     T, k = X.shape
     Z = np.column_stack([np.ones(T), X])
-    beta_ols, *_ = np.linalg.lstsq(Z, y, rcond=None)
+    beta_ols = scaled_lstsq(Z, y)
     u_hat = y - Z @ beta_ols
     dX = np.diff(X, axis=0)
     # Stack residual systems for long-run cov
@@ -326,6 +327,8 @@ def phillips_ouliaris(y, X, lags: int | None = None) -> PhillipsOuliarisResult:
     Step 1: OLS y = alpha + X beta + u_hat.
     Step 2: Test ADF-style on u_hat with PP correction.
 
+    If ``y`` is an exact combination of ``X`` the statistics are NaN.
+
     Returns
     -------
     PhillipsOuliarisResult
@@ -336,16 +339,19 @@ def phillips_ouliaris(y, X, lags: int | None = None) -> PhillipsOuliarisResult:
     X = X.astype(float)
     T = len(y)
     Z = np.column_stack([np.ones(T), X])
-    beta, *_ = np.linalg.lstsq(Z, y, rcond=None)
-    u = y - Z @ beta
+    u = y - Z @ scaled_lstsq(Z, y)
+
+    if lags is None:
+        lags = int(np.floor(4 * (T / 100) ** (2 / 9)))
+    if _fits_exactly(u, y):  # an accounting identity: only rounding error is left to test
+        nan = float("nan")
+        return PhillipsOuliarisResult(z_alpha=nan, z_t=nan, residuals=u, rho=nan, lag_used=int(lags))
 
     du = np.diff(u)
     u_lag = u[:-1]
     rho = float((u_lag @ du) / (u_lag @ u_lag))
     eps = du - rho * u_lag
     n = len(eps)
-    if lags is None:
-        lags = int(np.floor(4 * (T / 100) ** (2 / 9)))
     # Residual variance and Bartlett long-run variance, both with divisor T.
     g0 = float(eps @ eps) / T
     s2 = g0

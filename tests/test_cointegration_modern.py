@@ -297,3 +297,23 @@ def test_phillips_ouliaris_size_with_serial_correlation():
         z = np.cumsum(lfilter([1.0], [1.0, -0.5], rng.standard_normal((1000, 2)), axis=0), axis=0)
         reject += phillips_ouliaris(z[:, 0], z[:, 1], lags=12).z_t < -3.34
     assert 0.01 < reject / 500 < 0.08
+
+
+@pytest.mark.parametrize("estimator", ["fm_ols", "phillips_ouliaris"])
+def test_results_do_not_depend_on_the_units_of_the_regressor(estimator):
+    """A constant next to a regressor in the billions used to be dropped from the regression."""
+    rng = np.random.default_rng(0)
+    x = 1000.0 + np.cumsum(rng.standard_normal(150))
+    y = 5.0 + 0.02 * x + rng.standard_normal(150)
+    if estimator == "phillips_ouliaris":
+        ours, scaled = (phillips_ouliaris(y, u * x).z_t for u in (1.0, 1e12))
+        np.testing.assert_allclose(scaled, ours, rtol=1e-8)
+    else:
+        ours, scaled = (fm_ols(y, u * x) for u in (1.0, 1e12))
+        np.testing.assert_allclose(np.ravel(scaled.beta)[0] * 1e12, np.ravel(ours.beta)[0], rtol=1e-8)
+
+
+def test_phillips_ouliaris_of_an_accounting_identity_is_undefined():
+    walks = np.cumsum(np.random.default_rng(0).standard_normal((100, 2)), axis=0)
+    result = phillips_ouliaris(walks.sum(axis=1), walks)
+    assert np.isnan(result.z_t) and np.isnan(result.z_alpha) and np.isnan(result.rho)
