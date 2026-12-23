@@ -21,7 +21,7 @@
 # 3. **Occasionally Binding Constraints (Zero Lower Bound)**: The nominal interest rate cannot fall below the effective lower bound ($i_t \ge 0$). While discrete piecewise-linear algorithms (OccBin, Guerrieri & Iacoviello 2015) handle simulations, their nondifferentiability historically prohibited gradient-based Bayesian samplers like NUTS.
 # 4. **Multi-Asset Household Heterogeneity**: Wealthy households hold both high-return illiquid assets (housing, retirement equity) and low-return liquid deposits (cash, checking accounts) subject to transaction adjustment costs $\chi(d, a)$ (Kaplan, Moll & Violante 2018).
 #
-# In **puremacro 3.1.0**, these computational frontiers are unified into a cohesive, high-performance toolkit:
+# In **puremacro**, these computational frontiers are unified into a cohesive, high-performance toolkit:
 # - **Vectorized Sequential Monte Carlo Particle Filtering** (Gordon et al. 1993; Fernández-Villaverde & Rubio-Ramírez 2007) with systematic resampling, fat tails, and stochastic volatility.
 # - **Markov-Switching DSGE Perturbation** (Foerster, Rubio-Ramírez, Waggoner & Zha 2016) with coupled quadratic matrix iterations, Mean-Square Stability (MSS) checks, and closed-form analytical Generalized Impulse Response Functions (GIRF).
 # - **Differentiable OccBin with Smooth Relaxation** ($\text{smin}_\tau, \text{smax}_\tau$) and Fischer-Burmeister complementary conditions, enabling smooth gradients $\nabla_\theta$ for NUTS HMC under ZLB constraints.
@@ -34,9 +34,9 @@
 #
 # **1. Sequential Monte Carlo Particle Filtering.** Consider the state-space system with 2nd-order pruned perturbation and stochastic volatility:
 # $$ x_t = f(x_{t-1}, \sigma_t \epsilon_t), \quad y_t = g(x_t) + v_t, \quad \ln \sigma_t = (1 - \rho_h) \ln \bar{\sigma} + \rho_h \ln \sigma_{t-1} + \sigma_h \eta_t $$
-# The Bootstrap Particle Filter (BPF) propagates an empirical swarm of $N$ particles $\{x_t^{(i)}\}_{i=1}^N$ with normalized importance weights $w_t^{(i)} \propto w_{t-1}^{(i)} p(y_t \mid x_t^{(i)})$. The marginal log-likelihood is estimated unbiasedly by:
+# The Bootstrap Particle Filter (BPF) propagates an empirical swarm of $N$ particles $\{x_t^{(i)}\}_{i=1}^N$ with normalized importance weights $w_t^{(i)} \propto w_{t-1}^{(i)} p(y_t \mid x_t^{(i)})$. The filter estimates the marginal likelihood without bias; its logarithm, which is what we report, is:
 # $$ \ln \hat{L}(Y_{1:T}) = \sum_{t=1}^T \ln \left( \sum_{i=1}^N w_{t-1}^{(i)} p(y_t \mid x_t^{(i)}) \right) $$
-# Whenever the Effective Sample Size $ESS_t = 1 / \sum_{i=1}^N (w_t^{(i)})^2$ falls below $N/2$, systematic resampling draws child particles with $O(N)$ low-discrepancy stratification, eliminating weight degeneracy.
+# Whenever the Effective Sample Size $ESS_t = 1 / \sum_{i=1}^N (w_t^{(i)})^2$ falls below $N/2$, systematic resampling draws child particles with $O(N)$ low-discrepancy stratification, so that weight degeneracy does not build up from one period to the next.
 #
 # **2. Markov-Switching DSGE (Foerster et al. 2016).** Let $s_t \in \{1, \dots, S\}$ follow an ergodic Markov chain with transition probability matrix $P = (p_{ij})$. The structural rational expectations system is:
 # $$ A(s_t) \mathbb{E}_t [y_{t+1}] + B(s_t) y_t + C(s_t) y_{t-1} + D(s_t) \epsilon_t = 0 $$
@@ -235,8 +235,10 @@ from puremacro.dsge.hank import dp_sequence_jacobian
 
 m_hh = dp.Model("hank_hh")
 m_hh.parameters(beta=0.96, gamma=2.0, r=0.02, w=1.0)
-m_hh.exogenous("z", dp.AR1(rho=0.90, sigma=0.20, n=5))
-m_hh.state("a", np.linspace(0.0, 40.0, 100))
+# Rouwenhorst keeps the persistence and variance of the AR(1) with few states
+m_hh.exogenous("z", dp.AR1(rho=0.90, sigma=0.20, n=5, method="rouwenhorst"))
+# More nodes near the borrowing limit, and a top that no household reaches
+m_hh.state("a", 60.0 * np.linspace(0.0, 1.0, 200) ** 2)
 m_hh.local("c = (1 + r)*a + w*exp(z) - a(+1)")
 m_hh.reward("crra(c, gamma)")
 m_hh.subject_to("c > 0")
@@ -258,7 +260,7 @@ print(f"Impact MPC J['c']['w'][0, 0]          : {impc_0:.4f}")
 print(f"4-Quarter Cumulative MPC              : {cum_mpc_4:.4f}")
 print(f"Horizon Column Sum sum(J['c']['w'][:,0]): {col_sum_c_w:.4f}")
 print(f"Impact Rate Sensitivity J['c']['r'][0,0]: {jac_c_r_0:+.4f}")
-print(f"Impact Saving Response  J['a']['w'][0,0]: {jac_a_w_0:+.4f}")
+print(f"Assets on impact (predetermined) J['a']['w'][0,0]: {jac_a_w_0:+.4f}")
 
 assert J["c"]["w"].shape == (50, 50) and J["a"]["w"].shape == (50, 50)
 assert 0.05 < impc_0 < 0.50
@@ -401,6 +403,8 @@ axes[2].grid(True, linestyle=":", alpha=0.6)
 # We set up a nonlinear neoclassical growth model with capital accumulation, Euler equation curvature, and an autoregressive stochastic volatility process for total factor productivity:
 # $$ \sigma_{z,t} = \bar{\sigma} \exp(h_t), \quad h_t = \rho_h h_{t-1} + \sigma_\eta \eta_t $$
 #
+# The observations are simulated from the second-order solution with constant volatility, so here the filter allows for changes in volatility that the data do not contain. A particle filter also needs measurement error: each observable gets one with 15% of its standard deviation, and the likelihood is that of the model with this noise.
+#
 # We run the vectorized Bootstrap Particle Filter (BPF) with $N=2,000$ particles and systematic resampling across $T=32$ quarters:
 
 # %%
@@ -434,6 +438,10 @@ initval;
 end;
 
 steady;
+
+shocks;
+  var eps; stderr 1;   // sigma_eps in the model block sets the size of the innovation
+end;
 """
 
 # Compile nonlinear model and solve 2nd-order pruned perturbation
@@ -446,18 +454,22 @@ print(f"Pruned solution    : {type(sol2).__name__}")
 print(f"Steady state k*    : {sol2.steady_state['k']:.4f}")
 print(f"Steady state c*    : {sol2.steady_state['c']:.4f}")
 
-# Simulate synthetic observable path under true time-varying volatility
+# Simulate observations from the second-order solution (constant volatility)
 T = 32
 sim = sol2.simulate(periods=T, seed=101).to_frame() + sol2.steady_state
 varobs = ["c", "k"]
 
-# Configure Stochastic Volatility specification
+# Stochastic volatility of eps. base_scale is the standard deviation of eps itself, which is one:
+# the model block already multiplies eps by sigma_eps = 0.01
 sv_spec = StochasticVolatilitySpec(
     rho=0.85,
     sigma_eta=0.25,
-    base_scale=0.01,
+    base_scale=1.0,
     h0=0.0,
 )
+
+# Measurement error: 15% of the standard deviation of each observable
+measurement_sd = {v: 0.15 * float(sim[v].std(ddof=0)) for v in varobs}
 
 # Run Bootstrap Particle Filter with N=2,000 particles
 n_particles = 2_000
@@ -469,6 +481,8 @@ res_sv = particle_filter(
     method="bootstrap",
     resampling_method="systematic",
     stochastic_volatility=sv_spec,
+    measurement_error=measurement_sd,
+    ridge=1e-12,  # variance added for numerical stability; the default, 1e-6, exceeds the measurement variance here
     seed=42,
 )
 
@@ -479,7 +493,7 @@ print(res_sv.summary())
 #
 # A critical diagnostic of particle filtering quality is the Effective Sample Size (ESS) across time:
 # $$ ESS_t = \frac{1}{\sum_{i=1}^N (w_t^{(i)})^2} \in [1, N] $$
-# Whenever $ESS_t < N/2$, systematic resampling replenishes particles with high likelihood, preventing sample impoverishment:
+# Whenever $ESS_t < N/2$, systematic resampling replenishes the particles with high likelihood:
 
 # %%
 ess_path = res_sv.ess
@@ -491,7 +505,7 @@ ax.set_title("Sequential Monte Carlo Diagnostics: Effective Sample Size Trajecto
 ax.set_xlabel("Observation Index $t$")
 ax.set_ylabel("Effective Particles")
 ax.grid(True, linestyle=":", alpha=0.6)
-ax.legend(loc="lower left")
+ax.legend(loc="center right", bbox_to_anchor=(1.0, 0.75))
 
 print(f"Mean Effective Particles : {res_sv.ess.mean():.1f} / {n_particles:,}")
 print(f"Resampling Frequency     : {res_sv.resampling_frequency*100:.1f}% of periods")
@@ -516,11 +530,11 @@ print(res_sv.to_markdown())
 # ## Read the output
 #
 # **Read the output.**
-# 1. **Differentiable OccBin Convergence ($\tau \to 0$)**: Under a massive deflationary demand shock ($\epsilon_g = -0.045$), the policy rate hits the $-1.0\%$ ZLB floor for 6 consecutive quarters. The smooth relaxation paths with temperature parameters $\tau = 0.020$ and $\tau = 0.005$ envelop the discrete piecewise-linear trajectory: the maximum absolute deviation shrinks from $6.89 \times 10^{-3}$ at $\tau=0.020$ down to $1.31 \times 10^{-3}$ at $\tau=0.005$, confirming monotonic uniform convergence toward the non-smooth boundary while retaining $C^\infty$ differentiability for gradient-based inference.
+# 1. **Differentiable OccBin Convergence ($\tau \to 0$)**: Under a massive deflationary demand shock ($\epsilon_g = -0.045$), the policy rate hits the $-1.0\%$ ZLB floor for 8 consecutive quarters. The smooth relaxation paths with temperature parameters $\tau = 0.020$ and $\tau = 0.005$ envelop the discrete piecewise-linear trajectory: the maximum absolute deviation shrinks from $6.89 \times 10^{-3}$ at $\tau=0.020$ down to $1.31 \times 10^{-3}$ at $\tau=0.005$, confirming monotonic uniform convergence toward the non-smooth boundary while retaining $C^\infty$ differentiability for gradient-based inference.
 # 2. **Two-Asset HANK Sequence-Space Bridge**: Incorporating household portfolio allocation between liquid cash deposits ($b$) and illiquid capital equity ($a$) with quadratic adjustment costs, the general equilibrium transition under a $-25$ bps monetary policy shock converges rapidly. Aggregate consumption jumps expansionary ($C_0 > 0$), reflecting the high marginal propensity to consume among liquid-constrained households.
-# 3. **Markov-Switching Global Mean-Square Stability**: Although the Dovish monetary regime fails the standard Taylor principle ($\phi_\pi = 0.80 < 1.0$, rendering it locally indeterminate in isolation), the coupled rational expectations system achieves global Mean-Square Stability ($\rho(M_2) = 0.6380 < 1.0$, $\rho(M_1) = 0.5729 < 1.0$). Because the ergodic probability of the Hawkish regime is $2/3$, the public's rational anticipation of eventual monetary tightening anchors expectations and stabilizes the aggregate economy.
+# 3. **Markov-Switching Global Mean-Square Stability**: Although the Dovish monetary regime fails the standard Taylor principle ($\phi_\pi = 0.80 < 1.0$, rendering it locally indeterminate in isolation), the coupled rational expectations system achieves global Mean-Square Stability ($\rho(M_2) = 0.3643 < 1.0$, $\rho(M_1) = 0.5985 < 1.0$), and the summary reports that this is its only mean-square-stable solution. Because the ergodic probability of the Hawkish regime is $2/3$, the public's rational anticipation of eventual monetary tightening anchors expectations and stabilizes the aggregate economy.
 # 4. **Closed-Form Generalized Impulse Responses (GIRF)**: Following an unanticipated monetary tightening shock in the Hawkish regime, the nominal policy rate hikes on impact, inducing an immediate contraction in the output gap and decelerating inflation. The analytical GIRF computes exact intertemporal expectations across all future regime paths in closed form, eliminating Monte Carlo simulation noise.
-# 5. **Sequential Monte Carlo Particle Filter with Stochastic Volatility**: Propagating $N = 2,000$ particles across a nonlinear RBC model with an autoregressive log-volatility process, the Bootstrap Particle Filter maintains a healthy average Effective Sample Size ($ESS = 716.8 / 2,000$, with resampling triggered in $62.5\%$ of periods), preventing particle degeneracy and evaluating an exact nonlinear log-likelihood of $\ln \hat{L} = -15.15$.
+# 5. **Sequential Monte Carlo Particle Filter with Stochastic Volatility**: With $N = 2,000$ particles on a nonlinear RBC model with an autoregressive log-volatility process, the Bootstrap Particle Filter estimates a log-likelihood of $\ln \hat{L} = 334.76$. The average Effective Sample Size is $287.9 / 2,000$ and resampling is triggered in every period, because the measurement error is small. The weakest point is the first quarter: the particles start from the wide stationary distribution of capital, and only about 2 of them carry the weight. The value is an estimate with simulation error, which other seeds reveal and more particles reduce.
 
 # %% [markdown]
 # ## Your turn
@@ -528,7 +542,7 @@ print(res_sv.to_markdown())
 # **Prompts.**
 # 1. *Basic*: Modify the smoothing temperature parameter in Differentiable OccBin (`tau_yt = 0.010` vs `0.002`) and observe how the approximation error scales with temperature.
 # 2. *Intermediate*: Re-evaluate the closed-form MS-DSGE GIRF under an initial Dovish regime (`initial_regime_yt = 1` vs `0`) and contrast the resulting output contraction and interest rate hike against the Hawkish baseline.
-# 3. *Stretch*: Increase the number of particles in the Sequential Monte Carlo filter (`n_particles_yt = 5_000`) and test whether the estimated log-likelihood converges and the resampling frequency stabilizes.
+# 3. *Stretch*: Raise the number of particles in Section 3 (`n_particles = 5_000`) and repeat the filter with several seeds. How much does the estimated log-likelihood vary across seeds, and does the Effective Sample Size of the first quarter improve?
 
 # %%
 # Your turn: customize smoothing temperature or MS-DSGE initial regime

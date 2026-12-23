@@ -13,7 +13,7 @@
 # %% [markdown]
 # # Frontera DSGE: Filtrado de Partículas No Lineal, Volatilidad Estocástica y Regímenes con Cambio de Markov
 #
-# **¿Cómo evaluar de forma exacta la verosimilitud de modelos DSGE no lineales ante incertidumbre cambiante en el tiempo, cómo resolver modelos de expectativas racionales sujetos a transiciones discretas de régimen y cómo inferir parámetros bajo restricciones ocasionalmente activas?**
+# **¿Cómo evaluar con precisión la verosimilitud de modelos DSGE no lineales ante incertidumbre cambiante en el tiempo, cómo resolver modelos de expectativas racionales sujetos a transiciones discretas de régimen y cómo inferir parámetros bajo restricciones ocasionalmente activas?**
 #
 # La aproximación lineal en torno a un estado estacionario determinista ha constituido durante décadas el estándar de la macroeconomía cuantitativa. No obstante, los modelos lineales son incapaces por construcción de reproducir cuatro fenómenos empíricos esenciales:
 # 1. **Riesgo Macroeconómico e Incertidumbre Cambiante**: Los choques de incertidumbre (Bloom 2009; Fernández-Villaverde et al. 2011) alteran las decisiones de ahorro precautorio, las primas de riesgo y la inversión. Bajo **Volatilidad Estocástica (SV)** ($\sigma_t = \bar{\sigma}\exp(h_t)$), el filtro de Kalman pierde validez matemática porque el espacio de estados es inherentemente no lineal y no gaussiano.
@@ -21,7 +21,7 @@
 # 3. **Restricciones Ocasionalmente Activas (Límite Inferior Cero o ZLB)**: La tasa de interés nominal no puede descender por debajo del límite inferior ($i_t \ge 0$). Aunque los algoritmos lineales a trozos (OccBin, Guerrieri & Iacoviello 2015) permiten simular estas restricciones, su naturaleza no diferenciable impedía históricamente el uso de muestreadores bayesianos basados en gradientes como NUTS.
 # 4. **Heterogeneidad de Hogares con Múltiples Activos**: Los hogares mantienen tanto activos ilíquidos de alto rendimiento (vivienda, fondos de retiro) como activos líquidos de bajo rendimiento (depósitos, efectivo) sujetos a costos de transacción $\chi(d, a)$ (Kaplan, Moll & Violante 2018).
 #
-# En **puremacro 3.1.0**, estas fronteras computacionales se integran en una plataforma unificada:
+# En **puremacro**, estas fronteras computacionales se integran en una plataforma unificada:
 # - **Filtrado de Partículas Monte Carlo Secuencial Vectorizado** (Gordon et al. 1993; Fernández-Villaverde & Rubio-Ramírez 2007) con remuestreo sistemático, colas pesadas y volatilidad estocástica.
 # - **Perturbación DSGE con Cambio de Régimen de Markov (MS-DSGE)** (Foerster, Rubio-Ramírez, Waggoner & Zha 2016) mediante ecuaciones cuadráticas matriciales acopladas, verificación de Estabilidad en Media Cuadrática (MSS) y funciones de impulso-respuesta generalizadas analíticas (GIRF).
 # - **OccBin Diferenciable con Relajación Suave** ($\text{smin}_\tau, \text{smax}_\tau$) y condiciones complementarias de Fischer-Burmeister, permitiendo gradientes analíticos $\nabla_\theta \ln L$ para muestreo HMC con NUTS bajo ZLB.
@@ -34,9 +34,9 @@
 #
 # **1. Filtrado de Partículas Monte Carlo Secuencial.** Consideremos el sistema en espacio de estados con perturbación podada de segundo orden y volatilidad estocástica:
 # $$ x_t = f(x_{t-1}, \sigma_t \epsilon_t), \quad y_t = g(x_t) + v_t, \quad \ln \sigma_t = (1 - \rho_h) \ln \bar{\sigma} + \rho_h \ln \sigma_{t-1} + \sigma_h \eta_t $$
-# El Filtro de Partículas Bootstrap (BPF) propaga un enjambre empírico de $N$ partículas $\{x_t^{(i)}\}_{i=1}^N$ con ponderaciones normalizadas de importancia $w_t^{(i)} \propto w_{t-1}^{(i)} p(y_t \mid x_t^{(i)})$. La log-verosimilitud marginal se estima insesgadamente mediante:
+# El Filtro de Partículas Bootstrap (BPF) propaga un enjambre empírico de $N$ partículas $\{x_t^{(i)}\}_{i=1}^N$ con ponderaciones normalizadas de importancia $w_t^{(i)} \propto w_{t-1}^{(i)} p(y_t \mid x_t^{(i)})$. El filtro estima sin sesgo la verosimilitud marginal; su logaritmo, que es lo que reportamos, es:
 # $$ \ln \hat{L}(Y_{1:T}) = \sum_{t=1}^T \ln \left( \sum_{i=1}^N w_{t-1}^{(i)} p(y_t \mid x_t^{(i)}) \right) $$
-# Cuando el Tamaño Muestral Efectivo $ESS_t = 1 / \sum_{i=1}^N (w_t^{(i)})^2$ cae por debajo de $N/2$, el remuestreo sistemático regenera las partículas con estratificación de baja discrepancia en $O(N)$, eliminando la degeneración de ponderaciones.
+# Cuando el Tamaño Muestral Efectivo $ESS_t = 1 / \sum_{i=1}^N (w_t^{(i)})^2$ cae por debajo de $N/2$, el remuestreo sistemático regenera las partículas con estratificación de baja discrepancia en $O(N)$, de modo que la degeneración de las ponderaciones no se acumula de un período al siguiente.
 #
 # **2. DSGE con Cambio de Régimen de Markov (Foerster et al. 2016).** Sea $s_t \in \{1, \dots, S\}$ una cadena de Markov ergódica con matriz de probabilidades de transición $P = (p_{ij})$. El sistema estructural de expectativas racionales es:
 # $$ A(s_t) \mathbb{E}_t [y_{t+1}] + B(s_t) y_t + C(s_t) y_{t-1} + D(s_t) \epsilon_t = 0 $$
@@ -233,8 +233,10 @@ from puremacro.dsge.hank import dp_sequence_jacobian
 
 m_hh = dp.Model("hank_hh")
 m_hh.parameters(beta=0.96, gamma=2.0, r=0.02, w=1.0)
-m_hh.exogenous("z", dp.AR1(rho=0.90, sigma=0.20, n=5))
-m_hh.state("a", np.linspace(0.0, 40.0, 100))
+# Rouwenhorst conserva la persistencia y la varianza del AR(1) con pocos estados
+m_hh.exogenous("z", dp.AR1(rho=0.90, sigma=0.20, n=5, method="rouwenhorst"))
+# Más nodos cerca del límite de endeudamiento y un tope al que no llega ningún hogar
+m_hh.state("a", 60.0 * np.linspace(0.0, 1.0, 200) ** 2)
 m_hh.local("c = (1 + r)*a + w*exp(z) - a(+1)")
 m_hh.reward("crra(c, gamma)")
 m_hh.subject_to("c > 0")
@@ -256,7 +258,7 @@ print(f"MPC en impacto J['c']['w'][0, 0]         : {impc_0:.4f}")
 print(f"MPC acumulada a 4 trimestres             : {cum_mpc_4:.4f}")
 print(f"Suma de columna sum(J['c']['w'][:,0])    : {col_sum_c_w:.4f}")
 print(f"Sensibilidad a la tasa J['c']['r'][0,0]  : {jac_c_r_0:+.4f}")
-print(f"Respuesta del ahorro   J['a']['w'][0,0]  : {jac_a_w_0:+.4f}")
+print(f"Activos en impacto (predeterminados) J['a']['w'][0,0]: {jac_a_w_0:+.4f}")
 
 assert J["c"]["w"].shape == (50, 50) and J["a"]["w"].shape == (50, 50)
 assert 0.05 < impc_0 < 0.50
@@ -390,8 +392,10 @@ axes[2].grid(True, linestyle=":", alpha=0.6)
 # %% [markdown]
 # ## 3. Filtrado de Partículas Monte Carlo Secuencial Vectorizado
 #
-# Pasamos a la evaluación exacta de la verosimilitud no lineal en modelos podados de segundo orden con **Volatilidad Estocástica**:
+# Pasamos a la evaluación de la verosimilitud no lineal en modelos podados de segundo orden con **Volatilidad Estocástica**:
 # $$ \sigma_{z,t} = \bar{\sigma} \exp(h_t), \quad h_t = \rho_h h_{t-1} + \sigma_\eta \eta_t $$
+#
+# Las observaciones se simulan con la solución de segundo orden y volatilidad constante, así que aquí el filtro admite cambios de volatilidad que los datos no contienen. Un filtro de partículas necesita además error de medición: cada observable recibe uno con 15% de su desviación estándar, y la verosimilitud es la del modelo con ese ruido.
 #
 # Ejecutamos el Filtro de Partículas Bootstrap (BPF) vectorizado con $N=2,000$ partículas y remuestreo sistemático a lo largo de $T=32$ trimestres:
 
@@ -426,6 +430,10 @@ initval;
 end;
 
 steady;
+
+shocks;
+  var eps; stderr 1;   // sigma_eps, en el bloque model, fija el tamaño de la innovación
+end;
 """
 
 # Compilación y resolución de perturbación podada de 2do orden
@@ -438,17 +446,22 @@ print(f"Solución podada      : {type(sol2).__name__}")
 print(f"Capital estacionario : {sol2.steady_state['k']:.4f}")
 print(f"Consumo estacionario : {sol2.steady_state['c']:.4f}")
 
+# Observaciones simuladas con la solución de segundo orden (volatilidad constante)
 T = 32
 sim = sol2.simulate(periods=T, seed=101).to_frame() + sol2.steady_state
 varobs = ["c", "k"]
 
-# Especificación de volatilidad estocástica
+# Volatilidad estocástica de eps. base_scale es la desviación estándar de eps, que vale uno:
+# el bloque model ya multiplica eps por sigma_eps = 0.01
 sv_spec = StochasticVolatilitySpec(
     rho=0.85,
     sigma_eta=0.25,
-    base_scale=0.01,
+    base_scale=1.0,
     h0=0.0,
 )
+
+# Error de medición: 15% de la desviación estándar de cada observable
+measurement_sd = {v: 0.15 * float(sim[v].std(ddof=0)) for v in varobs}
 
 # Ejecución del filtro de partículas con N=2,000 partículas
 n_particles = 2_000
@@ -460,6 +473,8 @@ res_sv = particle_filter(
     method="bootstrap",
     resampling_method="systematic",
     stochastic_volatility=sv_spec,
+    measurement_error=measurement_sd,
+    ridge=1e-12,  # varianza añadida por estabilidad numérica; la predeterminada, 1e-6, supera aquí la de medición
     seed=42,
 )
 
@@ -470,7 +485,7 @@ print(res_sv.summary())
 #
 # La trayectoria del Tamaño Muestral Efectivo (ESS):
 # $$ ESS_t = \frac{1}{\sum_{i=1}^N (w_t^{(i)})^2} \in [1, N] $$
-# permite verificar la vitalidad de las partículas y certificar la ausencia de degeneración muestral:
+# permite ver cuántas partículas sostienen la estimación en cada período. Cuando $ESS_t < N/2$, el remuestreo sistemático repone las partículas con mayor verosimilitud:
 
 # %%
 ess_path = res_sv.ess
@@ -482,7 +497,7 @@ ax.set_title("Diagnósticos Monte Carlo Secuencial: Trayectoria de Tamaño Muest
 ax.set_xlabel("Índice de Observación $t$")
 ax.set_ylabel("Partículas Efectivas")
 ax.grid(True, linestyle=":", alpha=0.6)
-ax.legend(loc="lower left")
+ax.legend(loc="center right", bbox_to_anchor=(1.0, 0.75))
 
 print(f"Promedio de Partículas Efectivas: {res_sv.ess.mean():.1f} / {n_particles:,}")
 print(f"Frecuencia de Remuestreo        : {res_sv.resampling_frequency*100:.1f}% de los períodos")
@@ -507,11 +522,11 @@ print(res_sv.to_markdown())
 # ## Lectura de los resultados
 #
 # **Lectura de los resultados.**
-# 1. **Convergencia de OccBin Diferenciable ($\tau \to 0$)**: Ante un choque deflacionario severo de demanda ($\epsilon_g = -0.045$), la tasa de política monetaria alcanza el piso del ZLB de $-1.0\%$ durante 6 trimestres consecutivos. Las trayectorias de relajación suave con parámetros de temperatura $\tau = 0.020$ y $\tau = 0.005$ envuelven la trayectoria discreta lineal por tramos: la desviación absoluta máxima se reduce de $6.89 \times 10^{-3}$ con $\tau=0.020$ a $1.31 \times 10^{-3}$ con $\tau=0.005$, confirmando la convergencia uniforme monótona hacia la frontera no diferenciable preservando al mismo tiempo regularidad $C^\infty$ para inferencia basada en gradientes.
+# 1. **Convergencia de OccBin Diferenciable ($\tau \to 0$)**: Ante un choque deflacionario severo de demanda ($\epsilon_g = -0.045$), la tasa de política monetaria alcanza el piso del ZLB de $-1.0\%$ durante 8 trimestres consecutivos. Las trayectorias de relajación suave con parámetros de temperatura $\tau = 0.020$ y $\tau = 0.005$ envuelven la trayectoria discreta lineal por tramos: la desviación absoluta máxima se reduce de $6.89 \times 10^{-3}$ con $\tau=0.020$ a $1.31 \times 10^{-3}$ con $\tau=0.005$, confirmando la convergencia uniforme monótona hacia la frontera no diferenciable preservando al mismo tiempo regularidad $C^\infty$ para inferencia basada en gradientes.
 # 2. **Puente HANK de Dos Activos en el Espacio de Secuencias**: Al incorporar la asignación de portafolio de los hogares entre depósitos líquidos ($b$) y activos ilíquidos de capital ($a$) con costos de ajuste cuadráticos, la transición de equilibrio general ante un choque monetario expansivo de $-25\text{ pbs}$ converge con rapidez. El consumo agregado salta expansivamente ($C_0 > 0$), reflejando la alta propensión marginal al consumo de los hogares con restricciones de liquidez.
-# 3. **Estabilidad Global en Media Cuadrática (MSS) con Cambio de Régimen**: Aunque el régimen monetario moderado viola el principio de Taylor estándar ($\phi_\pi = 0.80 < 1.0$, siendo localmente indeterminado de forma aislada), el sistema acoplado de expectativas racionales alcanza estabilidad global en media cuadrática ($\rho(M_2) = 0.6380 < 1.0$, $\rho(M_1) = 0.5729 < 1.0$). Puesto que la probabilidad ergódica del régimen estricto es de $2/3$, la anticipación racional del endurecimiento monetario futuro ancla las expectativas e induce estabilidad macroeconómica agregada.
+# 3. **Estabilidad Global en Media Cuadrática (MSS) con Cambio de Régimen**: Aunque el régimen monetario moderado viola el principio de Taylor estándar ($\phi_\pi = 0.80 < 1.0$, siendo localmente indeterminado de forma aislada), el sistema acoplado de expectativas racionales alcanza estabilidad global en media cuadrática ($\rho(M_2) = 0.3643 < 1.0$, $\rho(M_1) = 0.5985 < 1.0$), y el resumen indica que esta es su única solución estable en media cuadrática. Puesto que la probabilidad ergódica del régimen estricto es de $2/3$, la anticipación racional del endurecimiento monetario futuro ancla las expectativas e induce estabilidad macroeconómica agregada.
 # 4. **Funciones de Respuesta al Impulso Generalizadas en Forma Cerrada (GIRF)**: Tras un choque monetario contractivo no anticipado en el régimen estricto, la tasa de interés de política sube en el impacto, induciendo una contracción inmediata de la brecha del producto y desacelerando la inflación. La GIRF analítica calcula las expectativas intertemporales exactas sobre todas las trayectorias futuras de regímenes en forma analítica cerrada, eliminando el ruido de simulación por Monte Carlo.
-# 5. **Filtro de Partículas Monte Carlo Secuencial con Volatilidad Estocástica**: Propagando $N = 2,000$ partículas a través de un modelo RBC no lineal con proceso autorregresivo de log-volatilidad, el filtro de partículas *Bootstrap* mantiene un elevado Tamaño Muestral Efectivo ($ESS = 716.8 / 2,000$, con remuestreo activado en el $62.5\%$ de los períodos), evitando la degeneración de partículas y evaluando una log-verosimilitud no lineal exacta de $\ln \hat{L} = -15.15$.
+# 5. **Filtro de Partículas Monte Carlo Secuencial con Volatilidad Estocástica**: Con $N = 2,000$ partículas en un modelo RBC no lineal con un proceso autorregresivo de log-volatilidad, el filtro de partículas *Bootstrap* estima una log-verosimilitud de $\ln \hat{L} = 334.76$. El Tamaño Muestral Efectivo promedio es de $287.9 / 2,000$ y el remuestreo se activa en todos los períodos, porque el error de medición es pequeño. El punto más débil es el primer trimestre: las partículas parten de la distribución estacionaria del capital, que es amplia, y solo unas 2 concentran el peso. El valor es una estimación con error de simulación, que se aprecia con otras semillas y se reduce con más partículas.
 
 # %% [markdown]
 # ## Tu turno
@@ -519,7 +534,7 @@ print(res_sv.to_markdown())
 # **Consignas.**
 # 1. *Básica*: Modifique el parámetro de temperatura en OccBin diferenciable (`tau_yt = 0.010` frente a `0.002`) y observe cómo escala el error de aproximación con respecto a la temperatura.
 # 2. *Intermedia*: Vuelva a evaluar la GIRF analítica de MS-DSGE bajo un régimen inicial moderado (`initial_regime_yt = 1` frente a `0`) y contraste la contracción del producto y el alza de tasas resultante con la referencia del régimen estricto.
-# 3. *Avanzada*: Incremente el número de partículas en el filtro Monte Carlo Secuencial (`n_particles_yt = 5_000`) y verifique si la log-verosimilitud estimada converge y la frecuencia de remuestreo se estabiliza.
+# 3. *Avanzada*: Aumente el número de partículas en la sección 3 (`n_particles = 5_000`) y repita el filtro con varias semillas. ¿Cuánto varía la log-verosimilitud estimada entre semillas? ¿Mejora el Tamaño Muestral Efectivo del primer trimestre?
 
 # %%
 # Your turn: customize smoothing temperature or MS-DSGE initial regime
