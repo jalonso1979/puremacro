@@ -30,7 +30,6 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
 
 
 @dataclass(frozen=True)
@@ -136,33 +135,20 @@ class SyntheticControlResult:
 
 def _scm_weights(X_treat: np.ndarray, X_donors: np.ndarray,
                  V: np.ndarray | None = None) -> np.ndarray:
-    """Solve the constrained QP for donor weights via SLSQP."""
-    n_donors = X_donors.shape[1]
-    if V is None:
-        V = np.eye(X_treat.shape[0])
+    """Donor weights: minimize ``(x - X w)' V (x - X w)`` with ``w >= 0``, ``sum w = 1``.
 
-    def loss(w):
-        diff = X_treat - X_donors @ w
-        return float(diff @ V @ diff)
+    The weights add up to one, so the treated unit can be subtracted from every
+    donor without changing the fit: what is left does not depend on the level of
+    the data, and the solver does not depend on their units.
+    """
+    from .did.synthetic_did import _solve_simplex_quadratic
 
-    constraints = ({"type": "eq", "fun": lambda w: float(np.sum(w)) - 1.0},)
-    bounds = [(0.0, 1.0)] * n_donors
-    w0 = np.full(n_donors, 1.0 / n_donors)
-    res = minimize(loss, w0, method="SLSQP",
-                   bounds=bounds, constraints=constraints,
-                   options={"ftol": 1e-9, "maxiter": 200})
-    if not res.success:
-        # Fall back to projected-gradient on the simplex
-        w = w0
-        for _ in range(2000):
-            grad = -2.0 * X_donors.T @ V @ (X_treat - X_donors @ w)
-            w = w - 0.001 * grad
-            w = np.maximum(w, 0.0)
-            s = w.sum()
-            if s > 0:
-                w = w / s
-        return w
-    return res.x
+    gaps = np.asarray(X_donors, dtype=float) - np.asarray(X_treat, dtype=float)[:, None]
+    if V is not None:
+        size, axes = np.linalg.eigh(np.asarray(V, dtype=float))
+        gaps = np.sqrt(np.maximum(size, 0.0))[:, None] * (axes.T @ gaps)
+    return _solve_simplex_quadratic(gaps, np.zeros(gaps.shape[0]), 0.0, intercept=False,
+                                    what="donor weights", caller="synthetic_control")
 
 
 def synthetic_control(

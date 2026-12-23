@@ -144,6 +144,70 @@ class TestScmWeights:
         assert (w >= -1e-8).all()
 
 
+# ---------------------------------------------------------------------------
+# The weights are the optimum, whatever the units and the level of the data
+# ---------------------------------------------------------------------------
+#
+# Up to 7.1.1 SLSQP ran with a tolerance in the units of the data. It stopped at
+# the start for outcomes near 0.01, and failed for outcomes near 1,000; 2,000
+# gradient steps of a fixed size, which diverge in those units, then gave the
+# weights.
+
+def _drifting_panel(seed):
+    rng = np.random.default_rng(seed)
+    T, n_pre, n_donors = 30, 20, 12
+    factors = np.cumsum(rng.normal(size=(T, 2)), axis=0)
+    donors = (10.0 + factors @ rng.uniform(0.2, 1.0, (2, n_donors))
+              + 0.2 * rng.normal(size=(T, n_donors)))
+    treated = donors[:, :3] @ np.array([0.5, 0.3, 0.2]) + 0.1 * rng.normal(size=T)
+    treated[n_pre:] += 1.0
+    return treated, donors, n_pre
+
+
+def _reference_weights(treated, donors):
+    """Nonnegative least squares with the adding-up condition as a heavy row."""
+    from scipy.optimize import nnls
+    gaps = donors - treated[:, None]
+    heavy = 1e4
+    return nnls(np.vstack([gaps, heavy * np.ones(donors.shape[1])]),
+                np.r_[np.zeros(len(treated)), heavy])[0]
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1.0, 1e2, 3e4, 1e9])
+@pytest.mark.parametrize("seed", range(5))
+def test_weights_and_effect_are_the_optimum_in_any_units(seed, scale):
+    from puremacro.causal.synthetic_control import synthetic_control as by_position
+    treated, donors, n_pre = _drifting_panel(seed)
+    best = _reference_weights(treated[:n_pre], donors[:n_pre])
+    effect = (treated - donors @ best)[n_pre:]
+    table = pd.DataFrame(np.column_stack([treated, donors]) * scale,
+                         columns=["treated", *[f"d{i}" for i in range(donors.shape[1])]])
+    res = synthetic_control(table, "treated", list(range(n_pre)),
+                            list(range(n_pre, len(treated))), placebo=False)
+    np.testing.assert_allclose(res.weights, best, atol=1e-6)
+    np.testing.assert_allclose(res.treatment_effect / scale, effect, atol=1e-6)
+    other = by_position(table.to_numpy(), treated_idx=0, treat_time=n_pre)
+    np.testing.assert_allclose(other["weights"], best, atol=1e-6)
+    assert other["att_post"] / scale == pytest.approx(effect.mean(), abs=1e-6)
+
+
+def test_weights_minimize_the_loss_given_by_V():
+    """A weighting matrix with one large entry reproduces that period best."""
+    rng = np.random.default_rng(3)
+    donors = 500.0 + 20.0 * rng.standard_normal((8, 4))
+    treated = 500.0 + 5.0 * rng.standard_normal(8)
+    root = rng.standard_normal((8, 8))
+    V = root @ root.T
+    w = _scm_weights(treated, donors, V=V)
+    loss = lambda x: (treated - donors @ x) @ V @ (treated - donors @ x)
+    trials = rng.dirichlet(np.full(4, 0.5), 20_000)
+    assert loss(w) <= min(loss(x) for x in trials)
+    # first-order condition: the gradient is lowest, and equal, on the donors in use
+    gradient = -2.0 * donors.T @ V @ (treated - donors @ w)
+    assert np.ptp(gradient[w > 1e-6]) < 1e-5 * np.abs(gradient).max()
+    assert np.all(gradient[w <= 1e-6] >= gradient[w > 1e-6].min() - 1e-5 * np.abs(gradient).max())
+
+
 # ===========================================================================
 # 2. synthetic_control — main function: output contracts
 # ===========================================================================
@@ -572,54 +636,36 @@ class TestRmseConsistency:
 
 
 # ===========================================================================
-# 12. Fallback projected-gradient path in _scm_weights (lines 95-103)
-#     Triggered when SLSQP reaches maxiter=1 on a large, pathological problem.
+# 12. A failed SLSQP run does not decide the weights
 # ===========================================================================
 
 class TestScmWeightsFallback:
-    def test_fallback_path_satisfies_constraints(self):
-        """Force SLSQP to fail by setting maxiter=1, then check fallback result.
+    @staticmethod
+    def _failed_run(monkeypatch):
+        """SLSQP reports failure and returns the equal weights it started from."""
+        from types import SimpleNamespace
+        import importlib
 
-        We monkeypatch scipy.optimize.minimize so that it always returns
-        res.success=False, triggering the projected-gradient fallback.
-        """
-        from unittest.mock import patch, MagicMock
-        import puremacro.synthetic_control as scm_mod
+        module = importlib.import_module("puremacro.did.synthetic_did")
+        monkeypatch.setattr(module, "minimize", lambda fun, x0, **options: SimpleNamespace(
+            x=np.array(x0), success=False, message="forced failure"))
 
+    def test_weights_are_still_the_optimum(self, monkeypatch):
         rng = np.random.default_rng(200)
-        n_pre, n_donors = 15, 4
-        X_treat = rng.standard_normal(n_pre)
-        X_donors = rng.standard_normal((n_pre, n_donors))
+        X_treat = rng.standard_normal(15)
+        X_donors = rng.standard_normal((15, 4))
+        expected = _scm_weights(X_treat, X_donors)
+        assert np.ptp(expected) > 0.05                  # not the equal weights
+        self._failed_run(monkeypatch)
+        np.testing.assert_allclose(_scm_weights(X_treat, X_donors), expected, atol=1e-6)
 
-        # Create a fake minimize result that reports failure
-        fake_result = MagicMock()
-        fake_result.success = False
-
-        with patch.object(scm_mod, "minimize", return_value=fake_result):
-            w = scm_mod._scm_weights(X_treat, X_donors)
-
-        # Fallback result must still satisfy simplex constraints
-        assert abs(w.sum() - 1.0) < 1e-6, f"fallback weights sum={w.sum():.6f}"
-        assert (w >= 0.0).all(), f"fallback weights have negatives: {w}"
-        assert w.shape == (n_donors,)
-
-    def test_fallback_path_via_synthetic_control_with_mock(self):
-        """Run the full synthetic_control pipeline under the fallback optimizer."""
-        from unittest.mock import patch, MagicMock
-        import puremacro.synthetic_control as scm_mod
-
+    def test_the_whole_function_gives_the_same_result(self, monkeypatch):
         Y, pre, post = _make_panel(n_donors=3, n_pre=8, n_post=4)
-
-        fake_result = MagicMock()
-        fake_result.success = False
-
-        with patch.object(scm_mod, "minimize", return_value=fake_result):
-            result = synthetic_control(Y, "treated", pre, post, placebo=False)
-
-        assert isinstance(result, SyntheticControlResult)
-        assert abs(result.weights.sum() - 1.0) < 1e-6
-        assert (result.weights >= -1e-6).all()
-        assert np.isfinite(result.rmse_pre)
+        expected = synthetic_control(Y, "treated", pre, post, placebo=False)
+        self._failed_run(monkeypatch)
+        result = synthetic_control(Y, "treated", pre, post, placebo=False)
+        np.testing.assert_allclose(result.weights, expected.weights, atol=1e-6)
+        assert result.rmse_pre == pytest.approx(expected.rmse_pre, rel=1e-6)
 
 
 # ===========================================================================
