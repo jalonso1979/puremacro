@@ -1240,6 +1240,7 @@ def estimate_dsge(
     # 3. Mode refinement.
     mode_vec = init_vec.copy()
     converged_mle = False
+    stopped_early = False                   # the search says so itself, and the user is told
     # Why the search did not produce a better point than initial_params, if it did not.
     no_mode_reason = ""
 
@@ -1269,7 +1270,8 @@ def estimate_dsge(
             # Smets-Wouters (2007).
             mode_vec = opt_x
             converged_mle = True
-            if not opt.success:
+            stopped_early = not opt.success
+            if stopped_early:
                 warnings.warn(
                     "estimate_dsge: the mode search stopped before "
                     f"converging ({message!r}) after improving the "
@@ -1379,6 +1381,18 @@ def estimate_dsge(
                     no_hessian if far else
                     "The Hessian there is positive definite and scales the proposal, but a "
                     "Laplace marginal likelihood built on it is low by about as much.",
+                )
+            if (converged_mle and not stopped_early
+                    and newton_gain is not None and newton_gain > _STATIONARY_GAIN):
+                warnings.warn(
+                    f"estimate_dsge: the mode search (mode_compute={mode_compute!r}) reported "
+                    "convergence, but one Newton step from its result would raise the "
+                    f"log-posterior by about {newton_gain:.3g}, so `mode` is not the mode, and "
+                    "what is computed there is not computed at the mode. Start again from it "
+                    "(initial_params=result.mode), try another mode_compute, or measure the "
+                    "parameters and the data in units near one.",
+                    UserWarning,
+                    stacklevel=3,
                 )
             if converged_mle or not far:
                 # Floor the curvature at 1/max(prior variance) so that no

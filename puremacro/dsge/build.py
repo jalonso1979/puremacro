@@ -3013,7 +3013,8 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     """
     from .observation import declared_measurement_error, make_state_space_from_varobs
     from .dynare import (
-        _InferredStates, _live_lag_columns, _newton_step_on_steady_state, _resolve_states)
+        _InferredStates, _follow_steady_state, _live_lag_columns, _resolve_states,
+    )
 
     if model._dynare_equations is None:
         raise ModelError(
@@ -3059,16 +3060,20 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
             merged = dict(base_params)
             merged.update({n: float(params[n]) for n in structural})
 
+            # The previous draw's steady state is a starting point, never exact at a new
+            # parameter vector; a small step from it is followed to rounding.
+            followed = _follow_steady_state(model, merged, observation_eq._last_ss,
+                                            observation_eq._last_solved)
+            level: dict[str, Any] = ({"guess": observation_eq._last_ss} if followed is None
+                                     else {"steady_state": followed})
+
             def _solve():
                 return build_dynare(
                     model._dynare_equations,
                     variables=model.variables,
                     shocks=model.shocks,
                     params=merged,
-                    # `guess=`, never `steady_state=`: the previous draw's steady
-                    # state is a starting point, and handing it over as exact
-                    # would fail the residual check at every new parameter vector.
-                    guess=observation_eq._last_ss,
+                    **level,
                     states=_InferredStates(state_set),
                     order=1,
                     method=model.method,
@@ -3088,9 +3093,8 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
                 grown = set(state_set) | missed
                 state_set[:] = [v for v in model.variables if v in grown]
                 solved = _solve()
-            _newton_step_on_steady_state(solved, merged)
             cache[key] = solved
-            observation_eq._last_ss = solved.steady_state.to_dict()
+            observation_eq._last_ss, observation_eq._last_solved = solved.steady_state.to_dict(), solved
             observation_eq.n_solves += 1
 
         cov = base_cov.copy()
@@ -3119,7 +3123,7 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
         )
 
     observation_eq.n_solves = 0
-    observation_eq._last_ss = model.steady_state.to_dict()
+    observation_eq._last_ss, observation_eq._last_solved = model.steady_state.to_dict(), model
     return observation_eq
 
 

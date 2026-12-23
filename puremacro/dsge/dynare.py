@@ -2110,50 +2110,80 @@ def _resolve_states(model: Any) -> tuple[str, ...]:
     return result
 
 
-def _static_residuals(
-    model: Any, params: Mapping[str, float], values: Mapping[str, float],
-) -> np.ndarray | None:
-    """``f(ss, ss, ss, 0; params)`` of a ``build_dynare`` model (None if not finite)."""
-    variables = list(model.variables)
-    shocks = list(model.shocks)
-    try:
-        y = np.array([float(values[v]) for v in variables])
-        par_vec = _Vec(list(params), [float(p) for p in params.values()], what="parameter")
+def _static_residuals(model: Any, params: Mapping[str, float]) -> Callable[[np.ndarray], np.ndarray]:
+    """``y -> f(y, y, y, 0; params)`` of a ``build_dynare`` model, on arrays."""
+    variables, shocks = list(model.variables), list(model.shocks)
+    equations = model._dynare_equations
+    static = getattr(equations, "_static_equations", equations)
+    par_vec = _Vec(list(params), [float(p) for p in params.values()], what="parameter")
+    rest = _Vec(shocks, np.zeros(len(shocks)), what="shock")
+
+    def residuals(y: np.ndarray) -> np.ndarray:
         y_v = _Vec(variables, y, what="variable")
         with np.errstate(all="ignore"):
-            res = np.asarray(
-                model._dynare_equations(y_v, y_v, y_v, _Vec(shocks, np.zeros(len(shocks)), what="shock"),
-                                        par_vec),
-                dtype=float,
-            )
-    except Exception:
-        return None
-    return res if res.shape == (len(variables),) and np.all(np.isfinite(res)) else None
+            return np.asarray(static(y_v, y_v, y_v, rest, par_vec), dtype=float)
+
+    return residuals
 
 
 def _residual_at(model: Any, params: Mapping[str, float], values: Mapping[str, float]) -> float:
     """``max |f(ss, ss, ss, 0; params)|`` of a ``build_dynare`` model (inf if not finite)."""
-    res = _static_residuals(model, params, values)
-    if res is None:
+    variables = list(model.variables)
+    try:
+        res = _static_residuals(model, params)(np.array([float(values[v]) for v in variables]))
+    except Exception:
+        return float("inf")
+    if res.shape != (len(variables),) or not np.all(np.isfinite(res)):
         return float("inf")
     return float(np.max(np.abs(res))) if res.size else 0.0
 
 
-def _newton_step_on_steady_state(model: Any, params: Mapping[str, float]) -> None:
-    """Move the steady state of a solved model to where one Newton step puts it.
+def _follow_steady_state(
+    model: Any,
+    params: Mapping[str, float],
+    start: Mapping[str, float],
+    solved: Any = None,
+) -> dict[str, float] | None:
+    """The steady state at ``params`` from one so close that it almost solves it, or ``None``.
 
-    The solver accepts a point whose residual is within its tolerance. When it starts
-    from the steady state of a parameter vector a finite-difference step away, that is
-    the starting point itself, and a derivative taken across the two solutions is zero
-    for every parameter that only moves the steady state.
+    The solver of :mod:`puremacro.dsge.steady` leaves every equation alone whose residual is
+    within its tolerance of 1e-8. A difference step of 1e-8 in a parameter stays inside it, so
+    the steady state did not follow and the derivative of the likelihood with respect to an
+    intercept was zero, or half of it: a mode search left the parameter where it started.
+    Newton steps with the Jacobian of a model solved nearby (``solved``, default ``model``)
+    reach the rounding of the levels from there. ``None`` means that ``start`` is not that
+    close, or that the steps do not converge; the caller then uses the solver.
     """
-    levels = model.steady_state
-    residual = _static_residuals(model, params, levels.to_dict())
-    if residual is None or not residual.any():
-        return
-    step = np.linalg.lstsq(model._A_plus + model._A_0 + model._A_minus, residual, rcond=None)[0]
-    if np.all(np.isfinite(step)) and np.max(np.abs(step)) <= 1e-4 * max(1.0, np.max(np.abs(levels))):
-        object.__setattr__(model, "steady_state", levels - step)
+    near = model if solved is None else solved
+    lead, now, lag = (getattr(near, name, None) for name in ("_A_plus", "_A_0", "_A_minus"))
+    if lead is None or now is None or lag is None:
+        return None
+    variables = list(model.variables)
+    try:
+        residuals = _static_residuals(model, params)
+        x = np.array([float(start[v]) for v in variables])
+        res = residuals(x)
+        if res.shape != x.shape or not np.max(np.abs(res), initial=0.0) <= 1e-4:
+            return None
+        if not res.any():
+            return dict(zip(variables, x.tolist()))
+        # Least squares: a unit root leaves a level free, and it stays where it is.
+        inverse = np.linalg.pinv(lead + now + lag)
+        previous = np.inf
+        for _ in range(8):
+            step = inverse @ res
+            size = float(np.max(np.abs(step) / np.maximum(1.0, np.abs(x))))
+            if not size < 0.1 * previous:
+                break
+            x, previous = x - step, size
+            res = residuals(x)
+            if size < 1e-14:
+                break
+    except Exception:
+        return None
+    if not (previous < 1e-11 and np.max(np.abs(res)) <= 1e-8):
+        return None
+    return dict(zip(variables, x.tolist()))
 
 
 def _resolve_steady_state(
@@ -2188,6 +2218,9 @@ def _resolve_steady_state(
     if block:
         cand.update({k: float(v) for k, v in block.items() if k in variables})
     cand = {v: float(cand.get(v, 0.0)) for v in variables}
+    followed = None if block else _follow_steady_state(model, params, cand)
+    if followed is not None:
+        return followed, True
     # A block that does not solve the model at these parameters (top-level
     # assignments are not re-run) is still the best starting point: it becomes
     # the guess.
