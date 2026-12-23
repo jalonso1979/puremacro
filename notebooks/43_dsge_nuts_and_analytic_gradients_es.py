@@ -25,7 +25,7 @@
 #
 # Con **puremacro 3.0.0**, todo el flujo bayesiano basado en gradientes queda unificado en **Python 100% puro** bajo el contrato de cuatro paquetes de Pyodide (`numpy`, `scipy`, `pandas`, `matplotlib`), sin requerir MATLAB ni compiladores C++:
 # - **Recursión hacia adelante del Score de Kalman en un solo paso**: Gradientes analíticos exactos de log-verosimilitud $\nabla_\theta \log L(Y \mid \theta)$ mediante diferenciación implícita de las reglas de decisión (solucionador de Sylvester generalizado con descomposición de Schur compleja) y diferenciación de la ecuación discreta de Lyapunov.
-# - **El Muestreador No-U-Turn (NUTS)**: Finalización autónoma de trayectorias mediante el criterio de giro en U generalizado de Betancourt (2017), adaptación del paso por promedio dual de Hoffman-Gelman (2014) con objetivo $\delta^* = 0.80$ y adaptación diagonal de la matriz de masa mediante acumuladores en línea de Welford.
+# - **El Muestreador No-U-Turn (NUTS)**: Trayectorias que se detienen solas con la regla sin giro en U de Hoffman y Gelman (2014), muestreo multinomial de los estados de cada trayectoria (Betancourt 2017), adaptación del paso por promedio dual de Hoffman-Gelman con objetivo $\delta^* = 0.80$ y adaptación diagonal de la matriz de masa mediante acumuladores en línea de Welford.
 # - **Conjunto Completo de Diagnósticos MCMC**: Split-$\hat{R}$, tamaño muestral efectivo (ESS) central y de colas, fracción bayesiana de información perdida de energía (E-BFMI), conteo de divergencias hamiltonianas y exportación de reportes a Markdown, LaTeX y Typst.
 
 # %% [markdown]
@@ -74,7 +74,7 @@
 # $$ s_t = T(\theta) s_{t-1} + R(\theta) \varepsilon_t, \quad \varepsilon_t \sim \mathcal{N}(0, Q), \qquad y_t = d(\theta) + Z(\theta) s_t + v_t, \quad v_t \sim \mathcal{N}(0, H) $$
 # La descomposición del error de predicción de la log-verosimilitud es:
 # $$ \log L(Y_{1:T} \mid \theta) = -\frac{1}{2} \sum_{t=1}^T \left[ n_y \log(2\pi) + \log \det F_t + v_t' F_t^{-1} v_t \right] $$
-# Differentiating respecto al parámetro estructural $\theta_j$ resulta en:
+# Derivar respecto al parámetro estructural $\theta_j$ resulta en:
 # $$ \frac{\partial \log L}{\partial \theta_j} = -\frac{1}{2} \sum_{t=1}^T \left[ \operatorname{tr}\left(F_t^{-1} \frac{\partial F_t}{\partial \theta_j}\right) + 2 v_t' F_t^{-1} \frac{\partial v_t}{\partial \theta_j} - (F_t^{-1} v_t)' \frac{\partial F_t}{\partial \theta_j} (F_t^{-1} v_t) \right] $$
 # Puremacro calcula este score exacto en una única pasada temporal propagando conjuntamente las sensibilidades del estado y la covarianza $(\frac{\partial a_{t|t-1}}{\partial \theta_j}, \frac{\partial P_{t|t-1}}{\partial \theta_j})$ mediante la formulación estabilizada de Joseph, resolviendo las derivadas de las reglas de decisión $\frac{\partial G}{\partial \theta_j}$ mediante el sistema de Sylvester y la descomposición de Schur compleja.
 
@@ -132,7 +132,7 @@ varexo eps_r eps_g;
 
 parameters beta sigma kappa phi_pi rho_g;
 beta   = 0.99;    // Factor de descuento trimestral
-sigma  = 1.00;    // Elasticidad intertemporal de sustitución (EIS)
+sigma  = 1.00;    // Inversa de la elasticidad de sustitución intertemporal
 kappa  = 0.10;    // Pendiente de la Curva de Phillips Neokeynesiana
 phi_pi = 1.50;    // Coeficiente de respuesta de la Regla de Taylor a inflación
 rho_g  = 0.80;    // Persistencia del choque de demanda agregada
@@ -156,6 +156,11 @@ steady_state_model;
   pi = 0;
   r  = 0;
   g  = 0;
+end;
+
+shocks;
+  var eps_r; stderr 1;    // Un punto porcentual
+  var eps_g; stderr 1;
 end;
 
 varobs y pi;
@@ -186,7 +191,7 @@ assert model._varobs == ("y", "pi")
 # %% [markdown]
 # ## Sección 2: Simulación de la Economía Observable
 #
-# Generamos $T = 120$ trimestres (30 años) de series de tiempo sintéticas para la brecha de producto $y_t$ y la inflación $\pi_t$ bajo los verdaderos parámetros estructurales: $\sigma^* = 1.00$ y $\kappa^* = 0.10$.
+# Generamos $T = 120$ trimestres (30 años) de series de tiempo sintéticas para la brecha de producto $y_t$ y la inflación $\pi_t$ bajo los verdaderos parámetros estructurales: $\sigma^* = 1.00$ y $\kappa^* = 0.10$. Ambos choques tienen una desviación estándar de un punto porcentual.
 
 # %%
 # Simular series de tiempo macroeconómicas trimestrales
@@ -363,9 +368,9 @@ assert np.all(np.isfinite(res.draws))
 # ## Sección 6: Galería de Visualizaciones Diagnósticas para Publicación
 #
 # Construimos una galería diagnóstica de 4 paneles para publicación:
-# - **Panel A: Trazas MCMC**: Estacionariedad multi-cadena y mezcla rápida sin la adherencia típica del paseo aleatorio.
-# - **Panel B: Densidades Posteriores**: Comparación visual de la previa frente a la posterior junto a los modos y valores verdaderos.
-# - **Panel C: Autocorrelación**: Caída casi instantánea de la función de autocorrelación a través de los rezagos.
+# - **Panel A: Traza de $\sigma$**: Las cuatro cadenas, con el valor verdadero y el modo.
+# - **Panel B: Traza de $\kappa$**: Lo mismo para la pendiente de la curva de Phillips.
+# - **Panel C: Densidad Posterior de $\sigma$**: Las extracciones retenidas frente a la distribución previa, con el valor verdadero y el modo.
 # - **Panel D: Diagnóstico de Energía**: Histogramas superpuestos de la energía marginal $E$ y la transición de energía $\Delta E$.
 
 # %%
@@ -381,7 +386,7 @@ for c in range(n_chains):
 ax1.axhline(true_vals["sigma"], color=_nbstyle.TINTA, linestyle="--", lw=1.2, label=r"Verdadero $\sigma^* = 1.00$")
 if res.mode is not None and "sigma" in res.mode:
     ax1.axhline(res.mode["sigma"], color=_nbstyle.NOTA, linestyle=":", lw=1.2, label=f"Modo ({res.mode['sigma']:.3f})")
-ax1.set_title(r"(a) Gráfico de trazas multi-cadena: Elasticidad intertemporal $\sigma$", fontweight="bold")
+ax1.set_title(r"(a) Gráfico de trazas multi-cadena: Inversa de la elasticidad intertemporal $\sigma$", fontweight="bold")
 ax1.set_xlabel("Iteración MCMC (Post-Calentamiento)")
 ax1.set_ylabel(r"$\sigma$")
 ax1.legend(loc="upper right", fontsize=8)
@@ -429,14 +434,14 @@ ax4.legend(loc="upper right", fontsize=8)
 # ## Lea la salida
 #
 # **Lea la salida.**
-# 1. **Score Analítico Exacto vs Diferencias Finitas**: El cálculo del score de Kalman en un solo paso de puremacro evalúa las derivadas exactas de la verosimilitud en menos de $25\text{ ms}$, coincidiendo estrechamente con las diferencias finitas centrales de 5 puntos sin necesidad de re-resolver el modelo $2K$ veces ni sufrir por cancelación numérica.
-# 2. **Exploración Hamiltoniana sin Calibración Manual**: A diferencia del HMC tradicional donde el paso y la longitud de trayectoria debían afinarse por ensayo y error, NUTS selecciona automáticamente la trayectoria óptima en cada iteración (profundidades de árbol medias de $\approx 2\text{--}3$ duplicaciones) adaptando el paso a la tasa de aceptación fijada ($\approx 80\%$).
+# 1. **Score Analítico Exacto vs Diferencias Finitas**: El score del filtro de Kalman tarda unas decenas de milisegundos y coincide con las diferencias finitas de cinco puntos en los seis decimales de la tabla. Necesita una sola pasada hacia adelante, mientras que las diferencias finitas resuelven el modelo y filtran los datos de nuevo en cuatro puntos por cada parámetro.
+# 2. **Exploración Hamiltoniana sin Calibración Manual**: NUTS elige la longitud de cada trayectoria, aquí unas dos duplicaciones del árbol en promedio, y adapta el tamaño de paso de cada cadena durante el calentamiento. La tasa de aceptación media tras el calentamiento es $0.92$, por encima del objetivo de $0.80$: los pasos son algo más cortos de lo necesario, lo que cuesta tiempo pero no sesga las extracciones.
 # 3. **Convergencia y Diagnósticos MCMC**:
 #    - **Split-$\hat{R}$**: Compare los valores reportados con el umbral sin cambios de $1.05$. Superarlo favorablemente aporta evidencia diagnóstica de muestra finita, no una prueba de convergencia; investigue los fallos antes de usar los resúmenes posteriores.
 #    - **Tamaño Muestral Efectivo**: Lea el ESS central y de colas junto con las 4,000 extracciones totales post-calentamiento. El ESS incorpora la dependencia; el número de extracciones retenidas no mide por sí solo la precisión Monte Carlo.
 #    - **Cero Divergencias**: Este ejemplo exige cero divergencias hamiltonianas reportadas ($\Delta_{\max} = 1000$). Investigue cualquier divergencia incluso cuando se cumpla el criterio R-hat.
 #    - **E-BFMI**: Compare el diagnóstico energético de cada cadena con el umbral sin cambios de $0.30$. Interprételo junto con las trazas, el ESS y R-hat, no como garantía de un muestreo adecuado.
-# 4. **Identificación Estructural de Parámetros**: Las distribuciones posteriores engloban con precisión los parámetros que generaron los datos sintéticos ($\sigma^* = 1.00$, $\kappa^* = 0.10$). La información muestral actualiza efectivamente las distribuciones previas, reduciendo la incertidumbre y centrando los modos en torno a los valores reales.
+# 4. **Identificación Estructural de Parámetros**: Las medias posteriores son $0.939$ para $\sigma$ y $0.098$ para $\kappa$, y las bandas del 95% de la última celda, $[0.83, 1.05]$ y $[0.092, 0.104]$, contienen los valores que generaron los datos ($\sigma^* = 1.00$, $\kappa^* = 0.10$). Los datos son informativos: la desviación estándar de $\sigma$ baja de $0.20$ en la distribución previa a $0.06$, y la de $\kappa$ de $0.03$ a $0.003$.
 
 # %%
 # Su turno: personalice el análisis posterior e intervalos de credibilidad
@@ -465,6 +470,6 @@ assert (upper_ci > lower_ci).all()
 #
 # `puremacro.dsge.nuts` incorpora el estado del arte en muestreo Monte Carlo hamiltoniano guiado por gradientes para modelos DSGE en Python 100% puro:
 # - **Score Analítico de Kalman**: Recursión de sensibilidad del espacio de estados con solucionador de Sylvester complejo para obtener gradientes exactos sin ruido de diferencias finitas ni sobrecostos de re-resolución.
-# - **Muestreador No-U-Turn**: Generación recursiva de árboles binarios con criterio de giro en U de Betancourt (2017) que suprime la calibración manual de trayectorias.
+# - **Muestreador No-U-Turn**: Árboles binarios recursivos con la regla de parada de Hoffman y Gelman (2014) y el muestreo multinomial de Betancourt (2017), que suprimen la calibración manual de trayectorias.
 # - **Promedio Dual y Matriz de Masa**: Adaptación de paso de Nesterov y estimación de métrica diagonal en línea de Welford para balancear escalas paramétricas anisótropas.
 # - **Cero Dependencias Externas**: Ejecución completa en Python estándar y en navegadores web vía WebAssembly / Pyodide usando únicamente `numpy`, `scipy`, `pandas` y `matplotlib`.

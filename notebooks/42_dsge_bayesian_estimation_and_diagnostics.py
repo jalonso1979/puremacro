@@ -184,6 +184,9 @@ r_hats = {p: gelman_rubin(res_bayes.draws[:, :, p_indices[p]], split=True)["R_ha
 esses = {p: effective_sample_size(res_bayes.draws[0, :, p_indices[p]]) for p in summary_tbl.index}
 
 assert res_bayes.draws.shape == (2, 100, 36)
+print(f"Acceptance rates: {', '.join(f'{rate:.2f}' for rate in res_bayes.accept_rates)} | "
+      f"Split R-hat of these parameters: {min(r_hats.values()):.1f} to {max(r_hats.values()):.1f}")
+
 assert np.isfinite(res_bayes.draws).all()
 assert all(0.05 <= rate <= 0.65 for rate in res_bayes.accept_rates)
 
@@ -206,12 +209,24 @@ recon = (
 )
 np.testing.assert_allclose(recon, df_decomp["actual"], atol=1e-8)
 
+# Average contributions to quarterly growth in two episodes
+dated = df_decomp.set_axis(pd.period_range("1966Q1", periods=len(df_decomp), freq="Q"))
+episodes = {f"{a}-{b}": dated.loc[a:b, [*m.shocks, "steady_state", "actual"]].mean()
+            for a, b in [("1973Q4", "1975Q1"), ("1996Q1", "2000Q2")]}
+print("\n--- Shock Decomposition of Output Growth: Episode Averages (% per quarter) ---")
+print(pd.DataFrame(episodes).T.round(2).to_string())
+
 # ---------------------------------------------------------------------------
 # Section 6: Out-of-Sample Forecasting with Fan Charts
 # ---------------------------------------------------------------------------
 fc = m.forecast(12, data=data_sw07, ci=0.90)
 assert fc.mean.shape == (12, 7)
 assert (fc.upper.values >= fc.lower.values).all()
+half_band = (fc.upper["dy"] - fc.lower["dy"]) / 2
+print(f"\nForecast of dy: {fc.mean['dy'].iloc[0]:.2f}% in quarter 1, {fc.mean['dy'].iloc[-1]:.2f}% in quarter 12 "
+      f"| steady state {m.steady_state['dy']:.2f}%")
+print(f"Half-width of the 90% band: {half_band.iloc[0]:.1f} to {half_band.iloc[-1]:.1f} points "
+      f"| standard deviation of dy in the data: {data_sw07['dy'].std():.2f}")
 
 # ---------------------------------------------------------------------------
 # Section 7: Marginal Data Density (MDD) & Model Comparison
@@ -226,9 +241,15 @@ with np.load(files("puremacro.replication.data") / "sw07_parity_seed0_200draws.n
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         hm_res = harmonic_mean_mdd(sw07_mode["draws"], sw07_mode["log_posterior_trace"])
+    i_sigma = list(sw07_mode["param_names"]).index("csigma")
+    csigma_mode = float(sw07_mode["mode_values"][i_sigma])
+    csigma_mean = float(sw07_mode["draws"][:, :, i_sigma].mean())
+    log_post_mode = float(sw07_mode["log_post_mode"])
 print("\n--- SW07 Log Marginal Likelihood at the Optimised Mode ---")
 print(f"Laplace {log_mdd_lap:.2f} | Modified harmonic mean {hm_res.estimate:.2f} "
       f"(spread {hm_res.spread:.2f}, converged: {hm_res.converged})")
+print(f"Negative log-posterior at the mode {-log_post_mode:.2f} | csigma: mode {csigma_mode:.2f}, "
+      f"mean of the 200 draws {csigma_mean:.2f}")
 
 # Two priors for the persistence of inflation in an AR(1), each scored at its own mode.
 AR1 = """
@@ -285,9 +306,9 @@ for i, p in enumerate(key_params):
     norm_val = (df_slice["value"] - df_slice["value"].iloc[1]) / np.std(df_slice["value"])
     norm_obj = df_slice["objective"] - df_slice["objective"].min()
     ax2.plot(norm_val, norm_obj, marker="o", label=p, color=palette_lines[i], lw=1.8)
-ax2.set_xlabel("Normalized Distance from Mode (SD units)")
+ax2.set_xlabel("Distance from the Initial Value (SD units)")
 ax2.set_ylabel("Objective Penalty Relative to Min")
-ax2.set_title("Visual Mode Diagnostics: 1-D Parameter Slices")
+ax2.set_title("Mode Check at the Initial Values: 1-D Slices")
 ax2.legend(loc="upper center", ncol=2, frameon=True)
 
 # Subplot 3: Prior vs Posterior Kernel Density Distributions
@@ -302,8 +323,8 @@ prior_dens = prior_dens / np.max(prior_dens)
 
 ax3.hist(post_sigma, bins=15, density=True, alpha=0.5, color=colors_bar[0], label="Posterior MCMC (csigma)")
 ax3.plot(x_grid, prior_dens * (1.0 / (np.std(post_sigma) * np.sqrt(2 * np.pi))),
-         color=_nbstyle.TINTA, lw=2, linestyle="--", label="Prior Density (Normal)")
-ax3.set_xlabel("Intertemporal Elasticity parameter (csigma)")
+         color=_nbstyle.TINTA, lw=2, linestyle="--", label="Prior Density (Normal, rescaled)")
+ax3.set_xlabel("csigma (inverse of the intertemporal elasticity)")
 ax3.set_ylabel("Density")
 ax3.set_title("Prior vs Posterior Distribution: Risk Aversion (csigma)")
 ax3.legend(frameon=True)
@@ -357,11 +378,12 @@ ax5.legend(loc="upper left", frameon=True)
 # ## Read the output
 #
 # **Read the output.**
-# 1. **Multi-Algorithm Mode Search**: The initial negative log-posterior evaluated at the prior mode is $1940.141$. Quasi-Newton optimization with line search resets (`csminwel`) and covariance matrix adaptation (`cmaes`) guarantee robust convergence across non-convex surfaces without collapsing on non-finite values.
-# 2. **Visual Mode Diagnostics (`mode_check`)**: One-dimensional parameter slices evaluate local curvature across all 36 estimated parameters. Key structural parameters—such as the relative risk aversion coefficient ($\sigma_c$), habit persistence ($\lambda$), and the Taylor rule inflation response ($r_\pi$)—display positive second derivatives and well-defined convex troughs, confirming structural identification.
-# 3. **Prior to Posterior Updating**: The MCMC chains achieve stationary acceptance rates within the $20\% \text{--} 50\%$ target band. For the intertemporal elasticity of substitution $\sigma_c$, the posterior distribution shifts downward from the prior mean of $1.50$ toward approximately $1.15$, indicating that post-war US macroeconomic data favor greater willingness to smooth consumption intertemporally.
-# 4. **Historical Shock Decomposition**: Cumulative shock contributions verify the additive accounting identity against observed GDP growth (`dy`) to machine precision. Critical historical business cycle episodes are clearly identified: productivity slowdowns and supply shocks explain the mid-1970s recessions, while investment technology improvements ($\varepsilon_{qs}$) and monetary policy shocks powered the late-1990s expansion.
-# 5. **Forecast Cones and Model Selection**: The 12-quarter out-of-sample projection exhibits smooth convergence of GDP growth toward its long-run steady-state rate of approximately $0.43\%$ per quarter, with a 90% confidence cone widening systematically with forecast horizon. Finally, Laplace marginal data density provides an objective quantitative criterion for Bayesian model comparison and Bayes factor calculation.
+# 1. **Multi-Algorithm Mode Search**: The search starts from the initial values that the `.mod` file gives, where the negative log-posterior is $921.4$. Three iterations take L-BFGS-B to $877.7$ and `csminwel` to $881.8$; the first three generations of `cmaes` find no better point. None of the three is at the mode, where the value is $822.0$: they only show the first steps of each method, so that the notebook runs in seconds. For an estimate, let the search converge.
+# 2. **Visual Mode Diagnostics (`mode_check`)**: The slices are taken around the same initial values, and 14 of the 36 parameters fail the test. In the figure, the objective of `csigma`, `chabb` and `crpi` is still falling to the right of zero; only `cprobp` has its minimum there. The initial values are therefore not the mode, which is what this check is for. After a search that has converged, every slice should have its minimum at zero.
+# 3. **Prior and Posterior**: The two chains keep 100 draws each and start from the initial values of the file. They accept 20% and 18% of the proposals, but the split R-hat of the parameters in the table lies between 2.0 and 5.2, far above 1.05, and the histogram of $\sigma_c$ is a narrow block next to its starting value of $1.23$. This shows the call, not a posterior that can be reported. The 200 draws that the package ships start at the optimised mode; there $\sigma_c$ has a mode of $1.40$ and a mean of $1.35$, below the prior mean of $1.50$. A lower $\sigma_c$ means that households shift consumption between periods more easily.
+# 4. **Historical Shock Decomposition**: The contributions of the seven shocks, the initial condition and the steady state add up to observed GDP growth (`dy`) to machine precision. From 1973Q4 to 1975Q1 growth averages $-0.88\%$ per quarter; the price markup shock takes away $0.58$ points, investment-specific technology $0.32$ and productivity $0.24$. From 1996Q1 to 2000Q2 no shock dominates: the price and wage markup shocks add $0.20$ and $0.13$ points, monetary policy $0.10$ and investment-specific technology $0.09$. The figure draws four of the seven shocks. These numbers use the calibration of the file, not estimated parameters.
+# 5. **Forecast Cones and Model Selection**: Expected growth falls from $1.37\%$ in the first quarter to $0.08\%$ in the twelfth, below its steady state of $0.40\%$, to which it returns only after about ten years. The 90% band is wider than ten points on each side from the first quarter on, although the standard deviation of growth in the data is $0.85$. The reason is the calibration: the `shocks` block of the file gives the risk premium shock `eb` a standard deviation of $1.8513$, while its header quotes an estimate of $0.24$. With $0.24$ the band is about two points on each side. Estimate the size of the shocks before you use such a chart.
+# 6. **Marginal Likelihood and Model Comparison**: At the optimised mode the Laplace approximation of the SW07 log marginal likelihood is $-902.83$. The modified harmonic mean is $-908.03$, but it moves by $2.66$ log points across truncation levels, so 200 draws are too few to report it. In the comparison of the two AR(1) models, the data favour the prior with persistent inflation by $15.9$ log points.
 
 # %% [markdown]
 # ## Tempered Particle Filter (Herbst & Schorfheide 2019) & Native `.mod` Command Execution

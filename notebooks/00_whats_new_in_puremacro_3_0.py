@@ -58,18 +58,17 @@
 #
 # ### Baseline Parameterization
 #
-# | Symbol | Parameter Name | Economic Meaning | Baseline Calibration | Units |
+# | Symbol | Parameter Name | Economic Meaning | Value | Used in |
 # |---|---|---|---|---|
-# | $\beta$ | Subjective discount factor | Household rate of time preference | $0.990$ | Dimensionless (Quarterly) |
-# | $\sigma$ | Risk aversion curvature | Inverse elasticity of intertemporal substitution | $1.500$ | Dimensionless |
-# | $\alpha$ | Capital production share | Output elasticity with respect to capital | $0.330$ | Dimensionless fraction |
-# | $\delta$ | Capital depreciation rate | Physical depreciation rate of capital per period | $0.025$ | Quarterly rate |
-# | $\phi_\pi$ | Taylor rule inflation response | Monetary authority reaction to inflation deviations | $1.500$ | Dimensionless elasticity |
-# | $\phi_y$ | Taylor rule output gap response | Monetary authority reaction to output gap | $0.125$ | Dimensionless elasticity |
-# | $\rho_a$ | TFP persistence | Autoregressive coefficient of technology shock | $0.950$ | Dimensionless autocorrelation |
-# | $\sigma_a$ | Technology innovation volatility | Standard deviation of structural TFP innovation | $0.007$ | Standard deviation |
-# | $N$ | Endogenous state dimension | Number of structural states in perturbed system | $44$ | Integer count |
-# | $T$ | Sample history length | Number of quarterly observation periods | $200$ | Quarters |
+# | $\beta$ | Subjective discount factor | Household rate of time preference, quarterly | $0.990$; $0.985$ | Sections 1 and 2; Section 3 |
+# | $\sigma$ | Risk aversion curvature | Inverse elasticity of intertemporal substitution | $1.0$; prior mean $1.0$, s.d. $0.25$ | Section 1; estimated in Section 2 |
+# | $\gamma$ | Risk aversion of HANK households | Inverse elasticity of intertemporal substitution | $1.0$ | Section 3 |
+# | $\rho_a$ | TFP persistence | Autoregressive coefficient of technology shock | $0.8$ | Sections 1 and 2 |
+# | $\sigma_a$ | Technology innovation volatility | Standard deviation of structural TFP innovation | $0.2$ | Section 1 |
+# | $r_{ss}$ | Steady-state real rate | Real interest rate at rest, per quarter | $0.010$ | Section 3 |
+# | $\phi_\pi$ | Taylor rule inflation response | Monetary authority reaction to inflation deviations | $1.5$ | Section 3 |
+# | $\kappa$ | Phillips curve slope | Response of inflation to output | $0.1$ | Section 3 |
+# | $T$ | Sample history length | Number of quarterly observation periods | $40$; $25$ | Section 1; Section 2 |
 #
 # **Intuition.** High-dimensional macroeconomic models fail when solved using black-box numerical approximations because economic policy functions possess severe curvature near borrowing constraints and unit-root boundaries. Finite-difference gradient schemes evaluate $f(\theta + h) - f(\theta - h)$, where step size $h$ faces an unavoidable trade-off: large $h$ biases economic elasticities, while small $h$ triggers subtractive cancellation in machine precision. By deriving the exact analytical derivative through the implicit function theorem and generalized Sylvester equations, `puremacro` obtains machine-precision gradients in a single forward pass. In heterogeneous-agent models, tracking the infinite-dimensional wealth distribution $\mu_t$ across time is rendered tractable by decomposing aggregate responses into sequence-space impulse response matrices, establishing exact general equilibrium market clearing in seconds rather than days.
 #
@@ -357,7 +356,7 @@ rng_nuts = np.random.default_rng(42)
 df_data = pd.DataFrame({"y": rng_nuts.normal(0, 0.5, size=25)})
 
 # 3. Estimate via pure-Python NUTS with exact analytic likelihood gradients
-# Using compact draws for fast execution (< 3 seconds)
+# Few draws, so that the cell takes seconds; too few for inference
 t0 = time.perf_counter()
 res_nuts = model_nuts.estimate(
     data=df_data,
@@ -385,7 +384,6 @@ print(f"  Adapted Step Sizes   : {np.round(res_nuts.diagnostics.get('step_sizes'
 # - `.energy_diagnostics()` — Energy transitions and $E\text{-}BFMI$ statistic.
 
 # %%
-# 1. Trace plot across chains
 # 1. Trace plot across chains
 fig_trace, axes_trace = res_nuts.plot_trace()
 plt.suptitle("NUTS Posterior Traces", fontsize=12, fontweight="bold", y=1.02)
@@ -490,8 +488,9 @@ print(f"Contemporaneous Income MPC (dC_0 / dY_0)         : {J_C_Y[0, 0]:.4f}")
 # We simulate the general equilibrium response of the HANK economy to an expansionary monetary policy shock
 # ($\epsilon_m = -25$ bps, $\rho = 0.5$) over 15 quarters.
 #
-# The monetary easing lowers real interest rates, stimulating borrowing and investment, while
-# redistributing income to high-MPC liquidity-constrained households, triggering a strong consumption multiplier.
+# The monetary easing lowers the real interest rate, so households bring consumption forward. The model has no
+# capital: output rises as much as consumption, and the extra income raises consumption further, by the average
+# marginal propensity to consume printed above (0.07 in the first quarter).
 
 # %%
 # Simulate transition path
@@ -538,11 +537,11 @@ print(res_bridge.transition_paths[["Y", "C", "pi", "r"]].head())
 # ---
 # ## Read the output
 #
-# **Read the output.** The execution output confirms the three structural milestones:
-# 1. **Analytic Gradient Accuracy:** The maximum absolute error between the single-pass analytic score vector $\nabla_\theta \ln L$ and high-precision central differences is $3.42 \times 10^{-11}$, confirming machine-level agreement without finite-difference truncation bias.
-# 2. **Sylvester Equation Residual:** The complex Schur solver achieves a Frobenius norm residual of $\|\hat{A} \frac{\partial G}{\partial \theta_j} + B \frac{\partial G}{\partial \theta_j} C - D_j\|_F = 8.19 \times 10^{-15}$, satisfying algebraic consistency.
-# 3. **MCMC Diagnostics:** The NUTS run above keeps 30 draws in each of two chains so that it takes seconds. Its split-$\hat{R}$ of 1.09 and bulk Effective Sample Size (ESS) of 25 say that it is too short for inference: it shows the interface, not a posterior to report. Notebook 43 runs the sampler long enough, with $\hat{R} < 1.01$ and a bulk ESS above 1,400.
-# 4. **HANK Transition Dynamics:** Simulating a $-25$ bps expansionary rate cut shows output and consumption expanding on impact with monotonic convergence back to steady state over 15 quarters.
+# **Read the output.** The output shows four things:
+# 1. **Analytic Gradient:** Section 1 prints the exact score at $\sigma = 1$ and $\rho_a = 0.8$: $3.425$ for $\sigma$ and $-12.629$ for $\rho_a$. A small rise in $\sigma$ or a small fall in $\rho_a$ would raise the likelihood of this sample. Notebook 43 compares a score of this kind with finite differences, and the two agree to the six decimals of its table.
+# 2. **Sylvester Equation Residual:** The largest residual of $\hat{A} X + B X C - D$ in Section 1.2 is of the order of $10^{-15}$, which is rounding error.
+# 3. **MCMC Diagnostics:** The NUTS run above keeps 30 draws in each of two chains so that it takes seconds. Its split-$\hat{R}$ of 1.09 and bulk Effective Sample Size (ESS) of 25 say that it is too short for inference: it shows the interface, not a posterior to report. Notebook 43 runs the sampler long enough, with $\hat{R} < 1.01$ and a bulk ESS of about 1,400 or more.
+# 4. **HANK Transition Dynamics:** A rate cut of $25$ bps raises output and consumption by $0.34\%$ on impact. The effect falls by about half each quarter and is below $0.01\%$ six quarters after the shock. The warning says that the asset grid of this small example is too short: 2.9% of households are at its top. With `a_max = 400` and `n_a = 300` household assets `B` are $5.8$ instead of $6.8$, while the impact response is $0.35\%$. Use a long grid when you report levels or wealth shares.
 #
 # ## Your turn — exploring structural frictions
 #
