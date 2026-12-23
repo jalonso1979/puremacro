@@ -162,26 +162,46 @@ def _equilibrate(
     return _powers_of_two(r), _powers_of_two(c)
 
 
-def _balance_transition(h_x: np.ndarray) -> np.ndarray:
-    """Factors ``d`` such that ``h_x * d / d[:, None]`` has rows and columns of comparable size.
+_ROUNDING = 1e-14
+"""Entries of a transition below this share of the largest one are taken for rounding error."""
 
-    LAPACK's balancing leaves a state alone when its row or its column is zero; such a
-    state is scaled so that its remaining entries are near one.
+
+def _scale_states(h_x: np.ndarray, shrink_only: bool = False) -> np.ndarray:
+    """LAPACK's balancing factors, extended to states whose row or column is zero.
+
+    LAPACK leaves such a state alone. Here it is scaled so that its remaining entries are near
+    one, or, with ``shrink_only``, at most one.
     """
-    if not np.isfinite(h_x).all():
-        return np.ones(h_x.shape[0])
     _, (d, _) = scipy.linalg.matrix_balance(h_x, permute=False, separate=True)
     d = np.asarray(d, dtype=float)
+    least = 1.0 if shrink_only else 0.0
     balanced = np.abs(h_x * d / d[:, None])
     row = balanced.max(axis=1)
-    col = balanced.max(axis=0)
-    no_col = (col == 0.0) & (row > 0.0)
-    no_row = (row == 0.0) & (col > 0.0)
+    no_col = (balanced.max(axis=0) == 0.0) & (row > least)
     if no_col.any():
         d[no_col] *= _powers_of_two(row[no_col])
+        balanced = np.abs(h_x * d / d[:, None])
+    col = balanced.max(axis=0)
+    no_row = (row == 0.0) & (col > least)
     if no_row.any():
         d[no_row] /= _powers_of_two(col[no_row])
     return d
+
+
+def _balance_transition(h_x: np.ndarray) -> np.ndarray:
+    """Factors ``d`` such that ``h_x * d / d[:, None]`` has rows and columns of comparable size.
+
+    A solved transition holds rounding error, about 1e-18 in an ordinary model, where the exact
+    entry is zero: in the column of a lagged variable that no state depends on, for instance.
+    Such an entry says nothing about units, so entries below ``_ROUNDING`` times the largest one
+    do not count. They are looked for before any state is enlarged, because that would turn a
+    column of rounding error into one of ordinary size.
+    """
+    if h_x.size == 0 or not np.isfinite(h_x).all():
+        return np.ones(h_x.shape[0])
+    d = _scale_states(h_x, shrink_only=True)
+    balanced = np.abs(h_x * d / d[:, None])
+    return _scale_states(np.where(balanced > _ROUNDING * balanced.max(), h_x, 0.0))
 
 
 def _balance_system(

@@ -73,14 +73,15 @@ from ._results import TheoreticalMomentsResult
 if TYPE_CHECKING:
     from ._results import StochSimulResult
 from ._moments import (
-    _balanced_lyapunov,
     _is_asymptotic,
     _LinearSystem,
+    _long_run,
     _model_system,
     _natural_size,
     _noise_sd,
     _ordered_impulses,
     _rule_error,
+    _state_covariance,
     check_moment_options,
     compute_autocorr_matrices,
     conditional_fevd,
@@ -95,7 +96,6 @@ from ._pruned_moments import (
     pruned_state_dim,
 )
 from ._qz import UNIT_ROOT_TOL
-from ._sylvester import _balance_transition
 from ._unit_roots import _StationaryPart, stationary_part
 
 
@@ -231,8 +231,7 @@ def _ergodic_mean_parts(
         return _stationary_mean_parts(sol, sigma_e, sig2, warn_as)
     vec_se = sigma_e.flatten()
     if n_x > 0:
-        q_mat = sol.N @ sigma_e @ sol.N.T
-        omega = _balanced_lyapunov(sol.G, q_mat)
+        omega = _state_covariance(sol.G, sol.N, sigma_e)
         # E[x_{t-1}^{(1)} ⊗ x_{t-1}^{(1)}] = vec(omega) (row-major, matching the
         # kron(x, x) column order of H_xx), E[u ⊗ u] = vec(sigma_e).
         vec_omega = omega.flatten()
@@ -267,13 +266,6 @@ def _ergodic_mean_parts(
     return parts
 
 
-def _long_run(g: np.ndarray, forcing: np.ndarray) -> np.ndarray:
-    """``(I - g)^{-1} forcing``, solved in balanced units of the states."""
-    d = _balance_transition(g)
-    scaled = (forcing.T / d).T
-    return (scipy.linalg.solve(np.eye(g.shape[0]) - g * d / d[:, None], scaled).T * d).T
-
-
 def _stationary_mean_parts(
     sol: Any, sigma_e: np.ndarray, sig2: float, warn_as: str | None
 ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -284,7 +276,7 @@ def _stationary_mean_parts(
     if part is None:
         raise RuntimeError("the transition matrix has no unit root to split off")
     c, k = part.coef, part.n_states
-    omega = _balanced_lyapunov(c["gx"][:k], c["gu"][:k] @ sigma_e @ c["gu"][:k].T)
+    omega = _state_covariance(c["gx"][:k], c["gu"][:k], sigma_e)
     forcing = {
         "risk": 0.5 * c["gss"],
         "state_curvature": 0.5 * (c["gxx"] @ omega.ravel()),

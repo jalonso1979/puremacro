@@ -46,7 +46,7 @@ import scipy.sparse
 import scipy.sparse.csgraph
 
 from ._qz import UNIT_ROOT_TOL
-from ._sylvester import _balance_transition, _equilibrate
+from ._sylvester import _equilibrate, _powers_of_two
 
 __all__ = [
     "first_order_moments",
@@ -89,34 +89,141 @@ def _discrete_lyapunov_solver(a: np.ndarray) -> Callable[[np.ndarray], np.ndarra
     return solve
 
 
-def _balanced_lyapunov(
-    a: np.ndarray, q: np.ndarray, scale: np.ndarray | None = None
-) -> np.ndarray:
-    """Solve ``X = a X a' + q`` for a stable ``a`` in units chosen for the solver.
+def _lyapunov_error(a: np.ndarray, q: np.ndarray, x: np.ndarray, moved: np.ndarray) -> float:
+    """Largest residual of ``x = a x a' + q`` relative to the terms of its own equation.
 
-    The unknowns of a covariance equation can differ by many orders of magnitude (capital in
-    millions next to an interest rate), and SciPy's solvers then lose every digit of the
-    small ones. The equation is solved for ``X / (scale scale')``. ``scale`` should hold
-    rough standard deviations of the state. By default it comes from balancing ``a``. A
-    refinement step removes a residual that is larger than rounding error.
+    ``moved`` holds, per state, the size of the terms that add up to its innovation; ``q`` can be
+    much smaller if they cancel. The entry for two states is compared with the terms in the
+    variance equations of both, so the measure does not depend on the units of the states.
+    ``inf`` for a nonfinite ``x``.
+    """
+    if not np.isfinite(x).all():
+        return float("inf")
+    abs_a = np.abs(a)
+    residual = np.abs(q - x + a @ x @ a.T)
+    size = np.sqrt(moved**2 + np.abs(np.diag(x)) + np.einsum("ij,ij->i", abs_a @ np.abs(x), abs_a))
+    outer = size[:, None] * size
+    if np.any(residual[outer == 0.0] > 0.0):
+        return float("inf")
+    return float(np.max(residual / np.where(outer > 0.0, outer, 1.0)))
+
+
+def _lyapunov_series(a: np.ndarray, q: np.ndarray, doublings: int = 64) -> np.ndarray:
+    """``sum_j a^j q a'^j`` over ``2 ** doublings`` periods (Smith 1968), or until it settles.
+
+    Each step only adds and multiplies, so changing the units of a state changes the result by
+    that factor and nothing else.
+    """
+    x, power = q.copy(), a.copy()
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for _ in range(doublings):
+            step = power @ x @ power.T
+            x = x + 0.5 * (step + step.T)
+            size = np.sqrt(np.abs(np.diag(x)))
+            if not np.isfinite(size).all() or np.all(np.abs(step) <= 1e-17 * size[:, None] * size):
+                break
+            power = power @ power
+    return x
+
+
+def _state_sizes(a: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Standard deviations of the states 32 periods after a known start, zero if nothing moves them.
+
+    They measure each state in its own units, with a unit root too. The entries of ``a`` alone
+    cannot do that: those that are rounding error look like an effect of a state in very large
+    units.
+    """
+    return np.sqrt(np.abs(np.diag(_lyapunov_series(a, q, 5))))
+
+
+def _state_covariance(
+    a: np.ndarray, b: np.ndarray, sigma: np.ndarray, sizes: np.ndarray | None = None
+) -> np.ndarray:
+    """Covariance of ``x_t = a x_{t-1} + b e_t`` with a stable ``a`` and ``Var(e) = sigma``.
+
+    It solves ``X = a X a' + b sigma b'``. The unknowns can differ by many orders of magnitude
+    (capital in millions next to an interest rate), and SciPy's solvers then lose every digit of
+    the small ones. The equation is solved for ``X / (sizes sizes')``, where ``sizes`` are rough
+    standard deviations of the states, zero for a state that nothing moves; by default the
+    :func:`_state_sizes`. A refinement step removes a residual that is larger than rounding
+    error.
+
+    The result is judged entry by entry (:func:`_lyapunov_error`). A solution that fails is
+    computed again as a series, which needs no scale, and ``LinAlgError`` is raised if that
+    does not solve the equation either.
     """
     n = a.shape[0]
     if n == 0:
         return np.zeros((0, 0))
-    d = _balance_transition(a) if scale is None else scale
-    a_b = a * d / d[:, None]
-    q_b = q / d / d[:, None]
-    solve = _discrete_lyapunov_solver(a_b)
-    rounding = max(1e-13, 4.0 * n * np.finfo(float).eps)     # residual of an accurate solve
-    x = np.zeros((n, n))
-    residual = q_b
-    for _ in range(3):
-        step = solve(residual)
-        x = x + 0.5 * (step + step.T)
-        residual = q_b - x + a_b @ x @ a_b.T
-        if float(np.max(np.abs(residual))) <= rounding * float(np.max(np.abs(x))):
+    q = b @ sigma @ b.T
+    q = 0.5 * (q + q.T)
+    if not np.isfinite(a).all() or not np.isfinite(q).all():
+        raise ValueError("the transition and the shock covariance must be finite")
+    moved = np.abs(b) @ np.sqrt(np.abs(np.diag(sigma)))
+    if sizes is None:
+        sizes = _state_sizes(a, q)
+    moves = (sizes > 0.0) & np.isfinite(sizes)
+    some = np.ix_(moves, moves)
+    d = _powers_of_two(sizes[moves])
+    unit = d[:, None] * d
+
+    def direct() -> Callable[[np.ndarray], np.ndarray]:
+        solve = _discrete_lyapunov_solver(a[some] * d / d[:, None])
+
+        def in_units(rhs: np.ndarray) -> np.ndarray:
+            out = np.zeros((n, n))
+            out[some] = solve(rhs[some] / unit) * unit
+            return out
+
+        return in_units
+
+    def series() -> Callable[[np.ndarray], np.ndarray]:
+        return lambda rhs: _lyapunov_series(a, rhs)
+
+    rounding = max(1e-13, 4.0 * n * np.finfo(float).eps)     # error of an accurate solve
+    best, error = np.zeros((n, n)), _lyapunov_error(a, q, np.zeros((n, n)), moved)
+    for method in (direct, series) if moves.any() else (series,):
+        if error <= 100.0 * rounding:
             break
-    return x * d * d[:, None]
+        x, residual = np.zeros((n, n)), q
+        with warnings.catch_warnings():
+            # SciPy warns about condition numbers, which depend on units; the check does not.
+            warnings.simplefilter("ignore", scipy.linalg.LinAlgWarning)
+            try:
+                solve = method()
+                for _ in range(3):
+                    step = solve(residual)
+                    x = x + 0.5 * (step + step.T)
+                    latest = _lyapunov_error(a, q, x, moved)
+                    if not latest < error:
+                        break
+                    best, error = x, latest
+                    if error <= rounding:
+                        break
+                    residual = q - x + a @ x @ a.T
+            except np.linalg.LinAlgError:
+                pass
+    if not error <= 1e-8:
+        raise np.linalg.LinAlgError(
+            f"the covariance equation of the states has no accurate solution (relative residual {error:.1e}); "
+            "the transition may have a root too close to one"
+        )
+    return best
+
+
+def _long_run(g: np.ndarray, forcing: np.ndarray) -> np.ndarray:
+    """``(I - g)^{-1} forcing``, solved in units of what the forcing adds up to in 32 periods."""
+    first = np.abs(forcing).reshape(g.shape[0], -1).max(axis=1, initial=0.0)
+    size, abs_g = first, np.abs(g)
+    for _ in range(31):
+        size = first + abs_g @ size
+    out = np.zeros_like(forcing)
+    moves = size != 0.0                         # Nothing reaches the other states.
+    if moves.any():
+        d = _powers_of_two(size[moves])
+        lhs = np.eye(d.size) - g[np.ix_(moves, moves)] * d / d[:, None]
+        out[moves] = (scipy.linalg.solve(lhs, (forcing[moves].T / d).T).T * d).T
+    return out
 
 
 # Relative error of the first, second and third derivatives of the equations. With symbolic
@@ -179,6 +286,29 @@ def _natural_size(levels: np.ndarray) -> np.ndarray:
     return np.where(size > 1e-3, size, 1.0)
 
 
+def _rule_gap(
+    rule_x: np.ndarray, rule_u: np.ndarray, size_x: np.ndarray, size_u: np.ndarray, system: _LinearSystem,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Inverse of the equations solved for the rule, and the residual of the rule in each variable.
+
+    A coefficient that is rounding error of the solver, where the exact one is zero, shows up
+    here at its full size, times the size of its state.
+    """
+    n_x = size_x.size
+    a_1, a_2 = system.A[:, :n_x], system.A[:, n_x:]
+    lhs = np.hstack([a_1 + a_2 @ rule_x, -system.B[:, n_x:]])
+    r, c = _equilibrate(lhs)
+    scaled = r[:, None] * lhs * c
+    try:
+        inverse = np.linalg.inv(scaled)
+    except np.linalg.LinAlgError:                  # redundant equations
+        inverse = np.linalg.pinv(scaled)
+    inverse = c[:, None] * inverse * r
+    gap_x = inverse @ (lhs @ np.vstack([rule_x[:n_x], rule_x]) - system.B[:, :n_x])
+    gap_u = inverse @ (lhs @ np.vstack([rule_u[:n_x], rule_u]) - system.C)
+    return inverse, (np.abs(gap_x) @ size_x + np.abs(gap_u) @ size_u)[n_x:]
+
+
 def _rule_error(
     rule_x: np.ndarray, rule_u: np.ndarray, size_x: np.ndarray, size_u: np.ndarray,
     size_y: np.ndarray, system: _LinearSystem | None, *, levels: np.ndarray | float = 0.0,
@@ -213,30 +343,25 @@ def _rule_error(
     error = level * (abs_x @ size_x + abs_u @ size_u) + accuracy[0] * higher
     error = np.maximum(error, level * excursion * np.abs(levels))
     if system is not None:
+        inverse, gap = _rule_gap(rule_x, rule_u, size_x, size_u, system)
         a_1, a_2 = system.A[:, :n_x], system.A[:, n_x:]
         b_1, b_2 = system.B[:, :n_x], system.B[:, n_x:]
-        lhs = np.hstack([a_1 + a_2 @ rule_x, -b_2])
-        r, c = _equilibrate(lhs)
-        scaled = r[:, None] * lhs * c
-        try:
-            inverse = np.linalg.inv(scaled)
-        except np.linalg.LinAlgError:                  # redundant equations
-            inverse = np.linalg.pinv(scaled)
-        inverse = c[:, None] * inverse * r
         terms = (
             np.abs(a_1) @ (abs_x[:n_x] @ size_x + abs_u[:n_x] @ size_u)
             + np.abs(a_2) @ size_y + np.abs(b_1) @ size_x + np.abs(b_2) @ size_y
             + np.abs(system.C) @ size_u
         )
         bound = (np.abs(inverse) @ terms)[n_x:]
-        gap_x = inverse @ (lhs @ np.vstack([rule_x[:n_x], rule_x]) - b_1)
-        gap_u = inverse @ (lhs @ np.vstack([rule_u[:n_x], rule_u]) - system.C)
-        gap = (np.abs(gap_x) @ size_x + np.abs(gap_u) @ size_u)[n_x:]
         # The solver refuses residuals above 1e-6. A larger one means that the rules were
         # changed after the solution, so the equations say nothing about them.
         if np.all(gap <= 1e-5 * bound):
             error = np.maximum(error, level * bound + 10.0 * gap)
-    # Noise in a state reaches whatever depends on its lag, possibly through longer chains.
+    return _carried(abs_x, error)
+
+
+def _carried(abs_x: np.ndarray, error: np.ndarray) -> np.ndarray:
+    """Noise in a state reaches whatever depends on its lag, possibly through longer chains."""
+    n_x = abs_x.shape[1]
     for _ in range(min(n_x, 10)):
         error = np.maximum(error, np.max(abs_x * error[:n_x], axis=1, initial=0.0))
     return error
@@ -275,7 +400,7 @@ def first_order_moments(
     N = np.asarray(N, dtype=float)
     sigma_u = np.asarray(sigma_u, dtype=float)
     n_x = G.shape[0]
-    sigma_x = _balanced_lyapunov(G, N @ sigma_u @ N.T)
+    sigma_x = _state_covariance(G, N, sigma_u)
     gamma_0 = M_x @ sigma_x @ M_x.T + M_u @ sigma_u @ M_u.T
     gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
     # cov(x_t, v_{t-1}) = G Sigma_x M_x' + N Sigma_u M_u'
@@ -286,6 +411,12 @@ def first_order_moments(
         gammas.append(M_x @ g_pow @ base)
         g_pow = g_pow @ G
     return sigma_x, gamma_0, gammas
+
+
+def _spectral_units(G: np.ndarray, impact: np.ndarray) -> np.ndarray:
+    """Units of the states, as powers of two, in which the resolvent of ``G`` is well scaled."""
+    sizes = _state_sizes(G, impact @ impact.T)
+    return _powers_of_two(np.where((sizes > 0.0) & np.isfinite(sizes), sizes, 1.0))
 
 
 def _spectral_poles(roots: np.ndarray, extra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -434,9 +565,10 @@ def filtered_variance_contributions(
     nodes = _filter_nodes(roots, filter_type, hp_lambda, bandpass, int(n_quad))
     if n_x == 0:
         return float(sum(np.sum(weights) for _, weights in nodes)) * loadings ** 2
-    d = _balance_transition(G)
+    driven = np.asarray(N, dtype=float) @ impulses
+    d = _spectral_units(G, driven)
     G_b = G * d / d[:, None]
-    driven = np.asarray(N, dtype=float) @ impulses / d[:, None]
+    driven = driven / d[:, None]
     M_b = np.asarray(M_x, dtype=float) * d
     identity = np.eye(n_x)
     out = np.zeros(loadings.shape)
@@ -546,7 +678,7 @@ def spectral_moments(
         return first_order_moments(G, N, M_x, M_u, sigma_u, lags)
     nodes = _filter_nodes(roots, filter_type, hp_lambda, bandpass, n_quad)
 
-    d = _balance_transition(G) if n_x > 0 else np.ones(0)
+    d = _spectral_units(G, N @ np.diag(np.sqrt(np.maximum(np.diag(sigma_u), 0.0))))
     G_b = G * d / d[:, None]
     N_b = N / d[:, None]
     M_b = M_x * d
@@ -1196,7 +1328,7 @@ def conditional_fevd(
                 d_j = D[:, [j]]
                 var_j = var_u[j]
                 if A.shape[0] > 0:
-                    sig_s = _balanced_lyapunov(A, var_j * (b_j @ b_j.T))
+                    sig_s = _state_covariance(A, b_j, np.array([[var_j]]))
                     v_shocks[:, j] = var_j * d_j[:, 0] ** 2 + np.diag(C @ sig_s @ C.T)
                 else:
                     v_shocks[:, j] = var_j * d_j[:, 0] ** 2

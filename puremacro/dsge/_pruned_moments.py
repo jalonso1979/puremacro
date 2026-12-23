@@ -47,8 +47,7 @@ from typing import Any, Sequence
 import numpy as np
 import scipy.linalg
 
-from ._moments import _balanced_lyapunov
-from ._sylvester import _balance_transition, _powers_of_two
+from ._moments import _long_run, _state_covariance
 
 MAX_PRUNED_STATE_DIM = 3000
 """Largest augmented state solved by default: 13 states at third order (2574
@@ -100,29 +99,24 @@ def gaussian_moment_tensor(cov: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def _component_scales(
-    h: dict[str, np.ndarray], e_xfxf: np.ndarray, sigma_u: np.ndarray, order: int
+def _component_sizes(
+    h: dict[str, np.ndarray], e_xfxf: np.ndarray, sigma_u: np.ndarray, e_xs: np.ndarray | None = None
 ) -> list[np.ndarray]:
-    """Rough standard deviations of xf, xs (and xrd at order 3), as powers of two.
+    """Rough standard deviations of xf and xs, and of xrd if the mean ``e_xs`` of xs is given.
 
     The augmented state mixes powers of the states, so units that differ by 1e3 between two
     states differ by 1e9 between two of its entries. Solving the Lyapunov equations in units
     of these standard deviations makes the moments independent of the units of the model.
     Only orders of magnitude matter here: the second- and third-order parts are sized as if
-    their forcing terms were white noise of that magnitude.
+    their forcing terms were white noise of that magnitude. A size is zero only if nothing
+    moves the component.
     """
     hx = h["gx"]
-    fallback = _balance_transition(hx)
     s_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
 
     def spread(forcing: np.ndarray) -> np.ndarray:
-        return np.sqrt(np.maximum(np.diag(_balanced_lyapunov(hx, np.diag(forcing**2))), 0.0))
-
-    def rounded(sd: np.ndarray, *others: np.ndarray) -> np.ndarray:
-        out = sd.copy()
-        for other in (*others, fallback):
-            out = np.where(out > 0.0, out, other)
-        return _powers_of_two(out)
+        cov = _state_covariance(hx, np.diag(forcing), np.eye(forcing.size))
+        return np.sqrt(np.maximum(np.diag(cov), 0.0))
 
     abs_h = {k: np.abs(v) for k, v in h.items() if k != "gss"}
     sd_1 = np.sqrt(np.maximum(np.diag(e_xfxf), 0.0))
@@ -131,21 +125,20 @@ def _component_scales(
         + abs_h["gxu"] @ np.kron(sd_1, s_u)
         + 0.5 * abs_h["guu"] @ np.kron(s_u, s_u)
     )
-    scales = [rounded(sd_1, sd_2), rounded(sd_2, sd_1)]
-    if order == 3:
-        xx, xu, uu = np.kron(sd_1, sd_1), np.kron(sd_1, s_u), np.kron(s_u, s_u)
-        sd_3 = spread(
-            abs_h["gxx"] @ np.kron(sd_1, sd_2)
-            + abs_h["gxu"] @ np.kron(sd_2, s_u)
-            + abs_h["gxxx"] @ np.kron(xx, sd_1) / 6.0
-            + 0.5 * abs_h["gxxu"] @ np.kron(xx, s_u)
-            + 0.5 * abs_h["gxuu"] @ np.kron(xu, s_u)
-            + abs_h["guuu"] @ np.kron(uu, s_u) / 6.0
-            + 0.5 * abs_h["gxss"] @ sd_1
-            + 0.5 * abs_h["guss"] @ s_u
-        )
-        scales.append(rounded(sd_3, sd_2, sd_1))
-    return scales
+    if e_xs is None:
+        return [sd_1, sd_2]
+    xx, xu, uu, xs = np.kron(sd_1, sd_1), np.kron(sd_1, s_u), np.kron(s_u, s_u), np.hypot(sd_2, e_xs)
+    sd_3 = spread(
+        abs_h["gxx"] @ np.kron(sd_1, xs)
+        + abs_h["gxu"] @ np.kron(xs, s_u)
+        + abs_h["gxxx"] @ np.kron(xx, sd_1) / 6.0
+        + 0.5 * abs_h["gxxu"] @ np.kron(xx, s_u)
+        + 0.5 * abs_h["gxuu"] @ np.kron(xu, s_u)
+        + abs_h["guuu"] @ np.kron(uu, s_u) / 6.0
+        + 0.5 * abs_h["gxss"] @ sd_1
+        + 0.5 * abs_h["guss"] @ s_u
+    )
+    return [sd_1, sd_2, sd_3]
 
 
 def _blocks(sizes: Sequence[int]) -> list[slice]:
@@ -201,7 +194,7 @@ def pruned_state_space_order2(
     vs = sigma_u.reshape(-1)                      # E[u (x) u]
     swap2 = _kron_perm((n, n), (1, 0))            # a (x) b -> b (x) a
 
-    e_xfxf = _balanced_lyapunov(hx, hu @ sigma_u @ hu.T)
+    e_xfxf = _state_covariance(hx, hu, sigma_u)
     vec_s1 = e_xfxf.reshape(-1)
     var_uu = gaussian_moment_tensor(sigma_u, 4).reshape(e2, e2) - np.outer(vs, vs)
 
@@ -226,12 +219,9 @@ def pruned_state_space_order2(
     c[zb[2]] = np.kron(hu, hu) @ vs
     s_eps = scipy.linalg.block_diag(sigma_u, var_uu, np.kron(e_xfxf, sigma_u))
     if n:
-        d1, d2 = _component_scales(h, e_xfxf, sigma_u, 2)
-        var_z = _balanced_lyapunov(
-            a, b @ s_eps @ b.T, np.concatenate([d1, d2, np.kron(d1, d1)])
-        )
-        forcing = 0.5 * h["gxx"] @ vec_s1 + c_xs
-        e_xs = d2 * np.linalg.solve(np.eye(n) - hx * d2 / d2[:, None], forcing / d2)
+        sd_1, sd_2 = _component_sizes(h, e_xfxf, sigma_u)
+        var_z = _state_covariance(a, b, s_eps, np.concatenate([sd_1, sd_2, np.kron(sd_1, sd_1)]))
+        e_xs = _long_run(hx, 0.5 * h["gxx"] @ vec_s1 + c_xs)
     else:
         var_z, e_xs = np.zeros((0, 0)), np.zeros(0)
     e_z = np.zeros(z_dim)
@@ -387,12 +377,11 @@ def pruned_state_space_order3(
     put(6, 6, m6u)
 
     if n:
-        d1, d2, d3 = _component_scales(h, e_xfxf, sigma_u, 3)
-        d11 = np.kron(d1, d1)
-        var_z = _balanced_lyapunov(
-            a, b @ s_eps @ b.T,
-            np.concatenate([d1, d2, d11, d3, np.kron(d1, d2), np.kron(d11, d1)]),
-        )
+        sd_1, sd_2, sd_3 = _component_sizes(h, e_xfxf, sigma_u, e_xs)
+        sd_11 = np.kron(sd_1, sd_1)
+        var_z = _state_covariance(a, b, s_eps, np.concatenate([
+            sd_1, sd_2, sd_11, sd_3, np.kron(sd_1, np.hypot(sd_2, e_xs)), np.kron(sd_11, sd_1),
+        ]))
     else:
         var_z = np.zeros((0, 0))
 
@@ -441,54 +430,6 @@ def _output_moments(ss: dict[str, Any], lags: int) -> tuple[np.ndarray, np.ndarr
     return mean_dev, gamma_0, gammas
 
 
-def _in_own_units(
-    coef: dict[str, np.ndarray], n_x: int, sigma_u: np.ndarray,
-) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
-    """Coefficients with each variable measured in its first-order standard deviation.
-
-    The augmented state holds squares and cubes of the states, so a stock in
-    currency units next to a rate makes the Lyapunov solve lose every digit of
-    the smaller one. Moments are equivariant to units: solve in comparable
-    ones and scale back by the returned vector. ``None`` when the variables
-    are already within a factor of a million of each other.
-    """
-    g, h = _coefficients(coef, n_x)
-    variance = np.diag(g["gu"] @ sigma_u @ g["gu"].T).copy()
-    if n_x:
-        states = _balanced_lyapunov(h["gx"], h["gu"] @ sigma_u @ h["gu"].T)
-        variance += np.diag(g["gx"] @ states @ g["gx"].T)
-    active = np.isfinite(variance) & (variance > 0.0)
-    if not np.any(active) or variance[active].max() <= 1e12 * variance[active].min():
-        return coef, None
-    unit = np.ones(len(variance))
-    unit[active] = np.exp2(np.round(0.5 * np.log2(variance[active])))
-    state = unit[:n_x]
-    columns = {
-        "gx": state, "gxx": np.kron(state, state), "gxxx": np.kron(np.kron(state, state), state),
-        "gxss": state,
-    }
-    n_e = sigma_u.shape[0]
-    columns["gxu"] = np.repeat(state, n_e)
-    columns["gxxu"] = np.repeat(columns["gxx"], n_e)
-    columns["gxuu"] = np.repeat(state, n_e**2)
-    scaled = {}
-    for key, value in coef.items():
-        block = np.asarray(value, dtype=float)
-        block = block / unit if block.ndim == 1 else block / unit[:, None]
-        scaled[key] = block * columns[key] if key in columns else block
-    return scaled, unit
-
-
-def _back_to_units(
-    moments: tuple[np.ndarray, np.ndarray, list[np.ndarray]], unit: np.ndarray | None,
-) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
-    if unit is None:
-        return moments
-    mean, gamma_0, gammas = moments
-    outer = np.outer(unit, unit)
-    return mean * unit, gamma_0 * outer, [gamma * outer for gamma in gammas]
-
-
 def pruned_order2_moments(
     coef: dict[str, np.ndarray],
     n_x: int,
@@ -503,10 +444,9 @@ def pruned_order2_moments(
     variables of ``coef``, with ``mean_dev`` measured from the deterministic
     steady state and ``Gamma_k = cov(y_t, y_{t-k})``.
     """
-    coef, unit = _in_own_units(coef, n_x, np.asarray(sigma_u, dtype=float))
-    return _back_to_units(_output_moments(
+    return _output_moments(
         pruned_state_space_order2(coef, n_x, sigma_u, max_state_dim=max_state_dim), lags
-    ), unit)
+    )
 
 
 def pruned_order3_moments(
@@ -523,7 +463,6 @@ def pruned_order3_moments(
     variables of ``coef``, with ``mean_dev`` measured from the deterministic
     steady state and ``Gamma_k = cov(y_t, y_{t-k})``.
     """
-    coef, unit = _in_own_units(coef, n_x, np.asarray(sigma_u, dtype=float))
-    return _back_to_units(_output_moments(
+    return _output_moments(
         pruned_state_space_order3(coef, n_x, sigma_u, max_state_dim=max_state_dim), lags
-    ), unit)
+    )

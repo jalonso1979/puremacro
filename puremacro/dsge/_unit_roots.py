@@ -25,14 +25,17 @@ for every variable, whether its unconditional moments exist.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 import scipy.linalg
 
-from ._moments import _balanced_lyapunov, _LinearSystem, _natural_size, _rule_error
+from ._moments import (
+    _carried, _LinearSystem, _lyapunov_series, _model_system, _natural_size, _rule_error,
+    _rule_gap, _state_covariance,
+)
 from ._qz import UNIT_ROOT_TOL
-from ._sylvester import _balance_transition
+from ._sylvester import _balance_transition, _powers_of_two
 
 LOADING_TOL = 1e-9
 """Loadings on a unit root below this share of a variable's total variation are rounding error."""
@@ -99,24 +102,60 @@ def _reachable(transition: np.ndarray, inputs: np.ndarray) -> np.ndarray:
     return basis
 
 
+def _state_units(
+    g: dict[str, np.ndarray], n_x: int, sigma_u: np.ndarray, system: _LinearSystem | None,
+    levels: np.ndarray,
+) -> np.ndarray:
+    """Units in which the first-order movements of the states are comparable.
+
+    They are the standard deviations 32 periods after a known start. A unit root that only
+    terms of higher order move, or a constant, has none beyond rounding error; its unit is
+    then such that its largest effect on the variables that do move is about one.
+    """
+    hx, hu = g["gx"][:n_x], g["gu"][:n_x]
+    cov = _lyapunov_series(hx, hu @ sigma_u @ hu.T, 5)
+    cov = g["gx"] @ cov @ g["gx"].T + g["gu"] @ sigma_u @ g["gu"].T
+    sizes = np.sqrt(np.abs(np.diag(cov)))
+    if system is None or not np.isfinite(sizes).all():
+        return _balance_transition(hx)
+    sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
+    error = _rule_error(g["gx"], g["gu"], sizes[:n_x], sd_u, sizes, system, levels=levels)
+    gap = _rule_gap(g["gx"], g["gu"], sizes[:n_x], sd_u, system)[1]
+    known = sizes > 100.0 * _carried(np.abs(g["gx"]), np.maximum(error, gap))
+    units = np.where(known, sizes, 1.0)
+    still = np.flatnonzero(~known[:n_x])
+    if still.size and known.any():
+        # The variables that move act as one state in known units. Their effect on the others
+        # is rounding error.
+        joint = np.zeros((still.size + 1, still.size + 1))
+        joint[:-1, :-1] = hx[np.ix_(still, still)]
+        joint[-1, :-1] = np.max(np.abs(g["gx"][np.ix_(known, still)]) / sizes[known, None], axis=0)
+        joint[-1, -1] = 1.0
+        found = _balance_transition(joint)
+        units[still] = found[:-1] / found[-1]
+    elif still.size:
+        units[:n_x] = _balance_transition(hx)
+    return _powers_of_two(units[:n_x])
+
+
 def stationary_part(
     coef: dict[str, np.ndarray], n_x: int, sigma_u: np.ndarray, order: int,
     system: _LinearSystem | None = None, levels: np.ndarray | None = None,
 ) -> _StationaryPart | None:
-    """Split the unit roots off a pruned solution; ``None`` when the transition is stable.
+    """Split the unit roots off a solution; ``None`` when the transition is stable.
 
     Parameters
     ----------
     coef : dict
         Dynare-convention coefficients as in
-        :func:`puremacro.dsge._pruned_moments.pruned_state_space_order3` (the third-order
-        ones are read only when ``order`` is 3), with the risk terms scaled to ``sigma_u``.
+        :func:`puremacro.dsge._pruned_moments.pruned_state_space_order3`, with the risk terms
+        scaled to ``sigma_u``. Only those up to ``order`` are read.
     n_x : int
         Number of predetermined states, the first rows of every coefficient.
     sigma_u : np.ndarray
         Covariance of the innovations.
     order : int
-        Approximation order (2 or 3) for which stationarity is judged.
+        Approximation order (1, 2 or 3) for which stationarity is judged.
     system : _LinearSystem, optional
         Linearised equations behind the first-order rules, with the variables in the order
         of the rows of ``coef``. They give the rounding error of rules made of terms that
@@ -132,7 +171,8 @@ def stationary_part(
         return None
 
     # -- x = R_s s + R_u q, from an ordered real Schur form of the balanced transition
-    d = _balance_transition(hx)
+    steady = np.zeros(g["gx"].shape[0]) if levels is None else levels
+    d = _state_units(g, n_x, sigma_u, system, steady)
     t, z, k = scipy.linalg.schur(
         hx * d / d[:, None], output="real",
         sort=lambda re, im=0.0: abs(re + 1j * im) < 1.0 - UNIT_ROOT_TOL,
@@ -147,7 +187,9 @@ def stationary_part(
     lam_s = t[:k, :k]
 
     eye_u = np.eye(sigma_u.shape[0])
-    names = ["gx", "gu", "gxx", "gxu", "guu", "gss"]
+    names = ["gx", "gu"]
+    if order >= 2:
+        names += ["gxx", "gxu", "guu", "gss"]
     if order == 3:
         names += ["gxxx", "gxxu", "gxuu", "guuu", "gxss", "guss"]
     slots = {
@@ -161,7 +203,8 @@ def stationary_part(
                .reshape(n_rows, -1))
         for name in names
     }
-    reduced["gss"] = reduced["gss"].ravel()
+    if order >= 2:
+        reduced["gss"] = reduced["gss"].ravel()
     reduced["gx"][:k] = lam_s
 
     # -- which rows load on q? Every term is measured by its contribution to the row, with
@@ -170,7 +213,7 @@ def stationary_part(
     shocks = np.diag(sd_u)
     impact = g["gu"][:n_x]
     sd_s = np.sqrt(np.maximum(np.diag(
-        _balanced_lyapunov(lam_s, l_s @ impact @ sigma_u @ impact.T @ l_s.T)), 0.0))
+        _state_covariance(lam_s, l_s @ impact, sigma_u)), 0.0))
     n_q = n_x - k
     steps = 2 * n_q + 1
     cov_q = np.zeros((n_q, n_q))
@@ -212,11 +255,13 @@ def stationary_part(
     # A unit root may be moved by second- or third-order terms only, or by nothing at all.
     # Its size is the largest movement at any order, accumulated over a few periods as above.
     # A unit root wanders without bound, so it is never taken to be smaller than the states.
-    forcing_q = sizes(np.hstack([r_s * sd_s, r_u * sd_q]), np.zeros(all_rows.shape[0]), order)[q_rows]
-    drift = np.zeros(n_q)
-    for _ in range(steps):
-        drift = np.abs(t[k:, k:]) @ drift + forcing_q
-    sd_q = np.maximum(sd_q, drift)
+    if order >= 2:
+        moved_q = np.hstack([r_s * sd_s, r_u * sd_q])
+        forcing_q = sizes(moved_q, np.zeros(all_rows.shape[0]), order)[q_rows]
+        drift = np.zeros(n_q)
+        for _ in range(steps):
+            drift = np.abs(t[k:, k:]) @ drift + forcing_q
+        sd_q = np.maximum(sd_q, drift)
     typical = float(max(np.max(sd_s, initial=0.0), np.max(sd_q, initial=0.0))) or 1.0
     sd_q = np.maximum(sd_q, typical)
 
@@ -224,15 +269,18 @@ def stationary_part(
     unit = first[:, k:]
     size_1 = np.maximum(_largest(term("gx", first)), _largest(term("gu", shocks)))
 
+    # The rule of a variable that depends on a state which nothing moves is only as exact as if
+    # that state moved by one unit. Without the equations no unit is known for such a state.
+    least = 0.0 if system is None else d
+
     # Largest first-order movement of a variable or a shock, relative to its level.
-    steady = np.zeros(n_rows) if levels is None else levels
     excursion = float(max(
         np.max(size_1[n_x:] / _natural_size(steady), initial=0.0), np.max(sd_u, initial=0.0)))
 
     def error(size: np.ndarray, upto: int) -> np.ndarray:
         """Numerical error of s, q and every row, up to an order, with movements of a given size."""
         y = size[n_x:]
-        x = _largest(first)
+        x = np.maximum(_largest(first), least)
         moves = {"x": x, "u": sd_u, "2": np.maximum(x, y[:n_x])}   # "2": the second-order part of x
         products = {2: (("gxx", "xx"), ("gxu", "xu")),
                     3: (("gxx", "x2"), ("gxu", "2u"), ("gxxx", "xxx"), ("gxxu", "xxu"),
@@ -256,14 +304,15 @@ def stationary_part(
         return r_s @ (scale[:, None] * _reachable(lam_s * scale / scale[:, None], forcing))
 
     # Loadings on q and their numerical error, order by order.
-    size = sizes(first, size_1, 2)
-    noise = error(size, 2)
-    drivers = [term("gxx", unit, first), term("gxx", first, unit), term("gxu", unit, shocks)]
-    second = contaminated(drivers, size, noise)
-    checks = [
-        (_largest(term("gx", unit)), error(size_1, 1)),
-        (np.maximum.reduce([*map(_largest, drivers), _largest(term("gx", second))]), noise),
-    ]
+    size, noise = size_1, error(size_1, 1)
+    checks = [(_largest(term("gx", unit)), noise)]
+    if order >= 2:
+        size = sizes(first, size_1, 2)
+        noise = error(size, 2)
+        drivers = [term("gxx", unit, first), term("gxx", first, unit), term("gxu", unit, shocks)]
+        second = contaminated(drivers, size, noise)
+        checks.append(
+            (np.maximum.reduce([*map(_largest, drivers), _largest(term("gx", second))]), noise))
     if order == 3:
         # The second-order part of x: s in its own magnitude, q likewise, and what q drives.
         part_2 = second_order_part(size)
@@ -289,3 +338,20 @@ def stationary_part(
         unit_moduli=np.sort(moduli[moduli >= 1.0 - UNIT_ROOT_TOL]),
         error=noise[n_x:],
     )
+
+
+def first_order_split(
+    model: Any, sigma_u: np.ndarray,
+) -> tuple[_StationaryPart | None, np.ndarray]:
+    """:func:`stationary_part` of a solved first-order model, and where its variables are.
+
+    The second value holds the row of ``coef`` with the rule of each variable, in the order of
+    ``model.variables``. Without the ``n_states`` rows of ``s`` it indexes ``first_order``.
+    """
+    solution = model.solution
+    rows = [*model.states, *model.controls]
+    coef = {"gx": np.vstack([solution.G, solution.F]), "gu": np.vstack([solution.N, solution.L])}
+    levels = np.array([1.0 if model.units.get(v) == "log" else float(model.steady_state[v]) for v in rows])
+    part = stationary_part(coef, len(model.states), sigma_u, 1, _model_system(model, rows), levels)
+    offset = 0 if part is None else part.n_states
+    return part, offset + np.array([rows.index(v) for v in model.variables], dtype=int)
