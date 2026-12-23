@@ -17,7 +17,12 @@ from ._common import (
     resolve_lp_kwargs,
     validate_lp_columns_finite,
 )
-from ._panel_helpers import as_panel_index, cluster_small_sample, fill_panel_gaps
+from ._panel_helpers import (
+    _remove_two_way_means,
+    as_panel_index,
+    cluster_small_sample,
+    fill_panel_gaps,
+)
 from ._results import LPResult
 
 
@@ -29,7 +34,10 @@ def _demean_two_way(
     tol: float = 1e-11,
     max_iter: int = 500,
 ) -> np.ndarray:
-    """Iteratively remove entity and time means on an exact estimation sample."""
+    """Remove entity and time means on an exact estimation sample.
+
+    In turn, and by solving for them exactly if ``max_iter`` rounds are not enough.
+    """
     out = arr.astype(float, copy=True)
     limit = tol * np.maximum(1.0, np.abs(out).max(axis=0, initial=0.0))
     for _ in range(max_iter):
@@ -40,7 +48,7 @@ def _demean_two_way(
         if np.all(np.abs(out_new - out) < limit):
             return out_new
         out = out_new
-    return out
+    return _remove_two_way_means(arr.astype(float), entity_idx, time_idx)
 
 
 def _cluster_meat(score: np.ndarray, entity_idx: np.ndarray) -> np.ndarray:
