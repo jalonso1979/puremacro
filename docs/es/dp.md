@@ -68,8 +68,10 @@ alta y su persistencia es 0.93. La misma economía tiene entonces `r` cerca de
 0.0305, un capital cercano a 7.5 y un Gini de la riqueza de 0.62. `dp.AR1`,
 `ar1(...)` en un archivo `.mod` y `vfi.tauchen` emiten un `UserWarning` con los
 momentos implícitos cuando la desviación típica se aparta más de un 5 % o la
-persistencia más de un 10 % de `1 - rho`. Tauchen necesita unos 15 estados con
-`rho=0.9` y unos 30 con `rho=0.98`.
+persistencia más de un 10 % de `1 - rho`. Con 15 estados y `rho=0.9`, o 30
+y `rho=0.98`, Tauchen no avisa, pero su desviación típica sigue siendo un 3 %
+demasiado alta, y los activos medios eran un 11 % y un 35 % demasiado altos en un
+modelo de hogares con tasa de interés fija.
 
 **Unidades de cuenta.** Las políticas no dependen de que el ingreso se exprese en
 unidades, en dólares o en millones. La constante aditiva `-1/(1-gamma)` de `crra`
