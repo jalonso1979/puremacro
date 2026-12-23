@@ -17,6 +17,13 @@
 # formula is wrong. No fixture anywhere compared Impact against a model whose
 # answer is known in closed form, which is the only check that can fail.
 # ---------------------------------------------------------------------------
+import numpy as np
+import pytest
+
+from puremacro.dsge.gensys import gensys
+from puremacro.dsge.klein import klein_solve
+
+
 def test_gensys_impact_matches_a_closed_form_solution():
     """x_t = rho x_{t-1} + eps ; y_t = a E_t y_{t+1} + c x_t.
 
@@ -302,3 +309,85 @@ def test_gensys_refuses_a_singular_pencil():
     with pytest.raises(np.linalg.LinAlgError, match="singular"):
         gensys(np.diag([1.0, 0.0]), np.diag([0.5, 0.0]),
                np.array([[1.0], [0.0]]), np.zeros((2, 0)))
+
+
+# ---------------------------------------------------------------------------
+# A shock to an explosive root, and equations in other units
+# ---------------------------------------------------------------------------
+
+def _known_model(seed: int, kind: str):
+    """A model with a verdict known by construction, in Klein's form and in Sims's.
+
+    States with roots ``down`` and jumps with roots ``up`` are written in mixed variables
+    and mixed equations. The jumps ``y - K x`` have no stable path but zero, so
+    ``y = K x`` plus the effect of the shocks when every root is where it should be.
+    """
+    rng = np.random.default_rng(seed)
+    n_x, n_y, n_u = int(rng.integers(1, 4)), int(rng.integers(1, 4)), 2
+    n = n_x + n_y
+    down = rng.uniform(-0.9, 0.9, n_x)
+    up = rng.uniform(1.2, 3.0, n_y) * rng.choice([-1.0, 1.0], n_y)
+    c_x, c_y = rng.normal(size=(n_x, n_u)), rng.normal(size=(n_y, n_u))
+    if kind != "unique":
+        down[0], up[0] = 1.1 + rng.uniform(0.0, 0.5), rng.uniform(-0.9, 0.9)
+    if kind == "indeterminate":
+        c_x[0] = 0.0                                # nothing drives the explosive state
+    P = np.eye(n_x) + 0.5 * rng.uniform(-1, 1, (n_x, n_x)) / n_x
+    R = np.eye(n_y) + 0.5 * rng.uniform(-1, 1, (n_y, n_y)) / n_y
+    K = rng.normal(size=(n_y, n_x))
+    W = np.eye(n) + 0.7 * rng.uniform(-1, 1, (n, n)) / n
+    V = np.block([[P, np.zeros((n_x, n_y))], [-R @ K, R]])
+    A, B = W @ V, W @ np.diag(np.concatenate([down, up])) @ V
+    C = W @ np.vstack([c_x, c_y])
+
+    # z_t = (x_{t+1}, y_t, E_t y_{t+1})
+    size = n + n_y
+    g0, g1, pi = np.zeros((size, size)), np.zeros((size, size)), np.zeros((size, n_y))
+    g0[:n] = np.hstack([A[:, :n_x], -B[:, n_x:], A[:, n_x:]])
+    g1[:n, :n_x] = B[:, :n_x]
+    g0[n:, n_x:n], g1[n:, n:], pi[n:] = np.eye(n_y), np.eye(n_y), np.eye(n_y)
+    psi = np.vstack([C, np.zeros((n_y, n_u))])
+
+    step = np.linalg.solve(P, down[:, None] * P)
+    jump = np.linalg.solve(R, -c_y / up[:, None])
+    rule = np.hstack([np.vstack([step, K, K @ step]), np.zeros((size, 2 * n_y))])
+    impact = np.vstack([np.linalg.solve(P, c_x), jump, K @ np.linalg.solve(P, c_x)])
+    return (A, B, C, n_x), (g0, g1, psi, pi), (rule, impact)
+
+
+def test_gensys_refuses_a_shock_to_an_explosive_root():
+    """x = 1.1 x(-1) + e and E y(+1) = 0.5 y, added in different proportions.
+
+    One explosive root and one expectation error, but the error does not reach the root. It
+    used to report ``eu = (1, 1)`` with coefficients of 1e16, because the rounding error of a
+    zero has rank one when it is only compared with itself.
+    """
+    w = np.array([[1.0, 0.3], [0.2, 1.0]])
+    b = w @ np.diag([1.1, 0.5])
+    g0, g1 = np.zeros((3, 3)), np.zeros((3, 3))
+    g0[:2] = np.column_stack([w[:, 0], -b[:, 1], w[:, 1]])
+    g1[:2, 0] = b[:, 0]
+    g0[2, 1] = g1[2, 2] = 1.0
+    psi = np.array([[1.0], [0.2], [0.0]])
+    pi = np.array([[0.0], [0.0], [1.0]])
+    sol = gensys(g0, g1, psi, pi)
+    assert sol.eu == (0, 0)
+    assert not sol.G.any() and not sol.Impact.any()
+    assert gensys(g0, g1, 0.0 * psi, pi).eu == (1, 0)          # without the shock: sunspots
+
+
+@pytest.mark.parametrize("kind, eu", [("unique", (1, 1)), ("explosive", (0, 0)), ("indeterminate", (1, 0))])
+def test_gensys_verdict_and_rule_on_random_models_in_any_units(kind, eu):
+    for seed in range(150):
+        (a, b, c, n_x), (g0, g1, psi, pi), (rule, impact) = _known_model(seed, kind)
+        assert klein_solve(a, b, n_x, C=c).eu == eu, seed
+        rng = np.random.default_rng(1000 + seed)
+        for spread in (0, 6):
+            row, col = (10.0 ** rng.uniform(-spread, spread, len(g0)) for _ in range(2))
+            shock, error = 10.0 ** rng.uniform(-spread, spread, 2), 10.0 ** rng.uniform(-spread, spread, pi.shape[1])
+            sol = gensys(row[:, None] * g0 / col, row[:, None] * g1 / col,
+                         row[:, None] * psi * shock, row[:, None] * pi * error)
+            assert sol.eu == eu, (seed, spread)
+            if eu == (1, 1):
+                np.testing.assert_allclose(sol.G / col[:, None] * col, rule, atol=1e-9, err_msg=str(seed))
+                np.testing.assert_allclose(sol.Impact / col[:, None] / shock, impact, atol=1e-9, err_msg=str(seed))
