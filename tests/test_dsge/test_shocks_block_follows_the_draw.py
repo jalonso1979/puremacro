@@ -22,6 +22,7 @@ from puremacro.dsge.identification import (
     _identification_jacobians, _resolve_params, identification,
 )
 from puremacro.dsge.observation import declared_measurement_error
+from puremacro.dsge.occbin import OccBinConstraint
 
 _FILE = """
 var y x;
@@ -124,6 +125,30 @@ def test_the_estimate_is_that_of_the_moments_estimated_directly():
     for name, value in fits[0].mode.items():
         assert fits[1].mode[_REPORTED[name]] == pytest.approx(value, abs=2e-4)
     assert abs(fits[0].mode["se"] - 1.0) > 0.01
+
+
+def test_the_piecewise_likelihood_is_that_of_the_moments_estimated_directly():
+    """A floor on ``r`` binds in part of the sample; the standard deviation of ``e`` is estimated."""
+    source = """var y z r; varexo e u; parameters rho se; rho = 0.8; se = 0.1;
+        model(linear); y = rho*y(-1) + z + e; z = 0.5*z(-1) + u; {rate}; end;
+        steady_state_model; y = 0; z = 0; r = 0; end;
+        shocks; var e; stderr {scale}; var u; stderr 0.2; end; varobs y;
+        estimated_params; {name}, 0.2, uniform_pdf, , , 0.01, 1; end;"""
+    data, fits = None, []
+    for scale, name in (("se", "se"), ("0.1", "stderr e")):
+        free = load_mod(source.format(rate="r = z + 0.5*y", scale=scale, name=name))
+        data = free.simulate(periods=40, seed=2)[["y"]] if data is None else data
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            floor = load_mod(source.format(rate="r = -0.3", scale=scale, name=name).replace(
+                "r = 0; end;", "r = -0.3; end;"))
+            fits.append(free.estimate(
+                data, method="piecewise_kalman", m_constrained_dict={"floor": floor},
+                constraints={"floor": OccBinConstraint(variable="r", threshold=-0.3, operator="<")},
+                n_draws=4, n_chains=1, burn_in=2, seed=0))
+    assert fits[0].log_post_mode == pytest.approx(fits[1].log_post_mode, abs=1e-6)
+    assert fits[0].mode["se"] == pytest.approx(fits[1].mode["SE_e"], abs=1e-4)
+    assert abs(fits[0].mode["se"] - 0.2) > 0.005
 
 
 def test_the_gradient_of_nuts_reaches_the_shocks_and_the_measurement_error():
