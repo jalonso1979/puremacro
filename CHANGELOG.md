@@ -31,6 +31,9 @@ which a result was wrong and the condition under which it stands.
 - **Estimates of a model with a unit root and an observed level**, such as log
   output: the likelihood of a parameter vector depended on the vectors evaluated
   before it. Estimate again.
+- **Estimates of a parameter that the `shocks` block uses**, such as `se` in
+  `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
+  was its prior and the other parameters were biased. Estimate again.
 - **`stoch_simul` with `hp_filter` or `bandpass_filter` at order 2 or 3**: the
   moments were not filtered. Use `order=1`, or set `periods` for simulated
   moments.
@@ -238,10 +241,17 @@ which a result was wrong and the condition under which it stands.
   likelihood whenever it is evaluated. The level that the unit root leaves free
   keeps its calibrated value, or the one of the `steady_state_model` block; it
   used to move from draw to draw. The block is now used at every draw.
+- A parameter that the `shocks` block uses moves the variances, correlations and
+  calibrated measurement errors when it is estimated, drawn or moved by a widget:
+  `model.estimate`, `SMCSampler`, `identification`, `bayesian_irf` and
+  `prior_predictive` kept those of the calibration. Dynare refuses such a file.
+  `load_mod(params=...)` and `solve(params=...)` still keep the covariance of the
+  file and warn.
 - A correlation declared with `corr a, b = c;` stays constant when the standard
   deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
   correlation moved with every draw. A covariance declared with `var a, b = c;`
-  stays constant. `identification()` follows the same rule. A draw whose
+  stays constant. A matrix passed as `shock_cov=` declares its correlations,
+  whatever the file says. `identification()` follows the same rule. A draw whose
   variances and correlations do not form a covariance matrix is rejected.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.

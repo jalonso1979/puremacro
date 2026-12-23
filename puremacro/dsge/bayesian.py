@@ -829,15 +829,14 @@ def _resolve_model_with_params(
 
     ``build_dynare`` / ``load_mod`` and ``build`` models go through the shared
     re-solves (:func:`puremacro.dsge.dynare._resolve_dynare_model`,
-    :func:`puremacro.dsge.build._resolve_build_model`), so a draw keeps the
+    :func:`puremacro.dsge.build._resolve_build_model`), so a draw has the
     model's declared shock covariance (up to 4.3.0 it fell back to the
     identity: SW07 sd(y) 28.894 instead of 21.695 at unchanged parameters),
     its steady state follows the parameters, and a lag calibrated to 0 stays
     a state. A parsed model (:class:`~puremacro.dsge._parser.ParsedModelDAG`)
     goes through :func:`puremacro.dsge.dynare._resolve_parsed_dag_model`: the
-    draw is merged with the file's calibration, the ``steady_state_model``
-    block is re-evaluated at the merged values and the ``shocks;`` block is
-    kept (it used to be solved at the calibration's steady state, with the
+    draw is merged with the file's calibration, and the ``steady_state_model``
+    and ``shocks;`` blocks are re-evaluated at the merged values (it used to be solved at the calibration's steady state, with the
     draw alone as its parameters and an identity covariance).
 
     Draws of shock standard deviations and correlations (``SE_<shock>``,

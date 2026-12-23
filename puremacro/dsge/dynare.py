@@ -22,6 +22,7 @@ Schmitt-Grohé, S. and Uribe, M. (2004). Solving dynamic general equilibrium
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 import re
 import warnings
@@ -73,6 +74,7 @@ from puremacro.dsge._parser import (
     _INERT_STATEMENTS,
     _check_parameter_names,
     _declared_measurement_error,
+    _shock_block_parameters,
     _evaluate_text,
     _read_expression,
     _require_calibrated,
@@ -2290,6 +2292,7 @@ def _resolve_dynare_model(
     strict: bool = True,
     qz_criterium: float | None = None,
     shock_cov: np.ndarray | None = None,
+    keep_shocks: bool = False,
     previous_ss: Mapping[str, float] | None = None,
     fallback_ss: Mapping[str, float] | None = None,
     tol: float = 1e-8,
@@ -2307,8 +2310,10 @@ def _resolve_dynare_model(
       symbolic in the compiled equations;
     - the steady state is recomputed when the parameters move it
       (:func:`_resolve_steady_state`), instead of carrying the calibration's;
-    - the declared shock covariance (``model._shock_cov``) is kept unless
-      ``shock_cov`` is given;
+    - the shock covariance and the measurement errors are the declared ones,
+      with the ``shocks`` block evaluated again where ``params`` changes a
+      parameter it uses (:func:`_shock_moments_at`) unless ``keep_shocks``;
+      ``shock_cov`` replaces the covariance;
     - the predetermined set is :func:`_resolve_states` (plus any variable
       whose lag is live at this vector although no earlier check caught it,
       which then joins the set for later re-solves), never the calibration's
@@ -2331,7 +2336,9 @@ def _resolve_dynare_model(
     merged = dict(getattr(model, "_params", None) or {})
     merged.update({k: float(v) for k, v in dict(params).items()})
     st = _resolve_states(model) if states is None else tuple(states)
-    cov = getattr(model, "_shock_cov", None) if shock_cov is None else shock_cov
+    cov, errors, shock_values = _shock_moments_at(model, {} if keep_shocks else merged)
+    overridden = shock_cov is not None or getattr(model, "_shock_cov_overridden", False)
+    cov = cov if shock_cov is None else shock_cov
     qz = qz_criterium
     if qz is None:
         qz = solver_threshold(model)
@@ -2390,8 +2397,10 @@ def _resolve_dynare_model(
         object.__setattr__(solved, "_steady_reference_cache", _steady_reference(model))
     except Exception:
         pass
-    if getattr(model, "_measurement_error", None):
-        object.__setattr__(solved, "_measurement_error", dict(model._measurement_error))
+    if errors:
+        object.__setattr__(solved, "_measurement_error", dict(errors))
+    object.__setattr__(solved, "_shock_values", shock_values)
+    object.__setattr__(solved, "_shock_cov_overridden", overridden)
     if getattr(model, "_varobs", None):
         object.__setattr__(solved, "_varobs", tuple(model._varobs))
     for attr in (
@@ -2463,8 +2472,8 @@ def _resolve_parsed_dag_model(
       starting from that block, the ``initval`` block at the merged values, or
       the calibration's steady state (``dag.steady_state`` holds the block at
       the calibration and is never reused as exact at other values);
-    - the shock covariance is the file's ``shocks;`` block
-      (``dag.shock_cov``) unless ``shock_cov`` is given;
+    - the shock covariance is the file's ``shocks;`` block at the merged
+      values unless ``shock_cov`` is given;
     - states are detected from the normalized equations at ``params``, as
       :func:`load_mod` does.
     """
@@ -2497,7 +2506,7 @@ def _resolve_parsed_dag_model(
         steady_state=pd.Series(start, dtype=float),
     )
     ss, exact = _resolve_steady_state(proxy, merged, previous=start, tol=tol)
-    cov = shock_cov if shock_cov is not None else getattr(dag, "shock_cov", None)
+    cov = shock_cov if shock_cov is not None else _shock_moments_at(dag, merged)[0]
     kw: dict[str, Any] = {"steady_state": ss} if exact else {"guess": ss}
     model = build_dynare(
         eq_fn,
@@ -2547,6 +2556,71 @@ def _estimated_kind(model: Any, name: str) -> tuple[str, tuple[str, ...]] | None
     return None
 
 
+def _declared_dag(model: Any) -> Any:
+    """The parsed file behind ``model`` (itself, for a parsed model), or ``None``."""
+    if hasattr(model, "shocks_config"):
+        return model
+    return getattr(model, "_dag", None) or getattr(getattr(model, "_dynare_equations", None), "_dag", None)
+
+
+def _shock_moments_at(
+    model: Any, params: Mapping[str, float], names: Sequence[str] = (),
+) -> tuple[np.ndarray | None, dict[str, float] | None, dict[str, float] | None]:
+    """``(covariance, measurement errors, values)`` of the shocks of ``model`` at ``params``.
+
+    The ``shocks`` block is evaluated again when it uses a parameter whose value in ``params`` is
+    not the model's own, or that ``names`` lists; otherwise the model's moments are returned as
+    they are. A covariance given in Python stays, and so do measurement errors that the caller
+    removed. ``values`` are those of the parameters of the block at which the moments were
+    evaluated: the file's calibration for a model that kept its covariance (``load_mod(params=)``,
+    ``solve(params=)``).
+    """
+    cov = getattr(model, "_shock_cov", None)
+    cov = getattr(model, "shock_cov", None) if cov is None else cov
+    errors = getattr(model, "_measurement_error", None)
+    dag = _declared_dag(model)
+    used = _shock_block_parameters(dag)
+    if not used:
+        return cov, errors, None
+    at = getattr(model, "_shock_values", None)
+    if at is None:
+        at = {name: float(dag.parameter_values[name]) for name in used}
+    own = getattr(model, "_params", None) or dag.parameter_values
+    now = {name: float(params[name])
+           if name in params and (name in names or float(params[name]) != own.get(name)) else value
+           for name, value in at.items()}
+    if now == at:
+        return cov, errors, at
+    from .model import _evaluate_covariance
+
+    config, shocks = dag.shocks_config, list(model.shocks)
+    if cov is not None and not getattr(model, "_shock_cov_overridden", False):
+        # One that is not the block's was given in Python by a route that does not say so.
+        if np.allclose(cov, _evaluate_covariance(config, shocks, at, cov), rtol=1e-9, atol=0.0):
+            cov = _evaluate_covariance(config, shocks, now, cov)
+    if errors:
+        errors = _declared_measurement_error(
+            config, [*shocks, *dag.det_shocks], dag.varobs or [], dag.variables, now)
+    return cov, errors, now
+
+
+def _with_shocks_at_own(model: Any, names: Sequence[str]) -> Any:
+    """``model``, its ``shocks`` block evaluated at its own values of ``names``.
+
+    A model that kept the covariance of the file while ``params=`` changed a parameter of the
+    block is the only one that this changes. Estimating that parameter needs one covariance for
+    every value, the model's own included.
+    """
+    own = getattr(model, "_params", None) or {}
+    cov, errors, values = _shock_moments_at(model, own, names)
+    if values is None or values == _shock_moments_at(model, own)[2]:
+        return model
+    out = copy.copy(model)
+    for name, value in (("_shock_cov", cov), ("_measurement_error", errors), ("_shock_values", values)):
+        object.__setattr__(out, name, value)
+    return out
+
+
 def _shock_scale_overrides(
     model: Any, params: Mapping[str, float]
 ) -> tuple[dict[str, float], np.ndarray | None]:
@@ -2557,16 +2631,16 @@ def _shock_scale_overrides(
     the equations, which never read them: handed to the solver as parameters
     they change nothing (a prior predictive over ``SE_e`` gave the same
     moments at every draw). :func:`_estimated_kind` recognises them, and they
-    are written into the declared shock covariance (identity when there is
-    none) by :func:`_draw_shock_cov`. Measurement-error entries
+    are written into the shock covariance declared at ``params`` (identity
+    when there is none) by :func:`_draw_shock_cov`. Measurement-error entries
     (``kind == 'stderr_obs'``) have no model object to change and are dropped.
 
     Returns
     -------
     (dict, ndarray or None)
         The remaining (structural) parameters, and the covariance, or
-        ``None`` when ``params`` held no shock-scale entry (the caller then
-        keeps the declared covariance).
+        ``None`` when ``params`` held no shock-scale entry (the re-solve then
+        evaluates the declared one).
     """
     structural: dict[str, float] = {}
     se: dict[str, float] = {}
@@ -2579,12 +2653,11 @@ def _shock_scale_overrides(
             corr[target[0], target[1]] = float(value)
         elif kind == "param":
             structural[name] = value
+    base = _shock_moments_at(model, structural)[0]
     if not se and not corr:
+        if base is not None:
+            _require_covariance(np.asarray(base, dtype=float))
         return structural, None
-
-    base = getattr(model, "_shock_cov", None)
-    if base is None:
-        base = getattr(model, "shock_cov", None)
     base = np.eye(len(model.shocks)) if base is None else np.asarray(base, dtype=float)
     return structural, _require_covariance(_draw_shock_cov(model, base, se, corr))
 
@@ -2620,7 +2693,7 @@ def _draw_shock_cov(
     at = {str(name): i for i, name in enumerate(model.shocks)}
     cov = 0.5 * (base + base.T)
     held = np.zeros(cov.shape, dtype=bool)
-    config = getattr(getattr(model, "_dag", None), "shocks_config", None)
+    config = getattr(_declared_dag(model), "shocks_config", None)
     if config and not getattr(model, "_shock_cov_overridden", False):
         held[:] = bool(corr)
         for one, two in config.get("covariances", {}):
@@ -3579,6 +3652,7 @@ def load_mod(
         if parsed.get("det_shocks"):
             object.__setattr__(model, "_det_shocks", parsed["det_shocks"])
 
+    object.__setattr__(getattr(model, "first_order", model), "_shock_cov_overridden", shock_cov is not None)
     object.__setattr__(model, "_mod_source_text", text)
     object.__setattr__(model, "_mod_base_dir", str(base_dir))
     if ordered_report is not None:

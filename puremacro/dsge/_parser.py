@@ -3355,15 +3355,19 @@ def _warn_constant_regime(dag: ParsedModelDAG, reader: str, *, stacklevel: int =
         )
 
 
-def _warn_kept_shock_scale(dag: Any, params: Mapping[str, float], where: str, *, stacklevel: int = 3) -> None:
-    """Say that an overridden parameter does not reach the shock covariance."""
+def _shock_block_parameters(dag: Any) -> set[str]:
+    """The parameters that the ``shocks`` block of ``dag`` uses."""
     config = getattr(dag, "shocks_config", None) or {}
-    used = {
+    return {
         name for kind in ("stderrs", "variances", "covariances", "correlations")
         for expression in config.get(kind, {}).values() for name in expression.parameters()
     }
+
+
+def _warn_kept_shock_scale(dag: Any, params: Mapping[str, float], where: str, *, stacklevel: int = 3) -> None:
+    """Say that an overridden parameter does not reach the shock covariance."""
     kept = sorted(
-        name for name in used & {str(k) for k in params}
+        name for name in _shock_block_parameters(dag) & {str(k) for k in params}
         if float(params[name]) != dag.parameter_values.get(name)
     )
     if kept:

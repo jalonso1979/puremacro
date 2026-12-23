@@ -92,6 +92,8 @@ print({s.name: s.kind for s in ep.specs})
 
 That `kind` is not cosmetic. Only `"param"` enters the model's equations, so only `"param"` forces a re-solve; a shock standard deviation, a shock correlation and a measurement-error standard deviation are written straight into `Q` and `H`.
 
+A parameter can also set the size of a shock, as `se` in `var e; stderr se;`. The `shocks` block is evaluated at every draw, so estimating `se` is the same as declaring `stderr e` in `estimated_params`. Dynare refuses such a file, so use `stderr e` in files that Dynare must read. Up to 7.1.1 the shock kept its calibrated size and the posterior of `se` was its prior.
+
 The steady state follows every draw. It is the one the `steady_state_model` block gives there; without a block it is searched for from the calibrated steady state. A level that a unit root leaves free, such as that of log output when technology is a random walk, keeps its calibrated value. Up to 7.1.1 that level moved from draw to draw, and the likelihood of a parameter vector depended on the vectors evaluated before it.
 
 ## The measurement equation

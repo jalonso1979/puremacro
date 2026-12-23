@@ -834,6 +834,7 @@ def build_state_space_sensitivities(
     """
     from puremacro.dsge.observation import declared_measurement_error, make_state_space_from_varobs
 
+    declared_errors = measurement_errors is None
     if measurement_errors is None:
         measurement_errors = declared_measurement_error(model, varobs)
     if getattr(model, "_dynare_equations", None) is not None:
@@ -889,13 +890,32 @@ def build_state_space_sensitivities(
             sh_nm = name[7:]
             k = shocks.index(sh_nm)
             sigma_s = math.sqrt(max(base_ssm.Q[k, k], 0.0))
+            if shock_cov is None and sigma_s > 0.0:
+                # What the file declares between two shocks stays; quadratic, so the difference is exact.
+                from puremacro.dsge.dynare import _draw_shock_cov
+
+                double, none = (_draw_shock_cov(model, base_ssm.Q, {sh_nm: s}, {}) for s in (2.0 * sigma_s, 0.0))
+                dQ = (double - none) / (2.0 * sigma_s)
             dQ[k, k] = 2.0 * sigma_s
             sens_dict[name] = StateSpaceSensitivity(
                 dT=dT, dZ=dZ, dR=dR, dQ=dQ, dH=dH, dc=dc, dd=dd
             )
             continue
 
-        # Case 3: Structural parameter
+        # Case 3: Structural parameter, which the shocks block may use too
+        if shock_cov is None or declared_errors:
+            from puremacro.dsge.dynare import _shock_moments_at
+
+            theta = float((getattr(model, "_params", None) or {}).get(name, 0.0))
+            h = max(1e-6, 1e-5 * abs(theta))
+            (cov_up, me_up, at_up), (cov_dn, me_dn, at_dn) = (
+                _shock_moments_at(model, {name: theta + step}) for step in (h, -h))
+            if at_up != at_dn:
+                if shock_cov is None and cov_up is not None and cov_dn is not None:
+                    dQ = (np.asarray(cov_up) - np.asarray(cov_dn)) / (2.0 * h)
+                if declared_errors:
+                    for k, o in enumerate(obs):
+                        dH[k, k] = ((me_up or {}).get(o, 0.0) ** 2 - (me_dn or {}).get(o, 0.0) ** 2) / (2.0 * h)
         dghx, dghu, dys = _decision_rule_and_ss_derivatives(model, name)
 
         state_indices = [variables.index(s) for s in states]
@@ -1085,6 +1105,7 @@ def log_posterior_and_gradient(
     g_prior = grad_log_prior(vec, priors, names)
 
     # 2. Re-solve model at current parameters
+    from puremacro.dsge.dynare import _require_covariance
     from puremacro.dsge.observation import make_state_space_from_varobs
 
     try:
@@ -1093,6 +1114,8 @@ def log_posterior_and_gradient(
         # build() branch used to pass check_steady_state=, which build() does
         # not take, so every draw of a build() model raised and scored -inf.
         m_curr = _re_solve_model(model_template, param_dict)
+        if getattr(m_curr, "_shock_cov", None) is not None:
+            _require_covariance(np.asarray(m_curr._shock_cov, dtype=float))
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         return -math.inf, np.zeros(len(names))
 

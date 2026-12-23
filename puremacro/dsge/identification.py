@@ -684,7 +684,7 @@ def _model_shock_cov(model: Any) -> np.ndarray:
 
 
 def _shock_cov_at(model: Any, resolved: Sequence[_ResolvedParam]) -> np.ndarray:
-    """``Sigma_u`` at the evaluation point.
+    """``Sigma_u`` at the evaluation point, where ``model`` is solved.
 
     The mapping of the estimation (:func:`puremacro.dsge.dynare._draw_shock_cov`): the
     ``SE_`` values on the diagonal as variances, the ``CORR_`` values as
@@ -703,15 +703,14 @@ def _shock_cov_at(model: Any, resolved: Sequence[_ResolvedParam]) -> np.ndarray:
 class _EvaluationPoint:
     """The single parameter vector theta_0 at which every Jacobian column is taken.
 
-    ``params`` is the full structural parameter vector handed to the solver,
-    ``shock_cov`` the innovation covariance ``Sigma_u(theta_0)`` and
+    ``params`` is the full structural parameter vector handed to the solver and
     ``measurement_error`` the measurement-error **standard deviations** by
     observable (``H = diag(sd**2)``, the convention of
-    :func:`~puremacro.dsge.observation.make_state_space_from_varobs`).
+    :func:`~puremacro.dsge.observation.make_state_space_from_varobs`) that the
+    caller fixes or analyses.
     """
 
     params: dict
-    shock_cov: np.ndarray
     measurement_error: dict
 
 
@@ -737,8 +736,6 @@ def _evaluation_point(
         if p.kind == "param":
             params[p.name] = float(p.base_val)
 
-    shock_cov = _shock_cov_at(model, resolved)
-
     me = {str(k): float(v) for k, v in (measurement_error or {}).items()}
     for p in resolved:
         if p.kind == "stderr_obs":
@@ -748,7 +745,7 @@ def _evaluation_point(
                     f"{p.target[0]!r}, which is not among the observables {list(obs)}."
                 )
             me[p.target[0]] = float(p.base_val)
-    return _EvaluationPoint(params=params, shock_cov=shock_cov, measurement_error=me)
+    return _EvaluationPoint(params=params, measurement_error=me)
 
 
 def _same_as_calibration(model: Any, params: Mapping[str, float]) -> bool:
@@ -800,24 +797,11 @@ def _solve_at(
     that a lag whose coefficient is zero at the calibration is not dropped at
     a point where it is not.
     """
-    threshold = solver_threshold(model)
     states = tuple(model.states) if states is None else tuple(states)
     if getattr(model, "_dynare_equations", None) is not None:
-        from puremacro.dsge.dynare import build_dynare
+        from puremacro.dsge.dynare import _resolve_dynare_model
 
-        return build_dynare(
-            model._dynare_equations,
-            variables=model.variables,
-            shocks=model.shocks,
-            params=dict(params),
-            guess=dict(guess),
-            states=states,
-            order=1,
-            method=model.method,
-            verify_derivatives=False,
-            strict=strict,
-            qz_criterium=threshold,
-        )
+        return _resolve_dynare_model(model, params, previous_ss=guess, states=states, strict=strict)
     if getattr(model, "_equations", None) is not None:
         from puremacro.dsge.build import build as _build
 
@@ -832,7 +816,7 @@ def _solve_at(
             method=model.method,
             verify_derivatives=False,
             strict=strict,
-            qz_criterium=threshold,
+            qz_criterium=solver_threshold(model),
         )
     raise ValueError(
         "identification(): model carries neither _dynare_equations nor _equations; "
@@ -1217,10 +1201,12 @@ def _identification_jacobians(
             except _SOLVE_ERRORS as exc:
                 raise _unsolvable(exc) from exc
 
-    base_cov = point.shock_cov
-    base_me = point.measurement_error
+    def _errors(m: Any) -> dict:
+        declared = declared_measurement_error(m, obs) if measurement_error is None else {}
+        return {**declared, **point.measurement_error}
+
     base_ssm, psi_base, bar_H_base_list, H_base_list = _representation(
-        m0, obs, base_cov, base_me, lags, omega
+        m0, obs, _shock_cov_at(m0, resolved), _errors(m0), lags, omega
     )
     psi1_base, psi2_base, psiH_base, psiS_base = psi_base
 
@@ -1265,7 +1251,7 @@ def _identification_jacobians(
 
         if p.kind in ("stderr_shock", "corr_shock"):
             # Q moves, the solved model does not: no re-solve.
-            dQ = _shock_cov_derivative(p, resolved, model, h)
+            dQ = _shock_cov_derivative(p, resolved, m0, h)
             dL = _cholesky_factor_derivative(base_ssm.Q, dQ, h)
             J1[:, j], J2[:, j], JH[:, j], JS[:, j] = _shock_cov_columns(
                 dQ, dL, base_ssm, bar_H_base_list, n_obs, lags, len(psi1_base)
@@ -1277,7 +1263,8 @@ def _identification_jacobians(
             theta = dict(point.params)
             theta[_name] = float(val)
             m_pert = _solve_at(model, theta, guess0, states)
-            _, psi, _, _ = _representation(m_pert, obs, base_cov, base_me, lags, omega)
+            _, psi, _, _ = _representation(
+                m_pert, obs, _shock_cov_at(m_pert, resolved), _errors(m_pert), lags, omega)
             return psi
 
         J1[:, j], J2[:, j], JH[:, j], JS[:, j] = _structural_derivative(
@@ -1514,9 +1501,9 @@ def identification(
         params = p_dict
 
     obs = _resolve_observables(model, varobs)
-    if measurement_error is None:
-        measurement_error = declared_measurement_error(model, obs)
-    resolved = _resolve_params(model, params, obs, measurement_error)
+    resolved = _resolve_params(
+        model, params, obs,
+        declared_measurement_error(model, obs) if measurement_error is None else measurement_error)
     param_names = tuple(p.name for p in resolved)
     n_params = len(resolved)
 

@@ -1248,7 +1248,8 @@ class LinearModel(SolutionQuality):
 
         Notes
         -----
-        Only parameters of kind ``"param"`` cause the model to be re-solved; a
+        Only parameters of kind ``"param"`` cause the model to be re-solved,
+        with the ``shocks`` block evaluated at their values; a
         shock standard deviation, a shock correlation and a measurement-error
         standard deviation are written straight into ``Q`` and ``H``. Each
         re-solve finds the steady state of its own draw.
@@ -1367,6 +1368,8 @@ class LinearModel(SolutionQuality):
                 f"{sorted(self._params or {})}."
             )
 
+        # None stands for the errors the file declares, evaluated at each draw.
+        given_error = measurement_error
         if measurement_error is None:
             from .observation import declared_measurement_error
 
@@ -1382,7 +1385,7 @@ class LinearModel(SolutionQuality):
                 self, varobs=obs,
                 params=tuple(replace(sp, init=initial[sp.name]) for sp in specs),
                 fixed_params=fixed_params,
-                measurement_error=measurement_error,
+                measurement_error=given_error,
             )
             if not ident_res.is_identified:
                 unident_count = max(
@@ -1408,7 +1411,7 @@ class LinearModel(SolutionQuality):
 
         observation_eq = _make_observation_eq(
             self, specs, obs, fixed_params=fixed_params,
-            measurement_error=measurement_error, prefilter=prefilter,
+            measurement_error=given_error, prefilter=prefilter,
             ridge=ridge,
         )
         from .smoother import _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned
@@ -1442,11 +1445,14 @@ class LinearModel(SolutionQuality):
             and not prefilter
             and not ridge
         )
-        template = self if (method != "nuts" or analytic_ok) else None
+        from .dynare import _with_shocks_at_own
+
+        template = (_with_shocks_at_own(self, [sp.name for sp in specs if sp.kind == "param"])
+                    if method != "nuts" or analytic_ok else None)
         if template is not None and self._measurement_error and not measurement_error:
             # measurement_error={} drops the error the file calibrates, and the
             # analytic target reads it from the model.
-            template = copy.copy(self)
+            template = copy.copy(template)
             object.__setattr__(template, "_measurement_error", None)
 
         return estimate_dsge(
@@ -2216,6 +2222,7 @@ class LinearModel(SolutionQuality):
                     params,
                     qz_criterium=qz_criterium,
                     shock_cov=shock_cov,
+                    keep_shocks=True,
                     tol=tol,
                 )
             elif self._equations is not None:
@@ -2243,6 +2250,7 @@ class LinearModel(SolutionQuality):
                     raise ValueError(f"shock_cov must be ({n_e}, {n_e}), got {cov.shape}")
                 sized = copy.copy(self)
                 object.__setattr__(sized, "_shock_cov", cov)
+                object.__setattr__(sized, "_shock_cov_overridden", True)
                 return sized if qz_criterium is None else sized.solve(qz_criterium=qz_criterium)
             if qz_criterium is not None:
                 div = float(qz_criterium)
@@ -2270,14 +2278,16 @@ class LinearModel(SolutionQuality):
                         G=G, F=F, N=N, L=L, eu=tuple(sol_full.eu), eigenvalues=sol_full.eigenvalues,
                         residual=sol_full.residual, div=sol_full.div,
                     )
-                    res = dataclasses.replace(self, solution=sol)
+                    res = copy.copy(self)
+                    object.__setattr__(res, "solution", sol)
                     object.__setattr__(res, "_qz_criterium", qz_criterium)
                     return res
                 else:
                     sol = klein_solve(
                         self.A, self.B, n_pre=len(self.states), C=self.C, strict=True, div=div,
                     )
-                    res = dataclasses.replace(self, solution=sol)
+                    res = copy.copy(self)
+                    object.__setattr__(res, "solution", sol)
                     object.__setattr__(res, "_qz_criterium", qz_criterium)
                     return res
             return self
@@ -3011,7 +3021,9 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     the solve, added, and the draw re-solved.
     """
     from .observation import declared_measurement_error, make_state_space_from_varobs
-    from .dynare import _draw_shock_cov, _require_covariance, _resolve_dynare_model
+    from .dynare import (
+        _draw_shock_cov, _require_covariance, _resolve_dynare_model, _with_shocks_at_own,
+    )
 
     if model._dynare_equations is None:
         raise ModelError(
@@ -3035,14 +3047,7 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     base_params = dict(model._params or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
-    shocks = list(model.shocks)
-    n_e = len(shocks)
-    base_cov = (np.asarray(model._shock_cov, dtype=float)
-                if model._shock_cov is not None else np.eye(n_e))
-    base_me = (
-        declared_measurement_error(model, varobs) if measurement_error is None
-        else dict(measurement_error)
-    )
+    model = _with_shocks_at_own(model, structural)
 
     cache: dict = {}
 
@@ -3060,13 +3065,14 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
             observation_eq._last_ss, observation_eq._last_solved = solved.steady_state.to_dict(), solved
             observation_eq.n_solves += 1
 
+        declared = solved._shock_cov
         cov = _require_covariance(_draw_shock_cov(
-            model, base_cov,
+            solved, np.eye(len(solved.shocks)) if declared is None else np.asarray(declared, dtype=float),
             {shock: float(params[name]) for name, shock in se_shock.items()},
             {pair: float(params[name]) for name, pair in corr_shock.items()},
         ))
 
-        me = dict(base_me)
+        me = declared_measurement_error(solved, varobs) if measurement_error is None else dict(measurement_error)
         for name, v in me_obs.items():
             me[v] = float(params[name])
 

@@ -92,6 +92,8 @@ print({s.name: s.kind for s in ep.specs})
 
 Ese `kind` no es decorativo. Solo `"param"` entra en las ecuaciones del modelo, de modo que solo `"param"` obliga a resolverlo de nuevo; una desviación típica de perturbación, una correlación entre perturbaciones y una desviación típica de error de medida se escriben directamente en `Q` y en `H`.
 
+Un parámetro también puede fijar el tamaño de una perturbación, como `se` en `var e; stderr se;`. El bloque `shocks` se evalúa en cada extracción, así que estimar `se` equivale a declarar `stderr e` en `estimated_params`. Dynare rechaza ese archivo; use `stderr e` si Dynare debe leerlo. Hasta la 7.1.1 la perturbación conservaba su tamaño calibrado y la distribución a posteriori de `se` era su distribución a priori.
+
 El estado estacionario sigue a cada extracción. Es el que da ahí el bloque `steady_state_model`; sin bloque, se busca a partir del estado estacionario calibrado. Un nivel que una raíz unitaria deja libre, como el del logaritmo del producto cuando la tecnología es un paseo aleatorio, conserva su valor calibrado. Hasta la 7.1.1 ese nivel se movía de una extracción a otra, y la verosimilitud de un vector de parámetros dependía de los vectores evaluados antes.
 
 ## La ecuación de medida
