@@ -9,11 +9,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import warnings
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
+
+from .._csv import read_named_columns
 
 
 _FIRST_COLUMN = ("The first column holds the dates or other row labels, unless its header is a variable of the model: "
@@ -326,14 +329,32 @@ def _read_observations(path: Path, variables: Sequence[str]) -> pd.DataFrame:
     then it is a series, and the rows are numbered from zero.
     """
     header = pd.read_csv(path, nrows=0).columns
-    return pd.read_csv(path, index_col=None if header[0] in variables else 0)
+    with warnings.catch_warnings(record=True) as notes:
+        warnings.simplefilter("always")
+        data = read_named_columns(path, index_col=None if header[0] in variables else 0)
+    for note in notes:
+        sys.stderr.write(f"{note.message}\n")
+    return data
+
+
+def _empty_series(path: Path, data: pd.DataFrame, varobs: Sequence[str]) -> str:
+    """Say which series of ``varobs`` have a column in the file and no number in it."""
+    empty = [name for name in varobs if name in data and data[name].isna().all()]
+    if not empty:
+        return ""
+    return (f"Error: '{path}' has no number for {', '.join(empty)}. "
+            "Complete the data or remove the series from varobs.\n")
 
 
 def _decomposition_table(result: Any) -> pd.DataFrame:
     """The decompositions of a :class:`ShockDecompResult` in one table that names each variable."""
     tables = {v: result.to_frame(v) for v in result.variable_names if not v.startswith("AUX_")}
-    table = pd.concat(tables, names=["variable"])
-    return table.rename_axis(["variable", table.index.names[1] or "period"]).reset_index()
+    table = pd.concat(tables)
+    # A shock or the header of the data file may already have the usual name.
+    names: list[str] = []
+    for candidates in (("variable", "series"), (table.index.names[1], "period", "date", "row")):
+        names.append(next(name for name in candidates if name and name not in [*table.columns, *names]))
+    return table.rename_axis(names).reset_index()
 
 
 def run_ordered_cli(args: argparse.Namespace) -> int:
@@ -357,13 +378,17 @@ def run_ordered_cli(args: argparse.Namespace) -> int:
             return 1
         try:
             try:
-                variables = read_mod(mod_path).variables
+                declared = read_mod(mod_path)
+                variables, varobs = declared.variables, getattr(declared._dag, "varobs", None) or ()
             except Exception:                            # The inspection below says what is wrong.
-                variables = ()
+                variables, varobs = (), ()
             data_df = _read_observations(data_path, variables)
         except Exception as exc:
             sys.stderr.write(f"Error reading data file '{data_path}': {exc}\n")
             return 2
+        if empty := _empty_series(data_path, data_df, varobs):
+            sys.stderr.write(empty)
+            return 1
 
     macro_limit = int(getattr(args, "macro_limit", 100000))
     try:
@@ -434,6 +459,7 @@ def run_ordered_cli(args: argparse.Namespace) -> int:
             payload = {
                 "model": mod_path.name,
                 "status": "failed",
+                "error": str(exc),
                 "source_hashes": dict(model.source_hashes),
                 "commands_executed": list(exc.results.commands_executed),
                 "invocations": _serialize_invocations(exc.results),
@@ -700,6 +726,9 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
             needed = " It needs one numeric column for each series in varobs." if linear._varobs else ""
             sys.stderr.write(f"Error: '{decomp_path}' cannot be used for the shock decomposition. "
                              f"{problem}.{needed}\n")
+            return 1
+        if empty := _empty_series(decomp_path, data_df, linear._varobs or ()):
+            sys.stderr.write(empty)
             return 1
 
     status = 0

@@ -487,7 +487,8 @@ else:
 
 Once a numerical command starts, a failure raises `ModExecutionError` with
 `.report` and `.results`. Completed entries and the failed entry remain
-available. A failed PF result is retained when the solver returned one; a
+available. A parameter assignment or a block that fails between two commands
+raises it too, and the message names its line. A failed PF result is retained when the solver returned one; a
 failed static solve need not have a numerical result. This deliberately
 impossible real-valued static equation demonstrates the distinction:
 

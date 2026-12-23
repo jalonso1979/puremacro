@@ -232,8 +232,10 @@ def _frame_from_tabular_payload(payload: Any, *, source_name: str = "data") -> A
 def _read_bounded_csv(path: Path, *, param_name: str = "data_path") -> Any:
     import pandas as pd
 
+    from puremacro._csv import read_named_columns
+
     try:
-        df = pd.read_csv(path, nrows=_MAX_TABLE_ROWS + 1)
+        df = read_named_columns(path, nrows=_MAX_TABLE_ROWS + 1)
     except pd.errors.EmptyDataError as exc:
         raise ValueError(f"{param_name} CSV file is empty") from exc
     if len(df) > _MAX_TABLE_ROWS:

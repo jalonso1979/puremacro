@@ -258,11 +258,11 @@ _OBSERVED = pd.DataFrame({"y": [0.0, 0.745, 0.391, -1.2], "z": [0.0, 0.105, 0.41
                          index=pd.Index(["2005Q1", "2005Q2", "2005Q3", "2005Q4"], name="date"))
 
 
-def _decompose(tmp_path: Path, data: pd.DataFrame, *options: str, index: bool = True,
+def _decompose(tmp_path: Path, data: pd.DataFrame | str, *options: str, index: bool = True,
                text: str = _TWO_SHOCKS) -> int:
     ordered = "--data" in options
     (tmp_path / "two.mod").write_text(text + ("shock_decomposition y z;" if ordered else ""), encoding="utf-8")
-    data.to_csv(tmp_path / "data.csv", index=index)
+    (tmp_path / "data.csv").write_text(data if isinstance(data, str) else data.to_csv(index=index), encoding="utf-8")
     route = [str(tmp_path / "two.mod"), *(options or ("--shock-decomp",)), str(tmp_path / "data.csv")]
     return run_cli([*(["execute"] if ordered else []), *route, "--outdir", str(tmp_path / "out"), "--quiet"])
 
@@ -275,10 +275,19 @@ def _table(tmp_path: Path) -> pd.DataFrame:
 
 
 @pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+@pytest.mark.parametrize("ending", ["", ","])
 @pytest.mark.parametrize("index", [True, False])
-def test_cli_first_column_is_a_series_when_it_names_a_variable(tmp_path: Path, option: str, index: bool):
-    """Without a date column the first series used to become the row labels."""
-    assert _decompose(tmp_path, _OBSERVED, option, index=index) == 0
+def test_cli_first_column_is_a_series_when_it_names_a_variable(tmp_path: Path, option: str, index: bool, ending: str,
+                                                               capsys):
+    """Without a date column the first series used to become the row labels.
+
+    The same happened, with every name moved to the next series, when the
+    lines end in a comma that the header does not have.
+    """
+    header, *lines = _OBSERVED.to_csv(index=index).splitlines()
+    text = "\n".join([header, *(line + ending for line in lines)]) + "\n"
+    assert _decompose(tmp_path, text, option) == 0
+    assert not capsys.readouterr().err
     table = _table(tmp_path)
     y, z = _OBSERVED["y"].to_numpy(), _OBSERVED["z"].to_numpy()
     np.testing.assert_allclose(table.loc["y", "ea"].astype(float), y - z, atol=2e-6)
@@ -303,6 +312,53 @@ def test_cli_decomposition_stops_without_an_observed_series(tmp_path: Path, opti
     assert _decompose(tmp_path, _OBSERVED[["z"]], option) == 1
     assert "['y']" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+def test_cli_reads_the_row_names_that_have_no_header(tmp_path: Path, option: str, capsys):
+    """A file written by write.table in R, or with the header of the dates missing."""
+    lines = _OBSERVED.to_csv().splitlines()
+    assert _decompose(tmp_path, "\n".join(["y,z", *lines[1:]]) + "\n", option) == 0
+    assert "The first one is read as the name of the row" in capsys.readouterr().err
+    table = _table(tmp_path)
+    np.testing.assert_allclose(table.loc["y", "ea"].astype(float), _OBSERVED["y"] - _OBSERVED["z"], atol=2e-6)
+    assert list(table.loc["y", "period"]) == list(_OBSERVED.index)
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+@pytest.mark.parametrize("text", ["date,y,z\n2005Q1,0.0,0.0,a note\n2005Q2,0.745,0.105\n",
+                                  "y,z\n0,0,0,0\n0,745,0,105\n"])
+def test_cli_stops_when_values_have_no_name(tmp_path: Path, option: str, text: str, capsys):
+    """One line with a note, or decimal commas: no reading of the names is safe."""
+    assert _decompose(tmp_path, text, option) == 2
+    assert "Line 2 of 'data.csv' has 4 values" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+def test_cli_stops_when_an_observed_series_is_empty(tmp_path: Path, option: str, capsys):
+    assert _decompose(tmp_path, _OBSERVED.assign(z=np.nan), option) == 1
+    assert "has no number for z" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    # A few missing values are not a reason to stop, nor an empty column that varobs does not list.
+    data = _OBSERVED.assign(z=[0.0, np.nan, 0.414, 0.3], x=np.nan)
+    assert _decompose(tmp_path, data, option) == 0
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+@pytest.mark.parametrize("header", ["variable", "ea", "actual"])
+def test_cli_decomposition_table_with_a_label_that_is_already_a_column(tmp_path: Path, option: str, header: str):
+    assert _decompose(tmp_path, _OBSERVED.rename_axis(header), option) == 0
+    table = _table(tmp_path)
+    assert list(table.loc["y", "period"]) == list(_OBSERVED.index)
+    np.testing.assert_allclose(table.loc["y", "ea"].astype(float), _OBSERVED["y"] - _OBSERVED["z"], atol=2e-6)
+
+
+def test_cli_decomposition_table_of_a_shock_called_variable(tmp_path: Path):
+    text = _TWO_SHOCKS.replace("ea", "variable").replace("eb", "period")
+    assert _decompose(tmp_path, _OBSERVED.rename_axis("variable"), "--shock-decomp", text=text) == 0
+    lines = (tmp_path / "out" / "shock_decomposition.md").read_text(encoding="utf-8").splitlines()
+    assert [name.strip() for name in lines[0].strip("|").split("|")][:4] == ["series", "date", "variable", "period"]
 
 
 def test_cli_decomposition_of_a_second_order_run_is_the_linear_one(tmp_path: Path):
@@ -339,6 +395,32 @@ def test_cli_exit_codes_of_the_options(tmp_path: Path, monkeypatch: pytest.Monke
         assert "singular" in capsys.readouterr().err
         assert (tmp_path / "out" / "irfs.csv").is_file()
         assert (tmp_path / "out" / saved).is_file()
+
+
+@pytest.mark.parametrize("statement,said", [
+    ("r = 0.5/(s - 1);", "r = 0.5/(s - 1); failed: float division by zero"),
+    ("r = log(s - 2);", "r = log(s - 2); failed: "),
+    ("initval; y = 1/(s - 1); end;", "initval failed: "),
+])
+def test_cli_failure_between_two_commands_names_the_line(tmp_path: Path, statement: str, said: str, capsys):
+    """The commands before it are kept, and the code is that of a numerical failure."""
+    import json
+
+    from puremacro.dsge import ModExecutionError, read_mod
+
+    path, out = tmp_path / "sweep.mod", tmp_path / "out"
+    path.write_text("var y; varexo e; parameters r s; r = 0.9; s = 1;\nmodel; y = r*y(-1) + e; end;\n"
+                    "steady; shocks; var e; periods 1; values 0.1; end;\nsimul(periods=3);\n"
+                    f"{statement}\nsimul(periods=3);\n", encoding="utf-8")
+    assert run_cli(["execute", str(path), "--outdir", str(out), "--quiet"]) == 3
+    assert f"sweep.mod:5: {said}" in capsys.readouterr().err
+    summary = json.loads((out / "command_summary.json").read_text(encoding="utf-8"))
+    assert summary["status"] == "failed" and summary["commands_executed"] == ["steady", "simul"]
+    assert f"sweep.mod:5: {said}" in summary["error"]
+    with pytest.raises(ModExecutionError, match="sweep.mod:5: ") as caught:
+        read_mod(path).execute_mod_commands()
+    path_of_y = caught.value.results.perfect_foresight.path["y"]
+    np.testing.assert_allclose(path_of_y, 0.1 * 0.9 ** np.arange(3), atol=1e-12)
 
 
 def test_shock_decomposition_command_uses_the_observables_of_the_smoother():

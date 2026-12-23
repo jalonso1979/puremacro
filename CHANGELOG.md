@@ -281,6 +281,12 @@ which a result was wrong and the condition under which it stands.
   message. `--shock-decomp` now stops if the file lacks a series of `varobs`.
   The tables have a row for each variable and date, with the name of the
   variable; they used to show the first variable only and did not name it.
+- A CSV whose lines end in a comma that the header does not have keeps each value
+  under its own name in `puremacro-dynare`, `puremacro` and `puremacro-mcp`. Each
+  column received the values of the next one, without a message. A line with
+  other values that have no name stops the program with the number of the line.
+  `puremacro-dynare` also stops, with exit code 1, when a series of `varobs` has
+  no number in the file.
 - `--shock-decomp` and the command `shock_decomposition` of a `.mod` file ignore
   data columns that are not in `varobs`, as Dynare does. They used every column
   named after a variable of the model as an observed series, so the
@@ -291,6 +297,12 @@ which a result was wrong and the condition under which it stands.
   returned 0. With `--order`, `--irf` or `--steady-only`, a steady state that
   does not converge returns 3 with "Error solving model" instead of 2 with
   "Error parsing model".
+- When a parameter assignment or a block such as `initval` fails between two
+  commands of a `.mod` file, for example with a division by zero,
+  `execute_mod_commands` raises `ModExecutionError` with the file and the line,
+  and `error.results` has the results of the commands before it. It raised
+  `ZeroDivisionError` or `ValueError` without them. `puremacro-dynare` returns 3
+  in every such case, and `command_summary.json` has the message in `error`.
 - `prefilter=True` warns when the data are not demeaned, and says how to demean
   around a trend when `observation_trends` is also given. Grouped decompositions
   stay finite with missing data.
