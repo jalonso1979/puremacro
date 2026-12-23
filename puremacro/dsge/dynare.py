@@ -651,7 +651,7 @@ def build_dynare(
 
     # 4. Klein QZ on the stacked system z_t = [s_{t-1}; y_t]
     state_idx = [variables.index(v) for v in states_tuple]
-    A_klein, B_klein, C_klein, sol_full, F_full, L_full, resid = _solve_balanced_lead_lag(
+    A_klein, B_klein, C_klein, sol_full, F_full, L_full = _solve_lead_lag_system(
         A_plus, A_0, A_minus, B_u, state_idx, strict=strict, qz_criterium=qz_criterium,
     )
 
@@ -662,13 +662,6 @@ def build_dynare(
         N = L_full[state_idx]
         F = F_full[ctrl_idx]
         L = L_full[ctrl_idx]
-        if resid > 1e-6:
-            raise ModelError(
-                f"the QZ solution does not satisfy the model's own equilibrium "
-                f"conditions (relative residual {resid:.2e}); the pencil is probably "
-                "numerically singular. Check the model for redundant or "
-                "inconsistent equations."
-            )
     else:
         G = np.zeros((n_s, n_s))
         N = np.zeros((n_s, n_shocks))

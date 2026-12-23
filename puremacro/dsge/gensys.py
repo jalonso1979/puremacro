@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ._qz import ordqz_sorted, _check_regular
+from ._qz import _check_regular, _largest_coefficient_scales, ordqz_sorted
 
 
 @dataclass(frozen=True)
@@ -53,20 +53,29 @@ class GensysSolution:
     eigenvalues: np.ndarray
 
 
+# Rounding of the decomposition in a block of the rotated errors, whose columns have length
+# one in the whole system, and in the effect of a shock on the explosive roots.
+_ROUNDING = 1e-13
+_NO_EFFECT = 1e-9
+
+
 def _truncated_svd(M: np.ndarray, tol: float):
     """SVD of ``M`` truncated at ``tol`` *relative* to its largest singular
     value, returned as ``(U_k, s_k, V_k)`` with ``M ≈ U_k diag(s_k) V_k^H``.
 
     Sims's ``gensys.m`` truncates at an absolute ``1e-6``, which makes the
     existence/uniqueness verdict depend on the units the model is written in.
-    Scaling by ``s.max()`` makes the same test scale-invariant.
+    Scaling by ``s.max()`` makes the same test scale-invariant. A block that is
+    zero up to rounding has no rank, although its rounding error is as large as
+    itself: ``M`` is a block of a rotation of columns of length one, so singular
+    values below ``_ROUNDING`` are not counted.
     """
     if M.size == 0:
         return (np.zeros((M.shape[0], 0), dtype=complex),
                 np.zeros(0),
                 np.zeros((M.shape[1], 0), dtype=complex))
     U, s, Vh = np.linalg.svd(M)
-    k = int(np.sum(s > tol * s.max())) if s.max() > 0 else 0
+    k = int(np.sum(s > max(tol * s.max(), _ROUNDING)))
     return U[:, :k], s[:k], Vh.conj().T[:, :k]
 
 
@@ -77,7 +86,7 @@ def gensys(
     Pi: np.ndarray,
     *,
     div: float = 1.0 + 1e-8,
-    tol: float = 1e-6,
+    tol: float = 1e-12,
     qz_criterium: float | None = None,
 ) -> GensysSolution:
     """Sims (2002) gensys — QZ solution for Γ_0 z = Γ_1 z_{-1} + Ψ ε + Π η.
@@ -93,7 +102,10 @@ def gensys(
     tol    : relative truncation tolerance for the rank decisions inside the
              existence and uniqueness tests (Sims's ``realsmall``, here
              applied relative to the largest singular value rather than
-             absolutely, so the verdict does not depend on the model's units).
+             absolutely). Values that are only the rounding error of a zero
+             never count. An expected value that matters little in the units
+             of the model has a small singular value too, so a large ``tol``
+             makes the verdict depend on the units.
     qz_criterium : float, optional
              Alias for div (stability threshold). If provided, overrides div.
 
@@ -111,7 +123,8 @@ def gensys(
       that would otherwise excite an unstable mode.
     * ``eu[1] = 1`` (uniqueness) iff every direction of ``Π`` that shows up in
       the *stable* block is already pinned down by the unstable block; a
-      "loose" direction is a sunspot.
+      "loose" direction is a sunspot. There is none exactly when ``Q2 Π`` has
+      the rank of ``Π``.
 
     The root count ``n_eta == n_unstable`` is necessary but not sufficient
     for either, and its failure does not say which one failed. Before 2.5.0
@@ -120,6 +133,11 @@ def gensys(
     many — as non-existence.
 
     ``G`` and ``Impact`` are returned as zeros unless ``eu == (1, 1)``.
+
+    The equations and variables are first brought to comparable units. Units up to
+    about ``1e5`` times larger or smaller than those then change neither the
+    verdict nor the first five digits of the rule. Write a model with larger
+    differences in other units.
 
     Raises
     ------
@@ -139,6 +157,16 @@ def gensys(
 
     if qz_criterium is not None:
         div = float(qz_criterium)
+
+    # The decomposition and the rank tests need equations and variables in
+    # comparable units, as in klein_solve, and expectation errors of length one.
+    rows, cols = _largest_coefficient_scales(Gamma0, Gamma1)
+    if rows is not None and cols is not None:
+        Gamma0 = rows[:, None] * Gamma0 * cols
+        Gamma1 = rows[:, None] * Gamma1 * cols
+        Psi, Pi = rows[:, None] * Psi, rows[:, None] * Pi
+    length = np.linalg.norm(Pi, axis=0)
+    Pi = Pi / np.where(length > 0.0, length, 1.0)
 
     # Generalised Schur decomposition of (Γ_0, Γ_1):
     # Γ_0 = Q S Z^H,   Γ_1 = Q T Z^H
@@ -198,28 +226,28 @@ def gensys(
     # A solution EXISTS iff Q2 Psi lies in col(Q2 Pi), so that the expectation
     # errors can absorb every shock. It is UNIQUE iff no direction of Pi that
     # appears in the stable block is left free once the unstable block has
-    # been satisfied — Sims's "loose endogenous errors" test.
+    # been satisfied — Sims's "loose endogenous errors" test. A direction v with
+    # Q2 Pi v = 0 is loose unless Pi v = 0, because Q does not change its length,
+    # so none is loose iff Q2 Pi has the rank of Pi. Comparing ranks needs no
+    # singular vectors, which are inaccurate for small singular values.
     #
     # Both are rank statements, and neither reduces to the Blanchard-Kahn
     # count n_eta == n_unstable: that count can hold while existence fails
     # (a rank-deficient Q2 Pi), and it can fail while a perfectly good — if
     # non-unique — stable solution exists (indeterminacy).
     U_eta, s_eta, V_eta = _truncated_svd(Q2_Pi, tol)
-    _, _, V_eta1 = _truncated_svd(Q1_Pi, tol)
 
     if Q2_Psi.size == 0:
         exists = True
     else:
-        unabsorbed = Q2_Psi - U_eta @ (U_eta.conj().T @ Q2_Psi)
-        norm_q2psi = float(np.linalg.norm(Q2_Psi))
-        exists = bool(np.linalg.norm(unabsorbed) <= tol * max(norm_q2psi, 1e-300))
+        # Shock by shock, so a shock in small units counts as much as the others.
+        # One that does not reach the explosive roots leaves only rounding there.
+        unabsorbed = np.linalg.norm(Q2_Psi - U_eta @ (U_eta.conj().T @ Q2_Psi), axis=0)
+        reach = np.maximum(tol * np.linalg.norm(Q2_Psi, axis=0),
+                           _NO_EFFECT * np.linalg.norm(Psi, axis=0))
+        exists = bool(np.all(unabsorbed <= reach))
 
-    if V_eta1.shape[1] == 0:
-        unique = True
-    else:
-        loose = V_eta1 - V_eta @ (V_eta.conj().T @ V_eta1)
-        # V_eta1's columns are orthonormal, so this norm is already unitless.
-        unique = bool(np.linalg.norm(loose) <= tol * np.sqrt(V_eta1.shape[1]))
+    unique = len(s_eta) == len(_truncated_svd(Pi, tol)[1])
 
     eu = (int(exists), int(exists and unique))
 
@@ -277,6 +305,8 @@ def gensys(
     # inv(S11) applied on the left, via a solve rather than an explicit inverse.
     G = (Z1 @ np.linalg.solve(S11, tmat @ T) @ Z.conj().T).real
     Impact = (Z1 @ np.linalg.solve(S11, tmat @ QH_Psi)).real
+    if cols is not None:
+        G, Impact = cols[:, None] * G / cols, cols[:, None] * Impact
 
     return GensysSolution(
         G=G,

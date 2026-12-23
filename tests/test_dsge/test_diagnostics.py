@@ -138,6 +138,61 @@ def test_check_reports_a_failed_rank_condition_when_the_counts_match(tmp_path):
         assert "rank condition failed" in table.bk_status and verdict in table.bk_status
 
 
+@pytest.mark.parametrize("qz_criterium", [0.999, 1.0, 1.000001, 1.0001, 1.05])
+def test_the_rank_condition_is_checked_at_every_threshold(tmp_path, qz_criterium):
+    """A Taylor rule that is too weak, with demand shocks that explode.
+
+    Dynare 7.2 says "The rank condition is NOT verified". The count of the roots is right for every
+    threshold here, and only the solver's own threshold used to be answered with the rank.
+    """
+    path = tmp_path / "model.mod"
+    path.write_text("""
+        var y pi i a; varexo e; parameters phi; phi = 0.8;
+        model(linear);
+        y = y(+1) - (i - pi(+1)) + a;
+        pi = 0.99*pi(+1) + 0.1*y;
+        i = phi*pi;
+        a = 1.2*a(-1) + e;
+        end; shocks; var e; stderr 1; end;
+    """)
+    table = dsge.load_mod(path, strict=False).check(qz_criterium=qz_criterium)
+    assert table.n_explosive == table.n_forward and not table.is_determinate
+    assert "rank condition failed" in table.bk_status and "no stable solution" in table.bk_status
+    path.write_text(path.read_text().replace("phi = 0.8", "phi = 1.5").replace("1.2*a", "0.8*a"))
+    assert dsge.load_mod(path).check(qz_criterium=qz_criterium).is_determinate
+
+
+def test_the_rank_condition_is_checked_where_the_solver_counted_other_roots(tmp_path):
+    # The solver counts the random walk as stable and finds too few explosive roots. At 0.99
+    # the count is right, but no jump offsets the shocks to the walk.
+    path = tmp_path / "model.mod"
+    path.write_text("var pi a; varexo e; model(linear); 0.5*pi = pi(+1) + a; a = a(-1) + e; end; "
+                    "shocks; var e; stderr 1; end;")
+    model = dsge.load_mod(path, strict=False)
+    assert model.solution.eu == (1, 0)
+    table = model.check(qz_criterium=0.99)
+    assert table.n_explosive == table.n_forward and not table.is_determinate
+    assert "no stable solution" in table.bk_status
+
+
+def test_variables_in_very_different_units_do_not_make_the_model_singular():
+    """``y = 0.5 y(-1) + 0.4 E y(+1)`` for eight variables, one of them in units of 1e-8."""
+    n = 8
+    units = np.ones(n)
+    units[3], units[5] = 1e-8, 1e8
+    mix = np.eye(n) + 0.3 * np.triu(np.ones((n, n)), 1)
+
+    def equations(lead, curr, lag, shocks, p):
+        y = [[getattr(x, f"v{i}") / units[i] for i in range(n)] for x in (lead, curr, lag)]
+        gap = [y[1][i] - 0.5 * y[2][i] - 0.4 * y[0][i] - shocks.e for i in range(n)]
+        return [sum(mix[i, j] * gap[j] for j in range(n)) for i in range(n)]
+
+    model = build_dynare(equations, variables=[f"v{i}" for i in range(n)], shocks=["e"], params={},
+                         steady_state=np.zeros(n))
+    assert model.check().is_determinate
+    assert model_diagnostics(model).is_pencil_regular
+
+
 def test_check_unit_roots():
     """check() flags unit roots and reports them in summary."""
     # Growth model with random walk TFP (rho = 1.0)

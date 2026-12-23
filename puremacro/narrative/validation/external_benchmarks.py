@@ -137,7 +137,7 @@ def fetch_caldara_iacoviello_gpr_monthly(
         if cache_path.exists() and not refetch:
             return pd.read_parquet(cache_path)[column]
 
-    raw = pd.read_excel(src_url, timeout=timeout) if False else pd.read_excel(src_url)
+    raw = pd.read_excel(src_url)
     if "month" not in raw.columns or column not in raw.columns:
         raise ValueError(
             f"GPR XLS missing expected columns; got {list(raw.columns)[:5]}..."

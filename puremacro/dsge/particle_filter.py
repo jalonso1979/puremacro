@@ -28,6 +28,7 @@ import pandas as pd
 import scipy.linalg
 import scipy.special
 
+from puremacro.dsge._moments import _state_covariance
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 from typing import TYPE_CHECKING
@@ -1050,10 +1051,8 @@ def particle_filter(
             x1 = init_states[:n_particles, :n_x].copy()
     elif init_states == "stationary" and n_x > 0:
         # Solve discrete Lyapunov for first-order stationary state covariance
-        NQNT = N @ Q @ N.T
         try:
-            P_stat = scipy.linalg.solve_discrete_lyapunov(G, NQNT)
-            P_stat = 0.5 * (P_stat + P_stat.T)
+            P_stat = _state_covariance(G, N, Q)
             # Clip negative eigenvalues
             eigvals, eigvecs = np.linalg.eigh(P_stat)
             P_stat = eigvecs @ np.diag(np.maximum(1e-12, eigvals)) @ eigvecs.T
@@ -1756,10 +1755,8 @@ def tempered_particle_filter(
         else:
             x1 = init_states[:n_particles, :n_x].copy()
     elif init_states == "stationary" and n_x > 0:
-        NQNT = N_mat @ Q @ N_mat.T
         try:
-            P_stat = scipy.linalg.solve_discrete_lyapunov(G, NQNT)
-            P_stat = 0.5 * (P_stat + P_stat.T)
+            P_stat = _state_covariance(G, N_mat, Q)
             eigvals, eigvecs = np.linalg.eigh(P_stat)
             P_stat = eigvecs @ np.diag(np.maximum(1e-12, eigvals)) @ eigvecs.T
             L_P = scipy.linalg.cholesky(P_stat + ridge * np.eye(n_x), lower=True)

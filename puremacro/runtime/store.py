@@ -440,9 +440,10 @@ def _encode_frame(df: pd.DataFrame, *, schema_version=SCHEMA_VERSION) -> tuple[d
 def _decode_values(schema: dict, key: str, arrays) -> pd.Series | pd.Index:
     kind = schema["kind"]
     if kind == "period":
-        return pd.PeriodIndex.from_ordinals(
-            np.asarray(arrays[key]), freq=schema["freq"],
-        )
+        # PeriodIndex.from_ordinals needs pandas 2.2.
+        return pd.PeriodIndex(pd.arrays.PeriodArray(
+            np.asarray(arrays[key], dtype="int64"), dtype=pd.PeriodDtype(schema["freq"]),
+        ))
     if kind == "datetime_tz":
         # The payload is `asi8`, which counts in the dtype's OWN unit, so it
         # has to be read back in that unit. pandas 2 made every timestamp

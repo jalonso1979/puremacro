@@ -301,7 +301,7 @@ def solve_trade_equilibrium_gpu(
                 try:
                     sol_u = la.solve(JT_J + mu * np.eye(n_m), JT_rhs)
                 except Exception:
-                    sol_u = la.lstsq(J_equil, rhs_equil, rcond=1e-12)[0]
+                    sol_u = la.lstsq(J_equil, rhs_equil, cond=1e-12)[0]
 
             delta_m = D_R * sol_u
 

@@ -79,7 +79,30 @@ which a result was wrong and the condition under which it stands.
   leaves rounding, such as `0.3-0.1-0.2`.
 - A shock that feeds an explosive process is reported as "no stable solution"
   also when the count of unstable roots matches. `check()` no longer calls that
-  case a unique equilibrium.
+  case a unique equilibrium, whatever the value of `qz_criterium`, and it no
+  longer calls a model singular because its variables are in very different
+  units.
+- First-order models in which two states move together, such as a stock and its
+  value in the credit cycles of Kiyotaki and Moore (1997), have accurate decision
+  rules, responses, variances and correlations, also with roots close to one. The
+  rules then have large coefficients that offset each other, and the variances of
+  version 7.1.1 could be wrong or negative. The same solution of the covariance
+  equation now starts the filters of estimation, the smoother, OccBin and the
+  particle filters. A warning appears when rounding reaches the fourth digit of a
+  response or a variance, and the moments raise `LinAlgError` when it reaches the
+  first digit, which at order 3 happens with much smaller coefficients.
+- Two results of such models remain inaccurate. The means of second-order
+  solutions can be wrong, and a warning now gives the size of the error in
+  standard deviations. Likelihoods lose digits when the coefficients that offset
+  each other exceed about 1e4: write the model with only one of the two states
+  before you estimate it.
+- `gensys()` returns `eu = (0, 0)` when a shock drives an explosive root that no
+  expectation error offsets. It could return `(1, 1)` with coefficients of 1e16.
+  Its verdict and its rules no longer depend on the units of the equations and
+  variables, up to about 1e5 times larger or smaller than comparable ones. In
+  units about 1e6 apart a coefficient could be half its value, and a model with
+  one stable solution could be reported as having several. The default of `tol`
+  is now 1e-12 instead of 1e-6.
 - Decision rules and theoretical moments at orders 1 to 3 no longer depend on
   the units of the variables. Second- and third-order curvature terms could be
   wrong when variables whose units differ by about 1e4 (order 2) or 1e3 (order
@@ -602,6 +625,14 @@ which a result was wrong and the condition under which it stands.
 - `fit_stochastic_dsa_from_data` warns when it scales down an estimated VAR and
   no longer treats rows on either side of missing data as consecutive.
   `spillover_index` reports missing rows and failed windows.
+
+**Minimum versions of the dependencies**
+
+- With NumPy 1.26, SciPy 1.10 and pandas 2.0, the oldest versions that the
+  package accepts, `conditional_forecast()` and the `conditional_forecast` command
+  of `.mod` files work instead of raising `AttributeError`. So do the dynamic
+  trade solver with SciPy before 1.12, and `bartik` industry shares and reading
+  stored results with a period index with pandas before 2.2.
 
 **Data loaders, tables and pandas versions**
 

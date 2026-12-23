@@ -47,7 +47,7 @@ from typing import Any, Sequence
 import numpy as np
 import scipy.linalg
 
-from ._moments import _long_run, _state_covariance
+from ._moments import _long_run, _state_covariance, _state_root
 
 MAX_PRUNED_STATE_DIM = 3000
 """Largest augmented state solved by default: 13 states at third order (2574
@@ -99,48 +99,6 @@ def gaussian_moment_tensor(cov: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def _component_sizes(
-    h: dict[str, np.ndarray], e_xfxf: np.ndarray, sigma_u: np.ndarray, e_xs: np.ndarray | None = None
-) -> list[np.ndarray]:
-    """Rough standard deviations of xf and xs, and of xrd if the mean ``e_xs`` of xs is given.
-
-    The augmented state mixes powers of the states, so units that differ by 1e3 between two
-    states differ by 1e9 between two of its entries. Solving the Lyapunov equations in units
-    of these standard deviations makes the moments independent of the units of the model.
-    Only orders of magnitude matter here: the second- and third-order parts are sized as if
-    their forcing terms were white noise of that magnitude. A size is zero only if nothing
-    moves the component.
-    """
-    hx = h["gx"]
-    s_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
-
-    def spread(forcing: np.ndarray) -> np.ndarray:
-        cov = _state_covariance(hx, np.diag(forcing), np.eye(forcing.size))
-        return np.sqrt(np.maximum(np.diag(cov), 0.0))
-
-    abs_h = {k: np.abs(v) for k, v in h.items() if k != "gss"}
-    sd_1 = np.sqrt(np.maximum(np.diag(e_xfxf), 0.0))
-    sd_2 = spread(
-        0.5 * abs_h["gxx"] @ np.kron(sd_1, sd_1)
-        + abs_h["gxu"] @ np.kron(sd_1, s_u)
-        + 0.5 * abs_h["guu"] @ np.kron(s_u, s_u)
-    )
-    if e_xs is None:
-        return [sd_1, sd_2]
-    xx, xu, uu, xs = np.kron(sd_1, sd_1), np.kron(sd_1, s_u), np.kron(s_u, s_u), np.hypot(sd_2, e_xs)
-    sd_3 = spread(
-        abs_h["gxx"] @ np.kron(sd_1, xs)
-        + abs_h["gxu"] @ np.kron(xs, s_u)
-        + abs_h["gxxx"] @ np.kron(xx, sd_1) / 6.0
-        + 0.5 * abs_h["gxxu"] @ np.kron(xx, s_u)
-        + 0.5 * abs_h["gxuu"] @ np.kron(xu, s_u)
-        + abs_h["guuu"] @ np.kron(uu, s_u) / 6.0
-        + 0.5 * abs_h["gxss"] @ sd_1
-        + 0.5 * abs_h["guss"] @ s_u
-    )
-    return [sd_1, sd_2, sd_3]
-
-
 def _blocks(sizes: Sequence[int]) -> list[slice]:
     edges = np.cumsum([0, *sizes])
     return [slice(int(lo), int(hi)) for lo, hi in zip(edges[:-1], edges[1:])]
@@ -180,7 +138,8 @@ def pruned_state_space_order2(
     Returns
     -------
     dict
-        ``A, B, c, C, D, d``, ``Sigma_eps``, ``Var_z``, ``E_z``, the block slices
+        ``A, B, c, C, D, d``, ``Sigma_eps``, ``Var_z``, ``E_z``, ``root_z`` with
+        ``root_z' root_z = Var_z``, the block slices
         ``z_blocks`` / ``eps_blocks``, and ``E_xfxf`` (the covariance of xf) and
         ``E_xs`` (the mean of xs).
     """
@@ -219,11 +178,10 @@ def pruned_state_space_order2(
     c[zb[2]] = np.kron(hu, hu) @ vs
     s_eps = scipy.linalg.block_diag(sigma_u, var_uu, np.kron(e_xfxf, sigma_u))
     if n:
-        sd_1, sd_2 = _component_sizes(h, e_xfxf, sigma_u)
-        var_z = _state_covariance(a, b, s_eps, np.concatenate([sd_1, sd_2, np.kron(sd_1, sd_1)]))
+        root_z = _state_root(a, b, s_eps)
         e_xs = _long_run(hx, 0.5 * h["gxx"] @ vec_s1 + c_xs)
     else:
-        var_z, e_xs = np.zeros((0, 0)), np.zeros(0)
+        root_z, e_xs = np.zeros((0, 0)), np.zeros(0)
     e_z = np.zeros(z_dim)
     e_z[zb[1]] = e_xs
     e_z[zb[2]] = vec_s1
@@ -240,7 +198,7 @@ def pruned_state_space_order2(
 
     return {
         "A": a, "B": b, "c": c, "C": cm, "D": dm, "d": d,
-        "Sigma_eps": s_eps, "Var_z": var_z, "E_z": e_z,
+        "Sigma_eps": s_eps, "Var_z": root_z.T @ root_z, "root_z": root_z, "E_z": e_z,
         "z_blocks": zb, "eps_blocks": eb, "E_xfxf": e_xfxf, "E_xs": e_xs,
     }
 
@@ -275,9 +233,10 @@ def pruned_state_space_order3(
     -------
     dict
         ``A, B, c, C, D, d`` of the centred system, ``Sigma_eps``, ``Var_z``,
-        ``E_z``, the block slices ``z_blocks`` / ``eps_blocks``, the lower-order
-        moments ``E_xfxf`` and ``E_xs``, and ``Var_z2`` (the covariance of the
-        second-order state [xf; xs; xf (x) xf]).
+        ``root_z`` with ``root_z' root_z = Var_z``, ``E_z``, the block slices
+        ``z_blocks`` / ``eps_blocks``, the lower-order moments ``E_xfxf`` and
+        ``E_xs``, and ``Var_z2`` (the covariance of the second-order state
+        [xf; xs; xf (x) xf]).
     """
     n = int(n_x)
     _check_state_dim(n, 3, max_state_dim)
@@ -376,14 +335,7 @@ def pruned_state_space_order3(
     put(5, 5, np.kron(e_xfxf, var_uu))
     put(6, 6, m6u)
 
-    if n:
-        sd_1, sd_2, sd_3 = _component_sizes(h, e_xfxf, sigma_u, e_xs)
-        sd_11 = np.kron(sd_1, sd_1)
-        var_z = _state_covariance(a, b, s_eps, np.concatenate([
-            sd_1, sd_2, sd_11, sd_3, np.kron(sd_1, np.hypot(sd_2, e_xs)), np.kron(sd_11, sd_1),
-        ]))
-    else:
-        var_z = np.zeros((0, 0))
+    root_z = _state_root(a, b, s_eps)
 
     e_z = np.zeros(z_dim)
     e_z[zb[1]] = e_xs
@@ -407,7 +359,7 @@ def pruned_state_space_order3(
 
     return {
         "A": a, "B": b, "c": c, "C": cm, "D": dm, "d": second["d"],
-        "Sigma_eps": s_eps, "Var_z": var_z, "E_z": e_z,
+        "Sigma_eps": s_eps, "Var_z": root_z.T @ root_z, "root_z": root_z, "E_z": e_z,
         "z_blocks": zb, "eps_blocks": eb,
         "E_xfxf": e_xfxf, "E_xs": e_xs, "Var_z2": var_z2,
     }
@@ -416,12 +368,13 @@ def pruned_state_space_order3(
 def _output_moments(ss: dict[str, Any], lags: int) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     """Mean deviation, Gamma_0 and Gamma_1..Gamma_lags of y from a centred pruned system."""
     a, b, cm, dm = ss["A"], ss["B"], ss["C"], ss["D"]
-    s_eps, var_z = ss["Sigma_eps"], ss["Var_z"]
+    s_eps, root = ss["Sigma_eps"], ss["root_z"]
+    seen = root @ cm.T
     mean_dev = cm @ ss["E_z"] + ss["d"]
-    gamma_0 = cm @ var_z @ cm.T + dm @ s_eps @ dm.T
+    gamma_0 = seen.T @ seen + dm @ s_eps @ dm.T
     gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
     gammas: list[np.ndarray] = []
-    lagged_state = var_z @ cm.T                   # A^k Var(z) C'
+    lagged_state = root.T @ seen                  # A^k Var(z) C'
     lagged_shock = b @ s_eps @ dm.T               # A^(k-1) B Sigma_eps D'
     for _ in range(int(lags)):
         lagged_state = a @ lagged_state

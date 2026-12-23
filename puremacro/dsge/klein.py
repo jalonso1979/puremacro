@@ -77,6 +77,16 @@ anywhere in the system lets a badly scaled row hide a 33%-of-row-scale
 violation, which is exactly how a LAPACK accuracy loss on an
 ill-conditioned pencil used to be returned as a confident answer.
 
+Coefficients that offset each other
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When two states move together, such as land and its value, the rule can have
+coefficients in the thousands or millions whose effects cancel. The residual of
+the rule, rounded to working precision, is then that rounding times the
+coefficients and says nothing about its accuracy: the rule is corrected with a
+residual computed in twice the working precision, and a residual no larger than
+the rounding of its terms is neither refused nor reported. A ``RuntimeWarning``
+says so when that rounding reaches the fourth digit of a response.
+
 Units
 ~~~~~
 A pencil whose variables are in very different units is decomposed in comparable
@@ -114,6 +124,7 @@ _RESID_ROUNDING = 1e-13  # above this, try the other reading of the units too
 _RESID_FALLBACK = 1e-6   # above this, re-solve F from the Sylvester equation
 _RESID_WARN     = 1e-8   # above this, say so
 _RESID_REFUSE   = 1e-6   # above this after the fallback, refuse to answer
+_ROUNDING_WARN  = 1e-4   # relative rounding error of the responses above which to say so
 
 
 @dataclass(frozen=True)
@@ -139,9 +150,8 @@ class KleinSolution:
         decomposition and each innovation by its largest effect. 0.0 when no
         solution was computed (``eu != (1, 1)``). For a model in Dynare
         timing it refers to the stacked system the decision rules were read
-        from. Callers that need a
-        guarantee can assert on it; ``klein_solve`` itself refuses to return
-        anything above 1e-6.
+        from. ``klein_solve`` refuses to return anything above 1e-6, except when
+        it is only the rounding of large coefficients that offset each other.
     div : float — largest modulus that counted as a stable root (``qz_criterium``).
     """
     G: np.ndarray
@@ -254,6 +264,63 @@ def _solve_F_sylvester(
     return F
 
 
+def _two_sum(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``a + b`` and its rounding error, which is exact (Knuth)."""
+    total = a + b
+    part = total - a
+    return total, (a - (total - part)) + (b - part)
+
+
+def _twice_product(
+    X: np.ndarray, Y: np.ndarray, start: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``X @ Y + start`` in about twice the working precision, as a sum of two matrices.
+
+    Both factors are cut into slices of so few digits that the products of slices are exact
+    (Ozaki, Ogita, Oishi and Rump 2012), and the rounding of their sum is kept.
+    """
+    bits = (53 - max(X.shape[1], 2).bit_length()) // 2
+
+    def slices(rest: np.ndarray, axis: int) -> list[np.ndarray]:
+        cut = []
+        for _ in range(3):
+            top = np.max(np.abs(rest), axis=axis, keepdims=True, initial=0.0)
+            shift = np.ldexp(1.5, np.frexp(top)[1] + 52 - bits)
+            cut.append((rest + shift) - shift)
+            rest = rest - cut[-1]
+        return [*cut, rest]
+
+    left, right = slices(X, 1), slices(Y, 0)
+    high = left[0] @ right[0]
+    low = np.zeros_like(high)
+    if start is not None:
+        high, low = _two_sum(high, start)
+    for i, j in ((0, 1), (1, 0), (1, 1), (0, 2), (2, 0), (1, 2), (2, 1), (0, 3), (3, 0)):
+        high, lost = _two_sum(high, left[i] @ right[j])
+        low = low + lost
+    return _two_sum(high, low)
+
+
+def _violation(
+    A: np.ndarray, B: np.ndarray, F: np.ndarray, X: np.ndarray, target: np.ndarray,
+) -> np.ndarray:
+    """``(A1 + A2 F) X1 - B2 X2 - target`` with ``X = [X1; X2]``, correct although it cancels.
+
+    A policy rule can have coefficients of a million that offset each other for the states
+    the model visits. Their products are then of 1e12, and what working precision leaves of
+    the difference is only the rounding of these terms.
+    """
+    n_pre = F.shape[1]
+    lead = np.any(A[:, n_pre:] != 0.0, axis=0)
+    A2 = A[:, n_pre:][:, lead]
+    ahead, rest = _twice_product(F[lead], X[:n_pre])
+    gap, lost = _twice_product(
+        np.hstack([A[:, :n_pre], A2, -B[:, n_pre:]]), np.vstack([X[:n_pre], ahead, X[n_pre:]]),
+        -target,
+    )
+    return gap + (lost + A2 @ rest)
+
+
 def _newton_step(
     A: np.ndarray, B: np.ndarray, G: np.ndarray, F: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -263,7 +330,10 @@ def _newton_step(
     translating the rules back can enlarge it: between two variables whose only link
     is a coefficient of 1e-12, by as much as 1e12. The errors of this step are
     proportional to the terms of each equation and do not depend on the units of the
-    variables, because neither the residual nor the pivots of the LU factors do.
+    variables, because neither the residual nor the pivots of the LU factors do. The
+    residual is computed in twice the working precision (:func:`_violation`): with large
+    coefficients that offset each other, the step would otherwise add more error than it
+    removes.
 
     With ``M = [A1 + A2 F, -B2]`` the step solves ``M X + [0, A2] X G = -R`` for
     ``X = [dG; dF]``. The series ``X = sum W^k X0 G^k`` converges, since the roots of
@@ -273,25 +343,59 @@ def _newton_step(
     if n_pre == 0:
         return G, F
     A2, B2 = A[:, n_pre:], B[:, n_pre:]
+    lead = np.any(A2 != 0.0, axis=0)
     impact = np.hstack([A[:, :n_pre] + A2 @ F, -B2])
-    residual = impact[:, :n_pre] @ G - B[:, :n_pre] - B2 @ F
-    try:
-        solved = np.linalg.solve(impact, np.hstack([residual, A2]))
-    except np.linalg.LinAlgError:
-        return G, F
-    step = -solved[:, :n_pre]
-    ahead = np.hstack([np.zeros_like(A[:, :n_pre]), -solved[:, n_pre:]])
-    back = G
     with np.errstate(over="ignore", invalid="ignore"):
+        residual = _violation(A, B, F, np.vstack([G, F]), B[:, :n_pre])
+        try:
+            solved = np.linalg.solve(impact, np.hstack([residual, A2[:, lead]]))
+        except np.linalg.LinAlgError:
+            return G, F
+        first, effect = -solved[:, :n_pre], -solved[:, n_pre:]
+        # Only the variables with a lead feed back into the step.
+        step, ahead, back = first[n_pre:][lead], effect[n_pre:][lead], G
         for _ in range(40):
             more = ahead @ step @ back
             step = step + more
             if np.all(np.abs(more) <= 1e-3 * np.abs(step)):
                 break
             ahead, back = ahead @ ahead, back @ back
+        step = first + effect @ (step @ G)
     if not np.all(np.isfinite(step)):
         return G, F
     return G + step[:n_pre], F + step[n_pre:]
+
+
+def _path_violation(
+    A: np.ndarray, B: np.ndarray, G: np.ndarray, F: np.ndarray, rowscale: np.ndarray,
+) -> float:
+    """Largest violation of an equation in the first two periods after a move of one state.
+
+    It is relative to the size of the variables in that period. With coefficients that offset
+    each other, a rule that is right to ten digits can miss the second period by a percent,
+    because what is left of the coefficients by then is much smaller than they are.
+    """
+    rule = np.vstack([G, F])
+    states = np.hstack([np.eye(G.shape[0]), G])
+    with np.errstate(over="ignore", invalid="ignore"):
+        gap = np.abs(_violation(A, B, F, rule, B[:, :G.shape[0]]) @ states) / rowscale
+        size = np.maximum(np.max(np.abs(states), axis=0), np.max(np.abs(rule @ states), axis=0))
+        error = float(np.max(gap / np.where(size > 0.0, size, 1.0), initial=0.0))
+    return error if np.isfinite(error) else float("inf")
+
+
+def _response_rounding(G: np.ndarray, F: np.ndarray) -> float:
+    """Relative rounding error of a response computed as ``x = G x`` period by period.
+
+    The rounding of one period enters the next multiplied by the coefficients, while the
+    response itself only feels what is left after they offset each other.
+    """
+    if G.size == 0:
+        return 0.0
+    rule = np.vstack([G, F])
+    size = np.maximum(np.max(np.abs(G), axis=0), np.max(np.abs(rule @ G), axis=0))
+    rounding = np.max(np.abs(rule) @ (np.abs(G) @ np.abs(G)), axis=0) * np.finfo(float).eps
+    return float(np.max(rounding / np.where(size > 0.0, size, 1.0)))
 
 
 def _stable_path_exists(Q2: np.ndarray, B: np.ndarray, C: np.ndarray, n_pre: int) -> bool:
@@ -436,7 +540,8 @@ def klein_solve(
     ------
     KleinResidualError
         When the computed matrices violate the equilibrium conditions by more
-        than 1e-6 row-scaled, in both the closed-form and the Sylvester path.
+        than 1e-6 row-scaled, in both the closed-form and the Sylvester path,
+        and rounding of large coefficients does not explain it.
         Raised regardless of ``strict``: this is a numerical breakdown, not a
         property of the model, and there is no honest soft answer to give.
     numpy.linalg.LinAlgError
@@ -459,7 +564,7 @@ def klein_solve(
     # rounding of a zero or belongs to a variable in enormous units. The first
     # reading ignores it; the second gives it the same weight as the others, and is
     # tried when the first does not end in a unique solution, correct to rounding.
-    found: list[tuple[KleinSolution, list[str]]] = []
+    found: list[tuple[KleinSolution, list[str], float]] = []
     refused: Exception | None = None
     for reading in (_largest_coefficient_scales(A, B), None):
         scales = reading or _equilibration(A, B, ratio=1.0)
@@ -472,15 +577,15 @@ def klein_solve(
         except (np.linalg.LinAlgError, KleinResidualError) as exc:
             refused, settled = refused or exc, False
         else:
-            latest = found[-1][0]
-            settled = latest.residual <= _RESID_ROUNDING and (balanced or latest.eu == (1, 1))
+            latest, _, unsettled = found[-1]
+            settled = unsettled == 0.0 and (balanced or latest.eu == (1, 1))
         if settled:
             break
     if not found:
         assert refused is not None
         raise refused
-    solution, doubts = min(found, key=lambda pair: (pair[0].eu != (1, 1), pair[0].residual))
-    for message in doubts:
+    solution, messages, _ = min(found, key=lambda item: (item[0].eu != (1, 1), item[2]))
+    for message in messages:
         warnings.warn(message, RuntimeWarning, stacklevel=2)
     return solution
 
@@ -488,25 +593,29 @@ def klein_solve(
 def _solve_in_units(
     A: np.ndarray, B: np.ndarray, C: np.ndarray, n_pre: int,
     scales: tuple[np.ndarray | None, np.ndarray | None], *, strict: bool, div: float,
-) -> tuple[KleinSolution, list[str]]:
-    """Solution with the pencil decomposed as ``rows * (A, B) * cols``, and its warnings."""
-    doubts: list[str] = []
+) -> tuple[KleinSolution, list[str], float]:
+    """Solution with the pencil decomposed as ``rows * (A, B) * cols``, and its warnings.
+
+    The last value is the residual of a rule that is not the rounding of the terms of each
+    equation, and zero when it is. Other units may then give a smaller one.
+    """
+    messages: list[str] = []
+    unsettled = 0.0
     n, n_u = C.shape
     n_fwd = n - n_pre
     rows, cols = scales
-    scaled_A, scaled_B = A, B
     if rows is not None and cols is not None:
-        # The size of an equation has no meaning; the units of the variables do, and
-        # G and F are translated back to them further down.
-        A, B, C = rows[:, None] * A, rows[:, None] * B, rows[:, None] * C
-        scaled_A, scaled_B = A * cols, B * cols
+        # The size of an equation has no meaning; the units of the variables do, and the
+        # rules are translated back to them at the end. The scales are powers of two, so
+        # neither translation rounds anything.
+        A, B, C = rows[:, None] * A * cols, rows[:, None] * B * cols, rows[:, None] * C
 
     # Generalised Schur (QZ): A = Q S Z',  B = Q T Z'
     # We want stable eigenvalues at the top-left. The predicate handed to
     # ordqz here and the one `_select_stable` counts with below are the same
     # expression with the same `div`, on purpose.
     S, T, alpha, beta, Q, Z = ordqz_sorted(
-        scaled_A, scaled_B, lambda a, b: abs(b) < div * abs(a),  # stable first
+        A, B, lambda a, b: abs(b) < div * abs(a),  # stable first
     )
 
     # A diagonal block vanishing in both Schur factors means the pencil is
@@ -581,9 +690,7 @@ def _solve_in_units(
             # model's own equilibrium condition — see
             # tests/test_dsge/test_klein_analytic.py.
             F = (Z21 @ Z11_inv).real
-            if cols is not None:
-                G = cols[:n_pre, None] * G / cols[:n_pre]
-                F = cols[n_pre:, None] * F / cols[:n_pre]
+            decomposed = G, F
             G, F = _newton_step(A, B, G, F)
 
             # Verify the PAIR (G, F) against the condition every solution
@@ -608,14 +715,17 @@ def _solve_in_units(
             # a property of the violated equation at all: on a pencil with
             # a 1e9 entry it let a violation worth 33% of its own row's
             # scale pass as "0.5 < 1500". G itself was never checked.
+            #
+            # A rule whose coefficients are large and offset each other leaves
+            # a residual however exact it is, because it is rounded to working
+            # precision. A residual that is only the rounding of the terms of
+            # the equation says nothing about the rule (`_response_rounding` says
+            # when that rounding matters).
             A1 = A[:, :n_pre]
             A2 = A[:, n_pre:]
             B1 = B[:, :n_pre]
             B2 = B[:, n_pre:]
-            # Both are read in the units of the decomposition: in units far apart,
-            # rounding in a variable measured in billions looks like a violation
-            # in the equation of a rate.
-            rowscale = np.abs(scaled_A).max(axis=1) + np.abs(scaled_B).max(axis=1)
+            rowscale = np.abs(A).max(axis=1) + np.abs(B).max(axis=1)
             rowscale = np.where(rowscale > 0.0, rowscale, 1.0)[:, None]
 
             def _scaled(r: np.ndarray) -> tuple[float, int]:
@@ -629,12 +739,39 @@ def _solve_in_units(
             def _state_resid(F_: np.ndarray) -> tuple[float, int]:
                 if n_pre == 0:
                     return 0.0, 0
-                gap = (A1 + A2 @ F_) @ G - B1 - B2 @ F_
-                return _scaled(gap if cols is None else gap * cols[:n_pre])
+                return _scaled((A1 + A2 @ F_) @ G - B1 - B2 @ F_)
+
+            def _rounding(
+                X: np.ndarray, target: np.ndarray, gap: np.ndarray, unit: np.ndarray,
+            ) -> tuple[bool, bool]:
+                """Whether ``gap = (A1 + A2 F) X1 - B2 X2 - target`` is rounding of its terms.
+
+                The second answer compares it with the ``unit`` of the equation where the terms
+                are themselves rounding, in place of a zero. The rule is then right as well.
+                """
+                terms = (np.abs(A1) + np.abs(A2) @ np.abs(F)) @ np.abs(X[:n_pre])
+                terms += np.abs(B2) @ np.abs(X[n_pre:]) + np.abs(target)
+                gap = np.abs(gap)
+                return (bool(np.all(gap <= 1e-13 * terms)),
+                        bool(np.all(gap <= 1e-13 * np.maximum(terms, unit))))
 
             residual, worst_row = _state_resid(F)
             worst_what = "(A1 + A2 F) G - B1 - B2 F"
-            if residual > _RESID_FALLBACK and n_fwd > 0 and n_pre > 0:
+            doubt = unsettled = 0.0
+            if residual > _RESID_ROUNDING:
+                # More steps help, unless the coefficients are so large that the rounding
+                # of a step exceeds what it corrects.
+                rules = [decomposed, (G, F)]
+                for _ in range(3):
+                    rules.append(_newton_step(A, B, *rules[-1]))
+                errors = [_path_violation(A, B, *rule, rowscale) for rule in rules]
+                G, F = rules[errors.index(min(errors))]
+                residual, worst_row = _state_resid(F)
+                gap = (A1 + A2 @ F) @ G - B1 - B2 @ F
+                if residual > _RESID_ROUNDING:
+                    exact, right = _rounding(np.vstack([G, F]), B1, gap, rowscale)
+                    unsettled, doubt = 0.0 if exact else residual, 0.0 if right else residual
+            if doubt > _RESID_FALLBACK and n_fwd > 0 and n_pre > 0:
                 F_syl = _solve_F_sylvester(A, B, G, n_pre=n_pre)
                 resid_syl, row_syl = _state_resid(F_syl)
                 # lstsq happily returns a least-squares fit to an
@@ -642,6 +779,7 @@ def _solve_in_units(
                 # actually improves matters — and check it either way.
                 if resid_syl < residual:
                     F, residual, worst_row = F_syl, resid_syl, row_syl
+                    doubt = unsettled = resid_syl
 
             # Shock loadings. Collecting the u_t terms of the same
             # substitution (E_t y_{t+1} = F(G x_t + N u_t), so u_{t+1}
@@ -656,42 +794,72 @@ def _solve_in_units(
             # returned L = 0 for the contemporaneous case.
             if n_u > 0:
                 M_shock = np.hstack([A1 + A2 @ F, -B2])
-                try:
-                    NL = np.linalg.solve(M_shock, C)
-                except np.linalg.LinAlgError:
-                    # Singular impact system (redundant equations): the
-                    # least-squares solution is the informative answer.
-                    NL, *_ = np.linalg.lstsq(M_shock, C, rcond=None)
-                N = np.asarray(NL[:n_pre]).real
-                L = np.asarray(NL[n_pre:]).real
+
+                def _loadings(rhs: np.ndarray) -> np.ndarray:
+                    try:
+                        return np.linalg.solve(M_shock, rhs)
+                    except np.linalg.LinAlgError:
+                        # Singular impact system (redundant equations): the
+                        # least-squares solution is the informative answer.
+                        return np.linalg.lstsq(M_shock, rhs, rcond=None)[0]
+
                 # ...and it is only informative if it solves the system,
                 # which lstsq does not promise. Check it too.
                 # Each innovation is measured by its largest effect on an equation.
                 impact = (np.abs(C) / rowscale).max(axis=0)
-                r_shock, row_shock = _scaled(
-                    ((A1 + A2 @ F) @ N - B2 @ L - C) / np.where(impact > 0.0, impact, 1.0)
-                )
-                if r_shock > residual:
-                    residual, worst_row = r_shock, row_shock
+                impact = np.where(impact > 0.0, impact, 1.0)
+
+                NL = _loadings(C)
+                r_shock, row_shock = _scaled((M_shock @ NL - C) / impact)
+                doubt_shock = 0.0
+                if r_shock > _RESID_ROUNDING:
+                    gap = _violation(A, B, F, NL, C)
+                    for _ in range(3):
+                        better = NL - _loadings(gap)
+                        gap_better = _violation(A, B, F, better, C)
+                        if not _scaled(gap_better / impact)[0] < _scaled(gap / impact)[0]:
+                            break
+                        NL, gap = better, gap_better
+                    r_shock, row_shock = _scaled((M_shock @ NL - C) / impact)
+                    if r_shock > _RESID_ROUNDING:
+                        exact, right = _rounding(NL, C, M_shock @ NL - C, rowscale * impact)
+                        unsettled = max(unsettled, 0.0 if exact else r_shock)
+                        doubt_shock = 0.0 if right else r_shock
+                N, L = NL[:n_pre], NL[n_pre:]
+                residual = max(residual, r_shock)
+                if doubt_shock > doubt:
+                    doubt, worst_row = doubt_shock, row_shock
                     worst_what = "(A1 + A2 F) N - B2 L - C"
             else:
                 N = np.zeros((n_pre, 0))
                 L = np.zeros((n_fwd, 0))
 
-            if residual > _RESID_REFUSE:
+            if doubt > _RESID_REFUSE:
                 raise KleinResidualError(
-                    residual, _RESID_REFUSE, worst_row, worst_what,
+                    doubt, _RESID_REFUSE, worst_row, worst_what,
                 )
-            if residual > _RESID_WARN:
-                doubts.append(
+            if doubt > _RESID_WARN:
+                messages.append(
                     f"klein_solve: the returned solution satisfies the model's "
                     f"own equilibrium condition {worst_what} = 0 only to a "
-                    f"row-scaled residual of {residual:.3e}, at equation "
+                    f"row-scaled residual of {doubt:.3e}, at equation "
                     f"{worst_row} — far above the ~1e-15 a well-conditioned "
                     f"pencil achieves. The decision rules are probably "
                     f"accurate to only a few digits. Check the scaling of the "
                     f"model's variables and equations.",
                 )
+            rounding = _response_rounding(G, F)
+            if rounding > _ROUNDING_WARN:
+                messages.append(
+                    f"klein_solve: some decision rules have very large coefficients that offset "
+                    f"each other, so responses, simulations and moments carry a relative rounding "
+                    f"error of about {rounding:.0e}. This happens when two states always move "
+                    f"together, such as a stock and its value. Write the model with only one of "
+                    f"them.",
+                )
+            if cols is not None:
+                G, N = cols[:n_pre, None] * G / cols[:n_pre], cols[:n_pre, None] * N
+                F, L = cols[n_pre:, None] * F / cols[:n_pre], cols[n_pre:, None] * L
 
             # An admitted unit root means G is not stationary: unconditional
             # moments do not exist and any variance decomposition computed
@@ -700,7 +868,7 @@ def _solve_in_units(
             n_unit = int(np.sum((eigvals_sorted >= 1.0 - UNIT_ROOT_TOL)
                                 & (eigvals_sorted < div)))
             if n_unit:
-                doubts.append(
+                messages.append(
                     f"klein_solve: {n_unit} generalised eigenvalue(s) lie in "
                     f"[1 - {UNIT_ROOT_TOL:g}, div={div!r}) and were admitted to "
                     f"the stable block, so the returned state transition G has a "
@@ -717,7 +885,7 @@ def _solve_in_units(
             # graph over the states, so the solution is not unique. Whether there is one
             # at all depends on the shocks: with an explosive process among them no jump
             # keeps the model on a stable path.
-            eu[0] = int(_stable_path_exists(Q[:, n_stable:], scaled_B, C, n_pre))
+            eu[0] = int(_stable_path_exists(Q[:, n_stable:], B, C, n_pre))
             residual = 0.0
             G = np.zeros((n_pre, n_pre))
             F = np.zeros((n_fwd, n_pre))
@@ -727,7 +895,7 @@ def _solve_in_units(
         # Too FEW unstable roots is indeterminacy — stable solutions exist,
         # there is simply a continuum of them — unless a shock reaches an
         # explosive root that no jump offsets. Too many is genuine non-existence.
-        eu[0] = int(n_unstable < n_fwd and _stable_path_exists(Q[:, n_stable:], scaled_B, C, n_pre))
+        eu[0] = int(n_unstable < n_fwd and _stable_path_exists(Q[:, n_stable:], B, C, n_pre))
         residual = 0.0
         G = np.zeros((n_pre, n_pre))
         F = np.zeros((n_fwd, n_pre))
@@ -751,7 +919,7 @@ def _solve_in_units(
         eigenvalues=eigvals_sorted,
         residual=float(residual),
         div=float(div),
-    ), doubts
+    ), messages, unsettled
 
 
 __all__ = [

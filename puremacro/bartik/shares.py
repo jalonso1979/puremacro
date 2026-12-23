@@ -70,6 +70,9 @@ def build_rolling_shares(
     given period_end. Counties whose window-summed employment is zero are also
     dropped (and would otherwise produce NaN shares).
 
+    Column ``qtr`` must hold quarters 1 to 4. Files that also have annual rows, such
+    as the QCEW, need them removed first; otherwise a ``ValueError`` is raised.
+
     Note on zombie counties: Shares may be emitted for a county at period_end
     even if the county has no data *at* period_end itself — the weights are
     historical. Downstream merges on (county_fips, period_end) will therefore
@@ -78,9 +81,15 @@ def build_rolling_shares(
     """
     _assert_suppressed_dtype(industry_panel)
     panel = industry_panel[~industry_panel["suppressed"].astype(bool)].copy()
-    panel["period"] = pd.PeriodIndex.from_fields(
-        year=panel["year"], quarter=panel["qtr"], freq="Q"
-    )
+    quarter = pd.to_numeric(panel["qtr"], errors="coerce")
+    wrong = panel["qtr"][~quarter.isin([1, 2, 3, 4])].unique().tolist()
+    if wrong:
+        raise ValueError(
+            "build_rolling_shares: column 'qtr' must hold quarters 1 to 4, but found "
+            f"{', '.join(map(repr, wrong[:5]))}. Remove the annual rows from the panel first."
+        )
+    quarters = 4 * (panel["year"].astype("int64") - 1970) + quarter.astype("int64") - 1
+    panel["period"] = pd.PeriodIndex(pd.arrays.PeriodArray(quarters.to_numpy(), dtype=pd.PeriodDtype("Q")))
     all_periods = sorted(panel["period"].unique())
 
     frames = []

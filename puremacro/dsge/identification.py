@@ -30,6 +30,7 @@ import pandas as pd
 import scipy.linalg
 
 from puremacro.dsge._estimated_params import EstimatedParams, EstimatedParamSpec
+from puremacro.dsge._moments import _lyapunov_series, _state_covariance
 from puremacro.dsge._qz import solver_threshold
 from puremacro.dsge._results import IdentificationResult
 from puremacro.dsge.klein import BlanchardKahnError, KleinResidualError
@@ -324,8 +325,7 @@ def _compute_moments_psi(
         )
 
     # Discrete Lyapunov solve on state space: Sigma_alpha = T Sigma_alpha T' + R Q R'
-    sigma_alpha = scipy.linalg.solve_discrete_lyapunov(T, R @ Q @ R.T)
-    sigma_alpha = 0.5 * (sigma_alpha + sigma_alpha.T)
+    sigma_alpha = _state_covariance(T, R, Q)
 
     gamma_0 = Z @ sigma_alpha @ Z.T + H
     gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
@@ -1124,8 +1124,7 @@ def _shock_cov_columns(
     q_offset = T.size + R.size
     j1[q_offset: q_offset + n_e * n_e] = dQ.ravel()
 
-    d_sigma = scipy.linalg.solve_discrete_lyapunov(T, R @ dQ @ R.T)
-    d_sigma = 0.5 * (d_sigma + d_sigma.T)
+    d_sigma = _lyapunov_series(T, R @ dQ @ R.T)
     d_gamma_0 = Z @ d_sigma @ Z.T
     d_gamma_0 = 0.5 * (d_gamma_0 + d_gamma_0.T)
     parts = [np.zeros(n_obs), d_gamma_0.ravel()]

@@ -31,7 +31,7 @@ import numpy as np
 import scipy.linalg
 
 from ._moments import (
-    _carried, _LinearSystem, _lyapunov_series, _model_system, _natural_size, _rule_error,
+    _carried, _covariance_root, _early_sizes, _LinearSystem, _model_system, _natural_size, _rule_error,
     _rule_gap, _state_covariance,
 )
 from ._qz import UNIT_ROOT_TOL
@@ -113,15 +113,14 @@ def _state_units(
     then such that its largest effect on the variables that do move is about one.
     """
     hx, hu = g["gx"][:n_x], g["gu"][:n_x]
-    cov = _lyapunov_series(hx, hu @ sigma_u @ hu.T, 5)
-    cov = g["gx"] @ cov @ g["gx"].T + g["gu"] @ sigma_u @ g["gu"].T
-    sizes = np.sqrt(np.abs(np.diag(cov)))
+    moved = _early_sizes(hx, (hu @ _covariance_root(sigma_u)).T, g["gx"])
+    sizes = np.hypot(moved, np.sqrt(np.abs(np.diag(g["gu"] @ sigma_u @ g["gu"].T))))
     if system is None or not np.isfinite(sizes).all():
         return _balance_transition(hx)
     sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
     error = _rule_error(g["gx"], g["gu"], sizes[:n_x], sd_u, sizes, system, levels=levels)
     gap = _rule_gap(g["gx"], g["gu"], sizes[:n_x], sd_u, system)[1]
-    known = sizes > 100.0 * _carried(np.abs(g["gx"]), np.maximum(error, gap))
+    known = sizes > 100.0 * np.maximum(error, _carried(g["gx"], gap))
     units = np.where(known, sizes, 1.0)
     still = np.flatnonzero(~known[:n_x])
     if still.size and known.any():

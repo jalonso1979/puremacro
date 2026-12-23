@@ -90,6 +90,7 @@ import pandas as pd
 import scipy.linalg
 
 from puremacro.dsge._equations import _steady_state_adapter
+from puremacro.dsge._moments import _state_covariance
 from puremacro.dsge._path_inputs import align_shocks
 from puremacro.dsge.build import LinearModel, _Vec, _CSTEP, _FDSTEP
 
@@ -2730,10 +2731,8 @@ def piecewise_kalman_filter(
     # Solve discrete Lyapunov for stationary P_0
     M_0 = A_0_0 + A_p_0 @ P_0
     R_0 = _safe_solve(M_0, -B_u_0)
-    RQR = R_0 @ Q_mat @ R_0.T
     try:
-        P_filt = scipy.linalg.solve_discrete_lyapunov(P_0, RQR)
-        P_filt = 0.5 * (P_filt + P_filt.T)
+        P_filt = _state_covariance(P_0, R_0, Q_mat)
         if not np.all(np.isfinite(P_filt)) or np.any(np.linalg.eigvalsh(P_filt) < -1e-8):
             P_filt = 10.0 * np.eye(n_vars)
     except (np.linalg.LinAlgError, scipy.linalg.LinAlgError, ValueError, Exception):

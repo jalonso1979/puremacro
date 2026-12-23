@@ -169,7 +169,7 @@ def test_units_1e16_apart_are_read_a_second_time():
     """A coefficient of 1e-16 is then a unit and not the rounding of a zero."""
     from puremacro.dsge import klein
 
-    a, b, c, k, rules, impact, units, states, _ = _factored(1997, 8)
+    a, b, c, k, rules, impact, units, states, _ = _factored(2977, 8)
     with pytest.raises((np.linalg.LinAlgError, klein.KleinResidualError)):
         klein._solve_in_units(a, b, c, k, klein._largest_coefficient_scales(a, b),
                               strict=True, div=1 + 1e-8)
@@ -213,3 +213,24 @@ def test_real_reordering_that_lapack_refuses_is_retried_in_complex_arithmetic(mo
     np.testing.assert_allclose(np.abs(beta / alpha), [0.5, 1.2], atol=1e-12)
     np.testing.assert_allclose(q @ s @ z.conj().T, a, atol=1e-12)
     np.testing.assert_allclose(q @ t @ z.conj().T, b, atol=1e-12)
+
+
+def test_the_units_with_the_smaller_residual_are_chosen():
+    # First-order conditions of a planner with three multipliers, in units up to 1e15 apart. Read
+    # in its own units the rule is right, but it leaves a residual of 5e-9 of an equation.
+    A, B, C = np.zeros((8, 8)), np.zeros((8, 8)), np.zeros((8, 1))
+    A[[0, 2, 4], [3, 6, 7]] = -0.2, -0.38, -0.475
+    A[[5, 6, 7], [0, 1, 2]] = 1.0
+    B[0, [0, 3, 4]] = 0.4, -1.0, 1.0
+    B[1, [1, 3, 5]] = 0.5, 1.0, -1.0
+    B[2, [2, 3, 6, 7]] = 0.2 / 0.95, 1.0, -1.0, 1.0
+    B[3, [4, 6]], B[4, 7] = [2.0, 1.0], -1.0
+    B[[5, 6, 7], [3, 5, 6]] = 1.0
+    C[0] = 1.0
+    rows = np.array([1.0, 1.0, 1e-9, 1e6, 1e-9, 1e9, 1e9, 1.0])[:, None]
+    cols = np.array([1e-9, 1e-9, 1.0, 1e-9, 1e6, 1e-9, 1.0, 1.0])
+    first, second = klein_solve(A, B, 3, C), klein_solve(rows * A * cols, rows * B * cols, 3, rows * C)
+    np.testing.assert_allclose(cols[:3, None] * second.G / cols[:3], first.G, atol=1e-12)
+    np.testing.assert_allclose(cols[3:, None] * second.F / cols[:3], first.F, atol=1e-12)
+    np.testing.assert_allclose(cols[3:, None] * second.L, first.L, atol=1e-12)
+    assert max(first.residual, second.residual) < 1e-12
