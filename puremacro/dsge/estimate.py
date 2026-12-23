@@ -40,9 +40,9 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
-import scipy.linalg
 from puremacro.dsge.mode import find_mode as _find_mode
 
+from puremacro.dsge._moments import _state_covariance
 from puremacro.dsge._results import DSGEPosteriorResult
 if TYPE_CHECKING:
     from puremacro.dsge._results import NUTSResult
@@ -91,9 +91,9 @@ _STATIONARITY_TOL = 1e-8
 
 # Exceptions that mean "this parameter draw has no likelihood" in the
 # particle-SMC route: no unique stable solution (BlanchardKahnError,
-# KleinResidualError, the QZ residual check's ModelError), a steady state
-# that cannot be found (SteadyStateError, including StructuralSingularityError),
-# a singular or non-finite linear-algebra step (LinAlgError, ArithmeticError:
+# KleinResidualError), a steady state that cannot be found
+# (SteadyStateError, including StructuralSingularityError), a singular or
+# non-finite linear-algebra step (LinAlgError, ArithmeticError:
 # FloatingPointError, OverflowError, ZeroDivisionError). Such a draw scores
 # -inf; any other exception is a defect, not a draw (see estimate_dsge).
 _PF_DRAW_FAILURES: tuple[type[BaseException], ...] = (
@@ -127,21 +127,10 @@ def _stationary_init(model: StateSpaceModel) -> tuple[np.ndarray, np.ndarray] | 
     if not np.isfinite(rho) or rho > 1.0 - _STATIONARITY_TOL:
         return None, None
 
-    rqr_mat = model.Q if model.R is None else model.R @ model.Q @ model.R.T
-    RQR = np.asarray(rqr_mat, dtype=float)
-    if not np.all(np.isfinite(RQR)):
-        return None, None
+    R = np.eye(m) if model.R is None else np.asarray(model.R, dtype=float)
     try:
-        P0 = scipy.linalg.solve_discrete_lyapunov(T, RQR)
-    except (np.linalg.LinAlgError, scipy.linalg.LinAlgError, ValueError):
-        return None, None
-    P0 = np.asarray(P0, dtype=float)
-    if not np.all(np.isfinite(P0)):
-        return None, None
-    P0 = 0.5 * (P0 + P0.T)
-    resid = float(np.max(np.abs(P0 - T @ P0 @ T.T - RQR)))
-    scale = max(1.0, float(np.max(np.abs(P0))))
-    if resid > 1e-6 * scale:
+        P0 = _state_covariance(T, R, np.asarray(model.Q, dtype=float))
+    except (np.linalg.LinAlgError, ValueError):
         return None, None
 
     c = np.asarray(model.c, dtype=float).ravel()

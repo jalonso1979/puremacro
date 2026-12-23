@@ -99,48 +99,6 @@ def gaussian_moment_tensor(cov: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def _component_sizes(
-    h: dict[str, np.ndarray], e_xfxf: np.ndarray, sigma_u: np.ndarray, e_xs: np.ndarray | None = None
-) -> list[np.ndarray]:
-    """Rough standard deviations of xf and xs, and of xrd if the mean ``e_xs`` of xs is given.
-
-    The augmented state mixes powers of the states, so units that differ by 1e3 between two
-    states differ by 1e9 between two of its entries. Solving the Lyapunov equations in units
-    of these standard deviations makes the moments independent of the units of the model.
-    Only orders of magnitude matter here: the second- and third-order parts are sized as if
-    their forcing terms were white noise of that magnitude. A size is zero only if nothing
-    moves the component.
-    """
-    hx = h["gx"]
-    s_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
-
-    def spread(forcing: np.ndarray) -> np.ndarray:
-        cov = _state_covariance(hx, np.diag(forcing), np.eye(forcing.size))
-        return np.sqrt(np.maximum(np.diag(cov), 0.0))
-
-    abs_h = {k: np.abs(v) for k, v in h.items() if k != "gss"}
-    sd_1 = np.sqrt(np.maximum(np.diag(e_xfxf), 0.0))
-    sd_2 = spread(
-        0.5 * abs_h["gxx"] @ np.kron(sd_1, sd_1)
-        + abs_h["gxu"] @ np.kron(sd_1, s_u)
-        + 0.5 * abs_h["guu"] @ np.kron(s_u, s_u)
-    )
-    if e_xs is None:
-        return [sd_1, sd_2]
-    xx, xu, uu, xs = np.kron(sd_1, sd_1), np.kron(sd_1, s_u), np.kron(s_u, s_u), np.hypot(sd_2, e_xs)
-    sd_3 = spread(
-        abs_h["gxx"] @ np.kron(sd_1, xs)
-        + abs_h["gxu"] @ np.kron(xs, s_u)
-        + abs_h["gxxx"] @ np.kron(xx, sd_1) / 6.0
-        + 0.5 * abs_h["gxxu"] @ np.kron(xx, s_u)
-        + 0.5 * abs_h["gxuu"] @ np.kron(xu, s_u)
-        + abs_h["guuu"] @ np.kron(uu, s_u) / 6.0
-        + 0.5 * abs_h["gxss"] @ sd_1
-        + 0.5 * abs_h["guss"] @ s_u
-    )
-    return [sd_1, sd_2, sd_3]
-
-
 def _blocks(sizes: Sequence[int]) -> list[slice]:
     edges = np.cumsum([0, *sizes])
     return [slice(int(lo), int(hi)) for lo, hi in zip(edges[:-1], edges[1:])]
@@ -219,8 +177,7 @@ def pruned_state_space_order2(
     c[zb[2]] = np.kron(hu, hu) @ vs
     s_eps = scipy.linalg.block_diag(sigma_u, var_uu, np.kron(e_xfxf, sigma_u))
     if n:
-        sd_1, sd_2 = _component_sizes(h, e_xfxf, sigma_u)
-        var_z = _state_covariance(a, b, s_eps, np.concatenate([sd_1, sd_2, np.kron(sd_1, sd_1)]))
+        var_z = _state_covariance(a, b, s_eps)
         e_xs = _long_run(hx, 0.5 * h["gxx"] @ vec_s1 + c_xs)
     else:
         var_z, e_xs = np.zeros((0, 0)), np.zeros(0)
@@ -377,11 +334,7 @@ def pruned_state_space_order3(
     put(6, 6, m6u)
 
     if n:
-        sd_1, sd_2, sd_3 = _component_sizes(h, e_xfxf, sigma_u, e_xs)
-        sd_11 = np.kron(sd_1, sd_1)
-        var_z = _state_covariance(a, b, s_eps, np.concatenate([
-            sd_1, sd_2, sd_11, sd_3, np.kron(sd_1, np.hypot(sd_2, e_xs)), np.kron(sd_11, sd_1),
-        ]))
+        var_z = _state_covariance(a, b, s_eps)
     else:
         var_z = np.zeros((0, 0))
 

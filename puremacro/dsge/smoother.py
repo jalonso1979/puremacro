@@ -42,6 +42,7 @@ import pandas as pd
 import scipy.linalg
 
 from puremacro._warnings import _caller_stacklevel
+from puremacro.dsge._moments import _state_covariance
 from puremacro.dsge._results import DSGEForecastResult, SmootherResult
 from puremacro.dsge.observation import make_state_space_from_varobs
 from puremacro.state_space import (
@@ -195,9 +196,7 @@ def _diffuse_start(ssm: StateSpaceModel, a0=None) -> _FilterStart:
     mean = np.zeros(m)
     if n_d < m:
         S22 = S[n_d:, n_d:]
-        RQR = (R @ ssm.Q @ R.T)[n_d:, n_d:]
-        P22 = scipy.linalg.solve_discrete_lyapunov(S22, RQR)
-        P[n_d:, n_d:] = 0.5 * (P22 + P22.T)
+        P[n_d:, n_d:] = _state_covariance(S22, R[n_d:], ssm.Q)
         mean[n_d:] = np.linalg.solve(np.eye(m - n_d) - S22, c[n_d:])
     if a0 is not None:
         mean = U.T @ np.asarray(a0, dtype=float)

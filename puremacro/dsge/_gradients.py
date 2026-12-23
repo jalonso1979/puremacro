@@ -22,7 +22,7 @@ Mathematical Foundations
 2. Stationary Unconditional Covariance Sensitivity:
    Differentiating the discrete Lyapunov equation P_0 = T P_0 T' + R Q R':
        \frac{\partial P_0}{\partial \theta_j} - T \frac{\partial P_0}{\partial \theta_j} T' = \frac{\partial T}{\partial \theta_j} P_0 T' + T P_0 (\frac{\partial T}{\partial \theta_j})' + \frac{\partial (R Q R')}{\partial \theta_j}
-   solved via scipy.linalg.solve_discrete_lyapunov.
+   summed as the moments of a solved model are.
 
 3. Single-Pass Forward Kalman Score Recursion:
    For observations y_t with forecast errors v_t = y_t - Z a_{t|t-1} - d and covariances F_t = Z P_{t|t-1} Z' + H:
@@ -41,6 +41,7 @@ import numpy as np
 import pandas as pd
 import scipy.linalg
 
+from puremacro.dsge._moments import _lyapunov_series, _state_covariance
 from puremacro.dsge.priors import grad_log_prior, log_prior
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 from puremacro.state_space import StateSpaceModel, _innovation_factor
@@ -368,12 +369,12 @@ def kalman_score(
 
     # Initial unconditional covariance P0 and mean a0
     RQR = R_mat @ Q_mat @ R_mat.T
+    stationary = P0 is None
     if P0 is None:
         try:
-            P_curr = scipy.linalg.solve_discrete_lyapunov(T_mat, RQR)
-            P_curr = 0.5 * (P_curr + P_curr.T)
-        except (np.linalg.LinAlgError, scipy.linalg.LinAlgError, ValueError, Exception):
-            P_curr = np.eye(m) * 1e6
+            P_curr = _state_covariance(T_mat, R_mat, Q_mat)
+        except (np.linalg.LinAlgError, ValueError):
+            P_curr, stationary = np.eye(m) * 1e6, False
     else:
         P_curr = np.asarray(P0, dtype=float).copy()
 
@@ -406,7 +407,7 @@ def kalman_score(
 
         if s.dP0 is not None:
             dP_curr[j] = np.asarray(s.dP0, dtype=float).copy()
-        elif P0 is None:
+        elif stationary:
             # Differentiate Lyapunov equation: dP0 - T dP0 T' = dT P0 T' + T P0 dT' + d(RQR)
             dRQR = (
                 s.dR @ Q_mat @ R_mat.T
@@ -414,11 +415,7 @@ def kalman_score(
                 + R_mat @ Q_mat @ s.dR.T
             )
             rhs_dP = s.dT @ P_curr @ T_mat.T + T_mat @ P_curr @ s.dT.T + dRQR
-            try:
-                dP_sol = scipy.linalg.solve_discrete_lyapunov(T_mat, rhs_dP)
-                dP_curr[j] = 0.5 * (dP_sol + dP_sol.T)
-            except (np.linalg.LinAlgError, scipy.linalg.LinAlgError, ValueError, Exception):
-                dP_curr[j] = np.zeros((m, m))
+            dP_curr[j] = _lyapunov_series(T_mat, rhs_dP)
 
     log2pi = math.log(2.0 * math.pi)
     loglik = 0.0
@@ -984,9 +981,7 @@ class ScoreDiagnosticsResult:
                 p[nm] = val0 + delta
                 ssm = ssm_func(p)
                 from puremacro.state_space import kalman_filter
-                R = np.asarray(ssm.R, dtype=float)
-                RQR = R @ ssm.Q @ R.T
-                P0 = scipy.linalg.solve_discrete_lyapunov(ssm.T, RQR)
+                P0 = _state_covariance(ssm.T, np.asarray(ssm.R, dtype=float), ssm.Q)
                 a0 = np.linalg.solve(np.eye(ssm.T.shape[0]) - ssm.T, np.asarray(ssm.c, dtype=float))
                 out = kalman_filter(y, ssm, a0=a0, P0=P0)
                 return float(out["loglik"])

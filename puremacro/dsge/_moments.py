@@ -63,32 +63,6 @@ class ZeroVarianceWarning(UserWarning):
     variance shares are undefined (reported as NaN)."""
 
 
-def _discrete_lyapunov_solver(a: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
-    """``q -> x`` with ``x = a x a' + q``, factorizing ``a`` once for several ``q``.
-
-    The methods are those of :func:`scipy.linalg.solve_discrete_lyapunov`: a dense solve for
-    small systems, and otherwise the bilinear transform ``b = (a + I)^{-1} (a - I)``, which
-    turns the equation into ``b x + x b' = -2 (a + I)^{-1} q (a + I)^{-T}``, solved in the
-    Schur basis of ``b`` (Bartels and Stewart 1972).
-    """
-    n = a.shape[0]
-    if n < 10:
-        return lambda q: scipy.linalg.solve_discrete_lyapunov(a, q, method="direct")
-    eye = np.eye(n)
-    inverse = scipy.linalg.inv(a + eye)
-    t, u = scipy.linalg.schur(inverse @ (a - eye), output="real")
-    left = u.T @ inverse
-    trsyl = scipy.linalg.get_lapack_funcs("trsyl", (t, t))
-
-    def solve(q: np.ndarray) -> np.ndarray:
-        y, scale, info = trsyl(t, t, -2.0 * (left @ q @ left.T), tranb="T")
-        if info < 0:
-            raise ValueError(f"LAPACK trsyl: illegal value in argument {-info}")
-        return u @ (y * scale) @ u.T
-
-    return solve
-
-
 def _lyapunov_error(a: np.ndarray, q: np.ndarray, x: np.ndarray, moved: np.ndarray) -> float:
     """Largest residual of ``x = a x a' + q`` relative to the terms of its own equation.
 
@@ -136,21 +110,33 @@ def _state_sizes(a: np.ndarray, q: np.ndarray) -> np.ndarray:
     return np.sqrt(np.abs(np.diag(_lyapunov_series(a, q, 5))))
 
 
-def _state_covariance(
-    a: np.ndarray, b: np.ndarray, sigma: np.ndarray, sizes: np.ndarray | None = None
-) -> np.ndarray:
-    """Covariance of ``x_t = a x_{t-1} + b e_t`` with a stable ``a`` and ``Var(e) = sigma``.
+def _covariance_root(sigma: np.ndarray) -> np.ndarray:
+    """``r`` with ``r r' = sigma`` for a covariance that may be singular, in any units."""
+    size = np.sqrt(np.maximum(np.diag(sigma), 0.0))
+    unit = np.where(size > 0.0, size, 1.0)
+    roots, vectors = np.linalg.eigh(sigma / unit[:, None] / unit)
+    return size[:, None] * vectors * np.sqrt(np.maximum(roots, 0.0))
 
-    It solves ``X = a X a' + b sigma b'``. The unknowns can differ by many orders of magnitude
-    (capital in millions next to an interest rate), and SciPy's solvers then lose every digit of
-    the small ones. The equation is solved for ``X / (sizes sizes')``, where ``sizes`` are rough
-    standard deviations of the states, zero for a state that nothing moves; by default the
-    :func:`_state_sizes`. A refinement step removes a residual that is larger than rounding
-    error.
 
-    The result is judged entry by entry (:func:`_lyapunov_error`). A solution that fails is
-    computed again as a series, which needs no scale, and ``LinAlgError`` is raised if that
-    does not solve the equation either.
+def _state_covariance(a: np.ndarray, b: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+    """Covariance of ``x_t = a x_{t-1} + b e_t`` with a stable ``a`` and ``Var(e) = sigma``."""
+    root = _state_root(a, b, sigma)
+    return root.T @ root
+
+
+def _state_root(a: np.ndarray, b: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+    """``R`` with ``R' R`` the covariance ``X`` of ``x_t = a x_{t-1} + b e_t``.
+
+    ``X`` solves ``X = a X a' + b sigma b'``. States that move together, such as a price times
+    a stock and the stock, can have transition coefficients in the thousands that offset
+    each other. A linear solve then loses every digit, because its matrix holds the squares
+    of those coefficients. The rows of ``R`` are the responses of the states to past shocks.
+    Each step doubles the number of periods in ``R`` and a QR decomposition brings it back to
+    at most ``n`` rows, so nothing is squared before the end, variances cannot be negative,
+    and changing the units of a state only multiplies its column.
+
+    ``LinAlgError`` is raised if the responses do not die out or the result does not solve the
+    equation (:func:`_lyapunov_error`).
     """
     n = a.shape[0]
     if n == 0:
@@ -159,56 +145,30 @@ def _state_covariance(
     q = 0.5 * (q + q.T)
     if not np.isfinite(a).all() or not np.isfinite(q).all():
         raise ValueError("the transition and the shock covariance must be finite")
-    moved = np.abs(b) @ np.sqrt(np.abs(np.diag(sigma)))
-    if sizes is None:
-        sizes = _state_sizes(a, q)
-    moves = (sizes > 0.0) & np.isfinite(sizes)
-    some = np.ix_(moves, moves)
-    d = _powers_of_two(sizes[moves])
-    unit = d[:, None] * d
-
-    def direct() -> Callable[[np.ndarray], np.ndarray]:
-        solve = _discrete_lyapunov_solver(a[some] * d / d[:, None])
-
-        def in_units(rhs: np.ndarray) -> np.ndarray:
-            out = np.zeros((n, n))
-            out[some] = solve(rhs[some] / unit) * unit
-            return out
-
-        return in_units
-
-    def series() -> Callable[[np.ndarray], np.ndarray]:
-        return lambda rhs: _lyapunov_series(a, rhs)
-
-    rounding = max(1e-13, 4.0 * n * np.finfo(float).eps)     # error of an accurate solve
-    best, error = np.zeros((n, n)), _lyapunov_error(a, q, np.zeros((n, n)), moved)
-    for method in (direct, series) if moves.any() else (series,):
-        if error <= 100.0 * rounding:
-            break
-        x, residual = np.zeros((n, n)), q
-        with warnings.catch_warnings():
-            # SciPy warns about condition numbers, which depend on units; the check does not.
-            warnings.simplefilter("ignore", scipy.linalg.LinAlgWarning)
-            try:
-                solve = method()
-                for _ in range(3):
-                    step = solve(residual)
-                    x = x + 0.5 * (step + step.T)
-                    latest = _lyapunov_error(a, q, x, moved)
-                    if not latest < error:
-                        break
-                    best, error = x, latest
-                    if error <= rounding:
-                        break
-                    residual = q - x + a @ x @ a.T
-            except np.linalg.LinAlgError:
-                pass
+    responses, power = (b @ _covariance_root(sigma)).T, a.T
+    error = float("inf")
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for _ in range(64):
+            later = responses @ power
+            responses = np.vstack([responses, later])
+            size = np.linalg.norm(responses, axis=0)
+            if not np.isfinite(size).all():
+                break
+            settled = bool(np.all(np.linalg.norm(later, axis=0) <= 3e-9 * size))     # 1e-17 of X
+            if len(responses) > n:
+                responses = np.linalg.qr(responses, mode="r")
+            if settled:
+                moved = np.abs(b) @ np.sqrt(np.abs(np.diag(sigma)))
+                error = _lyapunov_error(a, q, responses.T @ responses, moved)
+                break
+            power = power @ power
     if not error <= 1e-8:
         raise np.linalg.LinAlgError(
             f"the covariance equation of the states has no accurate solution (relative residual {error:.1e}); "
-            "the transition may have a root too close to one"
+            "the transition may have a root too close to one, or two states that always move together "
+            "with large coefficients that offset each other; in that case write the model with one of them"
         )
-    return best
+    return responses
 
 
 def _long_run(g: np.ndarray, forcing: np.ndarray) -> np.ndarray:
@@ -399,18 +359,19 @@ def first_order_moments(
     G = np.asarray(G, dtype=float)
     N = np.asarray(N, dtype=float)
     sigma_u = np.asarray(sigma_u, dtype=float)
-    n_x = G.shape[0]
-    sigma_x = _state_covariance(G, N, sigma_u)
-    gamma_0 = M_x @ sigma_x @ M_x.T + M_u @ sigma_u @ M_u.T
+    # Sigma_x = root' root. Coefficients that offset each other multiply the root, never
+    # Sigma_x: the product of both sides would square the digits that cancel.
+    root = _state_root(G, N, sigma_u)
+    root_v = root @ M_x.T
+    gamma_0 = root_v.T @ root_v + M_u @ sigma_u @ M_u.T
     gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
-    # cov(x_t, v_{t-1}) = G Sigma_x M_x' + N Sigma_u M_u'
-    base = G @ sigma_x @ M_x.T + N @ sigma_u @ M_u.T
+    # cov(x_{t+k}, v_t) = G^k Sigma_x M_x' + G^(k-1) N Sigma_u M_u'
     gammas: list[np.ndarray] = []
-    g_pow = np.eye(n_x)
+    later, impact = root @ G.T, N.T
     for _ in range(int(lags)):
-        gammas.append(M_x @ g_pow @ base)
-        g_pow = g_pow @ G
-    return sigma_x, gamma_0, gammas
+        gammas.append((later @ M_x.T).T @ root_v + (impact @ M_x.T).T @ sigma_u @ M_u.T)
+        later, impact = later @ G.T, impact @ G.T
+    return root.T @ root, gamma_0, gammas
 
 
 def _spectral_units(G: np.ndarray, impact: np.ndarray) -> np.ndarray:
@@ -1205,7 +1166,7 @@ def roundoff_variance_floor(model: Any, names: Sequence[str], cov: np.ndarray) -
     if A.shape[0]:
         term = B @ shocks @ B.T
         if np.max(np.abs(scipy.linalg.eigvals(A))) < 1.0 - 1e-7:
-            state = scipy.linalg.solve_discrete_lyapunov(A, term)
+            state = _state_covariance(A, B, shocks)
         else:
             # No unconditional variance: a few periods already give the scale.
             state = term.copy()
@@ -1328,8 +1289,8 @@ def conditional_fevd(
                 d_j = D[:, [j]]
                 var_j = var_u[j]
                 if A.shape[0] > 0:
-                    sig_s = _state_covariance(A, b_j, np.array([[var_j]]))
-                    v_shocks[:, j] = var_j * d_j[:, 0] ** 2 + np.diag(C @ sig_s @ C.T)
+                    past = _state_root(A, b_j, np.array([[var_j]])) @ C.T
+                    v_shocks[:, j] = var_j * d_j[:, 0] ** 2 + np.sum(past**2, axis=0)
                 else:
                     v_shocks[:, j] = var_j * d_j[:, 0] ** 2
         else:

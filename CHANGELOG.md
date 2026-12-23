@@ -73,6 +73,14 @@ which a result was wrong and the condition under which it stands.
 - A shock that feeds an explosive process is reported as "no stable solution"
   also when the count of unstable roots matches. `check()` no longer calls that
   case a unique equilibrium.
+- First-order models in which two states move together, such as a stock and its
+  value in the credit cycles of Kiyotaki and Moore (1997), have accurate decision
+  rules, responses and variances. The rules then have large coefficients that
+  offset each other, and the variances of version 7.1.1 could be wrong or
+  negative. The same solution of the covariance equation now starts the filters
+  of estimation, the smoother, OccBin and the particle filters. `klein_solve`
+  warns when rounding reaches the fourth digit of a response, and the moments of
+  orders 2 and 3 raise `LinAlgError` when they have no accurate solution.
 - Decision rules and theoretical moments at orders 1 to 3 no longer depend on
   the units of the variables. Second- and third-order curvature terms could be
   wrong when variables whose units differ by about 1e4 (order 2) or 1e3 (order

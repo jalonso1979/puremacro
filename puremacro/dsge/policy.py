@@ -37,7 +37,7 @@ import scipy.optimize
 
 from puremacro.dsge.klein import BlanchardKahnError, KleinSolution, klein_solve
 from puremacro.dsge.dynare import _solve_lead_lag_system
-from puremacro.dsge._moments import first_order_moments
+from puremacro.dsge._moments import _lyapunov_series, _state_covariance, first_order_moments
 from puremacro.dsge._policy_rule import identify_policy_equations
 from puremacro.dsge._ramsey_system import REPEATED_UNIT_ROOT_SPREAD, repeated_unit_root_threshold
 from puremacro.dsge._results import OSRResult, PolicyResult, DiscretionaryPolicyResult
@@ -647,8 +647,7 @@ def _discounted_second_moment(
     A = np.sqrt(beta) * np.asarray(transition, dtype=float)
     if A.size and float(np.max(np.abs(np.linalg.eigvals(A)))) >= 1.0:
         return None
-    X = scipy.linalg.solve_discrete_lyapunov(A, np.asarray(impact_cov, dtype=float))
-    return 0.5 * (X + X.T)
+    return _state_covariance(A, np.eye(A.shape[0]), np.asarray(impact_cov, dtype=float))
 
 
 _INFLATION_NAMES = ("pi", "inflation", "infl", "pfe")
@@ -1044,8 +1043,10 @@ def discretionary_policy(
     try:
         A_lyap = np.sqrt(beta) * G.T
         Q_lyap = G.T @ W_full @ G
-        V_model = scipy.linalg.solve_discrete_lyapunov(A_lyap, Q_lyap)
-        V_model = 0.5 * (V_model + V_model.T)
+        V_series = _lyapunov_series(A_lyap, Q_lyap)
+        if not np.all(np.isfinite(V_series)):
+            raise np.linalg.LinAlgError("the discounted loss does not converge")
+        V_model = 0.5 * (V_series + V_series.T)
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         for _ in range(100):
             V_next = G.T @ W_full @ G + beta * G.T @ V_model @ G
@@ -1077,8 +1078,7 @@ def discretionary_policy(
             _nonstationary_warning("discretionary_policy()", radius_G)
     else:
         try:
-            sigma_x = scipy.linalg.solve_discrete_lyapunov(G, N_mat @ sigma_u @ N_mat.T)
-            loss = float(np.trace(W_full @ (0.5 * (sigma_x + sigma_x.T))))
+            loss = float(np.trace(W_full @ _state_covariance(G, N_mat, sigma_u)))
         except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
             warnings.warn(
                 f"discretionary_policy(): the unconditional loss is NaN because the Lyapunov "
@@ -1507,8 +1507,7 @@ def lq_commitment(
             _nonstationary_warning("lq_commitment()", radius_G)
     else:
         try:
-            sigma_s = scipy.linalg.solve_discrete_lyapunov(G, N_state @ sigma_u @ N_state.T)
-            sigma_s = 0.5 * (sigma_s + sigma_s.T)
+            sigma_s = _state_covariance(G, N_state, sigma_u)
             cov_X = F_full @ sigma_s @ F_full.T + L_full @ sigma_u @ L_full.T
             loss = float(np.trace(W @ cov_X[:N, :N]))
         except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:

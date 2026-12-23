@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pytest
 
-from puremacro.dsge import _moments, load_mod
+from puremacro.dsge import load_mod
 from puremacro.dsge._moments import (
     _long_run, _state_covariance, filtered_variance_contributions, spectral_moments,
 )
@@ -179,11 +179,31 @@ def test_entries_in_large_units_do_not_hide_the_others():
 IMPACT = np.diag([1.0, 0.0, 1.0])
 
 
-@pytest.mark.parametrize("sizes", [None, np.array([6e17, 0.5, 1.0]), np.array([1.0, 1e-12, 1e10])])
-def test_the_covariance_equation_is_solved_in_every_unit(sizes):
-    x = _state_covariance(NOISY, IMPACT, np.eye(3), sizes)
+@pytest.mark.parametrize("units", [np.ones(3), np.array([6e17, 0.5, 1.0]), np.array([1.0, 1e-12, 1e10])])
+def test_the_covariance_equation_is_solved_in_every_unit(units):
+    x = _state_covariance(NOISY * units[:, None] / units, IMPACT * units[:, None], np.eye(3))
     exact = np.array([[1.0, 0.0, 0.0], [0.0, 0.16 * VAR_K, 0.28 * VAR_K], [0.0, 0.28 * VAR_K, VAR_K]])
-    np.testing.assert_allclose(x, exact, rtol=1e-12, atol=1e-16)
+    np.testing.assert_allclose(x / units[:, None] / units, exact, rtol=1e-12, atol=1e-16)
+
+
+@pytest.mark.parametrize("size", [1.0, 10.0, 100.0, 1000.0, 1e5])
+def test_two_proportional_states_have_the_variance_of_the_ar_1_they_follow(size):
+    # b = 70 k and k = -size b(-1) + (70 size + 0.25) k(-1) + e, so k = 0.25 k(-1) + e.
+    # Dynare 7.2 gives 1.06666668 at size 100. A linear solve gave 0.984 there, and a
+    # negative variance at 1000.
+    k = np.array([-size, 70.0 * size + 0.25])
+    x = _state_covariance(np.array([70.0 * k, k]), np.array([[70.0], [1.0]]), np.eye(1))
+    np.testing.assert_allclose(x * 15.0 / 16.0, [[4900.0, 70.0], [70.0, 1.0]], rtol=1e-11)
+
+
+def test_the_moments_of_proportional_states_are_those_of_the_model():
+    moments = load_mod("""
+        var b k; varexo e; model(linear);
+        k = -100*b(-1) + 7000.25*k(-1) + e;
+        b = 70*k;
+        end; shocks; var e; stderr 1; end;
+    """).theoretical_moments().moments
+    np.testing.assert_allclose(moments.loc[["b", "k"], "Variance"], [4900 * 16 / 15, 16 / 15], rtol=1e-11)
 
 
 @pytest.mark.parametrize("n", [3, 14])
@@ -210,15 +230,17 @@ def test_a_state_whose_terms_cancel_is_constant():
     np.testing.assert_allclose(x[2], 0.0, atol=1e-16)
 
 
-def test_an_inaccurate_covariance_is_computed_again_or_refused(monkeypatch):
-    wrong = 1.5 * np.eye(3)
-    exact = _state_covariance(NOISY, IMPACT, np.eye(3))
-    monkeypatch.setattr(_moments, "_discrete_lyapunov_solver", lambda _: lambda rhs: wrong)
-    again = _state_covariance(NOISY, IMPACT, np.eye(3), np.ones(3))
-    np.testing.assert_allclose(again, exact, rtol=1e-12, atol=1e-16)
-    monkeypatch.setattr(_moments, "_lyapunov_series", lambda *_: wrong)
+@pytest.mark.parametrize("root", [1.0, 1.0 + 1e-6, 2.0])
+def test_a_state_that_does_not_settle_has_no_covariance(root):
     with pytest.raises(np.linalg.LinAlgError, match="no accurate solution"):
-        _state_covariance(NOISY, IMPACT, np.eye(3), np.ones(3))
+        _state_covariance(np.array([[0.5, 0.0], [0.3, root]]), np.eye(2), np.eye(2))
+
+
+def test_a_covariance_that_does_not_solve_the_equation_is_refused(monkeypatch):
+    qr = np.linalg.qr
+    monkeypatch.setattr(np.linalg, "qr", lambda x, mode: 1.5 * qr(x, mode=mode))
+    with pytest.raises(np.linalg.LinAlgError, match="no accurate solution"):
+        _state_covariance(NOISY, IMPACT, np.eye(3))
 
 
 def test_a_nonfinite_model_has_no_covariance():

@@ -169,7 +169,7 @@ def test_units_1e16_apart_are_read_a_second_time():
     """A coefficient of 1e-16 is then a unit and not the rounding of a zero."""
     from puremacro.dsge import klein
 
-    a, b, c, k, rules, impact, units, states, _ = _factored(1997, 8)
+    a, b, c, k, rules, impact, units, states, _ = _factored(2977, 8)
     with pytest.raises((np.linalg.LinAlgError, klein.KleinResidualError)):
         klein._solve_in_units(a, b, c, k, klein._largest_coefficient_scales(a, b),
                               strict=True, div=1 + 1e-8)
