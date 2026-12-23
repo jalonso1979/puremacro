@@ -29,7 +29,7 @@
 # %% [markdown]
 # ## Setup — solving the GE endogenous labor model
 #
-# We solve for equilibrium factor prices $(r^*, w^*)$, optimal policy functions $a'(a, z)$ and $h(a, z)$, and aggregate quantities $(K^*, L^*)$.
+# We solve for equilibrium factor prices $(r^*, w^*)$, optimal policy functions $a'(a, z)$ and $h(a, z)$, and aggregate quantities $(K^*, L^*)$. The asset grid must be long enough that almost no household reaches its top, `a_max`: a short grid caps savings, so capital comes out too low and the interest rate too high. The result reports the share of households there, and the solver warns when it exceeds 0.1%.
 
 # %%
 import sys
@@ -55,8 +55,9 @@ results = solve_aiyagari_endogenous(
     delta=0.08,
     rho_e=0.90,
     sigma_e=0.20,
-    Na=150,
+    Na=200,
     Ne=21,
+    a_max=40.0,
     r_guess=0.035
 )
 
@@ -76,11 +77,13 @@ print(f"Aggregate Labor L*: {L_star:.4f}")
 print(f"Capital-Labor Ratio K/L: {(K_star / L_star):.4f}")
 print(f"Market clearing |K - K_demand| / K: {abs(results['excess_demand']) / K_star:.2e}"
       f"  ({results['n_evals']} household solves)")
+print(f"Households at the top of the asset grid: {results['mass_at_a_max']:.1e}")
 
 # Headline assertions
 assert r_star < 1/0.95 - 1.0, f"r* must be strictly below 1/beta - 1: {r_star}"
 assert K_star > 0.0 and L_star > 0.0, "Aggregate factors must be positive"
-assert policy_n.shape == (150, 21), "Labor policy shape mismatch"
+assert policy_n.shape == (200, 21), "Labor policy shape mismatch"
+assert results["mass_at_a_max"] < 1e-3, "The asset grid is too short: raise a_max"
 
 # %% [markdown]
 # ## Hero Figure — Endogenous labor supply policy rules n(a, e)
@@ -109,7 +112,7 @@ ax2.set_title("Asset Accumulation Policy a'(a, e)")
 ax2.legend(loc="upper left", frameon=True, facecolor=_nbstyle.FONDO, edgecolor=_nbstyle.SPINE)
 
 # %% [markdown]
-# **Reading the output.** Work hours $n(a, e)$ decline with wealth $a$ due to the negative wealth effect: poorer households work longer hours to buffer against income risk, whereas wealthier households choose leisure. Higher productivity raises hours on average, through the substitution effect of a higher wage — though not at every point: at the bottom of the wealth grid the least productive households are pinned against the $n \le 1$ time endowment, and because $n$ is read at the chosen $a'$, which is a grid index, the policy inherits that discreteness.
+# **Reading the output.** Work hours $n(a, e)$ decline with wealth $a$ due to the negative wealth effect: poorer households work longer hours to buffer against income risk, whereas wealthier households choose leisure. Higher productivity raises hours on average, through the substitution effect of a higher wage — though not at every point: at the bottom of the wealth grid the least productive households are pinned against the $n \le 1$ time endowment. The jumps in the two panels come from the numerical solution, not from the economics: in the model itself both policies are continuous in wealth.
 
 # %% [markdown]
 # ## Your turn — Frisch elasticity and labor market responsiveness
@@ -132,8 +135,9 @@ res_yt = solve_aiyagari_endogenous(
     delta=0.08,
     rho_e=0.90,
     sigma_e=0.20,
-    Na=150,
-    Ne=21
+    Na=200,
+    Ne=21,
+    a_max=40.0
 )
 
 print(f"New Frisch Elasticity frisch = {frisch_yt:.2f}")

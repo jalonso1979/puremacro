@@ -29,7 +29,7 @@
 # %% [markdown]
 # ## Configuración — resolviendo el modelo de trabajo endógeno en EG
 #
-# Resolvemos los precios de factores de equilibrio $(r^*, w^*)$, las funciones de política óptimas $a'(a, z)$ y $h(a, z)$, y las cantidades agregadas $(K^*, L^*)$.
+# Resolvemos los precios de factores de equilibrio $(r^*, w^*)$, las funciones de política óptimas $a'(a, z)$ y $h(a, z)$, y las cantidades agregadas $(K^*, L^*)$. La malla de activos debe ser lo bastante larga para que casi ningún hogar llegue a su extremo, `a_max`: una malla corta limita el ahorro, y entonces el capital resulta demasiado bajo y la tasa de interés demasiado alta. El resultado incluye la proporción de hogares en ese extremo, y la función avisa cuando supera 0.1%.
 
 # %%
 import sys
@@ -55,8 +55,9 @@ results = solve_aiyagari_endogenous(
     delta=0.08,
     rho_e=0.90,
     sigma_e=0.20,
-    Na=150,
+    Na=200,
     Ne=21,
+    a_max=40.0,
     r_guess=0.035
 )
 
@@ -76,11 +77,13 @@ print(f"Trabajo Agregado L*: {L_star:.4f}")
 print(f"Razón Capital-Trabajo K/L: {(K_star / L_star):.4f}")
 print(f"Vaciado del mercado |K - K_demanda| / K: {abs(results['excess_demand']) / K_star:.2e}"
       f"  ({results['n_evals']} soluciones del hogar)")
+print(f"Hogares en el extremo de la malla de activos: {results['mass_at_a_max']:.1e}")
 
 # Afirmaciones clave
 assert r_star < 1/0.95 - 1.0, f"r* debe estar estrictamente por debajo de 1/beta - 1: {r_star}"
 assert K_star > 0.0 and L_star > 0.0, "Los factores agregados deben ser positivos"
-assert policy_n.shape == (150, 21), "Discrepancia en la forma de la política laboral"
+assert policy_n.shape == (200, 21), "Discrepancia en la forma de la política laboral"
+assert results["mass_at_a_max"] < 1e-3, "La malla de activos es demasiado corta: aumenta a_max"
 
 # %% [markdown]
 # ## Figura Principal — Reglas de política de oferta laboral endógena n(a, e)
@@ -109,7 +112,7 @@ ax2.set_title("Política de Acumulación de Activos a'(a, e)")
 ax2.legend(loc="upper left", frameon=True, facecolor=_nbstyle.FONDO, edgecolor=_nbstyle.SPINE)
 
 # %% [markdown]
-# **Leyendo el resultado.** Las horas de trabajo $n(a, e)$ disminuyen con la riqueza $a$ debido al efecto riqueza negativo: los hogares más pobres trabajan más horas para amortiguar el riesgo de ingresos, mientras que los hogares más ricos eligen ocio. Una productividad más alta eleva las horas en promedio, por el efecto sustitución de un salario mayor — aunque no en todos los puntos: en la parte baja de la malla de riqueza los hogares menos productivos quedan contra la dotación de tiempo $n \le 1$, y como $n$ se lee en el $a'$ elegido, que es un índice de malla, la política hereda esa discretización.
+# **Leyendo el resultado.** Las horas de trabajo $n(a, e)$ disminuyen con la riqueza $a$ debido al efecto riqueza negativo: los hogares más pobres trabajan más horas para amortiguar el riesgo de ingresos, mientras que los hogares más ricos eligen ocio. Una productividad más alta eleva las horas en promedio, por el efecto sustitución de un salario mayor — aunque no en todos los puntos: en la parte baja de la malla de riqueza los hogares menos productivos quedan contra la dotación de tiempo $n \le 1$. Los saltos de los dos paneles vienen de la solución numérica, no de la economía: en el propio modelo ambas políticas son continuas en la riqueza.
 
 # %% [markdown]
 # ## Tu turno — elasticidad de Frisch y capacidad de respuesta del mercado laboral
@@ -132,8 +135,9 @@ res_yt = solve_aiyagari_endogenous(
     delta=0.08,
     rho_e=0.90,
     sigma_e=0.20,
-    Na=150,
-    Ne=21
+    Na=200,
+    Ne=21,
+    a_max=40.0
 )
 
 print(f"Nueva Elasticidad de Frisch frisch = {frisch_yt:.2f}")
