@@ -285,3 +285,14 @@ def test_preflight_does_not_read_the_upper_table_edge_as_a_rejection(alpha):
             found.append(seed)
             assert sum(s > 0.347 for s in stats) >= 2, (seed, stats)
     assert len(found) < 20 and (found or alpha > 0.15)
+
+
+@pytest.mark.parametrize("regression, T, simulated", [
+    ("c", 30, (-3.081, -2.438, -2.130)), ("c", 100, (-2.759, -2.133, -1.821)),
+    ("ct", 30, (-4.092, -3.401, -3.071)), ("ct", 100, (-3.618, -3.028, -2.732))])
+def test_dfgls_critical_values_match_simulated_quantiles(regression, T, simulated):
+    """Quantiles of the statistic without lags in 400,000 random walks of each length."""
+    y = np.cumsum(np.random.default_rng(0).standard_normal(T))
+    cv = dfgls_test(y, lags=0, regression=regression)["crit_values"]
+    for ours, value in zip((cv["1%"], cv["5%"], cv["10%"]), simulated):
+        assert ours == pytest.approx(value, abs=0.07)

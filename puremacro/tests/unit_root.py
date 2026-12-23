@@ -48,17 +48,29 @@ from .._unit_root_core import (
 # Rothenberg & Stock (1996), Econometrica 64(4), p. 824.
 _ERS_CBAR = {"c": -7.0, "ct": -13.5}
 
-# DF-GLS critical values, constant case: after GLS demeaning the DF-GLS^μ
-# statistic has the same asymptotic law as the no-constant Dickey-Fuller t, so
-# we reuse the MacKinnon "n" response surface (matches ERS 1996 Table 1, µ
-# panel: 1% -2.5658, 5% -1.9393, 10% -1.6156). The trend case DF-GLS^τ needs its
-# own table — ERS (1996) Table 1, detrended panel — indexed by sample size and
-# interpolated in 1/T. Rows: T -> (1%, 5%, 10%); T=None is the asymptotic row.
+# DF-GLS critical values with a trend: ERS (1996) Table 1, detrended panel, indexed by
+# sample size and interpolated in 1/T. Rows: T -> (1%, 5%, 10%); T=None is the
+# asymptotic row.
 _DFGLS_CT_CV = {
     50:   (-3.77, -3.19, -2.89),
     100:  (-3.58, -3.03, -2.74),
     200:  (-3.46, -2.93, -2.64),
     None: (-3.48, -2.89, -2.57),  # T -> infinity
+}
+
+# Where ERS have no table (a constant, or a trend and fewer than 50 observations):
+# b0 + b1/T + b2/T^2 + b3/T^3 at 1%, 5% and 10%, computed with MacKinnon's method by
+# K. Sheppard for the ``arch`` package (arch/unitroot/critical_values/dfgls.py). With a
+# constant the limit is the law of the Dickey-Fuller t without deterministic terms, but
+# in a finite sample the statistic lies lower: 5% of the random walks of 40 observations
+# give less than -2.33, not -1.95.
+_DFGLS_CV_RS = {
+    "c": ((-2.56781793, -20.5575392, 182.727674, -1778.66664),
+          (-1.94363325, -21.7272746, 260.815068, -2269.14916),
+          (-1.61998241, -23.2734708, 306.474378, -2574.83557)),
+    "ct": ((-3.40689134, -21.69971242, 27.26295939, -816.84404772),
+           (-2.84677178, -19.69109364, 84.7664136, -799.40722401),
+           (-2.55890707, -19.42621991, 116.53759752, -840.31342847)),
 }
 
 # Ng-Perron (2001), Econometrica 69(6), Table 1 — asymptotic critical values
@@ -116,6 +128,14 @@ def _dfgls_ct_cv(T: int) -> tuple[float, float, float]:
             w = (x - x0) / (x1 - x0)
             return tuple(c0 + w * (c1 - c0) for c0, c1 in zip(cv0, cv1))  # type: ignore[return-value]
     return nodes[-1][1]
+
+
+def _dfgls_cv(T: int, regression: str) -> tuple[float, float, float]:
+    """DF-GLS critical values (1%, 5%, 10%) for ``T`` observations."""
+    if regression == "ct" and T >= min(t for t in _DFGLS_CT_CV if t is not None):
+        return _dfgls_ct_cv(T)
+    one, five, ten = (sum(b / T**j for j, b in enumerate(row)) for row in _DFGLS_CV_RS[regression])
+    return one, five, ten
 
 
 def _gls_detrend(y: np.ndarray, regression: str) -> tuple[np.ndarray, np.ndarray]:
@@ -349,10 +369,10 @@ def dfgls_test(y, lags: str | int = "auto", regression: str = "c",
 
     ``p_value`` is asymptotic: the MacKinnon (1994) surface without deterministic
     terms for "c", and a surface of the same form for the detrended law for "ct".
-    ``decision`` uses the finite-sample 5% critical value. With a trend the two differ
-    clearly in small samples: for random walks without lags, ``p_value < 0.05``
-    rejects about 10% of the time with 50 observations and 7% with 100 or 200, and
-    ``decision`` 4% to 6%. Below about 200 observations use ``decision`` or
+    ``decision`` uses the finite-sample 5% critical value. The two differ clearly in
+    small samples: for random walks without lags, ``p_value < 0.05`` rejects 12% of the
+    time with 40 observations and a constant, and 10% with 50 and a trend, while
+    ``decision`` rejects about 5%. Below about 200 observations use ``decision`` or
     ``crit_values``. A series without variation around the deterministic terms gives
     a NaN statistic and ``decision="undefined"``.
     """
@@ -370,10 +390,7 @@ def dfgls_test(y, lags: str | int = "auto", regression: str = "c",
         else:
             k = int(lags)
         t_stat = _adf_gls_regression(yd, k)["t_stat"]
-    # Constant case shares the no-constant DF law (ERS Table 1 µ panel), so the
-    # MacKinnon "n" response surface gives finite-sample CVs; trend case uses
-    # the ERS detrended table interpolated in 1/T.
-    cv = _mackinnon_cv(T, "n") if regression == "c" else _dfgls_ct_cv(T)
+    cv = _dfgls_cv(T, regression)
     p_value = _dfgls_pvalue(t_stat, regression)
     return {
         "stat": float(t_stat),
