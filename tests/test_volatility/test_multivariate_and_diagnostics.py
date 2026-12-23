@@ -88,3 +88,34 @@ def test_ljung_box_squared_documented_keys(rng):
     out = ljung_box_squared(rng.standard_normal(200), lags=5)
     for k in ("q_stat", "p_value", "df"):
         assert k in out
+
+
+def test_bekk_fit_does_not_depend_on_the_units():
+    rng = np.random.default_rng(5)
+    H, e = np.eye(2), np.zeros((150, 2))
+    for t in range(1, 150):
+        H = 0.05 * np.eye(2) + 0.1 * np.outer(e[t - 1], e[t - 1]) + 0.85 * H
+        e[t] = np.linalg.cholesky(H) @ rng.standard_normal(2)
+    base = bekk_fit(e, max_iter=30)
+    # Powers of two, about 1e-3 and 1e-4, so that rounding is the same in every unit.
+    for units in (np.array([2.0 ** -10, 2.0 ** -10]), np.array([1.0, 2.0 ** -13])):
+        res = bekk_fit(e * units, max_iter=30)
+        assert res["loglik"] + 150 * np.log(units).sum() == pytest.approx(base["loglik"], abs=1e-6)
+        # A maps u_{t-1} into H_t as A'uu'A, so A_ij is in units of j per unit of i.
+        np.testing.assert_allclose(res["A"] * units[:, None] / units, base["A"], atol=1e-6)
+        np.testing.assert_allclose(res["B"] * units[:, None] / units, base["B"], atol=1e-6)
+        np.testing.assert_allclose(res["H"] / np.outer(units, units), base["H"], atol=1e-6)
+        # C, A and B in the units of the data give the reported covariances
+        C, A, B = res["C"], res["A"], res["B"]
+        want = C @ C.T + A.T @ np.outer(e[9] * units, e[9] * units) @ A + B.T @ res["H"][9] @ B
+        np.testing.assert_allclose(res["H"][10], want, rtol=1e-8)
+
+
+def test_bekk_fit_refuses_missing_values_and_constant_series():
+    U = np.random.default_rng(6).normal(size=(60, 2))
+    U[4, 1] = np.nan
+    with pytest.raises(ValueError, match="1 missing or infinite"):
+        bekk_fit(U)
+    U[:, 1] = 0.1
+    with pytest.raises(ValueError, match=r"series \[1\] are constant"):
+        bekk_fit(U)

@@ -194,6 +194,8 @@ need to be recomputed because of this advisory.
 
 **Fixed in the published [6.4.0 release](https://pypi.org/project/puremacro/6.4.0/)** (see `CHANGELOG.md` for full details).
 Eleven wrong-number or silent-substitution conditions across data connectors,
+| `volatility.garch_midas` (`midas.garch_midas`): `theta`, `w2`, `tau` and the rest of the fit | 1.0.0 to 7.1.1. The search could stop before the maximum of the likelihood and still report `converged=True`. (a) Decimal returns with realized volatility as the driver (no `x_lf`): `theta` stayed at 0 and `w2` at its starting value, as if realized volatility had no long-run effect. (b) Returns in percent: the search could end at a lower maximum, sometimes with the opposite sign of `theta`; this happened in 15 of 48 short simulated samples. (c) An external driver with decimal returns: `theta` was close, but `w2` stayed near its starting value. | Only when `loglik` of the old result equals `loglik` of the current version on the same data. `converged` does not show it. | Fit every model again. Between units, `theta` for realized volatility is per squared unit of the returns: for returns in decimals it is 10,000 times the value in percent. |
+| `volatility.bekk_fit` | 0.92.0 to 7.1.1. Returns in decimals, or series in very different units: the search stopped near its starting values with `converged=True`. With a daily volatility of about 0.1% the log-likelihood was 3 to 10 units too low and `A` and `B` were still 0.22 and 0.95 on the diagonal. | The series have standard deviations near one, such as returns in percent. `ccc_fit`, `dcc_fit` and `garch11_fit` are not affected. | Run again. |
 local projections, structural solvers and weak-IV/bootstrap inference are
 corrected in 6.4.0:
 

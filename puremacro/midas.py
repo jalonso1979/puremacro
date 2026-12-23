@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
+from scipy.signal import lfilter
 from scipy.stats import beta as beta_dist
 
 
@@ -52,6 +53,12 @@ def _bar_figure(labels: list[str], values: np.ndarray, *, ax: Any, title: str, y
     ax.set_title(title)
     ax.grid(True, axis="y", ls=":", alpha=0.5)
     return fig
+
+
+def _num(value: float, decimals: int = 4) -> str:
+    """Signed number with fixed decimals; a coefficient too small for them keeps its digits."""
+    small = value != 0.0 and abs(value) < 10.0 ** (1 - decimals)
+    return f"{value:+.3e}" if small else f"{value:+.{decimals}f}"
 
 
 def _frame_exports(cls):  # type: ignore[no-untyped-def]
@@ -112,10 +119,10 @@ class UMidasResult:
     n_obs: int
 
     def summary(self) -> str:
-        coefs = ", ".join(f"{b:+.3f}" for b in self.beta)
+        coefs = ", ".join(_num(b, 3) for b in self.beta)
         return (
             f"U-MIDAS (Foroni-Marcellino-Schumacher)\n"
-            f"  intercept         : {self.intercept:+.4f}\n"
+            f"  intercept         : {_num(self.intercept)}\n"
             f"  beta              : {coefs}\n"
             f"  R²                : {self.R2:.4f}\n"
             f"  n_obs             : {self.n_obs}\n"
@@ -124,7 +131,7 @@ class UMidasResult:
     def to_frame(self) -> pd.DataFrame:
         """Per-lag coefficient table (``lag`` 1 = most recent sub-period)."""
         return pd.DataFrame(
-            {"coef": np.round(self.beta, 4)},
+            {"coef": np.asarray(self.beta, dtype=float)},
             index=pd.Index(range(1, len(self.beta) + 1), name="lag"),
         )
 
@@ -178,8 +185,8 @@ class BetaMidasResult:
         w = ", ".join(f"{x:.3f}" for x in self.weights)
         return (
             f"Beta-MIDAS (Ghysels-Santa-Clara-Valkanov)\n"
-            f"  intercept         : {self.intercept:+.4f}\n"
-            f"  beta              : {self.beta:+.4f}\n"
+            f"  intercept         : {_num(self.intercept)}\n"
+            f"  beta              : {_num(self.beta)}\n"
             f"  theta1, theta2    : {self.theta1:.3f}, {self.theta2:.3f}\n"
             f"  weights           : {w}\n"
             f"  R²                : {self.R2:.4f}\n"
@@ -190,7 +197,7 @@ class BetaMidasResult:
         """Kernel weights and implied per-lag effect ``beta * w(k)``."""
         w = np.asarray(self.weights, dtype=float)
         return pd.DataFrame(
-            {"weight": np.round(w, 4), "beta_x_weight": np.round(self.beta * w, 4)},
+            {"weight": w, "beta_x_weight": self.beta * w},
             index=pd.Index(range(1, len(w) + 1), name="lag"),
         )
 
@@ -425,9 +432,9 @@ class GarchMidasResult:
     def summary(self) -> str:
         return (
             f"GARCH-MIDAS (Engle-Ghysels-Sohn 2013)\n"
-            f"  mu (mean)         : {self.mu:+.4f}\n"
+            f"  mu (mean)         : {_num(self.mu)}\n"
             f"  m (log-tau const) : {self.m:+.4f}\n"
-            f"  theta (macro)     : {self.theta:+.4f}\n"
+            f"  theta (macro)     : {_num(self.theta)}\n"
             f"  w2 (decay)        : {self.w2:.3f}\n"
             f"  alpha (ARCH)      : {self.alpha:.4f}\n"
             f"  beta (GARCH)      : {self.beta:.4f}\n"
@@ -445,7 +452,7 @@ class GarchMidasResult:
             ("persistence", self.alpha + self.beta), ("loglik", self.loglik),
         ]
         return pd.DataFrame(
-            {"value": [round(float(v), 4) for _, v in rows]},
+            {"value": [float(v) for _, v in rows]},
             index=pd.Index([k for k, _ in rows], name="parameter"),
         )
 
@@ -475,6 +482,47 @@ def _beta_weights_decay(L: int, w2: float) -> np.ndarray:
     return raw / s if s > 0 else np.full(L, 1.0 / L)
 
 
+def _garch_midas_short_run(
+    r: np.ndarray, r_before: float, tau: np.ndarray, mu: float, alpha: float, beta: float,
+) -> np.ndarray:
+    """Short-run component ``g`` for the high-frequency returns ``r``.
+
+    ``tau`` has one value per return. The recursion is an AR(1) in ``g`` driven
+    by the lagged standardised squared return, so ``lfilter`` runs it in C. It
+    starts at ``g = 1`` with ``r_before`` as the return of the previous day.
+    """
+    lagged_r = np.concatenate(([r_before], r[:-1]))
+    lagged_tau = np.concatenate(([tau[0]], tau[:-1]))
+    drive = (1.0 - alpha - beta) + alpha * (lagged_r - mu) ** 2 / lagged_tau
+    return lfilter([1.0], [1.0, -beta], drive, zi=np.array([beta]))[0]
+
+
+def _garch_midas_nll(
+    params: np.ndarray, r: np.ndarray, x_lags: np.ndarray, K: int,
+) -> float:
+    """Negative log-likelihood of the periods ``L..T-1``.
+
+    ``r`` holds the last return of period ``L-1`` followed by the returns of the
+    periods in the likelihood; row ``t`` of ``x_lags`` holds the ``L`` lags of
+    the driver, the most recent first.
+    """
+    mu, m, theta, w2, alpha, beta = params
+    if alpha <= 0 or beta < 0 or alpha + beta >= 0.999 or w2 < 1.0:
+        return 1e10
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        tau = np.repeat(np.exp(m + theta * (x_lags @ _beta_weights_decay(x_lags.shape[1], w2))), K)
+        var = tau * _garch_midas_short_run(r[1:], r[0], tau, mu, alpha, beta)
+        nll = 0.5 * float(np.sum(np.log(2 * np.pi) + np.log(var) + (r[1:] - mu) ** 2 / var))
+    return nll if np.isfinite(nll) else 1e10
+
+
+# Starting values of garch_midas for data in standard-deviation units. The
+# likelihood has a local maximum on each side of theta = 0 and moves little with
+# w2, so a single start can stop at the wrong one.
+_GARCH_MIDAS_THETA_STARTS = (-0.3, 0.3)
+_GARCH_MIDAS_W2_STARTS = (1.5, 4.0, 12.0, 30.0)
+
+
 def garch_midas(
     returns_hf: np.ndarray | pd.Series,
     x_lf: np.ndarray | pd.Series | None = None,
@@ -493,7 +541,7 @@ def garch_midas(
     Parameters
     ----------
     returns_hf : np.ndarray or pd.Series
-        High-frequency (e.g. daily) return series.
+        High-frequency (e.g. daily) return series, without missing values.
     x_lf : np.ndarray or pd.Series, optional
         Low-frequency (e.g. monthly/quarterly) macro variable or driver.
         If None, uses low-frequency realized volatility (sum of squared returns per period).
@@ -502,13 +550,24 @@ def garch_midas(
     L : int, default 12
         Number of low-frequency lags included in the MIDAS polynomial.
     w2_init : float, default 3.0
-        Initial value for the Beta polynomial decay parameter (>= 1.0).
+        Starting value for the Beta polynomial decay parameter, between 1 and 50.
+        It is tried in addition to 1.5, 4, 12 and 30.
 
     Returns
     -------
     GarchMidasResult
         Frozen dataclass with parameters, filtered components (tau, g, sigma),
         log-likelihood, and convergence status.
+
+    Notes
+    -----
+    The fit does not depend on the units of the returns or of the driver. The
+    search works on the returns divided by their standard deviation and on the
+    standardised driver, starts from positive and negative values of ``theta``
+    with several values of ``w2``, and keeps the highest likelihood. Returns
+    multiplied by ``k`` give the same ``w2``, ``alpha`` and ``beta``. If the driver
+    is the realised volatility, ``theta`` is then divided by ``k**2``, because
+    the driver is in squared units of the returns.
 
     References
     ----------
@@ -528,12 +587,19 @@ def garch_midas(
         raise ValueError(
             f"GARCH-MIDAS requires T > L low-frequency periods (got T={T}, L={L}; N={N}, K={K})."
         )
+    if not 1.0 <= float(w2_init) <= 50.0:
+        raise ValueError(f"garch_midas: w2_init must be between 1 and 50, got {w2_init!r}")
 
     # Trim to exact multiple of K
     N_usable = T * K
     r_arr = r_arr[:N_usable]
     if hf_idx is not None:
         hf_idx = hf_idx[:N_usable]
+    if not np.all(np.isfinite(r_arr)):
+        raise ValueError(
+            f"garch_midas: returns_hf contains {int(np.sum(~np.isfinite(r_arr)))} missing or "
+            "infinite value(s); drop them before you group the days into periods of K."
+        )
 
     if x_lf is None:
         reshaped = r_arr.reshape(T, K)
@@ -547,46 +613,28 @@ def garch_midas(
             raise ValueError(f"x_lf length ({len(x_arr)}) must be >= T ({T}).")
         x_arr = x_arr[:T]
 
-    mu_init = float(np.mean(r_arr))
-    var_init = float(np.var(r_arr))
-    m_init = float(np.log(max(var_init, 1e-6)))
+    # The lags in the likelihood are periods 0..T-2; the value of the last
+    # period is not used.
+    x_used = x_arr[: T - 1]
+    if not np.all(np.isfinite(x_used)):
+        raise ValueError(
+            f"garch_midas: x_lf contains {int(np.sum(~np.isfinite(x_used)))} missing or "
+            "infinite value(s); interpolate them or shorten the sample."
+        )
+    r_sd = float(np.std(r_arr))
+    x_mean, x_sd = float(np.mean(x_used)), float(np.std(x_used))
+    if not r_sd > 1e-12 * float(np.max(np.abs(r_arr))):
+        raise ValueError("garch_midas: returns_hf is constant, so it has no volatility to fit.")
+    if not x_sd > 1e-12 * abs(x_mean):
+        raise ValueError(
+            "garch_midas: x_lf is constant, so its effect theta cannot be separated from m."
+        )
 
-    x0 = [mu_init, m_init, 0.0, float(w2_init), 0.05, 0.90]
-
-    def _neg_loglik(params):
-        mu, m, theta, w2, alpha, beta = params
-        if alpha <= 0 or beta < 0 or alpha + beta >= 0.999 or w2 < 1.0:
-            return 1e10
-
-        weights = _beta_weights_decay(L, w2)
-        tau = np.empty(T)
-        for t in range(L, T):
-            window = x_arr[t - L : t][::-1]
-            tau[t] = np.exp(m + theta * np.dot(weights, window))
-
-        ll = 0.0
-        g_prev = 1.0
-        r_prev = r_arr[L * K - 1]
-        tau_prev = tau[L]
-
-        for t in range(L, T):
-            tau_t = tau[t]
-            for i in range(K):
-                idx = t * K + i
-                r_curr = r_arr[idx]
-                eps_prev2 = (r_prev - mu) ** 2 / tau_prev
-                g_curr = (1.0 - alpha - beta) + alpha * eps_prev2 + beta * g_prev
-                g_curr = max(g_curr, 1e-8)
-
-                var_curr = tau_t * g_curr
-                ll += 0.5 * (np.log(2 * np.pi) + np.log(var_curr) + (r_curr - mu) ** 2 / var_curr)
-
-                g_prev = g_curr
-                r_prev = r_curr
-                tau_prev = tau_t
-
-        return float(ll)
-
+    # --- estimate in standard-deviation units --------------------------------
+    r_s = r_arr / r_sd
+    x_s = (x_used - x_mean) / x_sd
+    x_lags = np.array([x_s[t - L: t][::-1] for t in range(L, T)])
+    args = (r_s[L * K - 1:], x_lags, K)
     bounds = [
         (None, None),
         (None, None),
@@ -595,37 +643,34 @@ def garch_midas(
         (1e-6, 0.5),
         (1e-6, 0.999),
     ]
+    opt = None
+    for w2_0 in dict.fromkeys((float(w2_init), *_GARCH_MIDAS_W2_STARTS)):
+        for theta_0 in _GARCH_MIDAS_THETA_STARTS:
+            x0 = [float(np.mean(r_s)), 0.0, theta_0, w2_0, 0.05, 0.90]
+            trial = minimize(_garch_midas_nll, x0, args=args, bounds=bounds, method="L-BFGS-B")
+            if opt is None or trial.fun < opt.fun:
+                opt = trial
+    assert opt is not None
+    # L-BFGS-B stops early where the likelihood is flat in theta and w2.
+    polish = minimize(
+        _garch_midas_nll, opt.x, args=args, bounds=bounds, method="Nelder-Mead",
+        options={"xatol": 1e-7, "fatol": 1e-9, "maxiter": 5000, "maxfev": 5000},
+    )
+    if polish.fun <= opt.fun:
+        opt = polish
+    mu_s, m_s, theta_s, w2, alpha, beta = (float(v) for v in opt.x)
 
-    opt = minimize(_neg_loglik, x0, bounds=bounds, method="L-BFGS-B")
-    mu, m, theta, w2, alpha, beta = opt.x
+    # --- map back to the units of the data -----------------------------------
+    mu = mu_s * r_sd
+    theta = theta_s / x_sd
+    m = m_s + 2.0 * np.log(r_sd) - theta * x_mean
     weights = _beta_weights_decay(L, w2)
+    loglik = -float(opt.fun) - (T - L) * K * np.log(r_sd)
 
-    tau_full = np.empty(T)
-    for t in range(min(L, T)):
-        tau_full[t] = np.exp(m)
-    for t in range(L, T):
-        window = x_arr[t - L : t][::-1]
-        tau_full[t] = np.exp(m + theta * np.dot(weights, window))
-
-    g_full = np.empty(N_usable)
-    g_prev = 1.0
-    r_prev = r_arr[0]
-    tau_prev = tau_full[0]
-
-    for t in range(T):
-        tau_t = tau_full[t]
-        for i in range(K):
-            idx = t * K + i
-            r_curr = r_arr[idx]
-            eps_prev2 = (r_prev - mu) ** 2 / tau_prev
-            g_curr = (1.0 - alpha - beta) + alpha * eps_prev2 + beta * g_prev
-            g_curr = max(g_curr, 1e-8)
-            g_full[idx] = g_curr
-            g_prev = g_curr
-            r_prev = r_curr
-            tau_prev = tau_t
-
+    tau_full = np.full(T, np.exp(m))
+    tau_full[L:] = r_sd ** 2 * np.exp(m_s + theta_s * (x_lags @ weights))
     tau_hf = np.repeat(tau_full, K)
+    g_full = _garch_midas_short_run(r_arr, r_arr[0], tau_hf, mu, alpha, beta)
     sigma = np.sqrt(tau_hf * g_full)
 
     if hf_idx is not None:
@@ -648,7 +693,7 @@ def garch_midas(
         tau=tau_out,
         g=g_out,
         sigma=sigma_out,
-        loglik=float(-opt.fun),
+        loglik=float(loglik),
         converged=bool(opt.success),
         n_obs=N_usable,
         n_low=T,

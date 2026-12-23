@@ -82,3 +82,118 @@ def test_garch_midas_invalid_inputs():
     macro_short = rng.normal(0, 1, 5)  # len=5 < 10
     with pytest.raises(ValueError, match="x_lf length"):
         garch_midas(r_long, x_lf=macro_short, K=20, L=4)
+
+
+# ---------------------------------------------------------------------------
+# The maximum of the likelihood, in any unit
+# ---------------------------------------------------------------------------
+_K, _L = 22, 6
+
+
+def _simulate(seed, T=72, theta=0.5, w2=4.0):
+    """Percent returns whose long-run variance follows a persistent driver."""
+    rng = np.random.default_rng(seed)
+    x = np.zeros(T)
+    for t in range(1, T):
+        x[t] = 0.8 * x[t - 1] + 0.6 * rng.standard_normal()
+    lag = np.arange(1, _L + 1)
+    w = (1 - lag / (_L + 1)) ** (w2 - 1)
+    w /= w.sum()
+    r, g, tau_prev = np.zeros(T * _K), 1.0, 1.0
+    for t in range(T):
+        tau = np.exp(theta * (w @ x[t - _L: t][::-1])) if t >= _L else 1.0
+        for i in range(t * _K, (t + 1) * _K):
+            if i:
+                g = 0.05 + 0.07 * r[i - 1] ** 2 / tau_prev + 0.88 * g
+            r[i], tau_prev = np.sqrt(tau * g) * rng.standard_normal(), tau
+    return r, x
+
+
+def _loglik(params, r, x):
+    """The likelihood of Engle, Ghysels and Sohn (2013), equation by equation."""
+    mu, m, theta, w2, alpha, beta = params
+    if alpha <= 0 or beta < 0 or alpha + beta >= 0.999 or not 1.0 <= w2 <= 50.0:
+        return -np.inf
+    raw = np.array([(1 - j / (_L + 1)) ** (w2 - 1) for j in range(1, _L + 1)])
+    w = raw / raw.sum()
+    total, g, tau_prev = 0.0, 1.0, None
+    for t in range(_L, len(r) // _K):
+        tau = np.exp(m + theta * sum(w[j] * x[t - 1 - j] for j in range(_L)))
+        for i in range(t * _K, (t + 1) * _K):
+            g = (1 - alpha - beta) + alpha * (r[i - 1] - mu) ** 2 / (tau_prev or tau) + beta * g
+            tau_prev = tau
+            total -= 0.5 * (np.log(2 * np.pi * tau * g) + (r[i] - mu) ** 2 / (tau * g))
+    return total
+
+
+def _realised_variance(r):
+    return (r[: len(r) // _K * _K].reshape(-1, _K) ** 2).sum(axis=1)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize("driver", [True, False], ids=["driver", "realised volatility"])
+def test_garch_midas_does_not_depend_on_the_unit_of_the_returns(seed, driver):
+    r, x = _simulate(seed)
+    pct = garch_midas(r, x if driver else None, K=_K, L=_L)
+    dec = garch_midas(r / 100, x if driver else None, K=_K, L=_L)
+    n = (len(r) // _K - _L) * _K
+    unit = 1.0 if driver else 100.0 ** 2      # the realised volatility is in squared units
+    assert abs(pct.theta) > 1e-3
+    np.testing.assert_allclose(
+        [dec.theta / unit, dec.w2, dec.alpha, dec.beta, 100 * dec.mu, dec.loglik - n * np.log(100)],
+        [pct.theta, pct.w2, pct.alpha, pct.beta, pct.mu, pct.loglik], rtol=1e-4, atol=1e-6)
+    np.testing.assert_allclose(100 * dec.sigma, pct.sigma, rtol=1e-5)
+    # and the reported likelihood is that of the model at the reported parameters
+    z = x if driver else _realised_variance(r)
+    assert pct.loglik == pytest.approx(
+        _loglik((pct.mu, pct.m, pct.theta, pct.w2, pct.alpha, pct.beta), r, z), abs=1e-6)
+
+
+def test_garch_midas_does_not_depend_on_the_unit_of_the_driver():
+    r, x = _simulate(4)
+    base = garch_midas(r, x, K=_K, L=_L)
+    for a, b in ((0.0, 1e-4), (100.0, 1.0), (5.0, 1e5)):
+        res = garch_midas(r, a + b * x, K=_K, L=_L)
+        np.testing.assert_allclose(
+            [res.theta * b, res.m + res.theta * a, res.w2, res.loglik],
+            [base.theta, base.m, base.w2, base.loglik], rtol=1e-4, atol=1e-6)
+
+
+@pytest.mark.parametrize("seed", [1, 6])
+def test_garch_midas_reaches_the_best_likelihood_of_a_grid(seed):
+    """The likelihood has a maximum on each side of theta = 0; the fit is the higher one."""
+    from scipy.optimize import minimize
+
+    r, _ = _simulate(seed, T=36, theta=0.0)
+    rv = _realised_variance(r)
+    res = garch_midas(r, K=_K, L=_L)
+    best = max(
+        -minimize(lambda p: -_loglik(p, r, rv), [r.mean(), np.log(r.var()) - th * rv.mean(), th, w2, 0.05, 0.85],
+                  method="Nelder-Mead", options={"maxiter": 400, "xatol": 1e-4, "fatol": 1e-4}).fun
+        for th in (-0.02, 0.02) for w2 in (2.0, 15.0))
+    assert res.loglik >= best - 1e-3
+
+
+def test_garch_midas_shows_a_small_theta():
+    r, _ = _simulate(1)
+    res = garch_midas(100 * r, K=_K, L=_L)      # basis points: theta is about 1e-5
+    assert 0 < abs(res.theta) < 5e-5
+    assert res.to_frame().loc["theta", "value"] == res.theta
+    assert f"{res.theta:+.3e}" in res.summary()
+
+
+def test_garch_midas_refuses_data_it_cannot_fit():
+    r, x = _simulate(1, T=12)
+    bad_r, bad_x = r.copy(), x.copy()
+    bad_r[[3, 8]] = np.nan
+    bad_x[2] = np.inf
+    with pytest.raises(ValueError, match="returns_hf contains 2 missing or infinite"):
+        garch_midas(bad_r, K=_K, L=_L)
+    with pytest.raises(ValueError, match="x_lf contains 1 missing or infinite"):
+        garch_midas(r, bad_x, K=_K, L=_L)
+    with pytest.raises(ValueError, match="x_lf is constant"):
+        garch_midas(r, np.full(12, 0.3), K=_K, L=_L)
+    with pytest.raises(ValueError, match="returns_hf is constant"):
+        garch_midas(np.full(12 * _K, 0.01), K=_K, L=_L)
+    with pytest.raises(ValueError, match="w2_init must be between 1 and 50"):
+        garch_midas(r, K=_K, L=_L, w2_init=0.5)

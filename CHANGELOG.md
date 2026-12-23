@@ -61,6 +61,9 @@ which a result was wrong and the condition under which it stands.
   which mostly affects expected shortfall. Fit again.
 - **`jk_median_target` and `fetch_realized_vol`**: every value. Compute the
   shocks and download the volatility again.
+- **`garch_midas`**: the fit could stop far from the maximum and still report
+  convergence. With decimal returns and realized volatility as the driver,
+  `theta` was always zero. Fit again, also if your returns are in percent.
 
 ### Fixed
 
@@ -498,6 +501,13 @@ appear only under Fixed have no such switch.
 - **`mdd_se` and Laplace values**: the earlier figures are `mdd_se_iid` and
   `laplace_mdd(res.log_post_mode, res.mode_hessian_inv)`.
 - **`.mod` files without shock variances**: the `stoch_simul` command uses zero
+- `garch_midas` finds the maximum of the likelihood in any unit of the returns
+  and of the driver: it works on standardized data and starts from positive and
+  negative values of `theta`. Missing or infinite values and a constant driver
+  raise. `bekk_fit` standardizes its series as well; with decimal returns it
+  stopped near its starting values.
+- Tables and summaries of `garch_midas`, `beta_midas` and `u_midas` show small
+  coefficients instead of 0.0000.
   variances with a warning, as Dynare does, and `calib_smoother` and
   `shock_decomposition` stop with an explanation. In Python, first-order
   responses still use a unit innovation, and other uses warn, including

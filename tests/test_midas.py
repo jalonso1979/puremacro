@@ -167,3 +167,14 @@ def test_midas_results_presentation_contract():
         plt.close("all")
     np.testing.assert_allclose(bm.to_frame()["weight"].sum(), 1.0, atol=1e-3)
     assert list(um.to_frame().index) == [1, 2, 3]
+
+
+def test_midas_tables_keep_small_coefficients():
+    """With y in decimals and x in thousands the coefficients are far below 1e-4."""
+    rng = np.random.default_rng(3)
+    x = 1000 * rng.standard_normal(60 * 3)
+    y = 1e-6 * x.reshape(60, 3).mean(axis=1) + 1e-5 * rng.standard_normal(60)
+    um, bm = u_midas(y, x, K=3), beta_midas(y, x, K=3)
+    np.testing.assert_array_equal(um.to_frame()["coef"], um.beta)
+    np.testing.assert_array_equal(bm.to_frame()["beta_x_weight"], bm.beta * bm.weights)
+    assert f"{bm.beta:+.3e}" in bm.summary() and f"{um.beta[0]:+.3e}" in um.summary()
