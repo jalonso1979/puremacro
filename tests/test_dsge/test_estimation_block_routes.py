@@ -49,7 +49,33 @@ def test_prior_predictive_draws_from_the_priors_of_the_file(route):
 
 def test_identification_tests_the_parameters_that_the_file_estimates(route):
     result = route(MODEL + BLOCK).identification()
-    assert result.is_identified and result.j1_n_params == 3
+    assert result.is_identified and result.param_names == ("rho", "SE_e", "CORR_e_u")
+
+
+@pytest.mark.parametrize(("rows", "identified"), [
+    ("rho, beta_pdf, 0.5, 0.1; b, normal_pdf, 0.5, 0.2; gam, beta_pdf, 0.8, 0.1;", True),
+    ("rho, 0.5; b, 0.5; gam, 0.8;", False),
+])
+def test_identification_tests_the_prior_mean_and_the_start_of_a_row_without_a_prior(route, rows, identified):
+    """Dynare 7.2, identification(ar=3), gives these verdicts for the same files.
+
+    gam is seen only through b, and estimated_params_init starts b at 0. With priors Dynare
+    tests the prior mean, whatever the start; without them it tests the start.
+    """
+    text = f"""
+        var y x; varexo e u; parameters rho b gam; rho = 0.6; b = 0.5; gam = 0.7;
+        model(linear); y = rho*y(-1) + b*x + e; x = gam*x(-1) + u; end;
+        initval; y = 0; x = 0; end;
+        shocks; var e; stderr 0.5; var u; stderr 0.5; end;
+        varobs y;
+        estimated_params; {rows} end;
+        estimated_params_init; b, 0; end;
+        """
+    model = route(text)
+    for params in (None, ["rho", "b", "gam"], model._estimated_params):
+        result = model.identification(params=params, lags=3)
+        assert result.is_identified is identified
+    assert model._estimated_params.by_name("b").start == 0
 
 
 def test_estimate_and_smc_use_the_block(route, data):

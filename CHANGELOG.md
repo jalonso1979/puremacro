@@ -235,9 +235,11 @@ which a result was wrong and the condition under which it stands.
   `SMCSampler` used priors of their own, `identification()` tested every
   parameter of the model, and `estimate()` said that the file has no such block.
 - The starts in `estimated_params_init` and the bounds in
-  `estimated_params_bounds` are used by `estimate()`, `identification()`,
-  `prior_predictive()` and `SMCSampler`, as in Dynare. They were read and then
-  ignored.
+  `estimated_params_bounds` are used, as in Dynare. They were read and then
+  ignored. The starts move the mode search of `estimate()`, and the bounds also
+  limit the draws of `prior_predictive()` and `SMCSampler`. `identification()`
+  tests a parameter without a prior at its start; one with a prior stays at its
+  prior mean, or at the initial value in its own row.
 - `load_mod` and `read_mod(file).solve()` warn when they cannot read an
   estimation block, for example because a prior contains an expression. The
   block used to be dropped without a message. `prior_predictive()` and

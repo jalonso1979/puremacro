@@ -104,11 +104,10 @@ def _resolve_params(
     declares none) for ``SE_<shock>``, the declared correlation (0.0 when none)
     for ``CORR_<s1>_<s2>``, ``measurement_error[obs]`` (0.0 when not given) for
     ``ME_<obs>``; a name that the model's ``estimated_params`` block declares
-    takes that spec's ``start``.
+    takes its prior mean, or the ``INITVAL`` of its row.
     """
-    declared_specs: dict[str, EstimatedParamSpec] = {}
-    if getattr(model, "_estimated_params", None) is not None:
-        declared_specs = {sp.name: sp for sp in model._estimated_params.specs}
+    block: EstimatedParams | None = getattr(model, "_estimated_params", None)
+    declared_specs = {sp.name: sp for sp in block.specs} if block is not None else {}
 
     model_params = dict(getattr(model, "_params", {}) or {})
     shocks = list(model.shocks)
@@ -117,17 +116,14 @@ def _resolve_params(
     resolved: list[_ResolvedParam] = []
 
     if params is None:
-        if declared_specs:
-            for sp in declared_specs.values():
-                val = sp.start if sp.start is not None else (
-                    model_params.get(sp.name, 1.0)
-                )
+        if block:
+            for sp in block:
                 resolved.append(
                     _ResolvedParam(
                         name=sp.name,
                         kind=sp.kind,
                         target=sp.target,
-                        base_val=float(val),
+                        base_val=block._tested_at(sp),
                         prior=sp.prior,
                         lb=sp.lb,
                         ub=sp.ub,
@@ -151,13 +147,12 @@ def _resolve_params(
 
     if isinstance(params, EstimatedParams):
         for sp in params.specs:
-            val = sp.start if sp.start is not None else model_params.get(sp.name, 1.0)
             resolved.append(
                 _ResolvedParam(
                     name=sp.name,
                     kind=sp.kind,
                     target=sp.target,
-                    base_val=float(val),
+                    base_val=params._tested_at(sp),
                     prior=sp.prior,
                     lb=sp.lb,
                     ub=sp.ub,
@@ -195,11 +190,9 @@ def _resolve_params(
         )
 
     for name, user_val in param_mapping.items():
-        if name in declared_specs:
+        if block is not None and name in declared_specs:
             sp = declared_specs[name]
-            base_v = user_val if user_val is not None else (
-                sp.start if sp.start is not None else model_params.get(name, 1.0)
-            )
+            base_v = user_val if user_val is not None else block._tested_at(sp)
             resolved.append(
                 _ResolvedParam(
                     name=name,
@@ -1412,27 +1405,27 @@ def identification(
       when the model declares no covariance); the declared correlation for
       ``CORR_<s1>_<s2>`` (0.0 when none); ``measurement_error[<obs>]`` for
       ``ME_<obs>`` (0.0 when not given). A name the model's
-      ``estimated_params`` block declares takes that spec's ``start``.
+      ``estimated_params`` block declares takes the value of its row (below).
     - ``EstimatedParams`` or a sequence of ``EstimatedParamSpec``: each spec's
-      ``start``, i.e. its ``INITVAL`` (``estimated_params`` or
-      ``estimated_params_init``) when declared, else its prior mean, else the
-      midpoint of its bounds.
+      ``start``, i.e. its ``INITVAL`` when declared, else its prior mean, else
+      the midpoint of its bounds. A start in ``estimated_params_init`` counts
+      only for a row without a prior; it moves the mode search of the others.
     - ``None``: the model's ``estimated_params`` block if it has one (each
-      spec at its ``start``, as above), else every calibrated parameter at its
+      row as above), else every calibrated parameter at its
       calibration. Dynare's ``identification`` defaults to
-      ``parameter_set = prior_mean``; the two coincide unless the block
-      declares an ``INITVAL``. Pass ``params={name: value}`` to choose the
+      ``parameter_set = prior_mean``; the two coincide unless a row with a
+      prior declares an ``INITVAL``. Pass ``params={name: value}`` to choose the
       point explicitly (e.g. the prior means, or the calibration).
 
     Units and conventions: ``SE_<shock>`` is an innovation **standard
     deviation** (``Q_ii = sigma**2``); ``CORR_<s1>_<s2>`` a correlation
     (``Q_ij = rho * sigma_i * sigma_j``, with the standard deviations at
     theta_0); ``ME_<obs>`` a measurement-error standard deviation
-    (``H_ii = sigma**2``). A declared off-diagonal covariance that no ``CORR_``
-    parameter names stays fixed as a covariance. This is the mapping
-    ``LinearModel.estimate`` applies to a posterior draw. Dynare's
-    ``set_all_parameters`` differs for a *declared* correlation: it keeps the
-    correlation (not the covariance) fixed when a standard deviation moves.
+    (``H_ii = sigma**2``). Between two shocks that no ``CORR_``
+    parameter names, the correlation of ``corr a, b = c;`` and the covariance of
+    ``var a, b = c;`` stay when a standard deviation moves, and every covariance
+    stays when some ``CORR_`` parameter is checked. This is the mapping
+    ``LinearModel.estimate`` applies to a posterior draw.
 
     **State set** (``build_dynare`` / ``load_mod`` models). ``build_dynare``
     detects the predetermined variables numerically at the calibration, so a
