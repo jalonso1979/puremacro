@@ -6329,6 +6329,7 @@
       "ub"
     ],
     "puremacro.dsge._estimated_params.EstimatedParams": [
+      "_own_starts",
       "specs"
     ],
     "puremacro.dsge._gradients.ScoreDiagnosticsResult": [
@@ -6398,6 +6399,7 @@
       "tex_labels",
       "trend_vars",
       "unevaluated_parameters",
+      "unread_blocks",
       "variables",
       "varobs"
     ],
@@ -12094,6 +12096,7 @@
       "A_low",
       "Sigma_high",
       "Sigma_low",
+      "criterion",
       "delay",
       "grid",
       "intercept_high",
@@ -12112,6 +12115,7 @@
       "alpha_high",
       "alpha_low",
       "beta",
+      "criterion",
       "delay",
       "intercept_high",
       "intercept_low",
