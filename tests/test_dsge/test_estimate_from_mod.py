@@ -328,3 +328,94 @@ def test_an_estimated_stderr_keeps_the_declared_correlation():
     """)
     equation = _make_observation_eq(model, model._estimated_params.specs, ["x", "z"])
     np.testing.assert_allclose(equation({"SE_e1": 1.0}).Q, [[1.0, 0.08], [0.08, 0.04]])
+
+
+_PAIR = """
+var x y z; varexo a b c; parameters r; r = 0.5;
+model(linear); x = r*x(-1) + a; y = 0.3*y(-1) + 0.2*x(-1) + b; z = 0.1*z(-1) + c; end;
+steady_state_model; x = 0; y = 0; z = 0; end;
+varobs x y z;
+shocks; var a; stderr 0.5; var b; stderr 0.4; var c; stderr 0.3; {link} end;
+estimated_params; r, 0.5, beta_pdf, 0.5, 0.1; stderr a, 0.9, inv_gamma_pdf, 0.5, 2; {more} end;
+"""
+_ONE_CORRELATION = "corr b, c, 0.1, beta_pdf, 0, 0.3, -1, 1;"
+
+
+@pytest.mark.parametrize("link, more, covariance, log_posterior", [
+    ("corr a, b = 0.4;", "", 0.4 * 0.9 * 0.4, -108.5806),
+    ("corr a, b = 0.4;", _ONE_CORRELATION, 0.08, -111.6215),
+    ("var a, b = 0.08;", _ONE_CORRELATION, 0.08, -111.6215),
+    # Dynare 7.2 drops this covariance (its Sigma_e(1, 2) is 0). The number is the one it
+    # prints when the same matrix is written with corr a, b = 0.08 / (0.9 * 0.4).
+    ("var a, b = 0.08;", "", 0.08, -112.9776),
+], ids=["corr", "corr, another estimated", "var, another estimated", "var"])
+def test_what_the_shocks_block_links_stays_linked_as_in_dynare(link, more, covariance, log_posterior):
+    """Dynare 7.2, estimation(mode_compute=0) at ``stderr a`` = 0.9: M_.Sigma_e(1, 2) and the
+    initial value of the log posterior. A declared correlation is kept; once some correlation
+    is estimated, the covariances of the other pairs are."""
+    from puremacro.dsge.build import _make_observation_eq
+    from puremacro.dsge.dynare import _shock_scale_overrides
+    from puremacro.dsge.estimate import _make_neg_log_posterior
+
+    mix = np.array([[0.6, 0.2, 0.0], [0.0, 0.4, 0.1], [0.0, 0.0, 0.3]])
+    data = np.random.default_rng(0).standard_normal((60, 3)) @ mix
+    model = load_mod(_PAIR.format(link=link, more=more))
+    block = model._estimated_params
+    start = block.initial_params()
+    equation = _make_observation_eq(model, block.specs, ["x", "y", "z"])
+    cov = equation(start).Q
+    assert cov[0, 1] == cov[1, 0] == pytest.approx(covariance, abs=1e-15)
+    assert cov[0, 0] == pytest.approx(0.81) and cov[1, 1] == pytest.approx(0.16)
+    if more:
+        assert cov[1, 2] == pytest.approx(0.1 * 0.4 * 0.3)
+    target = _make_neg_log_posterior(data, equation, block.priors(), list(start), {})
+    assert -target(np.array(list(start.values()))) == pytest.approx(log_posterior, abs=6e-5)
+    # The other re-solves (piecewise filter, particles, posterior responses) and the
+    # identification check read a draw in the same way.
+    np.testing.assert_allclose(_shock_scale_overrides(model, start)[1], cov, atol=1e-15)
+
+
+@pytest.mark.parametrize("link, more", [
+    ("corr a, b = 0.4;", ""), ("var a, b = 0.08;", ""), ("corr a, b = 0.4;", _ONE_CORRELATION)])
+def test_identification_differentiates_the_same_covariance(link, more):
+    """The derivative of the variance of the observables with respect to ``stderr a`` is that
+    of the state space the estimation uses, by differences."""
+    import scipy.linalg
+
+    from puremacro.dsge.build import _make_observation_eq
+    from puremacro.dsge.identification import _identification_jacobians, _resolve_params
+
+    model, observed = load_mod(_PAIR.format(link=link, more=more)), ["x", "y", "z"]
+    start = model._estimated_params.initial_params()
+    equation = _make_observation_eq(model, model._estimated_params.specs, observed)
+
+    def variance(sd):
+        ssm = equation({**start, "SE_a": sd})
+        R = np.eye(ssm.T.shape[0]) if ssm.R is None else ssm.R
+        return (ssm.Z @ scipy.linalg.solve_discrete_lyapunov(ssm.T, R @ ssm.Q @ R.T) @ ssm.Z.T).ravel()
+
+    params = _resolve_params(model, None, observed)
+    _, moments, _, _ = _identification_jacobians(
+        model, params, observed, lags=1, omega=np.array([0.5]))
+    column = moments[:, [p.name for p in params].index("SE_a")]
+    np.testing.assert_allclose(
+        column[3:12], (variance(0.9 + 1e-5) - variance(0.9 - 1e-5)) / 2e-5, atol=1e-8)
+
+
+def test_a_draw_whose_shock_moments_exclude_each_other_has_no_likelihood():
+    """Cov(a, b) held at 0.08 with standard deviations 0.1 and 0.4 is a correlation of 2.
+    Measurement error hid it: the filter ran on a matrix that is not a covariance."""
+    from puremacro.dsge.build import _make_observation_eq
+    from puremacro.dsge.estimate import _make_neg_log_posterior
+
+    model = load_mod(_PAIR.format(link="var a, b = 0.08;", more=_ONE_CORRELATION))
+    block = model._estimated_params
+    start = {**block.initial_params(), "SE_a": 0.1}
+    noise = dict.fromkeys("xyz", 0.5)
+    equation = _make_observation_eq(model, block.specs, ["x", "y", "z"], measurement_error=noise)
+    data = np.random.default_rng(0).standard_normal((60, 3))
+    target = _make_neg_log_posterior(data, equation, block.priors(), list(start), {})
+    assert target(np.array(list(start.values()))) == np.inf
+    with pytest.raises(ValueError, match="not a covariance matrix"):
+        equation(start)
+    assert np.isfinite(target(np.array(list({**start, "SE_a": 0.9}.values()))))

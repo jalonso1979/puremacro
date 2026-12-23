@@ -2446,6 +2446,35 @@ def _resolve_parsed_dag_model(
     return model
 
 
+def _estimated_kind(model: Any, name: str) -> tuple[str, tuple[str, ...]] | None:
+    """``(kind, target)`` of the ``EstimatedParamSpec`` an estimated name stands for.
+
+    The model's own ``estimated_params`` block says so; for other names a model parameter,
+    ``SE_<shock>``, ``CORR_<s1>_<s2>`` or ``ME_<variable>``, in that order. ``None`` when the
+    model has nothing of that name.
+    """
+    block = getattr(model, "_estimated_params", None)
+    if block is None:
+        block = getattr(model, "estimated_params", None)
+    for spec in getattr(block, "specs", ()) or ():
+        if spec.name == name:
+            return str(spec.kind), tuple(spec.target)
+    if name in (getattr(model, "_params", None) or getattr(model, "parameter_values", None) or {}):
+        return "param", (name,)
+    shocks = list(getattr(model, "shocks", ()) or ())
+    prefix, _, target = name.partition("_")
+    if prefix == "SE" and target in shocks:
+        return "stderr_shock", (target,)
+    if prefix == "ME" and target in (getattr(model, "variables", ()) or ()):
+        return "stderr_obs", (target,)
+    if prefix == "CORR":
+        for one in shocks:
+            two = target[len(one) + 1:]
+            if target.startswith(one + "_") and two in shocks:
+                return "corr_shock", (one, two)
+    return None
+
+
 def _shock_scale_overrides(
     model: Any, params: Mapping[str, float]
 ) -> tuple[dict[str, float], np.ndarray | None]:
@@ -2455,14 +2484,10 @@ def _shock_scale_overrides(
     (reported as ``SE_<shock>`` and ``CORR_<s1>_<s2>``) are not parameters of
     the equations, which never read them: handed to the solver as parameters
     they change nothing (a prior predictive over ``SE_e`` gave the same
-    moments at every draw). They are recognised from the model's own
-    ``estimated_params`` specs, or else by those names when the name is not a
-    model parameter and names declared shocks, and written into the declared
-    shock covariance (identity when there is none) the way Dynare's
-    ``set_all_parameters`` does: variances on the diagonal, the declared
-    correlations kept, ``Sigma = D C D`` with ``D`` the standard deviations.
-    Measurement-error entries (``kind == 'stderr_obs'``) have no model object
-    to change and are dropped.
+    moments at every draw). :func:`_estimated_kind` recognises them, and they
+    are written into the declared shock covariance (identity when there is
+    none) by :func:`_draw_shock_cov`. Measurement-error entries
+    (``kind == 'stderr_obs'``) have no model object to change and are dropped.
 
     Returns
     -------
@@ -2471,58 +2496,75 @@ def _shock_scale_overrides(
         ``None`` when ``params`` held no shock-scale entry (the caller then
         keeps the declared covariance).
     """
-    shocks = list(getattr(model, "shocks", ()) or ())
-    known = set(getattr(model, "_params", None) or getattr(model, "parameter_values", None) or {})
-    kinds: dict[str, tuple[str, tuple]] = {}
-    ep = getattr(model, "_estimated_params", None)
-    if ep is None:
-        ep = getattr(model, "estimated_params", None)
-    for spec in getattr(ep, "specs", ()) or ():
-        kinds[str(spec.name)] = (str(spec.kind), tuple(spec.target))
-
     structural: dict[str, float] = {}
     se: dict[str, float] = {}
     corr: dict[tuple[str, str], float] = {}
-    for name, val in dict(params).items():
-        kind, target = kinds.get(str(name), (None, ()))
-        if kind is None and name not in known:
-            if name.startswith("SE_") and name[3:] in shocks:
-                kind, target = "stderr_shock", (name[3:],)
-            elif name.startswith("CORR_"):
-                rest = name[5:]
-                for s1 in shocks:
-                    s2 = rest[len(s1) + 1:]
-                    if rest.startswith(s1 + "_") and s2 in shocks:
-                        kind, target = "corr_shock", (s1, s2)
-                        break
-        if kind == "stderr_shock" and target and target[0] in shocks:
-            se[target[0]] = float(val)
-        elif kind == "corr_shock" and len(target) == 2 and all(t in shocks for t in target):
-            corr[(target[0], target[1])] = float(val)
-        elif kind == "stderr_obs":
-            continue
-        else:
-            structural[name] = val
+    for name, value in dict(params).items():
+        kind, target = _estimated_kind(model, str(name)) or ("param", ())
+        if kind == "stderr_shock":
+            se[target[0]] = float(value)
+        elif kind == "corr_shock":
+            corr[target[0], target[1]] = float(value)
+        elif kind == "param":
+            structural[name] = value
     if not se and not corr:
         return structural, None
 
-    n_e = len(shocks)
     base = getattr(model, "_shock_cov", None)
     if base is None:
         base = getattr(model, "shock_cov", None)
-    base = np.eye(n_e) if base is None else np.array(base, dtype=float, copy=True)
-    base = 0.5 * (base + base.T)
-    sd = np.sqrt(np.clip(np.diag(base), 0.0, None))
-    with np.errstate(all="ignore"):
-        outer = np.outer(sd, sd)
-        cmat = np.where(outer > 0.0, base / np.where(outer > 0.0, outer, 1.0), 0.0)
-    np.fill_diagonal(cmat, 1.0)
-    for sh, s in se.items():
-        sd[shocks.index(sh)] = abs(s)
-    for (s1, s2), c in corr.items():
-        i, j = shocks.index(s1), shocks.index(s2)
-        cmat[i, j] = cmat[j, i] = c
-    return structural, np.diag(sd) @ cmat @ np.diag(sd)
+    base = np.eye(len(model.shocks)) if base is None else np.asarray(base, dtype=float)
+    return structural, _require_covariance(_draw_shock_cov(model, base, se, corr))
+
+
+def _require_covariance(cov: np.ndarray) -> np.ndarray:
+    """``cov``, or ``ValueError`` when its correlations and variances exclude each other."""
+    if np.count_nonzero(cov) > np.count_nonzero(np.diag(cov)):
+        smallest = float(np.linalg.eigvalsh(cov)[0])
+        if smallest < -1e-12 * float(np.trace(cov)):
+            raise ValueError(
+                "the standard deviations, correlations and covariances of the shocks at these "
+                f"parameter values are not a covariance matrix (smallest eigenvalue {smallest:.3g}).")
+    return cov
+
+
+def _draw_shock_cov(
+    model: Any,
+    base: np.ndarray,
+    se: Mapping[str, float],
+    corr: Mapping[tuple[str, str], float],
+) -> np.ndarray:
+    """The declared shock covariance ``base`` with estimated standard deviations and correlations.
+
+    What the ``shocks`` block declares between two shocks stays: the correlation of
+    ``corr a, b = c;`` and the covariance of ``var a, b = c;``. When a correlation is
+    estimated too, the covariances of all other pairs stay. That is Dynare 7.2
+    (``set_all_parameters`` rebuilds ``Sigma_e`` from the correlations, and
+    ``check_for_calibrated_covariances`` writes the covariances back when some ``corr`` is
+    estimated), except that Dynare drops a covariance declared with ``var a, b = c;`` when no
+    correlation is estimated. A matrix given in Python (``shock_cov=``) declares its
+    correlations.
+    """
+    at = {str(name): i for i, name in enumerate(model.shocks)}
+    cov = 0.5 * (base + base.T)
+    held = np.zeros(cov.shape, dtype=bool)
+    config = getattr(getattr(model, "_dag", None), "shocks_config", None)
+    if config and not getattr(model, "_shock_cov_overridden", False):
+        held[:] = bool(corr)
+        for one, two in config.get("covariances", {}):
+            if one in at and two in at:
+                held[at[one], at[two]] = held[at[two], at[one]] = True
+    scale = np.ones(len(at))
+    for name, value in se.items():
+        variance = cov[at[name], at[name]]
+        scale[at[name]] = abs(value) / np.sqrt(variance) if variance > 0.0 else 1.0
+    cov = np.where(held, cov, cov * np.outer(scale, scale))
+    for name, value in se.items():
+        cov[at[name], at[name]] = float(value) ** 2
+    for (one, two), value in corr.items():
+        i, j = at[one], at[two]
+        cov[i, j] = cov[j, i] = float(value) * np.sqrt(max(cov[i, i], 0.0) * max(cov[j, j], 0.0))
+    return cov
 
 
 def _expand_multiperiod_leads_lags(

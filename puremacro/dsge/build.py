@@ -3013,7 +3013,8 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     """
     from .observation import declared_measurement_error, make_state_space_from_varobs
     from .dynare import (
-        _InferredStates, _follow_steady_state, _live_lag_columns, _resolve_states,
+        _InferredStates, _draw_shock_cov, _follow_steady_state, _live_lag_columns,
+        _require_covariance, _resolve_states,
     )
 
     if model._dynare_equations is None:
@@ -3097,21 +3098,11 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
             observation_eq._last_ss, observation_eq._last_solved = solved.steady_state.to_dict(), solved
             observation_eq.n_solves += 1
 
-        cov = base_cov.copy()
-        for name, sh in se_shock.items():
-            i = shocks.index(sh)
-            value = float(params[name])
-            if cov[i, i] > 0.0:
-                # The declared correlations stay (Dynare's Correlation_matrix), so the
-                # covariances move with the standard deviation.
-                scale = abs(value) / math.sqrt(cov[i, i])
-                cov[i, :] *= scale
-                cov[:, i] *= scale
-            cov[i, i] = value ** 2
-        for name, (s1, s2) in corr_shock.items():
-            i, j = shocks.index(s1), shocks.index(s2)
-            c = float(params[name]) * math.sqrt(max(cov[i, i], 0.0) * max(cov[j, j], 0.0))
-            cov[i, j] = cov[j, i] = c
+        cov = _require_covariance(_draw_shock_cov(
+            model, base_cov,
+            {shock: float(params[name]) for name, shock in se_shock.items()},
+            {pair: float(params[name]) for name, pair in corr_shock.items()},
+        ))
 
         me = dict(base_me)
         for name, v in me_obs.items():

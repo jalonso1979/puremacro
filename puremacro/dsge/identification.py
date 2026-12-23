@@ -683,31 +683,20 @@ def _model_shock_cov(model: Any) -> np.ndarray:
     return 0.5 * (cov + cov.T)
 
 
-def _shock_cov_at(
-    model_cov: np.ndarray,
-    shocks: Sequence[str],
-    resolved: Sequence[_ResolvedParam],
-) -> np.ndarray:
+def _shock_cov_at(model: Any, resolved: Sequence[_ResolvedParam]) -> np.ndarray:
     """``Sigma_u`` at the evaluation point.
 
-    The same mapping ``LinearModel.estimate`` applies to a draw
-    (``build._make_observation_eq``): start from the declared covariance, put
-    every ``SE_`` value on the diagonal as a variance (``Q_ii = sigma_i**2``),
-    then write every ``CORR_`` value as ``Q_ij = rho_ij * sigma_i * sigma_j``
-    with the standard deviations of the evaluation point. Declared off-diagonal
-    covariances that no ``CORR_`` parameter names are held fixed as covariances.
+    The mapping of the estimation (:func:`puremacro.dsge.dynare._draw_shock_cov`): the
+    ``SE_`` values on the diagonal as variances, the ``CORR_`` values as
+    ``Q_ij = rho_ij * sigma_i * sigma_j``, and what the model declares for the other pairs.
     """
-    cov = np.array(model_cov, dtype=float, copy=True)
-    for p in resolved:
-        if p.kind == "stderr_shock":
-            i = list(shocks).index(p.target[0])
-            cov[i, i] = float(p.base_val) ** 2
-    for p in resolved:
-        if p.kind == "corr_shock":
-            i, j = list(shocks).index(p.target[0]), list(shocks).index(p.target[1])
-            c = float(p.base_val) * math.sqrt(max(cov[i, i], 0.0) * max(cov[j, j], 0.0))
-            cov[i, j] = cov[j, i] = c
-    return cov
+    from .dynare import _draw_shock_cov
+
+    return _draw_shock_cov(
+        model, _model_shock_cov(model),
+        {p.target[0]: float(p.base_val) for p in resolved if p.kind == "stderr_shock"},
+        {(p.target[0], p.target[1]): float(p.base_val) for p in resolved if p.kind == "corr_shock"},
+    )
 
 
 @dataclass(frozen=True)
@@ -748,7 +737,7 @@ def _evaluation_point(
         if p.kind == "param":
             params[p.name] = float(p.base_val)
 
-    shock_cov = _shock_cov_at(_model_shock_cov(model), list(model.shocks), resolved)
+    shock_cov = _shock_cov_at(model, resolved)
 
     me = {str(k): float(v) for k, v in (measurement_error or {}).items()}
     for p in resolved:
@@ -1060,46 +1049,25 @@ def _structural_derivative(
 
 
 def _shock_cov_derivative(
-    p: _ResolvedParam,
-    resolved: Sequence[_ResolvedParam],
-    shocks: Sequence[str],
-    cov: np.ndarray,
-    h: float,
+    p: _ResolvedParam, resolved: Sequence[_ResolvedParam], model: Any, h: float
 ) -> np.ndarray:
-    """d Sigma_u / d theta for an ``SE_`` or ``CORR_`` parameter, analytically.
+    """d Sigma_u / d theta for an ``SE_`` or ``CORR_`` parameter, exactly.
 
-    Under the mapping of :func:`_shock_cov_at`: for ``SE_i = sigma_i``,
-    ``dQ_ii = 2 sigma_i`` and, for every ``CORR_`` parameter linking shock ``i``
-    to shock ``k``, ``dQ_ik = dQ_ki = rho_ik * sigma_k``; for ``CORR_ij = rho``,
-    ``dQ_ij = dQ_ji = sigma_i sigma_j``. At ``sigma_i = 0`` the diagonal entry
-    uses ``2h`` (the one-sided derivative scale), as it always has, so the
+    Every covariance of :func:`_shock_cov_at` is linear in ``|sigma_i|`` and in ``rho_ij``,
+    so its derivative is the difference between its values at 1 and at 0: zero for a pair
+    whose covariance is held. A variance moves by ``2 sigma_i``. At ``sigma_i = 0`` the
+    diagonal entry uses ``2h`` (the one-sided derivative scale), as it always has, so the
     column does not vanish identically.
     """
-    shocks = list(shocks)
-    n_e = len(shocks)
-    dQ = np.zeros((n_e, n_e))
+    at_one, at_zero = (
+        _shock_cov_at(model, [replace(q, base_val=value) if q is p else q for q in resolved])
+        for value in (1.0, 0.0)
+    )
+    dQ = at_one - at_zero
     if p.kind == "stderr_shock":
-        i = shocks.index(p.target[0])
-        sigma_i = float(p.base_val)
-        dQ[i, i] = 2.0 * sigma_i if abs(sigma_i) > 1e-12 else 2.0 * h
-        sign_i = -1.0 if sigma_i < 0.0 else 1.0
-        for q in resolved:
-            if q.kind != "corr_shock":
-                continue
-            a, b = shocks.index(q.target[0]), shocks.index(q.target[1])
-            if a == b or i not in (a, b):
-                continue
-            k = b if i == a else a
-            d = float(q.base_val) * math.sqrt(max(cov[k, k], 0.0)) * sign_i
-            dQ[a, b] += d
-            dQ[b, a] += d
-    elif p.kind == "corr_shock":
-        a, b = shocks.index(p.target[0]), shocks.index(p.target[1])
-        d = math.sqrt(max(cov[a, a], 0.0) * max(cov[b, b], 0.0))
-        dQ[a, b] = d
-        dQ[b, a] = d
-    else:  # pragma: no cover - guarded by the caller
-        raise ValueError(f"not a shock-covariance parameter: {p.name}")
+        sigma, i = float(p.base_val), list(model.shocks).index(p.target[0])
+        dQ = -dQ if sigma < 0.0 else dQ
+        dQ[i, i] = 2.0 * sigma if abs(sigma) > 1e-12 else 2.0 * h
     return dQ
 
 
@@ -1297,7 +1265,7 @@ def _identification_jacobians(
 
         if p.kind in ("stderr_shock", "corr_shock"):
             # Q moves, the solved model does not: no re-solve.
-            dQ = _shock_cov_derivative(p, resolved, shocks, base_ssm.Q, h)
+            dQ = _shock_cov_derivative(p, resolved, model, h)
             dL = _cholesky_factor_derivative(base_ssm.Q, dQ, h)
             J1[:, j], J2[:, j], JH[:, j], JS[:, j] = _shock_cov_columns(
                 dQ, dL, base_ssm, bar_H_base_list, n_obs, lags, len(psi1_base)

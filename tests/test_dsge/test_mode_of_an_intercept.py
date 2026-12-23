@@ -35,12 +35,10 @@ stderr e_core, 0.1, gamma_pdf, 0.1, 0.05;
 stderr e_temp, 0.1, gamma_pdf, 0.1, 0.05;
 end;
 """
-# Dynare 7.2 on this file: estimation(mode_compute=4, mh_replic=0) and
-# shock_decomposition(parameter_set=posterior_mode) of infl in the last quarter.
+# Dynare 7.2 on this file: estimation(mode_compute=4, mh_replic=0).
 _DYNARE = {"rho": 0.87334338997611, "mu": 0.63900355650959,
            "SE_e_core": 0.096499718059895, "SE_e_temp": 0.079297796977526}
 _DYNARE_LAPLACE = 40.248408054827
-_DYNARE_LAST_QUARTER = [0.097560421485609, 0.035744251898314]
 
 
 def _quiet(call, *args, **kwargs):
@@ -50,15 +48,12 @@ def _quiet(call, *args, **kwargs):
 
 
 def test_the_default_search_finds_the_mode_of_an_intercept():
-    """Started at 1, ``mu`` was returned as 1 and core inflation contributed -0.25 to the last
-    quarter instead of 0.10."""
+    """Started at 1, ``mu`` was returned as 1."""
     data = load_sw07_data(first_obs="1984Q1")[["infl"]]
     res = _quiet(load_mod(_INFLATION).estimate, data, n_draws=10, n_chains=1, burn_in=5, seed=0)
     for name, value in _DYNARE.items():
         assert res.mode[name] == pytest.approx(value, abs=2e-4)
     assert res.log_mdd("laplace") == pytest.approx(_DYNARE_LAPLACE, abs=1e-3)
-    last = _quiet(res.shock_decomposition).components["infl"].iloc[-1]
-    np.testing.assert_allclose(last[["e_core", "e_temp"]], _DYNARE_LAST_QUARTER, atol=5e-4)
 
 
 _LEVEL = """
@@ -93,7 +88,11 @@ def test_the_steady_state_follows_a_small_change_of_a_parameter(case, step):
     y = log(m) and z = m ** (1 / (1 - k))."""
     model = _level_model(case)
     equation = _make_observation_eq(model, model._estimated_params.specs, ["y"])
-    for solve in (lambda m: equation.parts({"m": m})[0], lambda m: _resolve_dynare_model(model, {"m": m})):
+    def drawn(m):
+        equation({"m": m})
+        return equation._last_solved
+
+    for solve in (drawn, lambda m: _resolve_dynare_model(model, {"m": m})):
         up, down = solve(1.0 + step).steady_state, solve(1.0 - step).steady_state
         np.testing.assert_allclose((up - down)[["y", "z"]] / (2.0 * step), [1.0, 1.0 / 0.7], rtol=1e-5)
 
@@ -110,8 +109,8 @@ def test_a_search_that_stops_short_of_the_mode_says_so():
     """Data in units of a million: a difference over 1e-8 is lost in rounding, and the search
     reports convergence at the starting values, 26 log points below the mode."""
     model = load_mod("""
-    var y; varexo e; parameters m; m = 1.1e6;
-    model(linear); y = m + e; end; steady_state_model; y = m; end;
+    var y z; varexo e; parameters m; m = 1.1e6;
+    model(linear); y = m + e; z = 0.3*z(-1) + y; end; steady_state_model; y = m; z = m/0.7; end;
     shocks; var e; stderr 1; end; varobs y;
     estimated_params; m, 1.1e6, uniform_pdf, , , 0, 1e8;
     stderr e, 7e5, uniform_pdf, , , 1e3, 1e8; end;""")

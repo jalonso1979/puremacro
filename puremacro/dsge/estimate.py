@@ -1067,6 +1067,14 @@ def estimate_dsge(
             "estimate_dsge(method='particle_smc')", kwargs.pop("measurement_error", None),
             list(observed_vars), y,
         )
+        # An estimated measurement error (`stderr` of an observable) replaces that entry at
+        # every particle.
+        known = getattr(target_model, "_params", None) or {}
+        pf_noise = {f"ME_{v}": i for i, v in enumerate(observed_vars)
+                    if f"ME_{v}" in names and f"ME_{v}" not in known}
+        # Every filter run has its own random numbers, all of them set by ``seed``. They used
+        # to come from the system, and the same call gave another result each time.
+        pf_seeds = None if seed is None else np.random.default_rng([abs(int(seed)), 1])
         n_particles_smc = int(kwargs.pop("n_particles_smc", min(n_draws, 200)))
         n_stages = int(kwargs.pop("n_stages", 15))
 
@@ -1128,6 +1136,10 @@ def estimate_dsge(
             else:
                 solved_m = target_model
 
+            noise = pf_measurement_error.copy()
+            for name, i in pf_noise.items():
+                noise[i, :] = noise[:, i] = 0.0
+                noise[i, i] = float(theta_d[name]) ** 2
             res = particle_filter(
                 solved_m,
                 data,
@@ -1136,7 +1148,8 @@ def estimate_dsge(
                 method=pf_method,
                 resampling_method=pf_resampling,
                 stochastic_volatility=stoch_vol,
-                measurement_error=pf_measurement_error,
+                measurement_error=noise,
+                seed=None if pf_seeds is None else int(pf_seeds.integers(2 ** 63)),
             )
             capped = getattr(res, "capped_periods", ())
             if capped:
