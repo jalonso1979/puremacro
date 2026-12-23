@@ -519,6 +519,9 @@ which a result was wrong and the condition under which it stands.
   asset grid, and `validate()` then fails. The warning says when no grid is long
   enough because `beta*(1+r)` is at or above one. If the bound is part of your
   model, pass `tolerances={"boundary_mass": 1}`.
+- The one-asset HANK steady state (`solve_hank_sequence_space`, `HANKModel`,
+  `load_hank_mod` and `solve_hank_bridge`) gives the same warning when more than
+  0.1% of households are at the top of the asset grid. Its numbers do not change.
 - `validate()` tests the policy of life-cycle, discrete-choice, Krusell-Smith
   EGM and continuous-time solutions, and reports the largest Euler error between
   grid nodes. When no test is possible it says
