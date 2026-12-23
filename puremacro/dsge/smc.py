@@ -1230,7 +1230,9 @@ def bootstrap_particle_filter(
     observation_fn : callable, optional
         Custom observation function y_t = h(x_t). If None, linear selection.
     ridge : float, default 1e-4
-        Small ridge on measurement covariance to prevent singularity.
+        Used only if the measurement-error covariance is singular, as in
+        :func:`puremacro.dsge.particle_filter.particle_filter`: a share of the sample
+        variance of a series without error, or of the variances of exactly related errors.
 
     Returns
     -------
@@ -1335,20 +1337,18 @@ def bootstrap_particle_filter(
         Q = np.asarray(shock_cov, dtype=float)
     else:
         Q = np.eye(n_e)
-    try:
-        L_Q = scipy.linalg.cholesky(Q + 1e-10 * np.eye(n_e), lower=True)
-    except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-        L_Q = np.eye(n_e)
-
-    # 3. Measurement error covariance R
     from puremacro.dsge.particle_filter import (
+        _covariance_factor,
         _measurement_error_covariance,
         _warn_capped_periods,
+        _with_density,
     )
 
-    R = _measurement_error_covariance(
-        "bootstrap_particle_filter", measurement_error, obs_names, y_mat)
-    R = R + ridge * np.eye(k)
+    L_Q = _covariance_factor(Q)
+
+    # 3. Measurement error covariance R
+    R = _with_density("bootstrap_particle_filter", _measurement_error_covariance(
+        "bootstrap_particle_filter", measurement_error, obs_names, y_mat), ridge, obs_names, y_mat)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
 

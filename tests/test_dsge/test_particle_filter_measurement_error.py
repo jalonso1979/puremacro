@@ -6,6 +6,7 @@ gives the exact log-likelihood the particle filters approximate.
 from __future__ import annotations
 
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -153,3 +154,91 @@ def test_a_ridge_that_matters_is_reported(model, data):
         SMCSampler(model, data, _OBS, priors=priors)
     with pytest.warns(UserWarning, match="ridge adds a measurement-error variance of 0.0001"):
         SMCSampler(model, data / 100.0, _OBS, priors=priors)
+
+
+# --- the filters add nothing to a covariance that has a density ---------------
+#
+# Up to 7.1.1 `ridge` was a variance in the units of the data, added to every
+# measurement variance and to the covariance of the first state: 1e-6, or 1e-4 in
+# bootstrap_particle_filter. In logs or decimals the noise is often smaller than that.
+
+_FILTERS = {
+    "bootstrap": lambda *a, **k: particle_filter(*a, **k),
+    "auxiliary": lambda *a, **k: particle_filter(*a, method="auxiliary", **k),
+    "tempered": tempered_particle_filter,
+}
+
+
+@pytest.mark.parametrize("name", list(_FILTERS))
+def test_the_likelihood_is_the_kalman_one_in_small_units(data, name):
+    """Divided by 1,000 the noise has variances of 4e-8 and 1e-8."""
+    noise = {"x": 0.2, "z": 0.1}
+    unit = 1e-3
+    small = load_mod(_MOD.replace("var ex; stderr 1; var ez; stderr 0.05;",
+                                  "var ex; stderr 0.001; var ez; stderr 0.00005;"))
+    small_noise = {k: v * unit for k, v in noise.items()}
+    exact = small.smoother(data * unit, measurement_error=small_noise).loglik
+    res = _FILTERS[name](small, data * unit, _OBS, n_particles=6_000, seed=0,
+                         measurement_error=small_noise)
+    assert res.log_likelihood == pytest.approx(exact, abs=1.5)
+    np.testing.assert_allclose(res.measurement_error_std[_OBS], [2e-4, 1e-4], rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", list(_FILTERS))
+def test_the_likelihood_does_not_depend_on_the_units(model, data, name):
+    """The same draws in other units: only the constant T * k * log(unit) changes."""
+    noise, unit = {"x": 0.2, "z": 0.1}, 1e-4
+    small = load_mod(_MOD.replace("var ex; stderr 1; var ez; stderr 0.05;",
+                                  "var ex; stderr 0.0001; var ez; stderr 0.000005;"))
+    options = dict(n_particles=400, seed=1)
+    one = _FILTERS[name](model, data, _OBS, measurement_error=noise, **options)
+    two = _FILTERS[name](small, data * unit, _OBS,
+                         measurement_error={k: v * unit for k, v in noise.items()}, **options)
+    moved = two.log_likelihood + data.size * np.log(unit)
+    assert moved == pytest.approx(one.log_likelihood, abs=1e-6)
+
+
+def test_the_bootstrap_filter_does_not_depend_on_the_units_either(data):
+    def loglik(unit):
+        solution = SimpleNamespace(
+            state_names=("x", "z"), control_names=(), shock_names=("ex", "ez"),
+            G=np.array([[0.8, 0.0], [0.32, 0.5]]), N=np.array([[1.0, 0.0], [0.4, 1.0]]),
+            F=np.zeros((0, 2)), L=np.zeros((0, 2)), steady_state=np.zeros(2),
+            shock_cov=np.diag([1.0, 0.05 ** 2]) * unit ** 2)
+        return bootstrap_particle_filter(
+            solution, data.to_numpy() * unit, _OBS, n_particles=6_000, seed=1,
+            measurement_error={"x": 0.2 * unit, "z": 0.1 * unit})[0]
+
+    assert loglik(1e-4) + data.size * np.log(1e-4) == pytest.approx(loglik(1.0), abs=1e-6)
+
+
+@pytest.mark.parametrize("name", list(_FILTERS))
+def test_a_series_without_noise_gets_a_reported_share_of_its_variance(model, data, name):
+    noise = {"x": 0.2, "z": 0.0}
+    with pytest.warns(UserWarning, match=r"measurement error of \['z'\] is zero.*z 0\.\d+") as seen:
+        res = _FILTERS[name](model, data, _OBS, n_particles=300, seed=0, ridge=1e-3,
+                             measurement_error=noise)
+    assert sum("is zero" in str(w.message) for w in seen) == 1
+    expected = np.sqrt(1e-3) * data["z"].to_numpy().std()
+    assert res.measurement_error_std["z"] == pytest.approx(expected, rel=1e-12)
+    assert res.measurement_error_std["x"] == pytest.approx(0.2, rel=1e-12)
+
+
+def test_exactly_related_errors_get_a_share_of_their_own_variances(model, data):
+    R = np.outer([0.2, 1e-3], [0.2, 1e-3])
+    res = particle_filter(model, data, _OBS, n_particles=300, seed=0, ridge=1e-4,
+                          measurement_error=R)
+    np.testing.assert_allclose(res.measurement_error_std[_OBS] ** 2,
+                               np.diag(R) * (1.0 + 1e-4), rtol=1e-12)
+
+
+def test_covariance_factor_reproduces_singular_covariances():
+    from puremacro.dsge.particle_filter import _covariance_factor
+    rng = np.random.default_rng(0)
+    wide = rng.standard_normal((5, 2)) * np.array([1e3, 1.0, 1e-4, 1.0, 0.0])[:, None]
+    for cov in (wide @ wide.T, np.array([[1.0, -1.0], [-1.0, 1.0]]), np.zeros((2, 2)),
+                np.array([[2.0, 0.3], [0.3, 1.0]])):
+        size = np.sqrt(np.maximum(np.diag(cov), np.finfo(float).tiny))
+        factor = _covariance_factor(cov)
+        np.testing.assert_allclose((factor @ factor.T) / np.outer(size, size),
+                                   cov / np.outer(size, size), atol=1e-12)

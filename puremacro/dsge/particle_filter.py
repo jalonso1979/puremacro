@@ -157,6 +157,48 @@ def _measurement_error_covariance(
     return np.diag(given ** 2) if given.ndim == 1 else given.copy()
 
 
+def _with_density(
+    caller: str, covariance: np.ndarray, ridge: float, obs_names: Sequence[str],
+    y: np.ndarray, stacklevel: int = 3,
+) -> np.ndarray:
+    """``covariance`` as given if it has a density, else with the least noise that gives it one.
+
+    ``ridge`` is a share: of the sample variance of a series declared without measurement
+    error, and of each variance when the errors are exactly related. An amount in the units
+    of the data would be the larger part of the noise in series measured in small units.
+    """
+    variance = np.diag(covariance).copy()
+    exact = [i for i, v in enumerate(variance) if v <= 0.0]
+    if exact:
+        spread = np.var(y[:, exact], axis=0) if len(y) > 1 else np.ones(len(exact))
+        variance[exact] = ridge * np.where(spread > 0.0, spread, 1.0)
+        shown = ", ".join(f"{obs_names[i]} {math.sqrt(variance[i]):.4g}" for i in exact)
+        warnings.warn(
+            f"{caller}: the measurement error of {[obs_names[i] for i in exact]} is zero. A "
+            f"particle filter needs some, so a standard deviation of {shown} is used, and few "
+            "particles come near the data. Pass a larger one, or use the Kalman filter if the "
+            "model is linear.",
+            UserWarning, stacklevel=stacklevel,
+        )
+        covariance = covariance.copy()
+        covariance[exact, exact] = variance[exact]
+    size = np.sqrt(variance)
+    if np.linalg.eigvalsh(covariance / np.outer(size, size))[0] <= 1e-12:
+        covariance = covariance + ridge * np.diag(variance)
+    return covariance
+
+
+def _covariance_factor(covariance: np.ndarray) -> np.ndarray:
+    """``A`` with ``A A'`` equal to ``covariance``, which may be singular."""
+    try:
+        return scipy.linalg.cholesky(covariance, lower=True)
+    except np.linalg.LinAlgError:
+        size = np.sqrt(np.maximum(np.diag(covariance), 0.0))
+        unit = np.where(size > 0.0, size, 1.0)
+        values, vectors = np.linalg.eigh(covariance / np.outer(unit, unit))
+        return size[:, None] * vectors * np.sqrt(np.maximum(values, 0.0))
+
+
 class CappedLikelihoodWarning(UserWarning):
     """An observation was out of reach of every particle, so its likelihood was cut off."""
 
@@ -781,7 +823,10 @@ def particle_filter(
     observation_fn : callable, optional
         Custom observation function mapping particles (N, n_vars) to observables (N, k).
     ridge : float, default 1e-6
-        Ridge floor added to covariance matrices to ensure strict positive-definiteness.
+        Used only if the measurement-error covariance is singular. The variance of a
+        series with zero error is then this share of its sample variance, with a warning,
+        and the variances of exactly related errors are raised by this share. Any other
+        covariance is used as given.
     seed : int | None, optional
         Random seed for reproducibility.
 
@@ -968,25 +1013,22 @@ def particle_filter(
     # that Cov(e) = D C D = Q. Scaling z by D before correlating it (as up to
     # 4.3.0) gave Cov(e) = L_corr D^2 L_corr', which is Q only when the shocks
     # are uncorrelated.
-    base_sigmas = np.sqrt(np.maximum(1e-12, np.diag(Q)))
-    corr_Q = Q / (base_sigmas[:, None] * base_sigmas[None, :])
+    base_sigmas = np.sqrt(np.maximum(0.0, np.diag(Q)))
+    unit_sigmas = np.where(base_sigmas > 0.0, base_sigmas, 1.0)
+    corr_Q = Q / (unit_sigmas[:, None] * unit_sigmas[None, :])
     np.fill_diagonal(corr_Q, 1.0)
-    try:
-        L_corr = scipy.linalg.cholesky(corr_Q + ridge * np.eye(n_e), lower=True)
-    except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-        L_corr = np.eye(n_e)
+    L_corr = _covariance_factor(corr_Q)
 
     # Measurement error covariance R
-    R_declared = _measurement_error_covariance(
-        "particle_filter", measurement_error, obs_names, y_mat)
-    R = R_declared + ridge * np.eye(k)
+    R = _with_density("particle_filter", _measurement_error_covariance(
+        "particle_filter", measurement_error, obs_names, y_mat), ridge, obs_names, y_mat)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
 
     # Predictive auxiliary covariance for APF: Sigma_mu = Z_D Q Z_D' + R
     D_all = np.vstack([N, L]) if n_y > 0 else N
     Z_D = D_all[obs_indices, :]
-    Sigma_mu = Z_D @ Q @ Z_D.T + R + ridge * np.eye(k)
+    Sigma_mu = Z_D @ Q @ Z_D.T + R
     log_det_Sigma_mu = float(np.linalg.slogdet(Sigma_mu)[1])
     inv_Sigma_mu = np.linalg.inv(Sigma_mu)
 
@@ -1053,11 +1095,7 @@ def particle_filter(
         # Solve discrete Lyapunov for first-order stationary state covariance
         try:
             P_stat = _state_covariance(G, N, Q)
-            # Clip negative eigenvalues
-            eigvals, eigvecs = np.linalg.eigh(P_stat)
-            P_stat = eigvecs @ np.diag(np.maximum(1e-12, eigvals)) @ eigvecs.T
-            L_P = scipy.linalg.cholesky(P_stat + ridge * np.eye(n_x), lower=True)
-            x1 = rng.normal(0.0, 1.0, size=(n_particles, n_x)) @ L_P.T
+            x1 = rng.normal(0.0, 1.0, size=(n_particles, n_x)) @ _covariance_factor(P_stat).T
         except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
             x1 = rng.normal(0.0, 0.1, size=(n_particles, n_x))
 
@@ -1504,7 +1542,7 @@ def particle_filter(
         observed_vars=tuple(obs_names),
         filtered_volatility=df_filtered_vol,
         filtered_volatility_std=df_filtered_vol_std,
-        measurement_error_std=pd.Series(np.sqrt(np.diag(R_declared)), index=obs_names),
+        measurement_error_std=pd.Series(np.sqrt(np.diag(R)), index=obs_names),
         capped_periods=capped_periods,
     )
 
@@ -1579,7 +1617,10 @@ def tempered_particle_filter(
     observation_fn : callable, optional
         Custom observation function mapping particles ``(N, n_vars)`` to observables ``(N, k)``.
     ridge : float, default 1e-6
-        Ridge floor added to covariance matrices to ensure strict positive-definiteness.
+        Used only if the measurement-error covariance is singular. The variance of a
+        series with zero error is then this share of its sample variance, with a warning,
+        and the variances of exactly related errors are raised by this share. Any other
+        covariance is used as given.
     seed : int | None, optional
         Random seed for reproducibility.
 
@@ -1729,17 +1770,14 @@ def tempered_particle_filter(
     else:
         Q = np.eye(n_e)
 
-    base_sigmas = np.sqrt(np.maximum(1e-12, np.diag(Q)))
-    corr_Q = Q / (base_sigmas[:, None] * base_sigmas[None, :])
+    base_sigmas = np.sqrt(np.maximum(0.0, np.diag(Q)))
+    unit_sigmas = np.where(base_sigmas > 0.0, base_sigmas, 1.0)
+    corr_Q = Q / (unit_sigmas[:, None] * unit_sigmas[None, :])
     np.fill_diagonal(corr_Q, 1.0)
-    try:
-        L_corr = scipy.linalg.cholesky(corr_Q + ridge * np.eye(n_e), lower=True)
-    except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-        L_corr = np.eye(n_e)
+    L_corr = _covariance_factor(corr_Q)
 
-    R_declared = _measurement_error_covariance(
-        "tempered_particle_filter", measurement_error, obs_names, y_mat)
-    R = R_declared + ridge * np.eye(k)
+    R = _with_density("tempered_particle_filter", _measurement_error_covariance(
+        "tempered_particle_filter", measurement_error, obs_names, y_mat), ridge, obs_names, y_mat)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
     const_gaussian_obs = -0.5 * (k * math.log(2.0 * math.pi) + log_det_R)
@@ -1757,10 +1795,7 @@ def tempered_particle_filter(
     elif init_states == "stationary" and n_x > 0:
         try:
             P_stat = _state_covariance(G, N_mat, Q)
-            eigvals, eigvecs = np.linalg.eigh(P_stat)
-            P_stat = eigvecs @ np.diag(np.maximum(1e-12, eigvals)) @ eigvecs.T
-            L_P = scipy.linalg.cholesky(P_stat + ridge * np.eye(n_x), lower=True)
-            x1 = rng.normal(0.0, 1.0, size=(n_particles, n_x)) @ L_P.T
+            x1 = rng.normal(0.0, 1.0, size=(n_particles, n_x)) @ _covariance_factor(P_stat).T
         except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
             x1 = rng.normal(0.0, 0.1, size=(n_particles, n_x))
 
@@ -2024,7 +2059,7 @@ def tempered_particle_filter(
         variable_names=variable_names,
         observed_vars=tuple(obs_names),
         n_tempering_stages=s_stages,
-        measurement_error_std=pd.Series(np.sqrt(np.diag(R_declared)), index=obs_names),
+        measurement_error_std=pd.Series(np.sqrt(np.diag(R)), index=obs_names),
     )
 
 
