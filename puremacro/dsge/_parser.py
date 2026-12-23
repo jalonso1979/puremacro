@@ -3355,6 +3355,22 @@ def _warn_constant_regime(dag: ParsedModelDAG, reader: str, *, stacklevel: int =
         )
 
 
+def _warn_block_parameters(dag: ParsedModelDAG, reader: str, params: Mapping[str, float],
+                           *, stacklevel: int = 3) -> None:
+    """Say that a parameter computed in ``steady_state_model`` keeps its declared value."""
+    computed = [name for name in dag.steady_state_model or {} if name in dag.parameters and name in params]
+    if computed:
+        values = ", ".join(f"{name} = {float(params[name]):.6g}" for name in computed)
+        warnings.warn(
+            f"{reader}: the steady_state_model block computes {', '.join(computed)}, but the model and "
+            f"the shocks block use the declared value ({values}), also when other parameters change. "
+            "Dynare uses the value of the block. Write its expression where the parameter is used, or "
+            "set the value with params=.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+
+
 def _shock_block_parameters(dag: Any) -> set[str]:
     """The parameters that the ``shocks`` block of ``dag`` uses."""
     config = getattr(dag, "shocks_config", None) or {}

@@ -19,6 +19,7 @@ from ._parser import (
     _check_parameter_names,
     _declared_measurement_error,
     _require_calibrated,
+    _warn_block_parameters,
     _warn_constant_regime,
     _warn_unused_statements,
 )
@@ -310,6 +311,7 @@ class NonlinearModel:
             _warn_constant_regime(self._dag, "NonlinearModel.solve")
         kwargs.setdefault("steady_state", self.steady_state)
         kwargs.setdefault("guess", self.guess)
+        fixed_covariance = kwargs.get("shock_cov") is not None
         kwargs.setdefault("shock_cov", self.shock_cov)
         equations, variables = self.compile_equations(), self.variables
         carried = {name: getattr(self, name) for name in (
@@ -331,6 +333,7 @@ class NonlinearModel:
         for name, value in carried.items():
             if value is not None:
                 object.__setattr__(solved, name, value)
+        object.__setattr__(getattr(solved, "first_order", solved), "_shock_cov_overridden", fixed_covariance)
         observed = getattr(self._dag, "varobs", None)
         if observed:
             object.__setattr__(solved, "_varobs", tuple(observed))
@@ -422,6 +425,7 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
     merged = {**dag.parameter_values, **overrides}
     _warn_unused_statements(dag, "read_mod")
     _require_calibrated(dag, merged)
+    _warn_block_parameters(dag, "read_mod", merged)
     if not all(np.isfinite(v) for v in merged.values()):
         raise ModelError("Parameters must have finite calibrated values")
     dag = replace(dag, parameter_values=merged)

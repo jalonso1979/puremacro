@@ -11,12 +11,13 @@ import warnings
 import numpy as np
 import pytest
 
-from puremacro.dsge import load_mod
+from puremacro.dsge import load_mod, read_mod
 from puremacro.dsge._gradients import log_posterior_and_gradient
 from puremacro.dsge.build import _make_observation_eq
 from puremacro.dsge.dynare import (
     _resolve_dynare_model, _resolve_parsed_dag_model, _shock_scale_overrides,
 )
+from puremacro.dsge.estimate import _make_neg_log_posterior
 from puremacro.dsge.identification import (
     _identification_jacobians, _resolve_params, identification,
 )
@@ -95,7 +96,8 @@ def test_a_covariance_given_in_python_declares_its_correlations(pair):
                           estimated="stderr e, 1, uniform_pdf, , , 0.01, 3;")
     given = np.array([[1.0, 0.6], [0.6, 4.0]])
     for model in (load_mod(source, shock_cov=given), load_mod(source).solve(shock_cov=given),
-                  load_mod(source).solve(params={"rho": 0.5}, shock_cov=given)):
+                  load_mod(source).solve(params={"rho": 0.5}, shock_cov=given),
+                  read_mod(source).solve(shock_cov=given)):
         equation = _make_observation_eq(model, load_mod(source)._estimated_params.specs, ["y", "x"])
         np.testing.assert_allclose(equation({"rho": 0.7, "SE_e": 2.0}).Q, [[4.0, 1.2], [1.2, 4.0]], rtol=1e-14)
 
@@ -125,18 +127,20 @@ def test_the_estimate_is_that_of_the_moments_estimated_directly():
 
 
 def test_the_gradient_of_nuts_reaches_the_shocks_and_the_measurement_error():
-    named, _ = _pair()
+    """The reference is the log posterior of the model with the moments estimated directly."""
+    named, direct = _pair()
     data = _data(named).to_numpy()
     priors = named._estimated_params.priors()
     names = list(priors)
     point = np.array([_AT[name] for name in names])
+    reference = _make_neg_log_posterior(
+        data, _make_observation_eq(direct, direct._estimated_params.specs, ["y", "x"]),
+        _reported(priors), [_REPORTED[name] for name in names], {})
 
-    def value(at):
-        return log_posterior_and_gradient(at, names, named, data, ["y", "x"], priors)[0]
-
-    gradient = log_posterior_and_gradient(point, names, named, data, ["y", "x"], priors)[1]
+    value, gradient = log_posterior_and_gradient(point, names, named, data, ["y", "x"], priors)
+    assert value == pytest.approx(-reference(point), rel=1e-10)
     steps = 1e-5 * np.eye(len(names))
-    numerical = [(value(point + h) - value(point - h)) / 2e-5 for h in steps]
+    numerical = [(reference(point - h) - reference(point + h)) / 2e-5 for h in steps]
     np.testing.assert_allclose(gradient, numerical, rtol=1e-5)
 
 
@@ -176,6 +180,21 @@ def test_a_draw_without_a_covariance_matrix_is_rejected():
         equation({**_AT, "c": 1.2})
     with pytest.raises(ValueError, match="not a covariance matrix"):
         _shock_scale_overrides(model, {**_AT, "c": 1.2})
+
+
+@pytest.mark.parametrize("read", [load_mod, read_mod])
+def test_a_parameter_computed_in_the_steady_state_block_is_named(read):
+    """Dynare gives ``k`` the value 2 there; the model and the shocks keep the declared 7."""
+    source = """var y; varexo e; parameters rho se k; rho = 0.5; se = 1; k = 7;
+        model(linear); y = rho*y(-1) + e; end;
+        steady_state_model; k = 2*se; half = k/2; y = 0; end;
+        shocks; var e; stderr k/2; end;"""
+    with pytest.warns(UserWarning, match=r"steady_state_model block computes k, but .* \(k = 7\)") as seen:
+        read(source)
+    assert [w.filename for w in seen] == [__file__]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        read(source.replace("k = 2*se; half = k/2; ", ""))
 
 
 def test_the_threshold_of_the_roots_keeps_the_declarations_of_the_file():

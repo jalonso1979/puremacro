@@ -83,6 +83,7 @@ from puremacro.dsge._parser import (
     _read_expression,
     _require_calibrated,
     _substitute_node,
+    _warn_block_parameters,
     _warn_constant_regime,
     _warn_kept_shock_scale,
     _warn_unused_statements,
@@ -3523,6 +3524,7 @@ def load_mod(
         _warn_unused_statements(read_dag, "load_mod")
         _warn_constant_regime(read_dag, "load_mod")
         _require_calibrated(read_dag, merged_params)
+        _warn_block_parameters(read_dag, "load_mod", merged_params)
     else:
         no_value = sorted(set(parsed.get("_used_params", ())) - set(merged_params))
         if no_value:

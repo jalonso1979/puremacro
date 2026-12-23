@@ -111,6 +111,9 @@ which a result was wrong and the condition under which it stands.
 - Parameters at which an equation has no real value, such as a fractional power
   of a negative number, raise `SteadyStateError`. `solve(params=...)` and
   `load_mod(params=...)` could raise a `TypeError` about complex numbers.
+- `load_mod` and `read_mod` warn when the `steady_state_model` block assigns a
+  parameter. Dynare uses that value everywhere; puremacro keeps the declared one
+  in the equations and in the `shocks` block.
 - A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised
