@@ -124,6 +124,11 @@ which a result was wrong and the condition under which it stands.
   derived parameter keeps the value its input had at that line, and each
   `shocks` block uses the values at its own position. Files that assign a
   parameter twice can change.
+- `LinearModel.estimate` moves parameters that enter only the steady state, such
+  as the mean of a series, in its default mode search. They stayed at their
+  starting value.
+- `solve(order=1, shock_cov=...)` on a solved first-order model uses the new
+  covariance, which it ignored.
 - `load_mod` and `read_mod` raise `ModelError` for unknown names in `params=` or
   `sigma=`, for a parameter without a value, and for a moment in the `shocks`
   block of a variable that is neither a shock nor observed. Expressions that
@@ -395,6 +400,14 @@ which a result was wrong and the condition under which it stands.
   published sequential critical values and respect `alpha` (0.10, 0.05, 0.025 or
   0.01), so they find fewer spurious breaks. They warn when the residuals are
   autocorrelated.
+
+**Growth at risk**
+
+- `skewt_cdf`, `skewt_ppf` and `SkewTFit.expected_shortfall` are accurate in
+  heavy tails, and `fit_skewt_to_quantiles` reaches the best fit instead of
+  stopping early. Growth-at-risk figures computed with these functions can
+  change: in the bundled 2008Q4 example expected shortfall goes from -14.5% to
+  -15.6%. A single quantile, missing values or equal quantiles raise.
 
 **Finance, surprises and debt**
 
