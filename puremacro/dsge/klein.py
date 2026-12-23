@@ -88,6 +88,8 @@ Reference
 ---------
 Klein, P. (2000). Using the generalised Schur form to solve a
 multivariate linear rational expectations model. JEDC 24, 1405-1423.
+Sims, C. A. (2002). Solving linear rational expectations models.
+Computational Economics 20, 1-20.
 """
 from __future__ import annotations
 
@@ -108,6 +110,7 @@ from ._qz import (
 # orders of headroom over anything the package can currently produce, while
 # the 0.33 violation that a LAPACK breakdown on an ill-conditioned pencil
 # produces is five orders above it.
+_RESID_ROUNDING = 1e-13  # above this, try the other reading of the units too
 _RESID_FALLBACK = 1e-6   # above this, re-solve F from the Sylvester equation
 _RESID_WARN     = 1e-8   # above this, say so
 _RESID_REFUSE   = 1e-6   # above this after the fallback, refuse to answer
@@ -291,6 +294,21 @@ def _newton_step(
     return G + step[:n_pre], F + step[n_pre:]
 
 
+def _stable_path_exists(Q2: np.ndarray, B: np.ndarray, C: np.ndarray, n_pre: int) -> bool:
+    """Whether some stable path follows every shock (Sims 2002, section 4).
+
+    ``Q2`` holds the left Schur vectors of the unstable roots. From rest, the unstable
+    part of the system stays at zero when ``Q2' B2 y + Q2' C u = 0``, so the jumps ``y``
+    must be able to offset what the shock ``u`` adds to it. The count of the roots does
+    not say this: no jump offsets a shock to a process that is itself explosive.
+    """
+    left, size, _ = np.linalg.svd(Q2.conj().T @ B[:, n_pre:], full_matrices=False)
+    offset = left[:, size > 1e-14 * np.linalg.norm(B)]
+    added = Q2.conj().T @ C
+    gap = added - offset @ (offset.conj().T @ added)
+    return bool(np.all(np.linalg.norm(gap, axis=0) <= 1e-9 * np.linalg.norm(C, axis=0)))
+
+
 _DYNARE_QZ_CRITERIUM = 1.0 + 1e-6
 
 
@@ -411,7 +429,8 @@ def klein_solve(
         eu = (1, 1) ⇒ unique stable solution.
         eu = (1, 0) ⇒ exists but indeterminate (multiple solutions);
                       too few unstable roots, or a rank-deficient Z22.
-        eu = (0, 0) ⇒ no stable solution (too many unstable roots).
+        eu = (0, 0) ⇒ no stable solution: too many unstable roots, or a
+                      shock to an explosive root that no jump can offset.
 
     Raises
     ------
@@ -439,23 +458,39 @@ def klein_solve(
     # comparable units. The matrices cannot say whether a tiny coefficient is the
     # rounding of a zero or belongs to a variable in enormous units. The first
     # reading ignores it; the second gives it the same weight as the others, and is
-    # tried when the first finds no solution of the equations.
-    refused = None
-    for scales in (_largest_coefficient_scales(A, B), None):
+    # tried when the first does not end in a unique solution, correct to rounding.
+    found: list[tuple[KleinSolution, list[str]]] = []
+    refused: Exception | None = None
+    for reading in (_largest_coefficient_scales(A, B), None):
+        scales = reading or _equilibration(A, B, ratio=1.0)
+        balanced = scales[0] is None
         try:
-            return _solve_in_units(A, B, C, n_pre, scales or _equilibration(A, B, ratio=1.0),
-                                   strict=strict, div=div)
+            found.append(_solve_in_units(A, B, C, n_pre, scales, strict=strict, div=div))
+        except BlanchardKahnError as exc:
+            refused = refused if isinstance(refused, BlanchardKahnError) else exc
+            settled = balanced
         except (np.linalg.LinAlgError, KleinResidualError) as exc:
-            refused = refused or exc
-    assert refused is not None
-    raise refused
+            refused, settled = refused or exc, False
+        else:
+            latest = found[-1][0]
+            settled = latest.residual <= _RESID_ROUNDING and (balanced or latest.eu == (1, 1))
+        if settled:
+            break
+    if not found:
+        assert refused is not None
+        raise refused
+    solution, doubts = min(found, key=lambda pair: (pair[0].eu != (1, 1), pair[0].residual))
+    for message in doubts:
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
+    return solution
 
 
 def _solve_in_units(
     A: np.ndarray, B: np.ndarray, C: np.ndarray, n_pre: int,
     scales: tuple[np.ndarray | None, np.ndarray | None], *, strict: bool, div: float,
-) -> KleinSolution:
-    """:func:`klein_solve` with the pencil decomposed as ``rows * (A, B) * cols``."""
+) -> tuple[KleinSolution, list[str]]:
+    """Solution with the pencil decomposed as ``rows * (A, B) * cols``, and its warnings."""
+    doubts: list[str] = []
     n, n_u = C.shape
     n_fwd = n - n_pre
     rows, cols = scales
@@ -514,12 +549,12 @@ def _solve_in_units(
         Z22 = Z[n_pre:, n_pre:]
         S11 = S[:n_pre, :n_pre]
         T11 = T[:n_pre, :n_pre]
-        # Uniqueness: Z22 invertible. Use SVD-based rank with a tolerance
-        # tied to the largest singular value, not just matrix_rank's
-        # default (which can over-report rank on near-singular blocks).
+        # Uniqueness: Z22 invertible. Z is unitary, so its blocks are judged on the
+        # scale of one: relative to its own size, a 1 by 1 block is never singular.
+        # The rounding of the decomposition reaches some 1e-15.
         if Z22.size > 0:
             sv = np.linalg.svd(Z22, compute_uv=False)
-            tol = max(Z22.shape) * sv.max() * np.finfo(float).eps
+            tol = 1e-13
             z22_rank = int(np.sum(sv > tol))
         else:
             z22_rank = 0
@@ -648,7 +683,7 @@ def _solve_in_units(
                     residual, _RESID_REFUSE, worst_row, worst_what,
                 )
             if residual > _RESID_WARN:
-                warnings.warn(
+                doubts.append(
                     f"klein_solve: the returned solution satisfies the model's "
                     f"own equilibrium condition {worst_what} = 0 only to a "
                     f"row-scaled residual of {residual:.3e}, at equation "
@@ -656,7 +691,6 @@ def _solve_in_units(
                     f"pencil achieves. The decision rules are probably "
                     f"accurate to only a few digits. Check the scaling of the "
                     f"model's variables and equations.",
-                    RuntimeWarning, stacklevel=3,
                 )
 
             # An admitted unit root means G is not stationary: unconditional
@@ -666,7 +700,7 @@ def _solve_in_units(
             n_unit = int(np.sum((eigvals_sorted >= 1.0 - UNIT_ROOT_TOL)
                                 & (eigvals_sorted < div)))
             if n_unit:
-                warnings.warn(
+                doubts.append(
                     f"klein_solve: {n_unit} generalised eigenvalue(s) lie in "
                     f"[1 - {UNIT_ROOT_TOL:g}, div={div!r}) and were admitted to "
                     f"the stable block, so the returned state transition G has a "
@@ -677,12 +711,13 @@ def _solve_in_units(
                     f"unconditional variance decomposition and the Lyapunov "
                     f"variance do not exist for it. Pass div=1.0 to refuse "
                     f"such models instead.",
-                    RuntimeWarning, stacklevel=3,
                 )
         else:
-            # Z22 rank-deficient: the count is right but the stable subspace
-            # is not a graph over the states, so the solution is not unique.
-            # Stable paths exist, so this is indeterminacy, eu = (1, 0).
+            # Z22 rank-deficient: the count is right but the stable subspace is not a
+            # graph over the states, so the solution is not unique. Whether there is one
+            # at all depends on the shocks: with an explosive process among them no jump
+            # keeps the model on a stable path.
+            eu[0] = int(_stable_path_exists(Q[:, n_stable:], scaled_B, C, n_pre))
             residual = 0.0
             G = np.zeros((n_pre, n_pre))
             F = np.zeros((n_fwd, n_pre))
@@ -690,9 +725,9 @@ def _solve_in_units(
             L = np.zeros((n_fwd, n_u))
     else:
         # Too FEW unstable roots is indeterminacy — stable solutions exist,
-        # there is simply a continuum of them — so existence holds and only
-        # uniqueness fails. Too many is genuine non-existence.
-        eu[0] = 1 if n_unstable < n_fwd else 0
+        # there is simply a continuum of them — unless a shock reaches an
+        # explosive root that no jump offsets. Too many is genuine non-existence.
+        eu[0] = int(n_unstable < n_fwd and _stable_path_exists(Q[:, n_stable:], scaled_B, C, n_pre))
         residual = 0.0
         G = np.zeros((n_pre, n_pre))
         F = np.zeros((n_fwd, n_pre))
@@ -702,6 +737,8 @@ def _solve_in_units(
     if strict and tuple(eu) != (1, 1):
         if n_unstable > n_fwd:
             kind = "no stable solution"
+        elif not eu[0]:
+            kind = "no stable solution (a shock reaches an explosive root that no jump offsets)"
         elif n_unstable < n_fwd:
             kind = "indeterminacy"
         else:
@@ -714,7 +751,7 @@ def _solve_in_units(
         eigenvalues=eigvals_sorted,
         residual=float(residual),
         div=float(div),
-    )
+    ), doubts
 
 
 __all__ = [

@@ -142,8 +142,8 @@ def _factored(seed: int, largest_power: int):
     return a, b, c, k, rules, impact * units[:, None], units, states, radii
 
 
-@pytest.mark.parametrize("largest_power", [1, 2, 3, 6])
-def test_solution_and_verdict_match_the_known_factorisation(largest_power):
+@pytest.mark.parametrize("largest_power,atol", [(1, 1e-12), (2, 1e-12), (3, 1e-12), (6, 1e-12), (8, 1e-8)])
+def test_solution_and_verdict_match_the_known_factorisation(largest_power, atol):
     solved = 0
     for seed in range(600):
         a, b, c, k, rules, impact, units, states, radii = _factored(seed, largest_power)
@@ -156,12 +156,12 @@ def test_solution_and_verdict_match_the_known_factorisation(largest_power):
             solved += 1
             np.testing.assert_allclose(
                 sol.F / units[:, None] * units[states], rules / units[:, None] * units[states],
-                atol=1e-10, err_msg=str(seed))
+                atol=atol, err_msg=str(seed))
             np.testing.assert_allclose(sol.L / units[:, None], impact / units[:, None],
-                                       atol=1e-10, err_msg=str(seed))
+                                       atol=atol, err_msg=str(seed))
             np.testing.assert_allclose(sol.G / units[states][:, None] * units[states],
                                        (rules / units[:, None] * units[states])[states],
-                                       atol=1e-10, err_msg=str(seed))
+                                       atol=atol, err_msg=str(seed))
     assert solved > 300
 
 

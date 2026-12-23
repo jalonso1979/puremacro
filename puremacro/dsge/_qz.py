@@ -33,7 +33,7 @@ large couplings cost accuracy when the exchange is accepted. ``klein_solve``
 therefore brings such a pencil to comparable units first; the roots do not
 depend on units. The scales come from the largest coefficients
 (:func:`_largest_coefficient_scales`), because a tiny one can be the rounding of a
-zero, or from all of them (:func:`_equilibration`) when that reading fails.
+zero, and from all of them (:func:`_equilibration`) when that reading is not enough.
 """
 from __future__ import annotations
 
@@ -170,8 +170,9 @@ def _equilibration(
     # rounding (1e-14 in an ordinary model). Its logarithm would weigh as much as any other,
     # so entries far below both their row and their column, once scaled, leave the fit.
     # Started with rounding in it, the fit can instead stretch the units until 1e-17 looks
-    # ordinary, so what is below 1e-14 of both to begin with waits for the second pass.
-    counted = used & (size >= 1e-14 * np.minimum(size.max(axis=1)[:, None], size.max(axis=0)))
+    # ordinary, so what is below the precision of both to begin with waits for the second pass.
+    counted = used & (size >= np.finfo(float).eps
+                      * np.minimum(size.max(axis=1)[:, None], size.max(axis=0)))
     for _ in range(10):
         row, col = _log_scales(logs, counted)
         scaled = np.where(used, logs + row[:, None] + col, -np.inf)

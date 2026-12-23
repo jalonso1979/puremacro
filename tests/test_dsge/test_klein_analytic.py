@@ -240,6 +240,58 @@ def test_klein_reports_indeterminacy_as_indeterminacy():
     assert misdeclared.eu == (1, 0)
 
 
+def _explosive_state_and_free_jump(seed):
+    """States that move on their own next to jumps that depend on them, in mixed equations.
+
+    Returns the pencil, the shock and the verdict, known from the two blocks: a shock that
+    reaches an explosive state leaves no stable path, because no jump enters its law.
+    """
+    rng = np.random.default_rng([seed, 11])
+    k, f = (int(v) for v in rng.integers(1, 4, 2))
+    explosive, passive = rng.random(k) < 0.4, rng.random(f) < 0.4
+    own = np.where(explosive, rng.uniform(1.05, 1.6, k), rng.uniform(-0.9, 0.9, k))
+    ahead = np.where(passive, rng.uniform(-0.9, 0.9, f), rng.uniform(1.05, 2.0, f))
+    turn = np.eye(k) + np.triu(rng.uniform(-1, 1, (k, k)), 1)
+    law = np.zeros((k + f, k + f))
+    law[:k, :k] = turn @ np.diag(own) @ np.linalg.inv(turn)
+    law[k:, k:] = np.diag(ahead)
+    law[k:, :k] = np.where(rng.random((f, k)) < 0.5, rng.uniform(-1, 1, (f, k)), 0.0)
+    reach = rng.random(k) < 0.5                  # the states, in their own coordinates, that the shock moves
+    shock = np.r_[turn @ np.where(reach, rng.uniform(0.5, 1.5, k), 0.0), rng.uniform(-1, 1, f)]
+    mix = np.eye(k + f) + 0.2 * rng.uniform(-1, 1, (k + f, k + f)) / (k + f)
+    if explosive.sum() > passive.sum() or np.any(explosive & reach):
+        verdict = (0, 0)
+    else:
+        verdict = (1, 0) if passive.any() else (1, 1)
+    return mix, mix @ law, mix @ shock[:, None], k, verdict
+
+
+def test_klein_existence_depends_on_what_the_shocks_reach():
+    """The count of the roots cannot see that a shock feeds an explosive process.
+
+    With as many passive jumps as explosive states the counts match, and Dynare's ``check``
+    says that the rank condition is not verified. Whether a stable path exists is then a
+    question about the shocks (Sims 2002).
+    """
+    verdicts = {}
+    for seed in range(600):
+        A, B, C, k, verdict = _explosive_state_and_free_jump(seed)
+        assert klein_solve(A, B, n_pre=k, C=C).eu == verdict, seed
+        verdicts[verdict] = verdicts.get(verdict, 0) + 1
+    assert min(verdicts.values()) > 50 and len(verdicts) == 3
+
+
+def test_klein_strict_says_that_a_shock_is_explosive():
+    import pytest
+    from puremacro.dsge.klein import BlanchardKahnError
+
+    with pytest.raises(BlanchardKahnError, match="no stable solution .a shock reaches") as exc:
+        klein_solve(np.eye(2), np.diag([1.1, 0.5]), n_pre=1, C=np.array([[1.0], [0.0]]), strict=True)
+    assert (exc.value.n_unstable, exc.value.n_fwd) == (1, 1)
+    with pytest.raises(BlanchardKahnError, match="indeterminacy"):
+        klein_solve(np.eye(2), np.diag([1.1, 0.5]), n_pre=1, C=np.array([[0.0], [1.0]]), strict=True)
+
+
 def test_klein_strict_names_the_right_kind_of_failure():
     """The BlanchardKahnError message must not call an order-condition
     indeterminacy a "Z22 rank-deficient" one now that eu[0] is 1 for it."""
