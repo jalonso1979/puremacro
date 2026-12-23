@@ -8,7 +8,12 @@ import numpy as np
 import pandas as pd
 import scipy.linalg
 
-from puremacro.dsge._qz import SingularPencilError, _check_regular, ordqz_sorted
+from puremacro.dsge._qz import (
+    solver_threshold,
+    SingularPencilError,
+    _check_regular,
+    ordqz_sorted,
+)
 from puremacro.dsge._results import (
     DiagnosticFinding,
     EigenvalueTable,
@@ -29,7 +34,7 @@ __all__ = [
 def check(
     model: LinearModel,
     *,
-    qz_criterium: float = 1.0 + 1e-6,
+    qz_criterium: float | None = None,
 ) -> EigenvalueTable:
     """Evaluate Blanchard-Kahn determinacy and generalized eigenvalue spectrum.
 
@@ -45,9 +50,18 @@ def check(
     ----------
     model : LinearModel
         The solved linear DSGE model.
-    qz_criterium : float, default 1.0 + 1e-6
+    qz_criterium : float, optional
         Threshold modulus above which a generalized eigenvalue is classified
-        as explosive. Moduli within 1e-5 of 1.0 are flagged as unit roots.
+        as explosive. Default: the threshold the model was solved with
+        (``1 + 1e-8`` unless ``qz_criterium`` was passed when it was built), so
+        that this table and the solver count the same roots. Pass ``1.000001``
+        for Dynare's default count.
+
+    Notes
+    -----
+    The ``is_unit_root`` column flags moduli within 1e-5 of one. It is a label
+    for reading the table and does not enter the count. The moment routines
+    treat a root as a unit root from ``1 - 1e-7`` on.
 
     Returns
     -------
@@ -55,6 +69,8 @@ def check(
         Frozen dataclass containing eigenvalue details, Blanchard-Kahn status,
         and offending variable loadings.
     """
+    if qz_criterium is None:
+        qz_criterium = solver_threshold(model)
     A = np.asarray(getattr(model, "A", np.zeros((0, 0))), dtype=float)
     B = np.asarray(getattr(model, "B", np.zeros((0, 0))), dtype=float)
     n = A.shape[0] if A.ndim == 2 else 0

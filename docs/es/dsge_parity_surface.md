@@ -46,7 +46,7 @@ Al aplicar un filtro lineal con ganancia cuadrática de respuesta en frecuencia 
 
 $$\Gamma_k^{filtrada} = \int_{-\pi}^\pi |\Phi(\omega)|^2 S_v(\omega) e^{i\omega k} \, d\omega = 2 \int_0^\pi |\Phi(\omega)|^2 \operatorname{Re}\left[ S_v(\omega) e^{i\omega k} \right] \, d\omega$$
 
-Puremacro aproxima esta integración espectral empleando $n_{quad} = 256$ nodos y ponderaciones de Gauss-Legendre proyectados sobre el intervalo $[0, \pi]$.
+Puremacro divide el intervalo de integración en paneles y aplica a cada uno una regla de Gauss-Legendre de 128 nodos. Una raíz $r e^{\pm i\theta}$ de la matriz de transición con $r$ próximo a uno produce en el espectro un pico de anchura cercana a $1 - r$ en la frecuencia $\theta$, así que los paneles se estrechan hacia cada una de esas frecuencias. En un AR(2) con un ciclo de 20 trimestres y $r = 0{,}995$, una sola regla sobre $[0, \pi]$ daría una varianza HP(1600) de 275, cuando el valor exacto es 455,5. Si el filtro deja pasar una raíz unitaria, la varianza es infinita y la llamada lanza `ValueError`. El filtro HP elimina las raíces unitarias de frecuencia cero, de modo que una variable I(1) tiene momentos filtrados finitos.
 
 #### Filtros espectrales soportados
 

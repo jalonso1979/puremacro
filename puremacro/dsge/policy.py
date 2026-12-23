@@ -1356,6 +1356,8 @@ def lq_commitment(
         L=L_ctrl,
         eu=tuple(sol_full.eu),
         eigenvalues=sol_full.eigenvalues,
+        residual=sol_full.residual,
+        div=sol_full.div,
     )
 
     m_commitment = LinearModel(

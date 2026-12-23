@@ -1564,7 +1564,7 @@ class EigenvalueTable:
 
     def summary(self) -> str:
         lines = [
-            f"EIGENVALUES & BLANCHARD-KAHN DIAGNOSTICS (qz_criterium={self.qz_criterium:.6f})",
+            f"EIGENVALUES & BLANCHARD-KAHN DIAGNOSTICS (qz_criterium={self.qz_criterium:.9g})",
             "=" * 72,
             f"Status       : {self.bk_status}",
             f"Determinacy  : {'UNIQUE STABLE EQUILIBRIUM' if self.is_determinate else 'DETERMINACY FAILED'}",

@@ -121,6 +121,7 @@ from puremacro.dsge._results import (
     DynareCommandResults,
 )
 from puremacro.dsge._moments import _ordered_impulses, conditional_fevd, first_order_moments
+from puremacro.dsge._qz import UNIT_ROOT_TOL, solver_threshold
 
 __all__ = [
     "ModelError",
@@ -344,7 +345,7 @@ class LinearModel(SolutionQuality):
         """
         return getattr(self, "_steady_state_info", None)
 
-    def check(self, *, qz_criterium: float = 1.0 + 1e-6) -> EigenvalueTable:
+    def check(self, *, qz_criterium: float | None = None) -> EigenvalueTable:
         """Evaluate Blanchard-Kahn determinacy and generalized eigenvalue spectrum.
 
         Computes generalized eigenvalues, classifies roots into stable, explosive,
@@ -353,8 +354,10 @@ class LinearModel(SolutionQuality):
 
         Parameters
         ----------
-        qz_criterium : float, default 1.0 + 1e-6
+        qz_criterium : float, optional
             Threshold modulus above which a root is considered explosive.
+            Default: the threshold the model was solved with, so that the
+            verdict matches the solver's. Dynare's default is 1.000001.
 
         Returns
         -------
@@ -824,6 +827,9 @@ class LinearModel(SolutionQuality):
         M_x, M_u = self._reported_loadings()
 
         from puremacro.dsge._moments import (
+            _model_system,
+            _noise_sd,
+            _rule_error,
             compute_autocorr_matrices,
             first_order_moments,
             spectral_moments,
@@ -850,8 +856,8 @@ class LinearModel(SolutionQuality):
             )
         else:
             g_eigs = np.abs(scipy.linalg.eigvals(self.solution.G))
-            if np.any(g_eigs >= 1.0 - 1e-7):
-                bad = g_eigs[g_eigs >= 1.0 - 1e-7]
+            if np.any(g_eigs >= 1.0 - UNIT_ROOT_TOL):
+                bad = g_eigs[g_eigs >= 1.0 - UNIT_ROOT_TOL]
                 raise ValueError(
                     f"State transition matrix G has non-stationary eigenvalues (|λ| >= 1.0: {bad}); "
                     "unconditional stationary moments do not exist."
@@ -870,8 +876,19 @@ class LinearModel(SolutionQuality):
             for gk in gammas
         ]
 
+        # Constants such as a fixed ratio come out as rounding noise and have no correlations.
+        sd = pd.Series(np.sqrt(np.maximum(np.diag(gamma_0), 0.0)), index=order_vars)
+        rule = np.vstack([G, self.solution.F]), np.vstack([N, self.solution.L])
+        sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
+        levels = [1.0 if self.units.get(v) == "log" else float(self.steady_state[v]) for v in order_vars]
+        error = _rule_error(
+            *rule, sd.to_numpy()[:self.n_states], sd_u, sd.to_numpy(), _model_system(self, order_vars),
+            levels=np.array(levels),
+        )
+        noise = pd.Series(_noise_sd(*rule, sd.to_numpy(), sigma_u, error), index=order_vars)
         df_corr, autocorr_matrices = compute_autocorr_matrices(
-            cov_df.to_numpy(), gammas_reordered, list(self.variables)
+            cov_df.to_numpy(), gammas_reordered, list(self.variables),
+            noise[list(self.variables)].to_numpy(),
         )
 
         variances = np.diag(cov_df.to_numpy())
@@ -1390,7 +1407,7 @@ class LinearModel(SolutionQuality):
         show_baseline: bool = True,
         show_reset: bool = True,
         strict: bool = False,
-        qz_criterium: float = 1.0 + 1e-8,
+        qz_criterium: float | None = None,
         **kwargs,
     ):
         """Spawn an interactive parameter exploration dashboard with Matplotlib Sliders.
@@ -1545,7 +1562,7 @@ class LinearModel(SolutionQuality):
         simul_replic: int = 0,
         contemporaneous_correlation: bool = True,
         ar: int | None = None,
-        qz_criterium: float = 1.0 + 1e-8,
+        qz_criterium: float | None = None,
         pruning: bool | None = None,
     ) -> StochSimulResult:
         """Execute Dynare-compatible stoch_simul routine.
@@ -1594,8 +1611,10 @@ class LinearModel(SolutionQuality):
             Whether to compute and expose contemporaneous correlation matrix.
         ar : int, optional
             Number of autocorrelation lags (overrides ``lags`` if specified).
-        qz_criterium : float, default 1.0 + 1e-8
-            Eigenvalue cutoff for generalized Schur decomposition.
+        qz_criterium : float, optional
+            Eigenvalue modulus above which a root counts as explosive. The model
+            is solved again when it differs from the threshold it was solved with,
+            which is the default.
         pruning : bool, optional
             At order 2, report the exact moments of the pruned solution, as
             Dynare's ``stoch_simul(order=2, pruning)`` does, instead of
@@ -1610,7 +1629,9 @@ class LinearModel(SolutionQuality):
         """
         if order == 2:
             eff_pruning = False if pruning is None else bool(pruning)
-            sol2 = self.solve_second_order(shock_cov=self._shock_covariance(sigma))
+            sol2 = self.solve_second_order(
+                shock_cov=self._shock_covariance(sigma), qz_criterium=qz_criterium,
+            )
             return sol2.stoch_simul(
                 order=2,
                 irf=irf,
@@ -1628,7 +1649,9 @@ class LinearModel(SolutionQuality):
                     "order=3 solutions are simulated with pruning, and Dynare reports no theoretical "
                     "moments at order 3 without it. Use pruning=True (the default at order 3)."
                 )
-            sol3 = self.solve_third_order(shock_cov=self._shock_covariance(sigma))
+            sol3 = self.solve_third_order(
+                shock_cov=self._shock_covariance(sigma), qz_criterium=qz_criterium,
+            )
             return sol3.stoch_simul(
                 order=3,
                 irf=irf,
@@ -1640,6 +1663,14 @@ class LinearModel(SolutionQuality):
             )
         elif order != 1:
             raise ValueError(f"unsupported perturbation order {order}; must be 1, 2, or 3")
+
+        if qz_criterium is not None and float(qz_criterium) != solver_threshold(self):
+            return self.solve(qz_criterium=qz_criterium).stoch_simul(
+                irf=irf, periods=periods, sigma=sigma, seed=seed, burn=burn, lags=lags,
+                hp_filter=hp_filter, bandpass_filter=bandpass_filter,
+                one_sided_hp_filter=one_sided_hp_filter, simul_replic=simul_replic,
+                contemporaneous_correlation=contemporaneous_correlation, ar=ar,
+            )
 
         if periods == 0 and (one_sided_hp_filter is not None and one_sided_hp_filter is not False):
             raise ValueError(
@@ -1965,6 +1996,8 @@ class LinearModel(SolutionQuality):
         and ``order=3`` the pruned third-order solution
         (:class:`~puremacro.dsge.pruning.Order3PrunedSolution`). ``shock_cov``
         overrides the declared innovation covariance used in the risk terms.
+        ``qz_criterium``, the modulus above which a root counts as explosive,
+        defaults at every order to the threshold this model was solved with.
 
         ``pruning`` mirrors Dynare's option: higher-order solutions are always
         simulated with pruning (Kim, Kim, Schaumburg and Sims 2008; Andreasen,
@@ -2025,6 +2058,7 @@ class LinearModel(SolutionQuality):
                     L = L_full[ctrl_idx]
                     sol = KleinSolution(
                         G=G, F=F, N=N, L=L, eu=tuple(sol_full.eu), eigenvalues=sol_full.eigenvalues,
+                        residual=sol_full.residual, div=sol_full.div,
                     )
                     res = dataclasses.replace(self, solution=sol)
                     object.__setattr__(res, "_qz_criterium", qz_criterium)
@@ -2038,9 +2072,9 @@ class LinearModel(SolutionQuality):
                     return res
             return self
         if order == 2:
-            return self.solve_second_order(shock_cov=shock_cov)
+            return self.solve_second_order(shock_cov=shock_cov, qz_criterium=qz_criterium)
         if order == 3:
-            return self.solve_third_order(shock_cov=shock_cov)
+            return self.solve_third_order(shock_cov=shock_cov, qz_criterium=qz_criterium)
         raise ValueError(f"unsupported perturbation order {order}; must be 1, 2, or 3")
 
     solve_perturbation = solve
@@ -2492,7 +2526,7 @@ class LinearModel(SolutionQuality):
         variables: Sequence[str] | None = None,
         size: float = 1.0,
         burn_in: int = 0,
-        qz_criterium: float = 1.0 + 1e-8,
+        qz_criterium: float | None = None,
     ):
         """Compute Bayesian posterior impulse response functions and fan chart bands."""
         from .bayesian import bayesian_irf as _b_irf
@@ -2519,7 +2553,7 @@ class LinearModel(SolutionQuality):
         seed: int = 0,
         moments: bool = True,
         irf: int | bool | None = 40,
-        qz_criterium: float = 1.0 + 1e-8,
+        qz_criterium: float | None = None,
     ):
         """Perform prior predictive simulation directly from prior distributions."""
         from .bayesian import prior_predictive as _p_pred
@@ -2537,6 +2571,8 @@ class LinearModel(SolutionQuality):
     def solve_second_order(
         self,
         shock_cov: np.ndarray | None = None,
+        *,
+        qz_criterium: float | None = None,
     ):
         """Solve second-order perturbation approximation with pruning (SGU 2004, Kim et al. 2008).
 
@@ -2546,6 +2582,9 @@ class LinearModel(SolutionQuality):
             Covariance matrix of innovations Σ_u. Defaults to the covariance
             declared with the model (``shocks`` block / ``shock_cov=``), else
             the identity matrix.
+        qz_criterium : float, optional
+            Eigenvalue modulus above which a root counts as explosive. Defaults
+            to the threshold this model was solved with.
 
         Returns
         -------
@@ -2575,13 +2614,19 @@ class LinearModel(SolutionQuality):
             states=self.states,
             shock_cov=cov,
             method=self.method,
+            qz_criterium=solver_threshold(self) if qz_criterium is None else float(qz_criterium),
         )
 
     def solve_third_order(
         self,
         shock_cov: np.ndarray | None = None,
+        *,
+        qz_criterium: float | None = None,
     ):
-        """Solve third-order perturbation approximation with pruning (Andreasen et al. 2018)."""
+        """Solve third-order perturbation approximation with pruning (Andreasen et al. 2018).
+
+        ``shock_cov`` and ``qz_criterium`` are as in :meth:`solve_second_order`.
+        """
         if self._dynare_equations is None:
             raise ModelError(
                 "solve_third_order requires the model to be built with build_dynare "
@@ -2599,6 +2644,7 @@ class LinearModel(SolutionQuality):
             states=self.states,
             shock_cov=cov,
             method=self.method,
+            qz_criterium=solver_threshold(self) if qz_criterium is None else float(qz_criterium),
         )
 
 
@@ -2646,7 +2692,7 @@ def _resolve_build_model(model, params, *, strict: bool = True,
         exact = False
     qz = qz_criterium
     if qz is None:
-        qz = getattr(model, "_qz_criterium", None) or 1.0 + 1e-8
+        qz = solver_threshold(model)
     singular = getattr(model, "_allow_singular", None) if allow_singular is None else allow_singular
     solved = build(
         model._equations,

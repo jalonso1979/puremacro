@@ -286,12 +286,16 @@ class TestOrder3PruningSimulation:
         assert 1.0 < kurt_k < 50.0
 
     def test_girf_sign_and_scale_asymmetry(self, canonical_growth_model):
-        """Verify Generalized Impulse Response Functions (GIRF) exhibit sign and scale asymmetry."""
+        """Verify Generalized Impulse Response Functions (GIRF) exhibit sign and scale asymmetry.
+
+        The arguments are the ones girf() declares. Names it does not know (shock_size, periods)
+        are ignored with a warning, and three identical responses would pass these checks.
+        """
         sol = canonical_growth_model
 
-        girf_pos1 = sol.girf(shock_name="eps", shock_size=1.0, periods=20, n_draws=100, seed=7)
-        girf_neg1 = sol.girf(shock_name="eps", shock_size=-1.0, periods=20, n_draws=100, seed=7)
-        girf_pos2 = sol.girf(shock_name="eps", shock_size=2.0, periods=20, n_draws=100, seed=7)
+        girf_pos1 = sol.girf(shock="eps", size=1.0, horizon=20)
+        girf_neg1 = sol.girf(shock="eps", size=-1.0, horizon=20)
+        girf_pos2 = sol.girf(shock="eps", size=2.0, horizon=20)
 
         c_pos1 = girf_pos1["c"].to_numpy()
         c_neg1 = girf_neg1["c"].to_numpy()

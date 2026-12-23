@@ -82,6 +82,8 @@ Puremacro implements recursive **Real Schur (Bartels–Stewart) Generalized Sylv
    - Pushes strictly upper-triangular couplings $T_h[i, b]$ forward into earlier columns before solving block $i$.
 4. Rotates the solution back to state coordinates in real arithmetic: $g_{x^k} = \tilde{g}_{x^k} (U_h^\top)^{\otimes k}$.
 
+The four steps run on a balanced copy of the system. Equations, variables and states are first scaled by powers of two, and the result is converted back at the end. The decision rules therefore do not depend on the units of a variable: capital in thousands or in millions gives the same solution. A least-squares solution is accepted only when the balanced system is singular and its equations are satisfied; an inconsistent singular system raises `LinAlgError`.
+
 `diagnose_perturbation(solution, max_curvature_order=3, residual_warning=1e-8)` checks the normalized Sylvester equation residuals (`ghxx`, `ghs2`, `ghxxx`, `ghxss`, `ghuss`) and appends an explicit entry to `diagnostics.warnings` if any residual exceeds `residual_warning`.
 
 On the benchmark Smets-Wouters (2007) model, this solver executes in **0.034 seconds** with **< 1 MB memory overhead**, completely bypassing dense Kronecker assembly.
@@ -134,6 +136,8 @@ $$\hat{x}_{rss} = (I - h_x)^{-1} \tfrac{1}{2} h_{\sigma\sigma} \sigma^2, \qquad 
 
 Only $g_{\sigma\sigma}$ (Dynare's `ghs2`) moves the risky steady state. It is the precautionary effect of anticipated risk. The other two terms of the mean are the curvature of the policy times the realized dispersion of states and shocks, a Jensen effect that is there even when $g_{\sigma\sigma} = 0$. `sol.risk_decomposition()` returns the three terms (`risk`, `state_curvature`, `shock_curvature`) and their sum (`ergodic_mean`).
 
+**Unit roots.** If $h_x$ has a root within $10^{-7}$ of the unit circle, the variables that load on it have no unconditional mean or variance. `ergodic_mean()`, `risk_decomposition()` and `theoretical_moments()` report NaN for them and issue a `RuntimeWarning` that names them. Growth rates, spreads, constant ratios and other stationary variables keep their exact values. For example, with $\tau_t = \tau_{t-1} + \kappa x_{t-1}^2 + e_t$ the mean of $\tau$ is NaN and the mean of $\Delta\tau$ is $\kappa \operatorname{Var}(x)$. A variable counts as non-stationary when any term of its rule, up to the order of the solution, loads on the unit root, whether or not a shock moves that root at first order. Write trending variables in logs. In a model approximated in levels, a log difference such as `log(y) - log(y(-1))` loads on the level of `y` from second order on and is reported as NaN; the same model written in logs gives its moments. The asymptotic variance decomposition does not exist in these models, so call `theoretical_moments(fevd_horizons=(1, 4, 8))`; `stoch_simul(order=2)` and `stoch_simul(order=3)` leave it out of their report. `simulate()` accepts a unit root with a warning and refuses an explosive root.
+
 In the RBC model of `tests/fixtures/dynare_live/rbc.mod` (in levels, shock s.d. 0.01), the terms for capital are, in percent of its deterministic steady state:
 
 | Term | Capital $k$ (% of $k_{ss}$) |
@@ -164,6 +168,11 @@ print(sol3.ergodic_mean()["states"]["k"])         # +0.02224: above k_ss
 Because higher-order models violate linear superposition, impulse responses depend on the initial state $x_0$ and the shock sign/magnitude. Puremacro evaluates **Generalized Impulse Responses (GIRF)** (Koop, Pesaran & Potter 1996):
 
 $$\text{GIRF}_t(v, x_0) = \mathbb{E} \left[ y_t \mid u_0 = v, x_0 \right] - \mathbb{E} \left[ y_t \mid u_0 = 0, x_0 \right]$$
+
+The expectation runs over the innovations that arrive after impact, $u_1, \dots, u_t \sim \mathcal{N}(0, \sigma^2 \Sigma_u)$. At second order they cancel in the difference. At third order they do not: for $y = x^3$ with $x_t = \rho x_{t-1} + u_t$, the response is $m_t^3 + 3 m_t \operatorname{Var}_0(x_t)$ with $m_t = \rho^t v$, and the second term dominates after a few periods. `sol3.girf()`, `sol3.irf()` and `stoch_simul(order=3)` evaluate the expectation in closed form from the pruned state space, so there is nothing to simulate.
+
+- **Without later shocks.** `sol3.girf(..., future_shocks="zero")` gives the difference between two paths on which no further shock occurs. Releases up to 7.1.1 returned this path. It understates the response of variables that move mainly at third order, such as risk premia.
+- **Dynare.** `stoch_simul(order=3)` in Dynare adds the impulse to a random innovation and averages over simulated histories. That integrates over $x_0$ and $u_0$ as well, so its third-order responses differ from the ones here even with many replications. For the cubic above with $\rho = 0.7$, $\operatorname{sd}(u) = 0.05$ and a one-standard-deviation impulse, the response of $x^3$ on impact is $v^3 = 1.25 \times 10^{-4}$ here and $v^3 + 3 v \operatorname{Var}(x) = 8.6 \times 10^{-4}$ in Dynare's definition. The two definitions agree at order 1, and at order 2 when $x_0$ is the steady state.
 
 ```python
 import numpy as np
@@ -206,7 +215,7 @@ shape = sol3.ergodic_moments(periods=50_000, seed=0)
 print(shape[["Skewness", "Kurtosis"]].round(3))
 
 # 3. Generalized Impulse Response Functions (GIRF)
-girf = sol3.girf(shock="e_a", size=2.0, horizon=40)
+girf = sol3.girf(shock="e_a", size=0.02, horizon=40)   # in the units of e_a: two s.d. of 0.01
 girf.plot(title="Order-3 GIRF to a 2-std Dev Productivity Innovation")
 
 # 4. Pruned stochastic simulation: one finite sample of deviations from the steady state

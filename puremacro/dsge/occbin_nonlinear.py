@@ -163,14 +163,14 @@ def _full_pruned_path(
             v_ho[:, c_idx] = y2
             return v1, v_ho
 
-    # Order 3 pruned path via PrunedSimulationResult components
-    sim3 = sol.simulate(periods=horizon, shocks=shocks_mat, burn=0, sigma=float(sigma))
+    # Order 3: the shocks are given and sigma scales the risk terms alone, on purpose.
+    x1, x2, x3, y1, y2, y3 = sol._pruned_path(shocks_mat, sigma=float(sigma))
     v1 = np.zeros((horizon, n_vars), dtype=np.float64)
     v_ho = np.zeros((horizon, n_vars), dtype=np.float64)
-    v1[:, s_idx] = sim3.states_1st[states].to_numpy(dtype=np.float64)
-    v1[:, c_idx] = sim3.controls_1st[controls].to_numpy(dtype=np.float64)
-    v_ho[:, s_idx] = (sim3.states_2nd[states] + sim3.states_3rd[states]).to_numpy(dtype=np.float64)
-    v_ho[:, c_idx] = (sim3.controls_2nd[controls] + sim3.controls_3rd[controls]).to_numpy(dtype=np.float64)
+    v1[:, s_idx] = x1
+    v1[:, c_idx] = y1
+    v_ho[:, s_idx] = x2 + x3
+    v_ho[:, c_idx] = y2 + y3
     return v1, v_ho
 
 

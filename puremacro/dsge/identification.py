@@ -30,6 +30,7 @@ import pandas as pd
 import scipy.linalg
 
 from puremacro.dsge._estimated_params import EstimatedParams, EstimatedParamSpec
+from puremacro.dsge._qz import solver_threshold
 from puremacro.dsge._results import IdentificationResult
 from puremacro.dsge.klein import BlanchardKahnError, KleinResidualError
 from puremacro.dsge.observation import make_state_space_from_varobs
@@ -818,8 +819,7 @@ def _solve_at(
     that a lag whose coefficient is zero at the calibration is not dropped at
     a point where it is not.
     """
-    qz = getattr(model, "_qz_criterium", None)
-    extra = {} if qz is None else {"qz_criterium": qz}
+    threshold = solver_threshold(model)
     states = tuple(model.states) if states is None else tuple(states)
     if getattr(model, "_dynare_equations", None) is not None:
         from puremacro.dsge.dynare import build_dynare
@@ -835,7 +835,7 @@ def _solve_at(
             method=model.method,
             verify_derivatives=False,
             strict=strict,
-            **extra,
+            qz_criterium=threshold,
         )
     if getattr(model, "_equations", None) is not None:
         from puremacro.dsge.build import build as _build
@@ -851,7 +851,7 @@ def _solve_at(
             method=model.method,
             verify_derivatives=False,
             strict=strict,
-            **extra,
+            qz_criterium=threshold,
         )
     raise ValueError(
         "identification(): model carries neither _dynare_equations nor _equations; "

@@ -55,6 +55,7 @@ from puremacro.dsge._estimated_params import (
     parse_estimated_params_bounds,
     parse_estimated_params_init,
 )
+from puremacro.dsge._qz import solver_threshold
 from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
 from puremacro.dsge._macro import preprocess_macro, DynareMacroError
@@ -407,6 +408,7 @@ def build_dynare(
             check_steady_state=check_steady_state,
             strict=strict,
             allow_singular=allow_singular,
+            qz_criterium=qz_criterium,
         )
     elif order == 3:
         return solve_dynare_3rd_order(
@@ -427,6 +429,7 @@ def build_dynare(
             check_steady_state=check_steady_state,
             strict=strict,
             allow_singular=allow_singular,
+            qz_criterium=qz_criterium,
         )
     elif order != 1:
         raise ValueError(f"unsupported perturbation order {order}; must be 1, 2, or 3")
@@ -582,6 +585,7 @@ def build_dynare(
 
     solution = KleinSolution(
         G=G, F=F, N=N, L=L, eu=tuple(sol_full.eu), eigenvalues=sol_full.eigenvalues,
+        residual=sol_full.residual, div=sol_full.div,
     )
 
     # Dynare-form models are approximated in levels: every reported
@@ -707,6 +711,7 @@ def solve_dynare_2nd_order(
     check_steady_state: bool = True,
     strict: bool = True,
     allow_singular: bool | None = None,
+    qz_criterium: float = 1.0 + 1e-8,
 ) -> PrunedDSGESolution:
     """Solve second-order DSGE perturbation with pruning (Schmitt-Grohé & Uribe 2004, Kim et al. 2008).
 
@@ -763,6 +768,9 @@ def solve_dynare_2nd_order(
         first-order model has no unique stable solution.
     allow_singular : bool or None, default None
         Forwarded to the steady-state solve (see :func:`build_dynare`).
+    qz_criterium : float, default 1.0 + 1e-8
+        Eigenvalue modulus above which a root of the first-order solution counts
+        as explosive (see :func:`build_dynare`).
 
     Returns
     -------
@@ -797,6 +805,7 @@ def solve_dynare_2nd_order(
         check_steady_state=check_steady_state,
         strict=True,
         allow_singular=allow_singular,
+        qz_criterium=qz_criterium,
     )
 
     assert isinstance(m, LinearModel), "Order 2 perturbation requires a solved LinearModel"
@@ -977,6 +986,7 @@ def solve_dynare_2nd_order(
                 check_steady_state=check_steady_state,
                 strict=True,
                 allow_singular=allow_singular,
+                qz_criterium=qz_criterium,
             )
             assert isinstance(m, LinearModel)
             (states_list, controls_list, n_x, n_y,
@@ -1150,6 +1160,7 @@ def solve_dynare_3rd_order(
     check_steady_state: bool = True,
     strict: bool = True,
     allow_singular: bool | None = None,
+    qz_criterium: float = 1.0 + 1e-8,
 ) -> Order3PrunedSolution:
     """Solve third-order DSGE perturbation with pruning (Andreasen et al. 2018).
 
@@ -1196,6 +1207,9 @@ def solve_dynare_3rd_order(
         Raise BlanchardKahnError when the model has no unique stable solution.
     allow_singular : bool or None, default None
         Forwarded to the steady-state solve (see :func:`build_dynare`).
+    qz_criterium : float, default 1.0 + 1e-8
+        Eigenvalue modulus above which a root of the first-order solution counts
+        as explosive (see :func:`build_dynare`).
 
     Returns
     -------
@@ -1231,6 +1245,7 @@ def solve_dynare_3rd_order(
         check_steady_state=check_steady_state,
         strict=True,
         allow_singular=allow_singular,
+        qz_criterium=qz_criterium,
     )
 
     assert isinstance(m, LinearModel), "Order 3 perturbation requires a solved LinearModel"
@@ -1419,6 +1434,7 @@ def solve_dynare_3rd_order(
                 check_steady_state=check_steady_state,
                 strict=True,
                 allow_singular=allow_singular,
+                qz_criterium=qz_criterium,
             )
             assert isinstance(m, LinearModel)
             (states_list, controls_list, n_x, n_y,
@@ -2114,7 +2130,7 @@ def _resolve_dynare_model(
     cov = getattr(model, "_shock_cov", None) if shock_cov is None else shock_cov
     qz = qz_criterium
     if qz is None:
-        qz = getattr(model, "_qz_criterium", None) or 1.0 + 1e-8
+        qz = solver_threshold(model)
     singular = getattr(model, "_allow_singular", None) if allow_singular is None else allow_singular
 
     def _solve(state_set):

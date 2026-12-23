@@ -91,7 +91,7 @@ def _fast_resolve(
     p_dict: Mapping[str, float],
     *,
     strict: bool = False,
-    qz_criterium: float = 1.0 + 1e-8,
+    qz_criterium: float | None = None,
 ) -> LinearModel:
     """Re-solve a LinearModel rapidly with updated parameter dictionary.
 
@@ -174,7 +174,7 @@ class InteractiveIRFResult:
     last_latency_ms: float = 0.0
     n_updates: int = 0
     strict: bool = False
-    qz_criterium: float = 1.0 + 1e-8
+    qz_criterium: float | None = None
     _is_interactive_backend: bool = False
     _cids: list[int] = field(default_factory=list)
     auto_solve: bool = True
@@ -476,7 +476,7 @@ def interactive_irf(
     show_baseline: bool = True,
     show_reset: bool = True,
     strict: bool = False,
-    qz_criterium: float = 1.0 + 1e-8,
+    qz_criterium: float | None = None,
     auto_solve: bool = True,
 ) -> InteractiveIRFResult:
     """Spawn an interactive parameter exploration dashboard with Matplotlib Sliders.
@@ -516,8 +516,9 @@ def interactive_irf(
         If True, displays a Reset button to return all sliders to initial values.
     strict : bool, default False
         If False, Blanchard-Kahn failures display a visual warning without raising an exception.
-    qz_criterium : float, default 1.0 + 1e-8
-        Modulus threshold for explosive roots.
+    qz_criterium : float, optional
+        Modulus threshold for explosive roots. Defaults to the threshold the model
+        was solved with.
     auto_solve : bool, default True
         False batches edits until Apply is pressed. Edited or failed results
         export missing values, never the last successful model's curves.

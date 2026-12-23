@@ -186,7 +186,7 @@ print(table.summary())
 When determinacy fails (indeterminacy or explosiveness), `check()` goes beyond a scalar count: it computes the generalized eigenvectors associated with the offending roots and isolates the top variable loadings, naming which economic variables drive the failure:
 
 ```text
-EIGENVALUES & BLANCHARD-KAHN DIAGNOSTICS (qz_criterium=1.000001)
+EIGENVALUES & BLANCHARD-KAHN DIAGNOSTICS (qz_criterium=1.00000001)
 ========================================================================
 Status       : 1 explosive roots for 2 forward-looking variables; missing root at |lambda| = 0.9421 loads chiefly on pi, y (indeterminacy).
 Determinacy  : DETERMINACY FAILED
@@ -195,6 +195,15 @@ Explosive    : 1
 Stable       : 3
 Unit roots   : 0
 ```
+
+`check()` counts explosive roots with the threshold the model was solved with, so its verdict matches the solver's. Two thresholds are in use, for two different questions:
+
+| Question | Threshold on $\lvert\lambda\rvert$ | Where |
+| :--- | :--- | :--- |
+| Does the root belong to the stable block? | below $1 + 10^{-8}$, or the `qz_criterium` you pass | the solvers and `check()` |
+| Do unconditional moments exist? | below $1 - 10^{-7}$ | `theoretical_moments()`, `fevd()` at the infinite horizon, `ergodic_mean()` |
+
+The solver issues a `RuntimeWarning` for every stable root above $1 - 10^{-7}$, because the moment routines will refuse it or report NaN. Dynare's default `qz_criterium` is 1.000001. Pass that value when a trend has a random-walk growth rate: a repeated unit root is only computed to about $10^{-8}$ and can fall above the default threshold. The model remembers the value: second- and third-order solutions, `check()` and later re-solves at other parameters use it unless you pass another one.
 
 Visualizing the spectrum against the complex unit circle:
 

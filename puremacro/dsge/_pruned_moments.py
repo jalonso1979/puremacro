@@ -47,6 +47,9 @@ from typing import Any, Sequence
 import numpy as np
 import scipy.linalg
 
+from ._moments import _balanced_lyapunov
+from ._sylvester import _balance_transition, _powers_of_two
+
 MAX_PRUNED_STATE_DIM = 3000
 """Largest augmented state solved by default: 13 states at third order (2574
 entries), 53 at second order (2915 entries)."""
@@ -97,12 +100,52 @@ def gaussian_moment_tensor(cov: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def _lyapunov(a: np.ndarray, q: np.ndarray) -> np.ndarray:
-    if a.shape[0] == 0:
-        return np.zeros((0, 0))
-    method = "direct" if a.shape[0] < 10 else "bilinear"
-    x = scipy.linalg.solve_discrete_lyapunov(a, q, method=method)
-    return 0.5 * (x + x.T)
+def _component_scales(
+    h: dict[str, np.ndarray], e_xfxf: np.ndarray, sigma_u: np.ndarray, order: int
+) -> list[np.ndarray]:
+    """Rough standard deviations of xf, xs (and xrd at order 3), as powers of two.
+
+    The augmented state mixes powers of the states, so units that differ by 1e3 between two
+    states differ by 1e9 between two of its entries. Solving the Lyapunov equations in units
+    of these standard deviations makes the moments independent of the units of the model.
+    Only orders of magnitude matter here: the second- and third-order parts are sized as if
+    their forcing terms were white noise of that magnitude.
+    """
+    hx = h["gx"]
+    fallback = _balance_transition(hx)
+    s_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
+
+    def spread(forcing: np.ndarray) -> np.ndarray:
+        return np.sqrt(np.maximum(np.diag(_balanced_lyapunov(hx, np.diag(forcing**2))), 0.0))
+
+    def rounded(sd: np.ndarray, *others: np.ndarray) -> np.ndarray:
+        out = sd.copy()
+        for other in (*others, fallback):
+            out = np.where(out > 0.0, out, other)
+        return _powers_of_two(out)
+
+    abs_h = {k: np.abs(v) for k, v in h.items() if k != "gss"}
+    sd_1 = np.sqrt(np.maximum(np.diag(e_xfxf), 0.0))
+    sd_2 = spread(
+        0.5 * abs_h["gxx"] @ np.kron(sd_1, sd_1)
+        + abs_h["gxu"] @ np.kron(sd_1, s_u)
+        + 0.5 * abs_h["guu"] @ np.kron(s_u, s_u)
+    )
+    scales = [rounded(sd_1, sd_2), rounded(sd_2, sd_1)]
+    if order == 3:
+        xx, xu, uu = np.kron(sd_1, sd_1), np.kron(sd_1, s_u), np.kron(s_u, s_u)
+        sd_3 = spread(
+            abs_h["gxx"] @ np.kron(sd_1, sd_2)
+            + abs_h["gxu"] @ np.kron(sd_2, s_u)
+            + abs_h["gxxx"] @ np.kron(xx, sd_1) / 6.0
+            + 0.5 * abs_h["gxxu"] @ np.kron(xx, s_u)
+            + 0.5 * abs_h["gxuu"] @ np.kron(xu, s_u)
+            + abs_h["guuu"] @ np.kron(uu, s_u) / 6.0
+            + 0.5 * abs_h["gxss"] @ sd_1
+            + 0.5 * abs_h["guss"] @ s_u
+        )
+        scales.append(rounded(sd_3, sd_2, sd_1))
+    return scales
 
 
 def _blocks(sizes: Sequence[int]) -> list[slice]:
@@ -158,7 +201,7 @@ def pruned_state_space_order2(
     vs = sigma_u.reshape(-1)                      # E[u (x) u]
     swap2 = _kron_perm((n, n), (1, 0))            # a (x) b -> b (x) a
 
-    e_xfxf = _lyapunov(hx, hu @ sigma_u @ hu.T) if n else np.zeros((0, 0))
+    e_xfxf = _balanced_lyapunov(hx, hu @ sigma_u @ hu.T)
     vec_s1 = e_xfxf.reshape(-1)
     var_uu = gaussian_moment_tensor(sigma_u, 4).reshape(e2, e2) - np.outer(vs, vs)
 
@@ -182,9 +225,15 @@ def pruned_state_space_order2(
     c[zb[1]] = c_xs
     c[zb[2]] = np.kron(hu, hu) @ vs
     s_eps = scipy.linalg.block_diag(sigma_u, var_uu, np.kron(e_xfxf, sigma_u))
-    var_z = _lyapunov(a, b @ s_eps @ b.T)
-
-    e_xs = np.linalg.solve(np.eye(n) - hx, 0.5 * h["gxx"] @ vec_s1 + c_xs) if n else np.zeros(0)
+    if n:
+        d1, d2 = _component_scales(h, e_xfxf, sigma_u, 2)
+        var_z = _balanced_lyapunov(
+            a, b @ s_eps @ b.T, np.concatenate([d1, d2, np.kron(d1, d1)])
+        )
+        forcing = 0.5 * h["gxx"] @ vec_s1 + c_xs
+        e_xs = d2 * np.linalg.solve(np.eye(n) - hx * d2 / d2[:, None], forcing / d2)
+    else:
+        var_z, e_xs = np.zeros((0, 0)), np.zeros(0)
     e_z = np.zeros(z_dim)
     e_z[zb[1]] = e_xs
     e_z[zb[2]] = vec_s1
@@ -337,7 +386,15 @@ def pruned_state_space_order3(
     put(5, 5, np.kron(e_xfxf, var_uu))
     put(6, 6, m6u)
 
-    var_z = _lyapunov(a, b @ s_eps @ b.T)
+    if n:
+        d1, d2, d3 = _component_scales(h, e_xfxf, sigma_u, 3)
+        d11 = np.kron(d1, d1)
+        var_z = _balanced_lyapunov(
+            a, b @ s_eps @ b.T,
+            np.concatenate([d1, d2, d11, d3, np.kron(d1, d2), np.kron(d11, d1)]),
+        )
+    else:
+        var_z = np.zeros((0, 0))
 
     e_z = np.zeros(z_dim)
     e_z[zb[1]] = e_xs

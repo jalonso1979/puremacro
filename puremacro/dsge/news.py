@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 
+from puremacro.dsge._qz import solver_threshold
 from puremacro.dsge.klein import BlanchardKahnError, KleinSolution, klein_solve
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
@@ -396,7 +397,7 @@ def augment_news_state_space(
 
     shock_idx = list(model.shocks).index(shock)
     H = int(max_lead)
-    qz_criterium = getattr(model, "_qz_criterium", 1.0 + 1e-8)
+    qz_criterium = solver_threshold(model)
 
     # Transition matrix K_H: 1s on superdiagonal, 0 elsewhere
     K_H = np.zeros((H, H))
@@ -464,6 +465,8 @@ def augment_news_state_space(
             L=L_aug,
             eu=tuple(sol_full.eu),
             eigenvalues=sol_full.eigenvalues,
+            residual=sol_full.residual,
+            div=sol_full.div,
         )
 
         aug_states = tuple(model.states) + aux_states

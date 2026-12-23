@@ -13,13 +13,25 @@ Because h_x^{\otimes k} = U_h^{\otimes k} T_h^{\otimes k} (U_h^{\otimes k})^T, t
 system is block upper-triangular with small diagonal blocks of size m \in {1, 2, 4} (order 2)
 or m \in {1, 2, 4, 8} (order 3) and is solved recursively level-by-level in real arithmetic
 via Bartels-Stewart block back-substitution.
+
+Units
+-----
+Measuring a variable in other units multiplies a column of (A_hat, A_+), a row and a column
+of h_x and a mode of K by constants. In exact arithmetic the solution only changes units; in
+floating point the diagonal block systems, which mix the rows and columns of h_x, look
+singular once the units differ by a few orders of magnitude. Every solve therefore runs on a
+balanced copy of the system: equations and variables are scaled so that the largest entries of
+(A_hat, A_+) are near one, and h_x is balanced by a diagonal similarity. All factors are powers
+of two, so scaling adds no rounding error. A block is treated as singular only if its scaled
+matrix is, and a minimum-norm least-squares solution is returned only when it satisfies the
+equations.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import scipy.linalg
@@ -114,16 +126,104 @@ def _lu_pivot_rcond(lu: np.ndarray) -> float:
     return float(d_min / d_max)
 
 
+def _powers_of_two(values: np.ndarray) -> np.ndarray:
+    """Nearest powers of two, so that scaling by them is exact in floating point."""
+    return np.ldexp(1.0, np.clip(np.rint(np.log2(values)), -500, 500).astype(int))
+
+
+def _equilibrate(
+    mat: np.ndarray, sweeps: int = 25, slack: float = 2.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """Row and column factors ``(r, c)`` bringing the maxima of ``r[:, None] * mat * c`` near one.
+
+    Ruiz (2001) iteration on the maximum norm, stopped once every maximum lies between
+    ``1 / slack`` and ``slack``. Zero rows and columns keep the factor one.
+    """
+    work = np.abs(mat)
+    r = np.ones(work.shape[0])
+    c = np.ones(work.shape[1])
+    if work.size == 0 or not np.isfinite(work).all():
+        return r, c
+    for sweep in range(sweeps):
+        row = work.max(axis=1)
+        col = work.max(axis=0)
+        row[row == 0.0] = 1.0
+        col[col == 0.0] = 1.0
+        if max(row.max(), col.max()) <= slack and min(row.min(), col.min()) >= 1.0 / slack:
+            if sweep == 0:
+                return r, c
+            break
+        f_row = 1.0 / np.sqrt(row)
+        f_col = 1.0 / np.sqrt(col)
+        work *= f_row[:, None]
+        work *= f_col
+        r *= f_row
+        c *= f_col
+    return _powers_of_two(r), _powers_of_two(c)
+
+
+def _balance_transition(h_x: np.ndarray) -> np.ndarray:
+    """Factors ``d`` such that ``h_x * d / d[:, None]`` has rows and columns of comparable size.
+
+    LAPACK's balancing leaves a state alone when its row or its column is zero; such a
+    state is scaled so that its remaining entries are near one.
+    """
+    if not np.isfinite(h_x).all():
+        return np.ones(h_x.shape[0])
+    _, (d, _) = scipy.linalg.matrix_balance(h_x, permute=False, separate=True)
+    d = np.asarray(d, dtype=float)
+    balanced = np.abs(h_x * d / d[:, None])
+    row = balanced.max(axis=1)
+    col = balanced.max(axis=0)
+    no_col = (col == 0.0) & (row > 0.0)
+    no_row = (row == 0.0) & (col > 0.0)
+    if no_col.any():
+        d[no_col] *= _powers_of_two(row[no_col])
+    if no_row.any():
+        d[no_row] /= _powers_of_two(col[no_row])
+    return d
+
+
+def _balance_system(
+    A_hat: np.ndarray, A_plus: np.ndarray, h_x: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    r"""Balanced ``(A_hat, A_plus, h_x)`` and the factors ``(r, c, d)`` behind it.
+
+    With R, C, D the diagonal matrices of the factors, ``A_hat X + A_+ X h_x^{\otimes k} = -K``
+    is equivalent to the balanced system in ``Y = C^{-1} X D^{\otimes k}`` with right-hand side
+    ``-R K D^{\otimes k}``.
+    """
+    r, c = _equilibrate(np.abs(A_hat) + np.abs(A_plus))
+    d = _balance_transition(h_x)
+    return (
+        r[:, None] * A_hat * c,
+        r[:, None] * A_plus * c,
+        h_x * d / d[:, None],
+        r, c, d,
+    )
+
+
 def _solve_consistent_linear(
     lhs: np.ndarray,
     rhs: np.ndarray,
     *,
     context: str,
     rtol: float = 1e-7,
-    atol: float = 1e-10,
+    rhs_scale: np.ndarray | None = None,
     tracker: _SylvesterWorkTracker | None = None,
 ) -> np.ndarray:
-    """Solve lhs @ x = rhs, failing explicitly if lhs is singular and the system is inconsistent."""
+    """Solve lhs @ x = rhs, failing explicitly if lhs is singular and the system is inconsistent.
+
+    The system is equilibrated first, so neither the units of the unknowns nor those of the
+    equations decide whether it counts as singular. A numerically singular system gets its
+    minimum-norm least-squares solution (in equilibrated units) only if that solution
+    satisfies the equations to the relative tolerance ``rtol``.
+
+    ``rhs_scale`` holds, per equation, the size of the terms that were added up to form
+    ``rhs`` (default: the largest entry of each row of ``rhs``). It bounds the rounding
+    error of ``rhs``: a right-hand side that is pure rounding noise is not reported as
+    inconsistent.
+    """
     lhs_arr = np.asarray(lhs, dtype=float)
     rhs_arr = np.asarray(rhs, dtype=float)
     if not np.isfinite(lhs_arr).all() or not np.isfinite(rhs_arr).all():
@@ -133,9 +233,14 @@ def _solve_consistent_linear(
     if n == 0:
         return np.zeros_like(rhs_arr, dtype=float)
 
-    dgetrf = scipy.linalg.lapack.dgetrf
-    dgetrs = scipy.linalg.lapack.dgetrs
-    lu, piv, info = dgetrf(lhs_arr)
+    r, c = _equilibrate(lhs_arr, slack=16.0)
+    if np.all(r == 1.0) and np.all(c == 1.0):
+        mat, b = lhs_arr, rhs_arr
+    else:
+        mat, b = r[:, None] * lhs_arr * c, (rhs_arr.T * r).T
+    c_out = c if rhs_arr.ndim == 1 else c[:, None]
+
+    lu, piv, info = scipy.linalg.lapack.dgetrf(mat)
     rcond_est = _lu_pivot_rcond(lu) if info == 0 else 0.0
     if tracker is not None:
         cond_est = (1.0 / rcond_est) if rcond_est > 0.0 else float("inf")
@@ -145,23 +250,18 @@ def _solve_consistent_linear(
         return np.zeros_like(rhs_arr, dtype=float)
 
     singular_rcond = max(n, 1) * np.finfo(float).eps
-    if info == 0 and rcond_est > singular_rcond:
-        sol, solve_info = dgetrs(lu, piv, rhs_arr)
+    lu_sol = None
+    if info == 0 and rcond_est > 0.0:
+        sol, solve_info = scipy.linalg.lapack.dgetrs(lu, piv, b)
         if solve_info == 0 and np.isfinite(sol).all():
-            if rcond_est < 1e-8:
-                lhs_norm = float(np.linalg.norm(lhs_arr, ord=np.inf))
-                rhs_norm = float(np.linalg.norm(rhs_arr, ord=np.inf))
-                res_norm = float(np.linalg.norm(lhs_arr @ sol - rhs_arr, ord=np.inf))
-                sol_norm = float(np.linalg.norm(sol, ord=np.inf))
-                scale = max(rhs_norm, lhs_norm * sol_norm, 1.0)
-                if res_norm <= atol + rtol * scale:
-                    return np.asarray(sol, dtype=float)
-            else:
-                return np.asarray(sol, dtype=float)
+            lu_sol = np.asarray(sol, dtype=float).reshape(rhs_arr.shape)
+            if rcond_est >= 1e-8:
+                return c_out * lu_sol
+            rcond_1, con_info = scipy.linalg.lapack.dgecon(lu, float(np.linalg.norm(mat, ord=1)))
+            if con_info == 0 and rcond_1 > singular_rcond:
+                return c_out * lu_sol
 
-    lhs_norm = float(np.linalg.norm(lhs_arr, ord=np.inf))
-    rhs_norm = float(np.linalg.norm(rhs_arr, ord=np.inf))
-    sol, _, rank, svals = np.linalg.lstsq(lhs_arr, rhs_arr, rcond=None)
+    sol, _, rank, svals = np.linalg.lstsq(mat, b, rcond=singular_rcond)
     s_max = float(svals[0]) if svals.size > 0 else 0.0
     s_min = float(svals[-1]) if svals.size > 0 else 0.0
     cond = (s_max / s_min) if s_min > 0.0 else float("inf")
@@ -173,20 +273,37 @@ def _solve_consistent_linear(
             f"Singular linear system produced non-finite least-squares solution in {context} "
             f"(rank={int(rank)}/{n}, cond={cond:.3e})"
         )
-    res_norm = float(np.linalg.norm(lhs_arr @ sol - rhs_arr, ord=np.inf))
-    sol_norm = float(np.linalg.norm(sol, ord=np.inf))
-    scale = max(rhs_norm, lhs_norm * sol_norm, 1.0)
-    if res_norm > atol + rtol * scale:
-        raise np.linalg.LinAlgError(
-            f"Singular inconsistent linear system in {context}: "
-            f"rank={int(rank)}/{n}, cond={cond:.3e}, "
-            f"residual_inf={res_norm:.3e}, rhs_inf={rhs_norm:.3e}"
-        )
-    return np.asarray(sol, dtype=float)
+    if rhs_scale is None:
+        noise = np.abs(b).reshape(n, -1).max(axis=1)
+    else:
+        noise = r * np.asarray(rhs_scale, dtype=float)
+    # Rounding errors of the terms behind rhs, with a margin of three orders of magnitude.
+    floor = 1e3 * singular_rcond * float(noise.max())
+    rhs_norm = np.abs(b).max(axis=0)
+
+    def _satisfies(x: np.ndarray) -> bool:
+        return bool(np.all(np.abs(mat @ x - b).max(axis=0) <= rtol * rhs_norm + floor))
+
+    if _satisfies(sol):
+        return c_out * np.asarray(sol, dtype=float)
+    # The rank decision sits at the rounding level; keep the full solve if it fits.
+    if lu_sol is not None and _satisfies(lu_sol):
+        return c_out * lu_sol
+    res_norm = float(np.abs(mat @ sol - b).max())
+    raise np.linalg.LinAlgError(
+        f"Singular inconsistent linear system in {context}: "
+        f"rank={int(rank)}/{n}, cond={cond:.3e}, "
+        f"residual_inf={res_norm:.3e}, rhs_inf={float(np.max(rhs_norm)):.3e} (equilibrated units)"
+    )
 
 
-def _schur_blocks(T: np.ndarray, tol: float = 1e-14) -> list[tuple[int, int]]:
-    """Partition quasi-upper-triangular Real Schur matrix T into 1x1 and 2x2 diagonal blocks."""
+def _schur_blocks(T: np.ndarray, tol: float = 0.0) -> list[tuple[int, int]]:
+    """Partition quasi-upper-triangular Real Schur matrix T into 1x1 and 2x2 diagonal blocks.
+
+    LAPACK sets the subdiagonal of a 1x1 block to exactly zero, and a small nonzero entry
+    belongs to a complex pair whose other off-diagonal entry is large, so the default
+    tolerance is zero.
+    """
     n = T.shape[0]
     blocks: list[tuple[int, int]] = []
     i = 0
@@ -198,6 +315,24 @@ def _schur_blocks(T: np.ndarray, tol: float = 1e-14) -> list[tuple[int, int]]:
             blocks.append((i, i + 1))
             i += 1
     return blocks
+
+
+def _rhs_scale(
+    D_tilde: np.ndarray, W: np.ndarray, T_h: np.ndarray, order: int
+) -> Callable[[], np.ndarray]:
+    """Size, per equation, of the terms summed into the block right-hand sides so far.
+
+    ``W`` is read when the returned function is called, so couplings from blocks solved
+    in the meantime are included. Only singular blocks need the answer.
+    """
+    n_eq = D_tilde.shape[0]
+    initial = np.abs(D_tilde).reshape(n_eq, -1).max(axis=1)
+    coupling = float(np.linalg.norm(T_h, ord=2)) ** order
+
+    def scale() -> np.ndarray:
+        return initial + coupling * np.abs(W).reshape(n_eq, -1).max(axis=1)
+
+    return scale
 
 
 def _canonical_scalar_tau(*factors: float) -> float:
@@ -226,8 +361,8 @@ def _solve_scalar_block(
     max_cache: int,
     dgetrf: Any,
     dgetrs: Any,
-    dgecon: Any = None,
     tracker: _SylvesterWorkTracker | None = None,
+    rhs_scale: Callable[[], np.ndarray] | None = None,
 ) -> np.ndarray:
     """Solve (A_hat + tau * A_plus) x = rhs in real arithmetic with exact-key bounded LU caching."""
     key = 0.0 if tau == 0.0 else float(tau)
@@ -261,22 +396,10 @@ def _solve_scalar_block(
                     tracker.lu_cache_evictions += 1
             lu_cache[key] = (lu, piv, info, rcond_est)
 
-    singular_rcond = max(A_hat.shape[0], 1) * np.finfo(float).eps
-    if info == 0 and rcond_est > singular_rcond:
+    if info == 0 and rcond_est >= 1e-8:
         sol, solve_info = dgetrs(lu, piv, rhs)
         if solve_info == 0 and np.isfinite(sol).all():
-            if rcond_est < 1e-8:
-                if Mj is None:
-                    Mj = A_hat + key * A_plus
-                res_norm = float(np.linalg.norm(Mj @ sol - rhs, ord=np.inf))
-                rhs_norm = float(np.linalg.norm(rhs, ord=np.inf))
-                mj_norm = float(np.linalg.norm(Mj, ord=np.inf))
-                sol_norm = float(np.linalg.norm(sol, ord=np.inf))
-                scale = max(rhs_norm, mj_norm * sol_norm, 1.0)
-                if res_norm <= 1e-10 + 1e-7 * scale:
-                    return sol
-            else:
-                return sol
+            return sol
 
     if Mj is None:
         Mj = A_hat + key * A_plus
@@ -284,6 +407,7 @@ def _solve_scalar_block(
         Mj,
         rhs,
         context=f"Sylvester scalar block (tau={key:.16g})",
+        rhs_scale=None if rhs_scale is None else rhs_scale(),
         tracker=tracker,
     )
 
@@ -294,6 +418,7 @@ def _solve_quasi_block(
     S: np.ndarray,
     D_block: np.ndarray,
     tracker: _SylvesterWorkTracker | None = None,
+    rhs_scale: Callable[[], np.ndarray] | None = None,
 ) -> np.ndarray:
     """Solve A_hat X_B + A_plus X_B S = D_block for a small quasi-triangular block S of size m <= 8."""
     N, m = D_block.shape
@@ -312,6 +437,7 @@ def _solve_quasi_block(
             Mj,
             D_block[:, 0],
             context=f"Sylvester 1x1 quasi-block (tau={tau:.16g})",
+            rhs_scale=None if rhs_scale is None else rhs_scale(),
             tracker=tracker,
         )
         return sol_col[:, None]
@@ -324,6 +450,7 @@ def _solve_quasi_block(
         lhs,
         rhs,
         context=f"Sylvester quasi-block (m={m})",
+        rhs_scale=None if rhs_scale is None else np.tile(rhs_scale(), m),
         tracker=tracker,
     )
     return sol_vec.reshape((N, m), order="F")
@@ -446,6 +573,10 @@ def solve_generalized_sylvester_schur(
         _LAST_WORK_COUNTS[2] = counts
         return (out, counts) if return_work_counts else out
 
+    A_hat, A_plus, h_x, r, c, d = _balance_system(A_hat, A_plus, h_x)
+    d_modes = np.kron(d, d)
+    K_xx = r[:, None] * K_xx * d_modes
+
     # 1. Real Schur decomposition: h_x = U_h @ T_h @ U_h^T
     T_h, U_h = scipy.linalg.schur(h_x, output="real")
     blocks = _schur_blocks(T_h)
@@ -461,9 +592,9 @@ def solve_generalized_sylvester_schur(
     # 3. Block-triangular Bartels-Stewart sweep
     X_tilde = np.zeros((N, n_x, n_x), dtype=float)
     W = np.zeros((N, n_x, n_x), dtype=float)  # caches A_plus @ X_tilde
+    rhs_scale = _rhs_scale(D_tilde, W, T_h, 2)
     dgetrf = scipy.linalg.lapack.dgetrf
     dgetrs = scipy.linalg.lapack.dgetrs
-    dgecon = getattr(scipy.linalg.lapack, "dgecon", None)
     lu_cache: OrderedDict[float, tuple[Any, Any, int, float]] = OrderedDict()
 
     for i1, e1 in blocks:
@@ -498,14 +629,14 @@ def solve_generalized_sylvester_schur(
                 tau = _canonical_scalar_tau(float(T1[0, 0]), float(T2[0, 0]))
                 sol = _solve_scalar_block(
                     A_hat, A_plus, tau, D_tilde[:, i1, i2],
-                    lu_cache, max_cache, dgetrf, dgetrs, dgecon, tracker,
+                    lu_cache, max_cache, dgetrf, dgetrs, tracker, rhs_scale,
                 )
                 X_tilde[:, i1, i2] = sol
                 W[:, i1, i2] = A_plus @ sol
             else:
                 S = np.kron(T1, T2)
                 D_blk = D_tilde[:, i1:e1, i2:e2].reshape(N, m1 * m2)
-                sol_blk = _solve_quasi_block(A_hat, A_plus, S, D_blk, tracker)
+                sol_blk = _solve_quasi_block(A_hat, A_plus, S, D_blk, tracker, rhs_scale)
                 X_tilde[:, i1:e1, i2:e2] = sol_blk.reshape(N, m1, m2)
                 W[:, i1:e1, i2:e2] = (A_plus @ sol_blk).reshape(N, m1, m2)
 
@@ -516,7 +647,7 @@ def solve_generalized_sylvester_schur(
     U_h_T = U_h.T
     temp_back = np.tensordot(X_tilde, U_h_T, axes=(2, 0))
     g_xx = np.tensordot(temp_back, U_h_T, axes=(1, 0)).transpose(0, 2, 1).reshape(N, M)
-    out = np.ascontiguousarray(g_xx, dtype=float)
+    out = np.ascontiguousarray(c[:, None] * g_xx / d_modes, dtype=float)
     counts = tracker.freeze()
     _LAST_WORK_COUNTS[2] = counts
     return (out, counts) if return_work_counts else out
@@ -590,6 +721,10 @@ def solve_order3_sylvester_schur(
         _LAST_WORK_COUNTS[3] = counts
         return (out, counts) if return_work_counts else out
 
+    A_hat, A_plus, h_x, r, c, d = _balance_system(A_hat, A_plus, h_x)
+    d_modes = np.kron(np.kron(d, d), d)
+    K_xxx = r[:, None] * K_xxx * d_modes
+
     # 1. Real Schur decomposition: h_x = U_h @ T_h @ U_h^T
     T_h, U_h = scipy.linalg.schur(h_x, output="real")
     blocks = _schur_blocks(T_h)
@@ -605,9 +740,9 @@ def solve_order3_sylvester_schur(
     # 3. 3-level recursive Bartels-Stewart back-substitution in real arithmetic
     X_tilde = np.zeros((N, n_x, n_x, n_x), dtype=float)
     W = np.zeros((N, n_x, n_x, n_x), dtype=float)  # caches A_plus @ X_tilde
+    rhs_scale = _rhs_scale(D_tilde, W, T_h, 3)
     dgetrf = scipy.linalg.lapack.dgetrf
     dgetrs = scipy.linalg.lapack.dgetrs
-    dgecon = getattr(scipy.linalg.lapack, "dgecon", None)
     lu_cache: OrderedDict[float, tuple[Any, Any, int, float]] = OrderedDict()
 
     for i1, e1 in blocks:
@@ -663,14 +798,14 @@ def solve_order3_sylvester_schur(
                     tau = _canonical_scalar_tau(float(T1[0, 0]), float(T2[0, 0]), float(T3[0, 0]))
                     sol = _solve_scalar_block(
                         A_hat, A_plus, tau, D_tilde[:, i1, i2, i3],
-                        lu_cache, max_cache, dgetrf, dgetrs, dgecon, tracker,
+                        lu_cache, max_cache, dgetrf, dgetrs, tracker, rhs_scale,
                     )
                     X_tilde[:, i1, i2, i3] = sol
                     W[:, i1, i2, i3] = A_plus @ sol
                 else:
                     S = (t12_scalar * T3) if T12 is None else np.kron(T12, T3)
                     D_blk = D_tilde[:, i1:e1, i2:e2, i3:e3].reshape(N, m1 * m2 * m3)
-                    sol_blk = _solve_quasi_block(A_hat, A_plus, S, D_blk, tracker)
+                    sol_blk = _solve_quasi_block(A_hat, A_plus, S, D_blk, tracker, rhs_scale)
                     X_tilde[:, i1:e1, i2:e2, i3:e3] = sol_blk.reshape(N, m1, m2, m3)
                     W[:, i1:e1, i2:e2, i3:e3] = (A_plus @ sol_blk).reshape(N, m1, m2, m3)
 
@@ -683,7 +818,7 @@ def solve_order3_sylvester_schur(
     t2_b = np.tensordot(t1_b, U_h_T, axes=(2, 0))
     t3_b = np.tensordot(t2_b, U_h_T, axes=(1, 0)).transpose(0, 3, 2, 1)
     g_xxx = t3_b.reshape(N, M)
-    out = np.ascontiguousarray(g_xxx, dtype=float)
+    out = np.ascontiguousarray(c[:, None] * g_xxx / d_modes, dtype=float)
     counts = tracker.freeze()
     _LAST_WORK_COUNTS[3] = counts
     return (out, counts) if return_work_counts else out
@@ -777,15 +912,19 @@ def solve_order1_sylvester(
         _LAST_WORK_COUNTS[1] = counts
         return (out, counts) if return_work_counts else out
 
+    A_hat, A_plus, h_x, r, c, d = _balance_system(A_hat, A_plus, h_x)
+    K_x_ss = r[:, None] * K_x_ss * d
+
     T_h, U_h = scipy.linalg.schur(h_x, output="real")
     blocks = _schur_blocks(T_h)
 
     D_tilde = np.ascontiguousarray((-K_x_ss) @ U_h, dtype=float)
     X_tilde = np.zeros((N, n_x), dtype=float)
+    W = np.zeros((N, n_x), dtype=float)  # caches A_plus @ X_tilde
+    rhs_scale = _rhs_scale(D_tilde, W, T_h, 1)
 
     dgetrf = scipy.linalg.lapack.dgetrf
     dgetrs = scipy.linalg.lapack.dgetrs
-    dgecon = getattr(scipy.linalg.lapack, "dgecon", None)
     lu_cache: OrderedDict[float, tuple[Any, Any, int, float]] = OrderedDict()
 
     for i1, e1 in blocks:
@@ -795,30 +934,31 @@ def solve_order1_sylvester(
             tau = _canonical_scalar_tau(float(T1[0, 0]))
             sol = _solve_scalar_block(
                 A_hat, A_plus, tau, D_tilde[:, i1],
-                lu_cache, max_cache, dgetrf, dgetrs, dgecon, tracker,
+                lu_cache, max_cache, dgetrf, dgetrs, tracker, rhs_scale,
             )
             X_tilde[:, i1] = sol
             if e1 < n_x:
                 row = T_h[i1, e1:]
                 nz = np.flatnonzero(row)
                 if len(nz) > 0:
-                    wj = A_plus @ sol
-                    D_tilde[:, e1 + nz] -= np.outer(wj, row[nz])
+                    W[:, i1] = A_plus @ sol
+                    D_tilde[:, e1 + nz] -= np.outer(W[:, i1], row[nz])
                     tracker.back_substitutions += 1
         else:
-            sol_blk = _solve_quasi_block(A_hat, A_plus, T1, D_tilde[:, i1:e1], tracker)
+            sol_blk = _solve_quasi_block(A_hat, A_plus, T1, D_tilde[:, i1:e1], tracker, rhs_scale)
             X_tilde[:, i1:e1] = sol_blk
             if e1 < n_x:
                 T_off = T_h[i1:e1, e1:]
                 if np.any(T_off != 0.0):
-                    D_tilde[:, e1:] -= (A_plus @ sol_blk) @ T_off
+                    W[:, i1:e1] = A_plus @ sol_blk
+                    D_tilde[:, e1:] -= W[:, i1:e1] @ T_off
                     tracker.back_substitutions += 1
 
     lu_cache.clear()
-    del lu_cache, D_tilde
+    del lu_cache, D_tilde, W
 
     g_x_ss = X_tilde @ U_h.T
-    out = np.ascontiguousarray(g_x_ss, dtype=float)
+    out = np.ascontiguousarray(c[:, None] * g_x_ss / d, dtype=float)
     counts = tracker.freeze()
     _LAST_WORK_COUNTS[1] = counts
     return (out, counts) if return_work_counts else out

@@ -34,9 +34,20 @@ discontinuously between ``rho = 1 - 1e-12`` (solved) and ``rho = 1.0``
 
 Admitting a unit root means the returned ``G`` is *not* stationary: it has
 an eigenvalue on the unit circle, so unconditional moments do not exist.
-:func:`klein_solve` emits a ``RuntimeWarning`` naming the offending roots
-when that happens, rather than letting a downstream variance decomposition
-quietly divide by an infinity.
+:func:`klein_solve` emits a ``RuntimeWarning`` when that happens, rather than
+letting a downstream variance decomposition quietly divide by an infinity.
+The warning covers every root of the stable block with modulus above
+``1 - UNIT_ROOT_TOL`` (1e-7), the same bar at which the moment routines
+refuse: the computed modulus of an exact unit root falls on either side of
+one, so a bar at one would warn about half of them.
+
+Two thresholds are therefore in use, for two questions. ``div`` selects the
+*solution* and defaults to ``1 + 1e-8``. ``UNIT_ROOT_TOL`` decides whether the
+*moments* of that solution exist. :meth:`LinearModel.check` counts with the
+``div`` the model was solved with. A repeated unit root, as in a trend whose
+growth rate is itself a random walk, is only computed to about 1e-8, so it can
+land above the default ``div``; pass ``qz_criterium=1.000001``, Dynare's
+default, for such models.
 
 For the SW07 model this is not an issue: the lag-state equations
 (``kpf_lag(t+1) = kpf(t)``, etc.) produce inf generalised eigenvalues
@@ -79,7 +90,7 @@ from typing import Optional
 
 import numpy as np
 
-from ._qz import ordqz_sorted, _check_regular
+from ._qz import DEFAULT_QZ_CRITERIUM, UNIT_ROOT_TOL, ordqz_sorted, _check_regular
 
 # Row-scaled equilibrium-residual thresholds. Measured margins: SW07 at the
 # posterior mode achieves 7e-15, and over 1300 random determinate systems the
@@ -112,9 +123,12 @@ class KleinSolution:
         conditions ``(A1 + A2 F) G = B1 + B2 F`` and
         ``(A1 + A2 F) N - B2 L = C`` by the returned matrices, each equation
         divided by its own scale ``max|A row| + max|B row|``. 0.0 when no
-        solution was computed (``eu != (1, 1)``). Callers that need a
+        solution was computed (``eu != (1, 1)``). For a model in Dynare
+        timing it refers to the stacked system the decision rules were read
+        from. Callers that need a
         guarantee can assert on it; ``klein_solve`` itself refuses to return
         anything above 1e-6.
+    div : float — largest modulus that counted as a stable root (``qz_criterium``).
     """
     G: np.ndarray
     F: np.ndarray
@@ -123,6 +137,7 @@ class KleinSolution:
     eu: tuple
     eigenvalues: np.ndarray
     residual: float = 0.0
+    div: float = DEFAULT_QZ_CRITERIUM
 
 
 def _select_stable(alpha: np.ndarray, beta: np.ndarray,
@@ -225,6 +240,23 @@ def _solve_F_sylvester(
     return F
 
 
+_DYNARE_QZ_CRITERIUM = 1.0 + 1e-6
+
+
+def _near_unit_hint(moduli: np.ndarray, div: float) -> str:
+    """Advice when a root counted as unstable is a unit root up to rounding."""
+    moduli = np.asarray(moduli, dtype=float)
+    near = moduli[(moduli >= div) & (moduli < _DYNARE_QZ_CRITERIUM)]
+    if near.size == 0:
+        return ""
+    return (
+        f" {near.size} of the unstable eigenvalue(s) lie within 1e-6 of the unit circle "
+        f"(modulus - 1 = {np.array2string(near - 1.0, precision=2)}). A repeated unit root is "
+        f"computed with an error of about 1e-8. If the model has unit roots, pass "
+        f"qz_criterium=1.000001, which is Dynare's default."
+    )
+
+
 class BlanchardKahnError(RuntimeError):
     """Raised by :func:`klein_solve` (in ``strict=True`` mode) when the
     Blanchard-Kahn condition fails.
@@ -235,7 +267,7 @@ class BlanchardKahnError(RuntimeError):
     """
 
     def __init__(self, kind: str, n_unstable: int, n_fwd: int,
-                 eigenvalues: np.ndarray):
+                 eigenvalues: np.ndarray, div: float | None = None):
         self.kind = kind
         self.n_unstable = n_unstable
         self.n_fwd = n_fwd
@@ -245,6 +277,8 @@ class BlanchardKahnError(RuntimeError):
             f"eigenvalues vs {n_fwd} forward-looking variables. "
             f"|eigvals| sorted (first 8): "
             f"{np.array2string(np.abs(eigenvalues)[:8], precision=4)}."
+            + (_near_unit_hint(np.abs(eigenvalues), div)
+               if div is not None and n_unstable > n_fwd else "")
         )
 
 
@@ -313,7 +347,8 @@ def klein_solve(
         into the stable block, which is what makes random-walk and other
         I(1) specifications solvable (``gensys`` uses the same convention,
         as does Dynare's ``qz_criterium``); the returned ``G`` is then
-        non-stationary and a ``RuntimeWarning`` says so. Pass ``div=1.0``
+        non-stationary and a ``RuntimeWarning`` says so. Dynare's own default
+        is 1.000001. Pass ``div=1.0``
         for the strict pre-2.5.0 behaviour, which classified a unit root as
         unstable.
     qz_criterium : float, optional
@@ -381,7 +416,7 @@ def klein_solve(
             f"|beta| < {div!r}*|alpha|, but they are not the leading diagonal "
             "entries. Partitioning Z into stable/unstable blocks would take "
             "the wrong columns, so the solve is refused rather than answered "
-            "from the wrong subspace."
+            "from the wrong subspace." + _near_unit_hint(eigvals_sorted, div)
         )
 
     eu = [0, 0]
@@ -536,17 +571,19 @@ def klein_solve(
                     RuntimeWarning, stacklevel=2,
                 )
 
-            # An admitted unit root (|lambda| in [1, div)) means G is not
-            # stationary: unconditional moments do not exist and any variance
-            # decomposition computed from this G is meaningless. Say so.
-            n_unit = int(np.sum((eigvals_sorted >= 1.0)
+            # An admitted unit root means G is not stationary: unconditional
+            # moments do not exist and any variance decomposition computed
+            # from this G is meaningless. Say so. The computed modulus of an
+            # exact unit root can fall below one, hence the band.
+            n_unit = int(np.sum((eigvals_sorted >= 1.0 - UNIT_ROOT_TOL)
                                 & (eigvals_sorted < div)))
             if n_unit:
                 warnings.warn(
                     f"klein_solve: {n_unit} generalised eigenvalue(s) lie in "
-                    f"[1, div={div!r}) and were admitted to the stable block, "
-                    f"so the returned state transition G has a root on or "
-                    f"outside the unit circle. The solution is a valid "
+                    f"[1 - {UNIT_ROOT_TOL:g}, div={div!r}) and were admitted to "
+                    f"the stable block, so the returned state transition G has a "
+                    f"root on or outside the unit circle, up to rounding. The "
+                    f"solution is a valid "
                     f"non-explosive rational-expectations path, but the model "
                     f"is NOT stationary: unconditional moments, the "
                     f"unconditional variance decomposition and the Lyapunov "
@@ -581,13 +618,14 @@ def klein_solve(
             kind = "indeterminacy"
         else:
             kind = "indeterminacy (Z22 rank-deficient)"
-        raise BlanchardKahnError(kind, n_unstable, n_fwd, eigvals_sorted)
+        raise BlanchardKahnError(kind, n_unstable, n_fwd, eigvals_sorted, div)
 
     return KleinSolution(
         G=G, F=F, N=N, L=L,
         eu=tuple(eu),
         eigenvalues=eigvals_sorted,
         residual=float(residual),
+        div=float(div),
     )
 
 

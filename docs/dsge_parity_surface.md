@@ -46,7 +46,7 @@ When a linear filter with squared frequency-response gain $|\Phi(\omega)|^2$ is 
 
 $$\Gamma_k^{filtered} = \int_{-\pi}^\pi |\Phi(\omega)|^2 S_v(\omega) e^{i\omega k} \, d\omega = 2 \int_0^\pi |\Phi(\omega)|^2 \operatorname{Re}\left[ S_v(\omega) e^{i\omega k} \right] \, d\omega$$
 
-Puremacro integrates this spectral density using $n_{quad} = 256$ Gauss-Legendre quadrature nodes and weights mapped to the interval $[0, \pi]$.
+Puremacro splits the integration interval into panels and applies a 128-node Gauss-Legendre rule to each one. A root $r e^{\pm i\theta}$ of the transition matrix with $r$ close to one gives the spectrum a peak of width about $1 - r$ at the frequency $\theta$, so the panels narrow towards every such frequency. For an AR(2) with a 20-quarter cycle and $r = 0.995$, a single rule over $[0, \pi]$ would report an HP(1600) variance of 275 where the exact value is 455.5. If the filter lets a unit root through, the variance is infinite and the call raises `ValueError`. The HP filter removes unit roots at frequency zero, so an I(1) variable has finite HP-filtered moments.
 
 #### Supported Spectral Filters
 

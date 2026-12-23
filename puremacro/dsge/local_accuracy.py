@@ -18,6 +18,7 @@ from ._policy_reporting import _PolicyReport
 from ._sylvester import (
     SylvesterWorkCounts,
     _LAST_WORK_COUNTS,
+    _balance_system,
     _schur_blocks,
     solve_generalized_sylvester_schur,
     solve_order1_sylvester,
@@ -365,84 +366,73 @@ def _compute_sylvester_residuals(
     A_plus: np.ndarray,
     h_x: np.ndarray,
 ) -> dict[str, float]:
-    """Compute normalized algebraic residuals of solved higher-order Sylvester and risk equations."""
-    residuals: dict[str, float] = {}
+    """Compute normalized algebraic residuals of solved higher-order Sylvester and risk equations.
+
+    Each residual is measured on the balanced system the solver works with and divided by the
+    size of the terms it adds up, so it depends neither on the units of the variables nor on
+    those of the equations.
+    """
     N = A_hat.shape[0]
     n_x = h_x.shape[0]
-    a_hat_norm = float(np.linalg.norm(A_hat, ord=np.inf)) if N > 0 else 0.0
-    a_plus_norm = float(np.linalg.norm(A_plus, ord=np.inf)) if N > 0 else 0.0
+    if N == 0:
+        return {}
+    A_hat, A_plus, h_x, r, c, d = _balance_system(A_hat, A_plus, h_x)
 
-    K_xx = getattr(solution, "_K_xx", None)
-    ghxx = getattr(solution, "ghxx", None)
-    if K_xx is not None and ghxx is not None and n_x > 0:
-        gxx = np.asarray(ghxx, dtype=float)
-        kxx = np.asarray(K_xx, dtype=float)
-        gxx_3d = (A_plus @ gxx).reshape(N, n_x, n_x)
-        t1 = np.tensordot(gxx_3d, h_x, axes=(2, 0))
-        t2 = np.tensordot(t1, h_x, axes=(1, 0)).transpose(0, 2, 1).reshape(N, n_x * n_x)
-        res = A_hat @ gxx + t2 + kxx
+    def modes(k: int) -> np.ndarray:
+        out = np.ones(1)
+        for _ in range(k):
+            out = np.kron(out, d)
+        return out
+
+    def propagate(x: np.ndarray, k: int) -> np.ndarray:
+        """``x @ (h_x kron ... kron h_x)`` with ``k`` factors, one mode at a time."""
+        tensor = x.reshape((N,) + (n_x,) * k)
+        for axis in range(1, k + 1):
+            tensor = np.moveaxis(np.tensordot(tensor, h_x, axes=(axis, 0)), -1, axis)
+        return tensor.reshape(N, -1)
+
+    a_hat_norm = float(np.linalg.norm(A_hat, ord=np.inf))
+    a_plus_norm = float(np.linalg.norm(A_plus, ord=np.inf))
+
+    def relative(res: np.ndarray, rhs: np.ndarray, op_norm: float, sol: np.ndarray) -> float:
         scale = max(
-            float(np.linalg.norm(kxx, ord=np.inf)),
-            (a_hat_norm + a_plus_norm) * float(np.linalg.norm(gxx, ord=np.inf)),
-            1.0,
+            float(np.linalg.norm(rhs, ord=np.inf)),
+            op_norm * float(np.linalg.norm(sol, ord=np.inf)),
         )
-        residuals["ghxx"] = float(np.linalg.norm(res, ord=np.inf)) / scale
+        return float(np.linalg.norm(res, ord=np.inf)) / scale if scale > 0.0 else 0.0
+
+    residuals: dict[str, float] = {}
+
+    def curvature(key: str, sol_name: str, rhs_name: str, k: int) -> None:
+        rhs_raw = getattr(solution, rhs_name, None)
+        sol_raw = getattr(solution, sol_name, None)
+        if rhs_raw is None or sol_raw is None or n_x == 0:
+            return
+        g = np.asarray(sol_raw, dtype=float) / c[:, None] * modes(k)
+        rhs = r[:, None] * np.asarray(rhs_raw, dtype=float) * modes(k)
+        res = A_hat @ g + propagate(A_plus @ g, k) + rhs
+        residuals[key] = relative(res, rhs, a_hat_norm + a_plus_norm, g)
+
+    curvature("ghxx", "ghxx", "_K_xx", 2)
 
     rhs_sig = getattr(solution, "_rhs_sig", None)
     ghs2 = getattr(solution, "ghs2", None)
     if rhs_sig is not None and ghs2 is not None:
-        gs2 = np.asarray(ghs2, dtype=float)
-        rsig = np.asarray(rhs_sig, dtype=float)
-        res = (A_hat + A_plus) @ gs2 - rsig
-        scale = max(
-            float(np.linalg.norm(rsig, ord=np.inf)),
-            (a_hat_norm + a_plus_norm) * float(np.linalg.norm(gs2, ord=np.inf)),
-            1.0,
+        gs2 = np.asarray(ghs2, dtype=float) / c
+        rsig = r * np.asarray(rhs_sig, dtype=float)
+        residuals["ghs2"] = relative(
+            (A_hat + A_plus) @ gs2 - rsig, rsig, a_hat_norm + a_plus_norm, gs2
         )
-        residuals["ghs2"] = float(np.linalg.norm(res, ord=np.inf)) / scale
 
-    K_xxx = getattr(solution, "_K_xxx", None)
-    ghxxx = getattr(solution, "ghxxx", None)
-    if K_xxx is not None and ghxxx is not None and n_x > 0:
-        gxxx = np.asarray(ghxxx, dtype=float)
-        kxxx = np.asarray(K_xxx, dtype=float)
-        gxxx_4d = (A_plus @ gxxx).reshape(N, n_x, n_x, n_x)
-        t1 = np.tensordot(gxxx_4d, h_x, axes=(3, 0))
-        t2 = np.tensordot(t1, h_x, axes=(2, 0))
-        t3 = np.tensordot(t2, h_x, axes=(1, 0)).transpose(0, 3, 2, 1).reshape(N, n_x**3)
-        res = A_hat @ gxxx + t3 + kxxx
-        scale = max(
-            float(np.linalg.norm(kxxx, ord=np.inf)),
-            (a_hat_norm + a_plus_norm) * float(np.linalg.norm(gxxx, ord=np.inf)),
-            1.0,
-        )
-        residuals["ghxxx"] = float(np.linalg.norm(res, ord=np.inf)) / scale
-
-    K_x_ss = getattr(solution, "_K_x_ss", None)
-    ghxss = getattr(solution, "ghxss", None)
-    if K_x_ss is not None and ghxss is not None and n_x > 0:
-        gxss = np.asarray(ghxss, dtype=float)
-        kxss = np.asarray(K_x_ss, dtype=float)
-        res = A_hat @ gxss + (A_plus @ gxss) @ h_x + kxss
-        scale = max(
-            float(np.linalg.norm(kxss, ord=np.inf)),
-            (a_hat_norm + a_plus_norm) * float(np.linalg.norm(gxss, ord=np.inf)),
-            1.0,
-        )
-        residuals["ghxss"] = float(np.linalg.norm(res, ord=np.inf)) / scale
+    curvature("ghxxx", "ghxxx", "_K_xxx", 3)
+    curvature("ghxss", "ghxss", "_K_x_ss", 1)
 
     rhs_uss = getattr(solution, "_rhs_uss", None)
     ghuss = getattr(solution, "ghuss", None)
     if rhs_uss is not None and ghuss is not None and np.asarray(ghuss).size > 0:
-        guss = np.asarray(ghuss, dtype=float)
-        russ = np.asarray(rhs_uss, dtype=float)
-        res = A_hat @ guss - russ
-        scale = max(
-            float(np.linalg.norm(russ, ord=np.inf)),
-            a_hat_norm * float(np.linalg.norm(guss, ord=np.inf)),
-            1.0,
-        )
-        residuals["ghuss"] = float(np.linalg.norm(res, ord=np.inf)) / scale
+        guss = np.asarray(ghuss, dtype=float) / c[:, None]
+        russ = r[:, None] * np.asarray(rhs_uss, dtype=float)
+        residuals["ghuss"] = relative(A_hat @ guss - russ, russ, a_hat_norm, guss)
 
     return residuals
 

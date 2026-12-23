@@ -36,11 +36,15 @@ and than :func:`first_order_moments` above.
 from __future__ import annotations
 
 import warnings
-from typing import Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
 import scipy.linalg
+
+from ._qz import UNIT_ROOT_TOL
+from ._sylvester import _balance_transition, _equilibrate
 
 __all__ = [
     "first_order_moments",
@@ -55,6 +59,201 @@ __all__ = [
 class ZeroVarianceWarning(UserWarning):
     """A variable has no forecast-error variance at some horizon, so its
     variance shares are undefined (reported as NaN)."""
+
+
+def _discrete_lyapunov_solver(a: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
+    """``q -> x`` with ``x = a x a' + q``, factorizing ``a`` once for several ``q``.
+
+    The methods are those of :func:`scipy.linalg.solve_discrete_lyapunov`: a dense solve for
+    small systems, and otherwise the bilinear transform ``b = (a + I)^{-1} (a - I)``, which
+    turns the equation into ``b x + x b' = -2 (a + I)^{-1} q (a + I)^{-T}``, solved in the
+    Schur basis of ``b`` (Bartels and Stewart 1972).
+    """
+    n = a.shape[0]
+    if n < 10:
+        return lambda q: scipy.linalg.solve_discrete_lyapunov(a, q, method="direct")
+    eye = np.eye(n)
+    inverse = scipy.linalg.inv(a + eye)
+    t, u = scipy.linalg.schur(inverse @ (a - eye), output="real")
+    left = u.T @ inverse
+    trsyl = scipy.linalg.get_lapack_funcs("trsyl", (t, t))
+
+    def solve(q: np.ndarray) -> np.ndarray:
+        y, scale, info = trsyl(t, t, -2.0 * (left @ q @ left.T), tranb="T")
+        if info < 0:
+            raise ValueError(f"LAPACK trsyl: illegal value in argument {-info}")
+        return u @ (y * scale) @ u.T
+
+    return solve
+
+
+def _balanced_lyapunov(
+    a: np.ndarray, q: np.ndarray, scale: np.ndarray | None = None
+) -> np.ndarray:
+    """Solve ``X = a X a' + q`` for a stable ``a`` in units chosen for the solver.
+
+    The unknowns of a covariance equation can differ by many orders of magnitude (capital in
+    millions next to an interest rate), and SciPy's solvers then lose every digit of the
+    small ones. The equation is solved for ``X / (scale scale')``. ``scale`` should hold
+    rough standard deviations of the state. By default it comes from balancing ``a``. A
+    refinement step removes a residual that is larger than rounding error.
+    """
+    n = a.shape[0]
+    if n == 0:
+        return np.zeros((0, 0))
+    d = _balance_transition(a) if scale is None else scale
+    a_b = a * d / d[:, None]
+    q_b = q / d / d[:, None]
+    solve = _discrete_lyapunov_solver(a_b)
+    rounding = max(1e-13, 4.0 * n * np.finfo(float).eps)     # residual of an accurate solve
+    x = np.zeros((n, n))
+    residual = q_b
+    for _ in range(3):
+        step = solve(residual)
+        x = x + 0.5 * (step + step.T)
+        residual = q_b - x + a_b @ x @ a_b.T
+        if float(np.max(np.abs(residual))) <= rounding * float(np.max(np.abs(x))):
+            break
+    return x * d * d[:, None]
+
+
+# Relative error of the first, second and third derivatives of the equations. With symbolic
+# derivatives the margin at first order covers higher orders too. A complex step is exact at
+# first order. solve_dynare_2nd_order and solve_dynare_3rd_order take one or two central
+# differences of it (steps 1e-5 and 1e-4), which add rounding noise of 5e-12 and 3e-9 and a
+# truncation error of a few squared steps for variables with a steady state near one.
+# method="central" differences the residuals too (step 1e-6), which costs four more digits.
+_SYMBOLIC_ACCURACY = (1e-13, 0.0, 0.0)
+_NUMERICAL_ACCURACY = {"complex": (1e-13, 5e-10, 1e-7), "central": (1e-8, 5e-6, 1e-4)}
+
+
+@dataclass(frozen=True)
+class _LinearSystem:
+    """Linearised model ``A E_t z_{t+1} = B z_t + C u_t`` with ``z_t = (x_t, y_t)``.
+
+    ``x`` holds the predetermined variables, as many as the rule has columns, and ``y`` the
+    variables that the rule ``y_t = rule_x x_t + rule_u u_t`` determines, in its row order.
+    ``accuracy`` bounds the relative error of the first, second and third derivatives of the
+    equations.
+    """
+
+    A: np.ndarray
+    B: np.ndarray
+    C: np.ndarray
+    accuracy: tuple[float, float, float] = _SYMBOLIC_ACCURACY
+
+
+def _model_system(model: Any, rows: Sequence[str]) -> _LinearSystem | None:
+    """System behind the rule of ``rows`` = [states; controls] on the predetermined vector.
+
+    ``None`` when the model does not carry equations in one of the two standard layouts.
+    """
+    n_x, n = len(model.states), len(rows)
+    a, b, c = (np.asarray(m, dtype=float) for m in (model.A, model.B, model.C))
+    symbolic = any(getattr(source, "_compiled", None) is not None
+                   for source in (model, getattr(model, "_dynare_equations", None)))
+    accuracy = _SYMBOLIC_ACCURACY if symbolic else _NUMERICAL_ACCURACY.get(model.method, _SYMBOLIC_ACCURACY)
+    if list(rows[:n_x]) != list(model.states) or sorted(rows) != sorted(model.variables):
+        return None
+    if model.timing == "dynare" and a.shape == b.shape == (n + n_x, n + n_x):
+        where = {name: n_x + i for i, name in enumerate(model.variables)}
+        columns = [*range(n_x), *(where[name] for name in rows)]
+        return _LinearSystem(a[:, columns], b[:, columns], c, accuracy)
+    if model.timing == "klein" and a.shape == b.shape == (n, n) and tuple(rows) == (
+        *model.states, *model.controls
+    ):
+        # A_1 x_{t+1} + A_2 c_{t+1} = B_1 x_t + B_2 c_t + C u_t. The rule determines (x_{t+1}, c_t).
+        lead, now = np.zeros((n + n_x, n + n_x)), np.zeros((n + n_x, n + n_x))
+        lead[:n, 2 * n_x:] = a[:, n_x:]
+        now[:n, :n_x], now[:n, n_x:2 * n_x], now[:n, 2 * n_x:] = b[:, :n_x], -a[:, :n_x], b[:, n_x:]
+        lead[n:, :n_x] = now[n:, n_x:2 * n_x] = np.eye(n_x)
+        return _LinearSystem(lead, now, np.vstack([c, np.zeros((n_x, c.shape[1]))]), accuracy)
+    return None
+
+
+def _natural_size(levels: np.ndarray) -> np.ndarray:
+    """Scale of the variation of variables with a given steady state: one if it is zero or tiny."""
+    size = np.abs(levels)
+    return np.where(size > 1e-3, size, 1.0)
+
+
+def _rule_error(
+    rule_x: np.ndarray, rule_u: np.ndarray, size_x: np.ndarray, size_u: np.ndarray,
+    size_y: np.ndarray, system: _LinearSystem | None, *, levels: np.ndarray | float = 0.0,
+    higher: np.ndarray | float = 0.0, order: int = 1, excursion: float = 1.0,
+) -> np.ndarray:
+    """Numerical error in each variable of ``y = rule_x x + rule_u u + ...``.
+
+    The sizes are typical magnitudes of the states, the shocks and the variables. The first
+    ``size_x.size`` rows of the rule must be the laws of motion of the states.
+
+    A variable can be the difference of large equal terms, like a constant ratio of two
+    trending variables. Its rule is then rounding noise, small in absolute terms but not
+    relative to itself. Such noise is measured by the terms: with
+    ``M (x_{t+1}, y_t) = B_1 x_t + C u_t`` the equations solved for the rule, componentwise
+    perturbation theory (Skeel 1979; Higham 2002, section 7.2) bounds the error by the relative
+    error of the coefficients times ``|M^{-1}|`` times the absolute values of all terms. The
+    bound does not depend on the units of variables or equations. The residual of the
+    equations is added, for solutions that are less accurate than that.
+
+    ``levels`` holds the steady state of each variable. Terms can also cancel inside one
+    equation, where they leave no trace in the coefficients; they are then of the size of the
+    level, so changes that are rounding error relative to it do not count either.
+
+    ``higher`` is the sum of the absolute values of the terms of higher order in the rule.
+    Terms of order ``h`` add the relative error of the ``h``-th derivatives times
+    ``excursion ** (h - 1)``, with ``excursion`` the largest relative movement of a variable.
+    """
+    n_x = size_x.size
+    accuracy = _SYMBOLIC_ACCURACY if system is None else system.accuracy
+    level = sum(accuracy[h] * excursion**h for h in range(order))
+    abs_x, abs_u = np.abs(rule_x), np.abs(rule_u)
+    error = level * (abs_x @ size_x + abs_u @ size_u) + accuracy[0] * higher
+    error = np.maximum(error, level * excursion * np.abs(levels))
+    if system is not None:
+        a_1, a_2 = system.A[:, :n_x], system.A[:, n_x:]
+        b_1, b_2 = system.B[:, :n_x], system.B[:, n_x:]
+        lhs = np.hstack([a_1 + a_2 @ rule_x, -b_2])
+        r, c = _equilibrate(lhs)
+        scaled = r[:, None] * lhs * c
+        try:
+            inverse = np.linalg.inv(scaled)
+        except np.linalg.LinAlgError:                  # redundant equations
+            inverse = np.linalg.pinv(scaled)
+        inverse = c[:, None] * inverse * r
+        terms = (
+            np.abs(a_1) @ (abs_x[:n_x] @ size_x + abs_u[:n_x] @ size_u)
+            + np.abs(a_2) @ size_y + np.abs(b_1) @ size_x + np.abs(b_2) @ size_y
+            + np.abs(system.C) @ size_u
+        )
+        bound = (np.abs(inverse) @ terms)[n_x:]
+        gap_x = inverse @ (lhs @ np.vstack([rule_x[:n_x], rule_x]) - b_1)
+        gap_u = inverse @ (lhs @ np.vstack([rule_u[:n_x], rule_u]) - system.C)
+        gap = (np.abs(gap_x) @ size_x + np.abs(gap_u) @ size_u)[n_x:]
+        # The solver refuses residuals above 1e-6. A larger one means that the rules were
+        # changed after the solution, so the equations say nothing about them.
+        if np.all(gap <= 1e-5 * bound):
+            error = np.maximum(error, level * bound + 10.0 * gap)
+    # Noise in a state reaches whatever depends on its lag, possibly through longer chains.
+    for _ in range(min(n_x, 10)):
+        error = np.maximum(error, np.max(abs_x * error[:n_x], axis=1, initial=0.0))
+    return error
+
+
+def _noise_sd(
+    rule_x: np.ndarray, rule_u: np.ndarray, sd: np.ndarray, sigma_u: np.ndarray,
+    error: np.ndarray,
+) -> np.ndarray:
+    """Standard deviations up to which each variable is constant as far as can be computed.
+
+    ``error`` is the numerical error of the rule (:func:`_rule_error`) and ``sd`` holds the
+    computed standard deviations, those of the states first. A variance is a sum of squares and
+    products, so terms that cancel leave the rounding unit times their squared size: a
+    standard deviation below its square root, relative to the terms, is not significant.
+    """
+    sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
+    terms = np.abs(rule_x) @ sd[:rule_x.shape[1]] + np.abs(rule_u) @ sd_u
+    return np.maximum(error, 3e-8 * terms)
 
 
 def first_order_moments(
@@ -74,11 +273,7 @@ def first_order_moments(
     N = np.asarray(N, dtype=float)
     sigma_u = np.asarray(sigma_u, dtype=float)
     n_x = G.shape[0]
-    if n_x == 0:
-        sigma_x = np.zeros((0, 0))
-    else:
-        sigma_x = scipy.linalg.solve_discrete_lyapunov(G, N @ sigma_u @ N.T)
-        sigma_x = 0.5 * (sigma_x + sigma_x.T)
+    sigma_x = _balanced_lyapunov(G, N @ sigma_u @ N.T)
     gamma_0 = M_x @ sigma_x @ M_x.T + M_u @ sigma_u @ M_u.T
     gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
     # cov(x_t, v_{t-1}) = G Sigma_x M_x' + N Sigma_u M_u'
@@ -89,6 +284,46 @@ def first_order_moments(
         gammas.append(M_x @ g_pow @ base)
         g_pow = g_pow @ G
     return sigma_x, gamma_0, gammas
+
+
+def _spectral_poles(roots: np.ndarray, extra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Location and distance from the real axis of the poles of a spectrum in ``omega``.
+
+    A root ``r exp(i theta)`` of the transition puts a pole of the resolvent
+    ``(exp(i omega) I - G)^{-1}`` at ``theta - i log(r)``: a peak centred at the frequency
+    ``theta`` whose width is about ``1 - r``. Mirror images about 0 and pi matter for the
+    integral over [0, pi]. ``extra`` holds poles given directly in ``omega``.
+    """
+    moving = roots[np.abs(roots) > 0.0]
+    centre = np.concatenate([np.abs(np.angle(moving)), np.abs(extra.real)])
+    width = np.concatenate([np.abs(np.log(np.abs(moving))), np.abs(extra.imag)])
+    return np.concatenate([centre, -centre, 2.0 * np.pi - centre]), np.tile(width, 3)
+
+
+def _spectral_panels(
+    a: float, b: float, centre: np.ndarray, width: np.ndarray, n_quad: int
+) -> list[tuple[float, float]]:
+    """Split ``[a, b]`` until ``n_quad`` Gauss-Legendre nodes resolve every panel.
+
+    The Gauss error on a panel of half-length ``h`` falls like ``rho**(-2 n_quad)`` with
+    ``rho = t + sqrt(1 + t**2)`` and ``t`` the distance from the panel to the nearest pole
+    divided by ``h``. Panels are halved until ``t >= sinh(20 / n_quad)``, which puts that
+    factor at rounding level (or until ``t >= 4`` for very small rules).
+    """
+    if centre.size == 0:
+        return [(a, b)]
+    needed = float(np.sinh(min(20.0 / n_quad, np.arcsinh(4.0))))
+    pending, panels = [(a, b)], []
+    while pending:
+        left, right = pending.pop()
+        gap = np.maximum(np.maximum(left - centre, centre - right), 0.0)
+        half = 0.5 * (right - left)
+        middle = left + half
+        if needed * half <= float(np.min(np.hypot(gap, width))) or not left < middle < right:
+            panels.append((left, right))
+        else:
+            pending += [(middle, right), (left, middle)]
+    return panels
 
 
 def spectral_moments(
@@ -104,12 +339,21 @@ def spectral_moments(
     bandpass: tuple[float, float] | None = None,
     n_quad: int = 128,
 ) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
-    """Evaluate theoretical filtered or unfiltered moments via Gauss-Legendre quadrature.
+    """Theoretical moments of HP- or bandpass-filtered variables, by spectral integration.
 
-    Integrates the power spectral density matrix:
+    Integrates the power spectral density matrix::
+
         S_y(omega) = (1 / 2*pi) H_y(omega) Sigma_u H_y(omega)^H
-    over [0, pi] for HP/unfiltered, or [omega_L, omega_H] for Baxter-King bandpass:
+
+    over [0, pi] for the HP filter, or [omega_L, omega_H] for the ideal bandpass::
+
         Gamma_k = 2 * int |H(omega)|^2 Re[S_y(omega) e^{i omega k}] d omega
+
+    A root of modulus r close to one produces a spectral peak of width about 1 - r at the
+    root's frequency. The interval is split into panels that narrow towards every such
+    peak, and each panel gets its own Gauss-Legendre rule, so the integral is accurate
+    for persistent cycles too. Without a filter the moments come from the Lyapunov
+    equation (:func:`first_order_moments`).
 
     Parameters
     ----------
@@ -126,13 +370,13 @@ def spectral_moments(
     lags : int, default 5
         Number of autocovariance lags to compute.
     filter_type : {"hp", "bandpass"} or None, optional
-        Filter specification. If None, computes unfiltered moments.
+        Filter specification. If None (and ``bandpass`` is None), computes unfiltered moments.
     hp_lambda : float, default 1600.0
         Smoothing parameter lambda for HP filter.
     bandpass : tuple of (float, float), optional
-        Periodicity bounds (low, high) for Baxter-King bandpass filter.
+        Periodicity bounds (low, high) for the ideal bandpass filter.
     n_quad : int, default 128
-        Number of Gauss-Legendre quadrature nodes.
+        Number of Gauss-Legendre nodes per panel. The number of panels adapts to it.
 
     Returns
     -------
@@ -142,6 +386,14 @@ def spectral_moments(
         Contemporaneous covariance matrix.
     gammas : list of np.ndarray, length `lags`
         Autocovariance matrices Gamma_k = cov(v_t, v_{t-k}) for k=1..lags.
+
+    Raises
+    ------
+    ValueError
+        When the requested moments do not exist: an explosive root, any unit root without
+        a filter, or a unit root at a frequency the filter lets through. The two-sided HP
+        filter removes unit roots at frequency zero, and a bandpass filter excludes roots
+        outside its band.
     """
     G = np.asarray(G, dtype=float)
     N = np.asarray(N, dtype=float)
@@ -150,108 +402,114 @@ def spectral_moments(
     sigma_u = np.asarray(sigma_u, dtype=float)
     lags = int(lags)
     n_quad = int(n_quad)
+    if n_quad < 1:
+        raise ValueError(f"n_quad must be a positive integer, got {n_quad}")
+    if filter_type not in (None, "hp", "bandpass"):
+        raise ValueError(f"filter_type must be None, 'hp' or 'bandpass', got {filter_type!r}")
+    if filter_type is None and bandpass is not None:
+        filter_type = "bandpass"
 
     n_x = G.shape[0]
     n_v = M_x.shape[0]
+    roots = scipy.linalg.eigvals(G) if n_x > 0 else np.zeros(0, dtype=complex)
+    g_eigs = np.abs(roots)
+    if filter_type is None:
+        if np.any(g_eigs >= 1.0 - UNIT_ROOT_TOL):
+            bad = g_eigs[g_eigs >= 1.0 - UNIT_ROOT_TOL]
+            raise ValueError(
+                f"State transition matrix G has non-stationary eigenvalues (|λ| >= 1.0: {bad}); "
+                "unconditional stationary moments do not exist."
+            )
+        return first_order_moments(G, N, M_x, M_u, sigma_u, lags)
+    if np.any(g_eigs > 1.0 + UNIT_ROOT_TOL):
+        bad = g_eigs[g_eigs > 1.0 + UNIT_ROOT_TOL]
+        raise ValueError(
+            f"State transition matrix G has explosive eigenvalues (|λ| > 1.0: {bad}); "
+            "filtered moments do not exist."
+        )
 
-    if n_x > 0:
-        g_eigs = np.abs(scipy.linalg.eigvals(G))
-        if filter_type is None and bandpass is None:
-            if np.any(g_eigs >= 1.0 - 1e-7):
-                bad = g_eigs[g_eigs >= 1.0 - 1e-7]
-                raise ValueError(
-                    f"State transition matrix G has non-stationary eigenvalues (|λ| >= 1.0: {bad}); "
-                    "unconditional stationary moments do not exist."
-                )
-        else:
-            if np.any(g_eigs > 1.0 + 1e-7):
-                bad = g_eigs[g_eigs > 1.0 + 1e-7]
-                raise ValueError(
-                    f"State transition matrix G has explosive eigenvalues (|λ| > 1.0: {bad}); "
-                    "filtered moments do not exist."
-                )
-
-    # Determine integration domain [a, b]
-    if filter_type == "bandpass" or (filter_type is None and bandpass is not None):
-        filter_type = "bandpass"
+    # Integration interval [a, b] and the poles of the squared gain.
+    a, b = 0.0, np.pi
+    gain_poles = np.zeros(0, dtype=complex)
+    if filter_type == "bandpass":
         if bandpass is None:
             raise ValueError("bandpass parameter required for bandpass filter")
         low, high = float(bandpass[0]), float(bandpass[1])
         if low <= 0 or high <= low:
             raise ValueError(f"bandpass requires 0 < low < high, got low={low}, high={high}")
-        omega_L = max(2.0 * np.pi / high, 0.0)
-        omega_H = min(2.0 * np.pi / low, np.pi)
-        a, b = omega_L, omega_H
+        if high <= 2.0:
+            raise ValueError(
+                f"bandpass keeps cycles of {low} to {high} periods, but the shortest cycle in "
+                "data observed once per period lasts 2 periods; high must exceed 2"
+            )
+        a, b = 2.0 * np.pi / high, min(2.0 * np.pi / low, np.pi)
     else:
-        a, b = 0.0, np.pi
+        if not np.isfinite(hp_lambda) or hp_lambda <= 0:
+            raise ValueError(f"hp_lambda must be positive and finite, got {hp_lambda}")
+        gain_poles = np.arccos(1.0 + 0.5j * np.array([1.0, -1.0]) / np.sqrt(float(hp_lambda)))
 
-    # Gauss-Legendre quadrature nodes and weights mapped to [a, b]
-    x_nodes, w_weights = np.polynomial.legendre.leggauss(n_quad)
-    omega = 0.5 * (b - a) * x_nodes + 0.5 * (b + a)
-    weights = 0.5 * (b - a) * w_weights
+    # A pole on the unit circle has no finite integral unless the filter removes it: the
+    # squared HP gain has a zero of order eight at frequency zero.
+    removed = np.abs(roots - 1.0) <= 1e-6 if filter_type == "hp" else np.zeros(n_x, dtype=bool)
+    frequency = np.abs(np.angle(roots))
+    passed = (g_eigs >= 1.0 - UNIT_ROOT_TOL) & ~removed & (frequency >= a) & (frequency <= b)
+    if np.any(passed):
+        raise ValueError(
+            "State transition matrix G has a unit root at a frequency that the filter lets "
+            f"through (|λ| = {g_eigs[passed]}, frequency = {frequency[passed]} radians); the "
+            "variance of the filtered variables is infinite."
+        )
 
-    # Squared gain transfer function |H(omega)|^2
-    if filter_type == "hp":
-        if hp_lambda <= 0:
-            raise ValueError(f"hp_lambda must be positive, got {hp_lambda}")
-        cos_w = np.cos(omega)
-        term = 4.0 * float(hp_lambda) * ((1.0 - cos_w) ** 2)
-        # term / (1 + term) is the HP cycle filter's transfer function H(omega), which is real;
-        # the spectrum of the filtered series is |H|^2 times the input spectrum, so square it.
-        gain2 = (term / (1.0 + term)) ** 2
-    elif filter_type == "bandpass":
-        gain2 = np.ones_like(omega)
-    else:
-        gain2 = np.ones_like(omega)
-
-    S_tilde = np.zeros((n_quad, n_v, n_v), dtype=complex)
-    Sx_tilde = np.zeros((n_quad, n_x, n_x), dtype=complex)
-
-    if n_x == 0:
-        S_const = (1.0 / (2.0 * np.pi)) * (M_u @ sigma_u @ M_u.T)
-        for j in range(n_quad):
-            S_tilde[j] = (2.0 * weights[j] * gain2[j]) * S_const
-        sigma_x = np.zeros((0, 0))
-    else:
-        Inx = np.eye(n_x)
-        for j in range(n_quad):
-            wj = omega[j]
-            # Resolvent (e^{i omega_j} I - G) X_j = N
-            Zj = np.exp(1j * wj) * Inx - G
-            X_j = np.linalg.solve(Zj, N)
-            H_j = M_x @ X_j + M_u
-            S_j = (1.0 / (2.0 * np.pi)) * (H_j @ sigma_u @ H_j.conj().T)
-            S_tilde[j] = (2.0 * weights[j] * gain2[j]) * S_j
-            Sx_j = (1.0 / (2.0 * np.pi)) * (X_j @ sigma_u @ X_j.conj().T)
-            Sx_tilde[j] = (2.0 * weights[j] * gain2[j]) * Sx_j
-
-        sigma_x = np.sum(Sx_tilde.real, axis=0)
-        sigma_x = 0.5 * (sigma_x + sigma_x.T)
-        diag_x = np.diag(sigma_x)
-        if np.any(diag_x < 0):
-            np.fill_diagonal(sigma_x, np.maximum(diag_x, 0.0))
-        if sigma_x.size > 0:
-            wx, vx = np.linalg.eigh(sigma_x)
-            if np.any(wx < 0):
-                sigma_x = (vx * np.maximum(wx, 0.0)) @ vx.T
-                sigma_x = 0.5 * (sigma_x + sigma_x.T)
-
+    d = _balance_transition(G) if n_x > 0 else np.ones(0)
+    G_b = G * d / d[:, None]
+    N_b = N / d[:, None]
+    M_b = M_x * d
+    identity = np.eye(n_x)
     k_vals = np.arange(lags + 1)
-    E = np.exp(1j * np.outer(omega, k_vals))  # shape (n_quad, lags + 1)
-    Gamma = np.einsum("jvu, jk -> kvu", S_tilde, E).real
+    sigma_x = np.zeros((n_x, n_x))
+    Gamma = np.zeros((lags + 1, n_v, n_v))
+    x_nodes, w_weights = np.polynomial.legendre.leggauss(n_quad)
+    centre, width = _spectral_poles(roots[~removed], gain_poles)
+    for left, right in _spectral_panels(a, b, centre, width, n_quad):
+        half = 0.5 * (right - left)
+        omega = left + half * (x_nodes + 1.0)
+        # Factor 2 from omega -> -omega, 1 / 2 pi from the definition of the spectrum.
+        weights = half * w_weights / np.pi
+        if filter_type == "hp":
+            # 4 lambda (1 - cos w)^2, written without cancellation near w = 0. The ratio
+            # below is the HP cycle's real transfer function; the spectrum of the
+            # filtered series carries its square.
+            term = 16.0 * float(hp_lambda) * np.sin(0.5 * omega) ** 4
+            weights = weights * (term / (1.0 + term)) ** 2
+        # Resolvent (e^{i omega} I - G) X = N at every node of the panel.
+        z = np.exp(1j * omega)
+        X = np.linalg.solve(z[:, None, None] * identity - G_b, np.broadcast_to(N_b, (n_quad, *N_b.shape)))
+        H = M_b @ X + M_u
+        sigma_x += np.einsum("j,jab->ab", weights, (X @ sigma_u @ X.conj().transpose(0, 2, 1)).real)
+        spectrum = H @ sigma_u @ H.conj().transpose(0, 2, 1)
+        phase = weights[:, None] * np.exp(1j * np.outer(omega, k_vals))
+        Gamma += np.einsum("jk,jab->kab", phase, spectrum).real
 
-    gamma_0 = 0.5 * (Gamma[0] + Gamma[0].T)
-    diag_g0 = np.diag(gamma_0)
-    if np.any(diag_g0 < 0):
-        np.fill_diagonal(gamma_0, np.maximum(diag_g0, 0.0))
-    if gamma_0.size > 0:
-        w0, v0 = np.linalg.eigh(gamma_0)
-        if np.any(w0 < 0):
-            gamma_0 = (v0 * np.maximum(w0, 0.0)) @ v0.T
-            gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
+    def nearest_psd(mat: np.ndarray) -> np.ndarray:
+        """Symmetrise and remove the negative eigenvalues that rounding can leave.
 
-    gammas = [Gamma[k] for k in range(1, lags + 1)]
-    return sigma_x, gamma_0, gammas
+        The eigenvalues are those of the correlation matrix, so a variable in large units
+        cannot swamp the variance of one in small units.
+        """
+        mat = 0.5 * (mat + mat.T)
+        if mat.size == 0:
+            return mat
+        sd = np.sqrt(np.maximum(np.diag(mat), 0.0))
+        sd[sd == 0.0] = 1.0
+        w, v = np.linalg.eigh(mat / sd / sd[:, None])
+        if np.any(w < 0):
+            mat = (v * np.maximum(w, 0.0)) @ v.T * sd * sd[:, None]
+            mat = 0.5 * (mat + mat.T)
+        return mat
+
+    sigma_x = nearest_psd(sigma_x) * d * d[:, None]
+    gamma_0 = nearest_psd(Gamma[0])
+    return sigma_x, gamma_0, [Gamma[k] for k in range(1, lags + 1)]
 
 
 def one_sided_hp_filter(
@@ -337,6 +595,7 @@ def compute_autocorr_matrices(
     gamma_0: np.ndarray,
     gammas: Sequence[np.ndarray],
     variable_names: Sequence[str],
+    noise_sd: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, list[pd.DataFrame]]:
     """Compute contemporaneous correlation matrix R(0) and autocorrelation matrices R(k).
 
@@ -348,6 +607,10 @@ def compute_autocorr_matrices(
         Autocovariance matrices for lags 1..n.
     variable_names : Sequence of str
         Endogenous variable names for DataFrame indexing.
+    noise_sd : np.ndarray, optional
+        For each variable, the standard deviation up to which it counts as constant. Its
+        correlations are then NaN. By default two variables count as such when the product of
+        their standard deviations is at most 1e-14, which depends on their units.
 
     Returns
     -------
@@ -362,11 +625,16 @@ def compute_autocorr_matrices(
     std_outer = np.outer(stds, stds)
 
     with np.errstate(divide="ignore", invalid="ignore"):
-        inv_outer = np.where(std_outer > 1e-14, 1.0 / std_outer, np.nan)
+        if noise_sd is None:
+            defined = std_outer > 1e-14
+        else:
+            moves = stds > noise_sd
+            defined = np.outer(moves, moves)
+        inv_outer = np.where(defined, 1.0 / std_outer, np.nan)
 
     corr_mat = gamma_0 * inv_outer
     corr_mat = 0.5 * (corr_mat + corr_mat.T)
-    np.fill_diagonal(corr_mat, 1.0)
+    np.fill_diagonal(corr_mat, np.where(np.isnan(variances), np.nan, 1.0))
     corr_mat = np.clip(corr_mat, -1.0, 1.0)
     df_corr = pd.DataFrame(corr_mat, index=vars_list, columns=vars_list)
 
@@ -566,8 +834,8 @@ def conditional_fevd(
 
     if "Infinity" in seen and A.shape[0] > 0:
         eigs = np.abs(scipy.linalg.eigvals(A))
-        if np.any(eigs >= 1.0 - 1e-7):
-            bad = eigs[eigs >= 1.0 - 1e-7]
+        if np.any(eigs >= 1.0 - UNIT_ROOT_TOL):
+            bad = eigs[eigs >= 1.0 - UNIT_ROOT_TOL]
             raise ValueError(
                 "conditional_fevd: the asymptotic (unconditional) variance "
                 "decomposition was requested but the state transition matrix "
@@ -596,7 +864,7 @@ def conditional_fevd(
                 d_j = D[:, [j]]
                 var_j = var_u[j]
                 if A.shape[0] > 0:
-                    sig_s = scipy.linalg.solve_discrete_lyapunov(A, var_j * (b_j @ b_j.T))
+                    sig_s = _balanced_lyapunov(A, var_j * (b_j @ b_j.T))
                     v_shocks[:, j] = var_j * d_j[:, 0] ** 2 + np.diag(C @ sig_s @ C.T)
                 else:
                     v_shocks[:, j] = var_j * d_j[:, 0] ** 2

@@ -826,9 +826,11 @@ def estimate_dsge_bayesian(
 def _resolve_model_with_params(
     model: Any,
     p_dict: Mapping[str, float],
-    qz_criterium: float = 1.0 + 1e-8,
+    qz_criterium: float | None = None,
 ) -> Any:
     """Re-solve DSGE model with new parameter values and specified QZ criterium.
+
+    The default criterium is the one the model was solved with.
 
     ``build_dynare`` / ``load_mod`` and ``build`` models go through the shared
     re-solves (:func:`puremacro.dsge.dynare._resolve_dynare_model`,
@@ -902,7 +904,7 @@ def bayesian_irf(
     variables: Sequence[str] | None = None,
     size: float = 1.0,
     burn_in: int = 0,
-    qz_criterium: float = 1.0 + 1e-8,
+    qz_criterium: float | None = None,
 ) -> BayesianIRFResult:
     """Compute Bayesian impulse response functions and credible intervals across parameter draws."""
     if periods is not None:
@@ -1077,7 +1079,7 @@ def prior_predictive(
     moments: bool = True,
     irf: int | bool = 40,
     irf_periods: int | None = None,
-    qz_criterium: float = 1.0 + 1e-8,
+    qz_criterium: float | None = None,
 ) -> PriorPredictiveResult:
     """Simulate theoretical moments and impulse responses across prior parameter distributions."""
     if irf_periods is not None:

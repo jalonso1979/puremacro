@@ -32,6 +32,27 @@ from numpy.linalg import LinAlgError
 __all__ = ["ordqz_sorted", "DEFAULT_QZ_CRITERIUM", "qz_stable_predicate"]
 
 DEFAULT_QZ_CRITERIUM: float = 1.0 + 1e-8
+"""Largest modulus of a root that the solvers put in the stable block.
+
+It decides which *solution* of the model is selected, so it sits just above one: an exact
+unit root, whose computed modulus is one up to rounding, belongs to the stable block."""
+
+UNIT_ROOT_TOL: float = 1e-7
+"""Distance from the unit circle below which a root of a *solved* model is a unit root.
+
+It decides which *moments* exist. A transition matrix with a root of modulus
+``1 - UNIT_ROOT_TOL`` or more is treated as non-stationary by every moment routine, and
+above ``1 + UNIT_ROOT_TOL`` as explosive. The band is wider than the solver's threshold
+because the roots are recomputed from the transition matrix, and a repeated unit root is
+only accurate to about the square root of the rounding unit."""
+
+
+def solver_threshold(model: object) -> float:
+    """Largest modulus that counted as stable when ``model`` was solved."""
+    value = getattr(model, "_qz_criterium", None)
+    if value is None:          # a copy made with dataclasses.replace
+        value = getattr(getattr(model, "solution", None), "div", None)
+    return DEFAULT_QZ_CRITERIUM if value is None else float(value)
 
 
 def qz_stable_predicate(qz_criterium: float = DEFAULT_QZ_CRITERIUM):

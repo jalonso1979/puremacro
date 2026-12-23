@@ -60,7 +60,8 @@ from __future__ import annotations
 
 from puremacro._quality import SolutionQuality
 
-from dataclasses import dataclass
+import warnings
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
@@ -70,13 +71,28 @@ import scipy.linalg
 from ._results import TheoreticalMomentsResult
 if TYPE_CHECKING:
     from ._results import StochSimulResult
-from ._moments import _ordered_impulses, compute_autocorr_matrices, conditional_fevd, first_order_moments
+from ._moments import (
+    _balanced_lyapunov,
+    _LinearSystem,
+    _model_system,
+    _natural_size,
+    _noise_sd,
+    _rule_error,
+    _is_asymptotic,
+    _ordered_impulses,
+    compute_autocorr_matrices,
+    conditional_fevd,
+    first_order_moments,
+)
 from ._pruned_moments import (
     MAX_PRUNED_STATE_DIM,
     pruned_order2_moments,
     pruned_order3_moments,
     pruned_state_dim,
 )
+from ._qz import UNIT_ROOT_TOL
+from ._sylvester import _balance_transition
+from ._unit_roots import _StationaryPart, stationary_part
 
 
 def _stack_rows(top: Any, bottom: Any, n_top: int, n_bottom: int, cols: int) -> np.ndarray:
@@ -97,8 +113,95 @@ def _stack_rows(top: Any, bottom: Any, n_top: int, n_bottom: int, cols: int) -> 
 _MEAN_PARTS = ("risk", "state_curvature", "shock_curvature")
 
 
+def _warn_nonstationary(where: str, part: _StationaryPart, names: Sequence[str], stationary: np.ndarray,
+                        what: str, stacklevel: int) -> None:
+    """Name the variables whose unconditional moments do not exist."""
+    missing = [name for name, ok in zip(names, stationary) if not ok]
+    if not missing:
+        return
+    shown = ", ".join(missing[:8]) + ("" if len(missing) <= 8 else f" (+{len(missing) - 8} more)")
+    verb, owner = ("is", "its") if len(missing) == 1 else ("are", "their")
+    rest = (
+        " The other variables are stationary and their values are exact."
+        if len(missing) < len(names) else ""
+    )
+    warnings.warn(
+        f"{where}: the first-order transition has {len(part.unit_moduli)} root(s) on or outside "
+        f"the unit circle (|λ| = {np.array2string(part.unit_moduli, precision=8)}), so {shown} "
+        f"{verb} not stationary and {owner} {what} cannot be computed: NaN is reported.{rest}",
+        RuntimeWarning, stacklevel=stacklevel,
+    )
+
+
+def _linear_system(sol: Any) -> _LinearSystem | None:
+    """Linearised equations of ``sol`` with the variables in the order [states; controls].
+
+    ``None`` for a solution that was assembled from its coefficients.
+    """
+    model = sol.first_order
+    if (
+        getattr(model, "timing", None) != "dynare"
+        or tuple(model.states) != tuple(sol.state_names)
+        or tuple(model.shocks) != tuple(sol.shock_names)
+    ):
+        return None
+    system = _model_system(model, [*sol.state_names, *sol.control_names])
+    if system is None:
+        return None
+    # The steps of numerical derivatives are not reduced for small variables, so the truncation
+    # error grows with the square of the step relative to the smallest one.
+    small = min(1.0, float(np.min(_natural_size(_levels(sol)), initial=1.0)))
+    first, second, third = system.accuracy
+    return replace(system, accuracy=(first, second / small**2, third / small**2))
+
+
+def _levels(sol: Any) -> np.ndarray:
+    """Steady state of [states; controls], zero where it is not known."""
+    names = [*sol.state_names, *sol.control_names]
+    if not isinstance(sol.steady_state, pd.Series):
+        return np.zeros(len(names))
+    return sol.steady_state.reindex(names).fillna(0.0).to_numpy(dtype=float)
+
+
+def _split_unit_roots(
+    sol: Any, coef: dict[str, np.ndarray], sigma_e: np.ndarray, order: int
+) -> _StationaryPart | None:
+    """:func:`stationary_part` of a solution."""
+    return stationary_part(
+        coef, sol.n_states, sigma_e, order, _linear_system(sol), _levels(sol)
+    )
+
+
+def _constant_up_to(
+    sol: Any, coef: dict[str, np.ndarray], gamma_0: np.ndarray, sigma_e: np.ndarray, order: int,
+    part: _StationaryPart | None = None,
+) -> np.ndarray:
+    """Standard deviation of [states; controls] that numerical error alone can produce.
+
+    ``gamma_0`` is the computed covariance: of [states; controls], or of [s; states; controls]
+    when ``part`` holds the stationary part of a solution with unit roots.
+    """
+    sd = np.sqrt(np.maximum(np.diag(gamma_0), 0.0))
+    if part is not None:
+        k = part.n_states
+        error = np.concatenate([np.zeros(k), part.error])
+        return _noise_sd(part.coef["gx"], part.coef["gu"], sd, sigma_e, error)[k:]
+    system = _linear_system(sol)
+    if system is not None:
+        # Numerical derivatives can be worse than this, but a variable that moves by more than a
+        # millionth of the terms in its equations is not reported as a constant for that reason.
+        first, second, third = (min(level, 1e-7) for level in system.accuracy)
+        system = replace(system, accuracy=(first, second, third))
+    sd_u = np.sqrt(np.maximum(np.diag(sigma_e), 0.0))
+    error = _rule_error(
+        coef["gx"], coef["gu"], sd[:sol.n_states], sd_u, sd, system,
+        levels=_levels(sol), order=order,
+    )
+    return _noise_sd(coef["gx"], coef["gu"], sd, sigma_e, error)
+
+
 def _ergodic_mean_parts(
-    sol: Any, sigma: float, shock_cov: np.ndarray | None
+    sol: Any, sigma: float, shock_cov: np.ndarray | None, *, warn_as: str | None = None
 ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Closed-form pieces of the pruned ergodic mean (deviations from the deterministic steady state).
 
@@ -110,18 +213,22 @@ def _ergodic_mean_parts(
 
     Returns ``{name: (states, controls)}`` for the three parts of ``_MEAN_PARTS``
     (each already propagated through ``(I - G)^{-1}`` and ``F``) and for
-    ``"total"``. ``"total"`` is evaluated exactly as releases up to 4.3.0
-    evaluated ``stochastic_steady_state`` (one linear solve of the summed
-    forcing), so it is bit-for-bit unchanged; the parts sum to it up to
+    ``"total"`` (one linear solve of the summed forcing); the parts sum to it up to
     floating-point rounding.
+
+    When ``G`` has unit roots the sums are taken over the stationary part of the system,
+    and the entries of variables without an unconditional mean are NaN. ``warn_as`` names
+    the caller in the warning that lists them.
     """
     n_x, n_y = sol.n_states, sol.n_controls
     sigma_e = sol._sigma_u(sigma, shock_cov)
     sig2 = float(sigma) ** 2
+    if n_x > 0 and not sol.is_stable:
+        return _stationary_mean_parts(sol, sigma_e, sig2, warn_as)
     vec_se = sigma_e.flatten()
     if n_x > 0:
         q_mat = sol.N @ sigma_e @ sol.N.T
-        omega = scipy.linalg.solve_discrete_lyapunov(sol.G, q_mat)
+        omega = _balanced_lyapunov(sol.G, q_mat)
         # E[x_{t-1}^{(1)} ⊗ x_{t-1}^{(1)}] = vec(omega) (row-major, matching the
         # kron(x, x) column order of H_xx), E[u ⊗ u] = vec(sigma_e).
         vec_omega = omega.flatten()
@@ -141,12 +248,9 @@ def _ergodic_mean_parts(
 
     parts: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     if n_x > 0:
-        i_minus_g = np.eye(n_x) - sol.G
         rhs_x = forcing_x["state_curvature"] + forcing_x["shock_curvature"] + forcing_x["risk"]
-        mu_x = scipy.linalg.solve(i_minus_g, rhs_x)
-        stacked = scipy.linalg.solve(
-            i_minus_g, np.column_stack([forcing_x[name] for name in _MEAN_PARTS])
-        )
+        mu_x = _long_run(sol.G, rhs_x)
+        stacked = _long_run(sol.G, np.column_stack([forcing_x[name] for name in _MEAN_PARTS]))
         x_parts = {name: stacked[:, k] for k, name in enumerate(_MEAN_PARTS)}
     else:
         mu_x = np.zeros(0)
@@ -157,6 +261,103 @@ def _ergodic_mean_parts(
         parts[name] = (x_parts[name], (sol.F @ x_parts[name] + forcing_y[name]).reshape(n_y))
     parts["total"] = (mu_x, np.asarray(mu_y, dtype=float).reshape(n_y))
     return parts
+
+
+def _long_run(g: np.ndarray, forcing: np.ndarray) -> np.ndarray:
+    """``(I - g)^{-1} forcing``, solved in balanced units of the states."""
+    d = _balance_transition(g)
+    scaled = (forcing.T / d).T
+    return (scipy.linalg.solve(np.eye(g.shape[0]) - g * d / d[:, None], scaled).T * d).T
+
+
+def _stationary_mean_parts(
+    sol: Any, sigma_e: np.ndarray, sig2: float, warn_as: str | None
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """:func:`_ergodic_mean_parts` for a transition with unit roots."""
+    n_x, n_all = sol.n_states, sol.n_states + sol.n_controls
+    coef = sol._pruned_coefficients(sig2)
+    part = _split_unit_roots(sol, coef, sigma_e, 3 if "gxxx" in coef else 2)
+    if part is None:
+        raise RuntimeError("the transition matrix has no unit root to split off")
+    c, k = part.coef, part.n_states
+    omega = _balanced_lyapunov(c["gx"][:k], c["gu"][:k] @ sigma_e @ c["gu"][:k].T)
+    forcing = {
+        "risk": 0.5 * c["gss"],
+        "state_curvature": 0.5 * (c["gxx"] @ omega.ravel()),
+        "shock_curvature": 0.5 * (c["guu"] @ sigma_e.ravel()),
+    }
+    if warn_as is not None:
+        names = list(sol.state_names) + list(sol.control_names)
+        _warn_nonstationary(warn_as, part, names, part.pruned, "unconditional mean", 5)
+
+    parts: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    total = np.zeros(n_all)
+    for name in _MEAN_PARTS:
+        long_run = _long_run(c["gx"][:k], forcing[name][:k]) if k else np.zeros(0)
+        value = c["gx"][k:] @ long_run + forcing[name][k:]
+        value = np.where(part.pruned, value, np.nan)
+        total = total + value
+        parts[name] = (value[:n_x], value[n_x:])
+    parts["total"] = (total[:n_x], total[n_x:])
+    return parts
+
+
+def _split_for_moments(
+    sol: Any, coef: dict[str, np.ndarray], sigma_e: np.ndarray, order: int,
+    fevd_horizons: Sequence[int | None],
+) -> _StationaryPart | None:
+    """Stationary part for a moments table, or ``None`` when the transition is stable."""
+    if sol.is_stable:
+        return None
+    if any(_is_asymptotic(h) for h in fevd_horizons):
+        moduli = np.abs(sol.eigenvalues)
+        raise ValueError(
+            f"{type(sol).__name__}.theoretical_moments: the first-order transition has "
+            f"non-stationary eigenvalues (|λ| = {moduli[moduli >= 1.0 - UNIT_ROOT_TOL]}), so the "
+            "asymptotic variance decomposition does not exist. Pass finite horizons only, e.g. "
+            "fevd_horizons=(1, 4, 8, 16, 32), to get the moments of the stationary variables. "
+            "irf() and simulate() do not need stationarity."
+        )
+    return _split_unit_roots(sol, coef, sigma_e, order)
+
+
+def _report_horizons(sol: Any) -> tuple[int | None, ...]:
+    """Decomposition horizons of a ``stoch_simul`` report; the asymptotic one needs stationarity."""
+    return (1, 4, 8, 16, 32, None) if sol.is_stable else (1, 4, 8, 16, 32)
+
+
+def _drop_nonstationary(
+    stationary: np.ndarray, gamma_0: np.ndarray, gammas: Sequence[np.ndarray]
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Covariances of the original variables, NaN for those without a stationary distribution.
+
+    The original variables are the last ``stationary.size`` rows of the reduced system.
+    """
+    missing = ~(stationary[:, None] & stationary)
+
+    def clean(gamma: np.ndarray) -> np.ndarray:
+        out = gamma[-stationary.size:, -stationary.size:].copy()
+        out[missing] = np.nan
+        return out
+
+    return clean(gamma_0), [clean(gamma) for gamma in gammas]
+
+
+def _check_simulable(sol: Any, where: str) -> None:
+    """Refuse explosive transitions; warn that a unit root leaves the levels without a mean."""
+    if sol.is_stable:
+        return
+    if sol.spectral_radius > 1.0 + UNIT_ROOT_TOL:
+        raise ValueError(
+            "First-order state transition G has eigenvalues outside the unit circle; "
+            "model is explosive."
+        )
+    warnings.warn(
+        f"{where}: the first-order transition has a unit root. The simulated paths are valid, "
+        "but the variables that load on it wander, and their sample means and variances depend "
+        "on the length of the sample.",
+        RuntimeWarning, stacklevel=3,
+    )
 
 
 def _mean_dict(sol: Any, xs: np.ndarray, ys: np.ndarray, label: str) -> dict[str, pd.Series]:
@@ -239,7 +440,7 @@ def _risky_steady_state(
 
 
 def _risk_decomposition_frame(sol: Any, sigma: float, shock_cov: np.ndarray | None) -> pd.DataFrame:
-    parts = _ergodic_mean_parts(sol, sigma, shock_cov)
+    parts = _ergodic_mean_parts(sol, sigma, shock_cov, warn_as="risk_decomposition")
     names = list(sol.state_names) + list(sol.control_names)
     data = {
         name: np.concatenate([parts[name][0], parts[name][1]])
@@ -477,7 +678,7 @@ class PrunedDSGESolution(SolutionQuality):
     @property
     def is_stable(self) -> bool:
         """Check whether the first-order transition G is strictly stable (|λ| < 1)."""
-        return bool(np.all(np.abs(self.eigenvalues) < 1.0 - 1e-7))
+        return bool(np.all(np.abs(self.eigenvalues) < 1.0 - UNIT_ROOT_TOL))
 
     # -- shock helpers -----------------------------------------------------
 
@@ -658,12 +859,15 @@ class PrunedDSGESolution(SolutionQuality):
         -------
         PrunedSimulationResult
             Container with state and control paths (both total and pruned 1st/2nd components).
+
+        Raises
+        ------
+        ValueError
+            When the first-order transition is explosive, or ``shocks`` does not fit the
+            request. A unit root only triggers a ``RuntimeWarning``: the paths are valid,
+            but the variables that load on it have no long-run mean or variance.
         """
-        if not self.is_stable:
-            raise ValueError(
-                "First-order state transition G has eigenvalues outside the unit circle; "
-                "model is explosive."
-            )
+        _check_simulable(self, "PrunedDSGESolution.simulate")
 
         total_t = periods + burn
         n_e = self.n_shocks
@@ -964,9 +1168,13 @@ class PrunedDSGESolution(SolutionQuality):
             ``{"states": ..., "controls": ...}``: ergodic-mean deviations from
             the deterministic steady state, in the units of the model's
             variables (levels for a model written in levels, log deviations
-            for a model in logs). Add ``steady_state`` for levels.
+            for a model in logs). Add ``steady_state`` for levels. When the
+            transition has a unit root, variables that load on it have no
+            unconditional mean: they are NaN and a ``RuntimeWarning`` names
+            them. Stationary variables, such as growth rates, keep their exact
+            means.
         """
-        xs, ys = _ergodic_mean_parts(self, sigma, shock_cov)["total"]
+        xs, ys = _ergodic_mean_parts(self, sigma, shock_cov, warn_as="ergodic_mean")["total"]
         return _mean_dict(self, xs, ys, "ergodic_mean")
 
     def stochastic_steady_state(
@@ -1122,6 +1330,14 @@ class PrunedDSGESolution(SolutionQuality):
             Analytical moments [Mean, Std.Dev., Variance], correlation matrix,
             autocorrelation coefficients and matrices, and variance
             decomposition (percent).
+
+        Notes
+        -----
+        When the transition has a unit root, the moments of the variables that load
+        on it do not exist. Those entries are NaN, a ``RuntimeWarning`` names the
+        variables, and the moments of the others are exact. The asymptotic variance
+        decomposition (``None`` in ``fevd_horizons``) does not exist either and
+        raises ``ValueError``: pass finite horizons.
         """
         sigma_e = self._sigma_u(sigma, shock_cov)
         order = self._var_order()
@@ -1131,16 +1347,39 @@ class PrunedDSGESolution(SolutionQuality):
             if isinstance(self.steady_state, pd.Series)
             else pd.Series(0.0, index=all_names)
         )
-        if pruning:
+        coef = self._pruned_coefficients(float(sigma) ** 2)
+        part = _split_for_moments(self, coef, sigma_e, 2, fevd_horizons)
+        if part is not None:
+            c, k = part.coef, part.n_states
+            if pruning:
+                mean_dev, gamma_0, gammas = pruned_order2_moments(
+                    c, k, sigma_e, lags, max_state_dim=max_state_dim,
+                )
+                stationary = part.pruned
+            else:
+                _, gamma_0, gammas = first_order_moments(
+                    c["gx"][:k], c["gu"][:k], c["gx"], c["gu"], sigma_e, lags,
+                )
+                stationary = part.first_order
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 2, part)
+            gamma_0, gammas = _drop_nonstationary(stationary, gamma_0, gammas)
+            mean_dev = np.concatenate(_ergodic_mean_parts(self, sigma, shock_cov)["total"])
+            mean_vec = np.array([float(ss_base.get(v, 0.0)) for v in all_names]) + mean_dev[order]
+            _warn_nonstationary(
+                "theoretical_moments", part, list(self.state_names) + list(self.control_names),
+                part.pruned & stationary, "unconditional moments", 3,
+            )
+        elif pruning:
             mean_dev, gamma_0, gammas = pruned_order2_moments(
-                self._pruned_coefficients(float(sigma) ** 2), self.n_states, sigma_e, lags,
-                max_state_dim=max_state_dim,
+                coef, self.n_states, sigma_e, lags, max_state_dim=max_state_dim,
             )
             mean_vec = np.array([float(ss_base.get(v, 0.0)) for v in all_names]) + mean_dev[order]
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 2)
         else:
             M_x = np.vstack([self.G, self.F])
             M_u = np.vstack([self.N, self.L])
             _, gamma_0, gammas = first_order_moments(self.G, self.N, M_x, M_u, sigma_e, lags)
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 1)
             sss = self.ergodic_mean(sigma=sigma, shock_cov=shock_cov)
             mean_vec = np.zeros(len(all_names))
             for i, v in enumerate(all_names):
@@ -1162,20 +1401,12 @@ class PrunedDSGESolution(SolutionQuality):
             index=all_names,
         )
 
-        std_outer = np.outer(stds, stds)
-        std_outer[std_outer == 0.0] = np.nan
-        corr_mat = cov_mat / std_outer
-        np.fill_diagonal(corr_mat, 1.0)
-
         df_cov = pd.DataFrame(cov_mat, index=all_names, columns=all_names)
-        df_corr = pd.DataFrame(corr_mat, index=all_names, columns=all_names)
-
-        autocorr_cols = [f"Lag {k}" for k in range(1, lags + 1)]
-        df_autocorr = pd.DataFrame(index=all_names, columns=autocorr_cols, dtype=float)
-        for k, gamma_k in enumerate(gammas, start=1):
-            with np.errstate(divide="ignore", invalid="ignore"):
-                df_autocorr[f"Lag {k}"] = np.where(variances > 1e-14, np.diag(gamma_k) / variances, np.nan)
-        _, autocorr_mats = compute_autocorr_matrices(cov_mat, gammas, all_names)
+        df_corr, autocorr_mats = compute_autocorr_matrices(cov_mat, gammas, all_names, noise_sd[order])
+        df_autocorr = pd.DataFrame(
+            {f"Lag {k}": np.diag(mat.to_numpy()) for k, mat in enumerate(autocorr_mats, start=1)},
+            index=all_names, dtype=float,
+        )
 
         impulses = _ordered_impulses(sigma_e)
         C = np.asarray(self.ghx, dtype=float)
@@ -1249,6 +1480,12 @@ class PrunedDSGESolution(SolutionQuality):
         -------
         StochSimulResult
             Container holding dr, theoretical_moments, simulated_moments, irfs, and export methods.
+
+        Notes
+        -----
+        With a unit root the variables that load on it have NaN moments, as in
+        :meth:`theoretical_moments`, and the variance decomposition covers finite
+        horizons only.
         """
         from ._results import StochSimulResult
 
@@ -1258,7 +1495,9 @@ class PrunedDSGESolution(SolutionQuality):
             self._sigma_u(sigma, None)  # raises the explanatory TypeError
 
         dr = self.decision_rules()
-        theo = self.theoretical_moments(sigma=sigma, lags=lags, pruning=pruning)
+        theo = self.theoretical_moments(
+            sigma=sigma, lags=lags, pruning=pruning, fevd_horizons=_report_horizons(self),
+        )
 
         vars_tuple = self.variable_names if self.variable_names is not None else (self.state_names + self.control_names)
         irfs: dict[str, pd.Series] = {}
@@ -1844,7 +2083,7 @@ class Order3PrunedSolution(SolutionQuality):
 
     @property
     def is_stable(self) -> bool:
-        return bool(np.all(np.abs(self.eigenvalues) < 1.0 - 1e-7))
+        return bool(np.all(np.abs(self.eigenvalues) < 1.0 - UNIT_ROOT_TOL))
 
     # Aliases matching interface contracts
     @property
@@ -2080,12 +2319,63 @@ class Order3PrunedSolution(SolutionQuality):
         seed: int = 0,
         burn: int = 100,
     ) -> PrunedSimulationResult:
-        """Simulate the 3rd-order pruned DSGE state space over periods + burn."""
+        """Simulate the third-order pruned state space (deviations from the steady state).
+
+        Parameters
+        ----------
+        periods : int, default 200
+            Number of periods to return after burn-in.
+        shocks : np.ndarray, optional
+            Innovations ``u_t``, one row per period, used as given and never rescaled by
+            ``sigma``. An array with exactly ``periods`` rows is used in full, without the
+            default burn-in. With any other number of rows below ``periods + burn`` no
+            burn-in is dropped either, the path stops where the shocks do, and a
+            ``RuntimeWarning`` says so. If None, innovations are drawn from
+            ``N(0, sigma² Σ_u)`` with ``Σ_u = shock_cov``.
+        sigma : float, default 1.0
+            Perturbation scale: scales the drawn innovations and the risk terms ``ghs2``,
+            ``ghxss`` and ``ghuss`` together. A given ``shocks`` array is not rescaled, so
+            there ``sigma`` changes the risk that agents perceive and nothing else; a
+            ``RuntimeWarning`` says so (the second-order class rejects the combination).
+        seed : int, default 0
+            Random seed when ``shocks`` is None.
+        burn : int, default 100
+            Number of initial periods discarded.
+
+        Raises
+        ------
+        ValueError
+            When the first-order transition is explosive or ``shocks`` has the wrong
+            number of columns. A unit root only triggers a ``RuntimeWarning``.
+        """
+        _check_simulable(self, "Order3PrunedSolution.simulate")
         if shocks is not None:
+            if float(sigma) != 1.0:
+                warnings.warn(
+                    f"Order3PrunedSolution.simulate: sigma={sigma!r} does not rescale the explicit "
+                    "`shocks` array. It only scales the risk terms ghs2, ghxss and ghuss, so the "
+                    "innovations and the risk that agents perceive sit on different scales. Pass "
+                    "the shocks already scaled and leave sigma=1.0, or drop `shocks` and let "
+                    "simulate draw from N(0, sigma**2 Sigma_u).",
+                    RuntimeWarning, stacklevel=2,
+                )
             eps_arr = np.asarray(shocks, dtype=float)
             if eps_arr.ndim == 1:
                 eps_arr = eps_arr.reshape(-1, 1)
+            if eps_arr.ndim != 2 or eps_arr.shape[1] != self.n_shocks:
+                raise ValueError(
+                    f"shocks shape {eps_arr.shape} incompatible with n_shocks={self.n_shocks}"
+                )
             if eps_arr.shape[0] < periods + burn:
+                # One row per period is a scenario: the default burn-in is meant for random draws.
+                if eps_arr.shape[0] != periods or burn != 100:
+                    warnings.warn(
+                        f"Order3PrunedSolution.simulate: `shocks` has {eps_arr.shape[0]} rows, fewer "
+                        f"than periods + burn = {periods} + {burn}. No burn-in is dropped and "
+                        f"{min(periods, eps_arr.shape[0])} periods are returned. Pass burn=0 and "
+                        f"periods={eps_arr.shape[0]} to ask for this path, or supply more rows.",
+                        RuntimeWarning, stacklevel=2,
+                    )
                 burn = 0
             actual_periods = min(periods, eps_arr.shape[0] - burn)
             total_t = actual_periods + burn
@@ -2132,14 +2422,62 @@ class Order3PrunedSolution(SolutionQuality):
         sigma: float = 1.0,
         x0: np.ndarray | None = None,
         seed: int = 0,
+        *,
+        future_shocks: str = "integrate",
         **kwargs: Any,
     ) -> pd.DataFrame:
-        """Generalized Impulse Response Function (GIRF) under 3rd-order pruning.
+        """Generalized impulse response function (GIRF) of the pruned third-order solution.
 
-        At third order, risk terms 0.5 * g_x_sigmasigma * x_t^{(1)} * sigma^2 and
-        0.5 * g_u_sigmasigma * u_t * sigma^2 explicitly scale with sigma^2, so
-        responses capture state- and volatility-dependent risk premia.
+        Computes, in closed form,
+
+            GIRF_h = E[ z_h | u_0 = size, x_{-1} ] - E[ z_h | u_0 = 0, x_{-1} ],
+
+        the expectation being over the innovations ``u_1, ..., u_h ~ N(0, sigma² Σ_u)`` that
+        arrive after impact. At third order those innovations do not cancel between the two
+        terms: the response of ``x³``, for example, contains three times the response of
+        ``x`` times the variance that accumulates after impact. At second order they do
+        cancel, so :meth:`PrunedDSGESolution.girf` needs no such expectation.
+
+        Parameters
+        ----------
+        shock : int or str, default 0
+            Index or name of the innovation to shock.
+        size : float, default 1.0
+            Magnitude of the innovation at ``h = 0``, in the units of ``u_t``.
+        horizon : int, default 20
+            Number of periods after impact.
+        sigma : float, default 1.0
+            Perturbation scale. It scales the covariance of the later innovations and the
+            risk terms ``ghxss`` and ``ghuss``.
+        x0 : np.ndarray, optional
+            First-order state before impact, ``x_{-1}`` (default: the steady state).
+        seed : int, default 0
+            Unused: the expectation is exact, so there is nothing to draw. Kept for
+            backward compatibility.
+        future_shocks : {"integrate", "zero"}, default "integrate"
+            ``"zero"`` gives instead the difference between two paths on which no further
+            shock occurs, although agents expect shocks with covariance ``sigma² Σ_u``.
+            This is what releases up to 7.1.1 returned.
+
+        Returns
+        -------
+        pd.DataFrame
+            Responses of all states and controls, indexed by horizon 0..horizon.
+
+        Notes
+        -----
+        Dynare's ``stoch_simul(order=3)`` reports a different object. It adds the impulse to
+        a *random* innovation at impact and averages over simulated histories, so its
+        responses also integrate over ``x_{-1}`` and ``u_0``. The two definitions agree at
+        order 1, and at order 2 when ``x0`` is the steady state. They differ at order 3.
         """
+        if kwargs:
+            warnings.warn(
+                f"Order3PrunedSolution.girf: unknown keyword(s) {sorted(kwargs)} are ignored. The "
+                "shock, its size and the number of periods are `shock`, `size` and `horizon`; "
+                "the response is exact and needs no replications.",
+                UserWarning, stacklevel=2,
+            )
         if isinstance(shock, str):
             if shock not in self.shock_names:
                 raise ValueError(f"unknown shock {shock!r}; available: {self.shock_names}")
@@ -2149,23 +2487,92 @@ class Order3PrunedSolution(SolutionQuality):
 
         impulse = np.zeros(self.n_shocks)
         impulse[s_idx] = size
-        return self._impulse_path(impulse, horizon, sigma, x0)
+        return self._impulse_path(impulse, horizon, sigma, x0, future_shocks)
 
     def _impulse_path(self, impulse: np.ndarray, horizon: int, sigma: float,
-                      x0: np.ndarray | None) -> pd.DataFrame:
+                      x0: np.ndarray | None, future_shocks: str = "integrate") -> pd.DataFrame:
         """Apply the full impact at once, retaining nonlinear cross-shock terms."""
+        if future_shocks not in ("integrate", "zero"):
+            raise ValueError(f"future_shocks must be 'integrate' or 'zero', got {future_shocks!r}")
         t_steps = horizon + 1
-        eps_base = np.zeros((t_steps, self.n_shocks))
+        n_drawn = t_steps if future_shocks == "zero" else 1
+        eps_base = np.zeros((n_drawn, self.n_shocks))
         eps_shock = np.zeros_like(eps_base)
         eps_shock[0] = impulse
-
-        def run_path(e_mat: np.ndarray) -> np.ndarray:
-            x1, x2, x3, y1, y2, y3 = self._pruned_path(e_mat, sigma, x0=x0)
-            return np.hstack([x1 + x2 + x3, y1 + y2 + y3])
-
-        diff = run_path(eps_shock) - run_path(eps_base)
+        shocked = self._pruned_path(eps_shock, sigma, x0=x0)
+        base = self._pruned_path(eps_base, sigma, x0=x0)
+        diff = np.hstack([sum(shocked[:3]) - sum(base[:3]), sum(shocked[3:]) - sum(base[3:])])
+        if future_shocks == "integrate":
+            after = self._expected_difference(
+                [part[0] for part in shocked[:3]], [part[0] for part in base[:3]], horizon, sigma
+            )
+            diff = np.vstack([diff, after])
         cols = list(self.state_names) + list(self.control_names)
         return pd.DataFrame(diff, index=pd.RangeIndex(t_steps, name="h"), columns=cols)
+
+    def _expected_difference(
+        self, shocked: Sequence[np.ndarray], base: Sequence[np.ndarray], horizon: int, sigma: float
+    ) -> np.ndarray:
+        """Difference in E[z_h], h = 1..horizon, between two states ``(x1, x2, x3)`` at impact.
+
+        The conditional means of ``x1``, ``x1 (x) x1``, ``x1 (x) x1 (x) x1``, ``x2``,
+        ``x1 (x) x2`` and ``x3`` follow a linear recursion (the pruned state space of
+        Andreasen, Fernández-Villaverde and Rubio-Ramírez 2018). Terms that do not depend on
+        the state at impact cancel in the difference and are left out.
+        """
+        n_x = self.n_states
+        if n_x == 0:
+            return np.zeros((horizon, self.n_controls))        # nothing carries the shock over
+        sig2 = float(sigma) ** 2
+        cov = self._sigma_u(sigma, None)
+        vec_cov = cov.ravel()
+        g = self.G
+        coef = self._pruned_coefficients(sig2)
+        gx, gxx, gxxx = coef["gx"], coef["gxx"], coef["gxxx"]
+        # E[g_xuu (x1 (x) u (x) u)] = g_xuu (x1 (x) vec Σ), linear in x1 like g_xss.
+        linear = 0.5 * coef["gxss"] + 0.5 * np.einsum(
+            "ije,e->ij", coef["gxuu"].reshape(-1, n_x, vec_cov.size), vec_cov
+        )
+        impact = self.N @ cov @ self.N.T                       # E[N u u' N']
+        shift = 0.5 * coef["guu"][:n_x] @ vec_cov + 0.5 * coef["gss"][:n_x]
+        cross = np.einsum(                                     # E[N u (x) H_xu (x1 (x) u)]
+            "ie,ef,mjf->imj", self.N, cov, coef["gxu"][:n_x].reshape(n_x, n_x, self.n_shocks)
+        )
+
+        def gap(*pieces: tuple[np.ndarray, ...]) -> np.ndarray:
+            """Difference of an outer product between the two states."""
+            out = [pieces[k][0] for k in (0, 1)]
+            for k in (0, 1):
+                for factor in pieces[k][1:]:
+                    out[k] = np.multiply.outer(out[k], factor)
+            return out[0] - out[1]
+
+        (a1, b1, c1), (a0, b0, c0) = shocked, base
+        d1, d2, d3 = gap((a1,), (a0,)), gap((a1, a1), (a0, a0)), gap((a1, a1, a1), (a0, a0, a0))
+        d_b, d_ab, d_c = b1 - b0, gap((a1, b1), (a0, b0)), c1 - c0
+
+        out = np.zeros((horizon, n_x + self.n_controls))
+        for h in range(horizon):
+            second = 0.5 * (gxx @ d2.ravel())
+            third = gxx @ d_ab.ravel() + gxxx @ d3.ravel() / 6.0 + linear @ d1
+            out[h] = gx @ (d1 + d_b + d_c) + second + third
+            moved = g @ d1
+            spread = np.multiply.outer(moved, impact)
+            d_ab = (
+                g @ d_ab @ g.T
+                + 0.5 * g @ d3.reshape(n_x, -1) @ gxx[:n_x].T
+                + np.outer(moved, shift)
+                + cross @ d1
+            )
+            d3 = (
+                np.einsum("ijk,ai,bj,ck->abc", d3, g, g, g, optimize=True)
+                + spread + spread.transpose(1, 0, 2) + spread.transpose(1, 2, 0)
+            )
+            d_b = g @ d_b + second[:n_x]
+            d_c = g @ d_c + third[:n_x]
+            d2 = g @ d2 @ g.T
+            d1 = moved
+        return out
 
     def irf(
         self,
@@ -2174,9 +2581,17 @@ class Order3PrunedSolution(SolutionQuality):
         size: float = 1.0,
         sigma: float = 1.0,
         x0: np.ndarray | None = None,
+        *,
+        future_shocks: str = "integrate",
     ) -> pd.DataFrame:
-        """Impulse responses for the 3rd-order pruned model around steady state."""
-        df = self.girf(shock=shock, size=size, horizon=horizon, sigma=sigma, x0=x0)
+        """Impulse responses of the third-order pruned model, in ``variable_names`` order.
+
+        The generalized impulse response of :meth:`girf`, with the same parameters: the
+        difference in conditional means given ``u_0 = size`` and ``u_0 = 0``. Pass
+        ``future_shocks="zero"`` for the response along a path without further shocks.
+        """
+        df = self.girf(shock=shock, size=size, horizon=horizon, sigma=sigma, x0=x0,
+                       future_shocks=future_shocks)
         vars_tuple = self.variable_names if self.variable_names is not None else (self.state_names + self.control_names)
         cols = [v for v in vars_tuple if v in df.columns]
         return df[cols]
@@ -2256,9 +2671,13 @@ class Order3PrunedSolution(SolutionQuality):
             ``{"states": ..., "controls": ...}``: ergodic-mean deviations from
             the deterministic steady state, in the units of the model's
             variables (levels for a model written in levels, log deviations
-            for a model in logs). Add ``steady_state`` for levels.
+            for a model in logs). Add ``steady_state`` for levels. When the
+            transition has a unit root, variables that load on it have no
+            unconditional mean: they are NaN and a ``RuntimeWarning`` names
+            them. Stationary variables, such as growth rates, keep their exact
+            means.
         """
-        xs, ys = _ergodic_mean_parts(self, sigma, shock_cov)["total"]
+        xs, ys = _ergodic_mean_parts(self, sigma, shock_cov, warn_as="ergodic_mean")["total"]
         return _mean_dict(self, xs, ys, "ergodic_mean")
 
     def stochastic_steady_state(
@@ -2418,13 +2837,35 @@ class Order3PrunedSolution(SolutionQuality):
         max_state_dim : int or None, default 3000
             Largest augmented pruned state (3n + 2n^2 + n^3 for n states) to solve;
             larger models raise ``ValueError``. ``None`` removes the limit.
+
+        Notes
+        -----
+        When the transition has a unit root, the moments of the variables that load
+        on it do not exist. Those entries are NaN, a ``RuntimeWarning`` names the
+        variables, and the moments of the others are exact. The asymptotic variance
+        decomposition (``None`` in ``fevd_horizons``) does not exist either and
+        raises ``ValueError``: pass finite horizons.
         """
         sigma_e = self._sigma_u(sigma, shock_cov)
         sig2 = float(sigma) ** 2
-        mean_dev, gamma_0, gammas = pruned_order3_moments(
-            self._pruned_coefficients(sig2), self.n_states, sigma_e, lags,
-            max_state_dim=max_state_dim,
-        )
+        coef = self._pruned_coefficients(sig2)
+        part = _split_for_moments(self, coef, sigma_e, 3, fevd_horizons)
+        if part is None:
+            mean_dev, gamma_0, gammas = pruned_order3_moments(
+                coef, self.n_states, sigma_e, lags, max_state_dim=max_state_dim,
+            )
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 3)
+        else:
+            mean_dev, gamma_0, gammas = pruned_order3_moments(
+                part.coef, part.n_states, sigma_e, lags, max_state_dim=max_state_dim,
+            )
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 3, part)
+            mean_dev = np.where(part.pruned, mean_dev[part.n_states:], np.nan)
+            gamma_0, gammas = _drop_nonstationary(part.pruned, gamma_0, gammas)
+            _warn_nonstationary(
+                "theoretical_moments", part, list(self.state_names) + list(self.control_names),
+                part.pruned, "unconditional moments", 3,
+            )
 
         order = self._var_order()
         all_names = list(self.variable_names or ())
@@ -2454,13 +2895,11 @@ class Order3PrunedSolution(SolutionQuality):
             index=all_names,
         )
         df_cov = pd.DataFrame(cov_mat, index=all_names, columns=all_names)
-        df_corr, autocorr_mats = compute_autocorr_matrices(cov_mat, gammas, all_names)
-
-        autocorr_cols = [f"Lag {k}" for k in range(1, lags + 1)]
-        df_autocorr = pd.DataFrame(index=all_names, columns=autocorr_cols, dtype=float)
-        for k, gamma_k in enumerate(gammas, start=1):
-            with np.errstate(divide="ignore", invalid="ignore"):
-                df_autocorr[f"Lag {k}"] = np.where(variances > 1e-14, np.diag(gamma_k) / variances, np.nan)
+        df_corr, autocorr_mats = compute_autocorr_matrices(cov_mat, gammas, all_names, noise_sd[order])
+        df_autocorr = pd.DataFrame(
+            {f"Lag {k}": np.diag(mat.to_numpy()) for k, mat in enumerate(autocorr_mats, start=1)},
+            index=all_names, dtype=float,
+        )
 
         impulses = _ordered_impulses(sigma_e)
         C = np.asarray(self.ghx, dtype=float)
@@ -2498,7 +2937,7 @@ class Order3PrunedSolution(SolutionQuality):
         draws after ``burn``; their Monte Carlo error shrinks like
         ``1/sqrt(periods)``.
         """
-        theo = self.theoretical_moments(sigma=sigma, lags=1)
+        theo = self.theoretical_moments(sigma=sigma, lags=1, fevd_horizons=(1,))
         all_names = list(self.variable_names or ())
         sim = self.simulate(periods=periods, sigma=sigma, seed=seed, burn=burn)
         draws = pd.concat([sim.states, sim.controls], axis=1)[all_names].to_numpy()
@@ -2507,6 +2946,9 @@ class Order3PrunedSolution(SolutionQuality):
         with np.errstate(divide="ignore", invalid="ignore"):
             skewness = np.where(m2 > 0.0, np.mean(dev**3, axis=0) / m2**1.5, np.nan)
             kurtosis = np.where(m2 > 0.0, np.mean(dev**4, axis=0) / m2**2, np.nan)
+        missing = theo.moments["Variance"].isna().to_numpy()
+        skewness[missing] = np.nan
+        kurtosis[missing] = np.nan
 
         return pd.DataFrame(
             {
@@ -2530,7 +2972,16 @@ class Order3PrunedSolution(SolutionQuality):
         burn: int = 100,
         lags: int = 5,
     ) -> StochSimulResult:
-        """Execute Dynare-compatible 3rd-order stoch_simul routine."""
+        """Third-order decision rules, exact moments, impulse responses and a simulation.
+
+        Follows the layout of Dynare's ``stoch_simul(order=3, pruning)``. The impulse
+        responses are the generalized responses of :meth:`girf` to a one-standard-deviation
+        innovation from the steady state (lower Cholesky columns in declaration order when
+        shocks are correlated). Dynare instead averages simulated responses over histories
+        and over the innovation at impact, so its third-order responses differ; see
+        :meth:`girf`. With a unit root the variables that load on it have NaN moments, as in
+        :meth:`theoretical_moments`, and the variance decomposition covers finite horizons only.
+        """
         from ._results import StochSimulResult
 
         if order != 3:
@@ -2538,7 +2989,9 @@ class Order3PrunedSolution(SolutionQuality):
 
         dr = self.decision_rules()
         if pruned_state_dim(self.n_states) <= MAX_PRUNED_STATE_DIM:
-            theo = self.theoretical_moments(sigma=sigma, lags=lags)
+            theo = self.theoretical_moments(
+                sigma=sigma, lags=lags, fevd_horizons=_report_horizons(self),
+            )
         else:
             import warnings
 

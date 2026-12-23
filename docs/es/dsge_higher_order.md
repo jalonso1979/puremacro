@@ -82,6 +82,8 @@ Puremacro implementa **solucionadores recursivos de Schur real (Bartels–Stewar
    - Propaga los acoplamientos estrictamente triangulares superiores $T_h[i, b]$ hacia las columnas anteriores antes de resolver el bloque $i$.
 4. Rota la solución de vuelta al espacio de estados en aritmética real: $g_{x^k} = \tilde{g}_{x^k} (U_h^\top)^{\otimes k}$.
 
+Los cuatro pasos se aplican a una copia equilibrada del sistema. Las ecuaciones, las variables y los estados se escalan primero por potencias de dos, y al final el resultado se devuelve a las unidades originales. Por eso las reglas de decisión no dependen de las unidades de una variable: medir el capital en miles o en millones da la misma solución. Una solución de mínimos cuadrados solo se acepta cuando el sistema equilibrado es singular y sus ecuaciones se cumplen; un sistema singular incompatible lanza `LinAlgError`.
+
 `diagnose_perturbation(solution, max_curvature_order=3, residual_warning=1e-8)` verifica los residuos normalizados de las ecuaciones de Sylvester (`ghxx`, `ghs2`, `ghxxx`, `ghxss`, `ghuss`) y añade una advertencia explícita en `diagnostics.warnings` cuando algún residuo supera `residual_warning`.
 
 En el modelo canónico de Smets y Wouters (2007), este solucionador converge en tan sólo **0,034 segundos** consumiendo **menos de 1 MB de memoria**, evitando por completo el ensamblado de tensores densos.
@@ -134,6 +136,8 @@ $$\hat{x}_{rss} = (I - h_x)^{-1} \tfrac{1}{2} h_{\sigma\sigma} \sigma^2, \qquad 
 
 Solo $g_{\sigma\sigma}$ (el `ghs2` de Dynare) mueve el estado estacionario con riesgo: es el efecto precautorio del riesgo anticipado. Los otros dos términos de la media son la curvatura de la política por la dispersión realizada de estados y choques, un efecto de Jensen que está presente aunque $g_{\sigma\sigma} = 0$. `sol.risk_decomposition()` devuelve los tres términos (`risk`, `state_curvature`, `shock_curvature`) y su suma (`ergodic_mean`).
 
+**Raíces unitarias.** Si $h_x$ tiene una raíz a menos de $10^{-7}$ del círculo unitario, las variables que dependen de ella no tienen media ni varianza incondicional. `ergodic_mean()`, `risk_decomposition()` y `theoretical_moments()` devuelven NaN para esas variables y emiten un `RuntimeWarning` con sus nombres. Las tasas de crecimiento, los diferenciales, los cocientes constantes y las demás variables estacionarias conservan sus valores exactos. Por ejemplo, con $\tau_t = \tau_{t-1} + \kappa x_{t-1}^2 + e_t$ la media de $\tau$ es NaN y la de $\Delta\tau$ es $\kappa \operatorname{Var}(x)$. Una variable se considera no estacionaria cuando algún término de su regla, hasta el orden de la solución, depende de la raíz unitaria, tanto si un choque mueve esa raíz a primer orden como si no. Conviene escribir en logaritmos las variables con tendencia. En un modelo aproximado en niveles, una diferencia logarítmica como `log(y) - log(y(-1))` depende del nivel de `y` a partir del segundo orden y aparece como NaN; el mismo modelo escrito en logaritmos sí da sus momentos. En estos modelos tampoco existe la descomposición asintótica de la varianza, así que hay que llamar a `theoretical_moments(fevd_horizons=(1, 4, 8))`; `stoch_simul(order=2)` y `stoch_simul(order=3)` la omiten en su informe. `simulate()` admite una raíz unitaria con un aviso y rechaza una raíz explosiva.
+
 En el modelo RBC de `tests/fixtures/dynare_live/rbc.mod` (en niveles, desviación típica del choque 0.01), los términos para el capital son, en porcentaje de su estado estacionario determinista:
 
 | Término | Capital $k$ (% de $k_{ss}$) |
@@ -164,6 +168,11 @@ print(sol3.ergodic_mean()["states"]["k"])         # +0.02224: por encima de k_ss
 Al violarse el principio de superposición lineal en órdenes superiores, la respuesta dinámica depende intrínsecamente del estado inicial $x_0$ y del signo y magnitud de la perturbación. Puremacro calcula **Funciones de Impulso-Respuesta Generalizadas (GIRF)** (Koop, Pesaran y Potter 1996):
 
 $$\text{GIRF}_t(v, x_0) = \mathbb{E} \left[ y_t \mid u_0 = v, x_0 \right] - \mathbb{E} \left[ y_t \mid u_0 = 0, x_0 \right]$$
+
+La esperanza se toma sobre las innovaciones que llegan después del impacto, $u_1, \dots, u_t \sim \mathcal{N}(0, \sigma^2 \Sigma_u)$. A segundo orden se cancelan en la diferencia. A tercer orden no: para $y = x^3$ con $x_t = \rho x_{t-1} + u_t$, la respuesta es $m_t^3 + 3 m_t \operatorname{Var}_0(x_t)$ con $m_t = \rho^t v$, y el segundo término domina al cabo de pocos periodos. `sol3.girf()`, `sol3.irf()` y `stoch_simul(order=3)` evalúan la esperanza en forma cerrada a partir del espacio de estados podado, así que no hay nada que simular.
+
+- **Sin choques posteriores.** `sol3.girf(..., future_shocks="zero")` da la diferencia entre dos trayectorias en las que no ocurre ningún otro choque. Las versiones hasta la 7.1.1 devolvían esta trayectoria. Subestima la respuesta de las variables que se mueven sobre todo a tercer orden, como las primas de riesgo.
+- **Dynare.** El `stoch_simul(order=3)` de Dynare suma el impulso a una innovación aleatoria y promedia sobre historias simuladas. Eso integra también sobre $x_0$ y $u_0$, de modo que sus respuestas de tercer orden difieren de las de aquí aunque se usen muchas réplicas. En el ejemplo cúbico, con $\rho = 0{,}7$, $\operatorname{sd}(u) = 0{,}05$ y un impulso de una desviación típica, la respuesta de $x^3$ en el impacto es $v^3 = 1{,}25 \times 10^{-4}$ aquí y $v^3 + 3 v \operatorname{Var}(x) = 8{,}6 \times 10^{-4}$ con la definición de Dynare. Las dos definiciones coinciden a orden 1, y también a orden 2 cuando $x_0$ es el estado estacionario.
 
 ```python
 import numpy as np
@@ -206,7 +215,7 @@ shape = sol3.ergodic_moments(periods=50_000, seed=0)
 print(shape[["Skewness", "Kurtosis"]].round(3))
 
 # 3. Funciones de Impulso-Respuesta Generalizadas (GIRF)
-girf = sol3.girf(shock="e_a", size=2.0, horizon=40)
+girf = sol3.girf(shock="e_a", size=0.02, horizon=40)   # en unidades de e_a: dos desviaciones típicas de 0.01
 girf.plot(title="GIRF de orden 3 ante perturbación tecnológica de 2 desviaciones típicas")
 
 # 4. Simulación estocástica podada: una muestra finita de desviaciones respecto del estado estacionario

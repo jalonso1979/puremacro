@@ -186,7 +186,7 @@ print(table.summary())
 Cuando la determinación falla (indeterminación o explosividad), `check()` va más allá de un simple recuento escalar: calcula los vectores propios generalizados asociados a las raíces problemáticas y aísla las principales cargas por variable, señalando con precisión qué variables económicas originan el fallo:
 
 ```text
-EIGENVALUES & BLANCHARD-KAHN DIAGNOSTICS (qz_criterium=1.000001)
+EIGENVALUES & BLANCHARD-KAHN DIAGNOSTICS (qz_criterium=1.00000001)
 ========================================================================
 Status       : 1 explosive roots for 2 forward-looking variables; missing root at |lambda| = 0.9421 loads chiefly on pi, y (indeterminacy).
 Determinacy  : DETERMINACY FAILED
@@ -195,6 +195,15 @@ Explosive    : 1
 Stable       : 3
 Unit roots   : 0
 ```
+
+`check()` cuenta las raíces explosivas con el mismo umbral con el que se resolvió el modelo, de modo que su veredicto coincide con el del solucionador. Hay dos umbrales, para dos preguntas distintas:
+
+| Pregunta | Umbral para $\lvert\lambda\rvert$ | Dónde se aplica |
+| :--- | :--- | :--- |
+| ¿Pertenece la raíz al bloque estable? | menor que $1 + 10^{-8}$, o el `qz_criterium` indicado | los solucionadores y `check()` |
+| ¿Existen los momentos incondicionales? | menor que $1 - 10^{-7}$ | `theoretical_moments()`, `fevd()` en el horizonte infinito, `ergodic_mean()` |
+
+El solucionador emite un `RuntimeWarning` por cada raíz estable por encima de $1 - 10^{-7}$, porque las rutinas de momentos la rechazarán o devolverán NaN. El `qz_criterium` por defecto de Dynare es 1.000001. Conviene usar ese valor cuando la tasa de crecimiento de una tendencia es a su vez un paseo aleatorio: una raíz unitaria repetida solo se calcula con un error cercano a $10^{-8}$ y puede quedar por encima del umbral por defecto. El modelo recuerda ese valor: las soluciones de segundo y tercer orden, `check()` y las resoluciones posteriores con otros parámetros lo usan mientras no se indique otro.
 
 Visualización del espectro frente al círculo unitario complejo:
 
