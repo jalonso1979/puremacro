@@ -34,13 +34,19 @@ def test_explicit_terminal_reference_padding_and_context_copy(solver):
         initval; y=1; x=1; end; steady;
     """)
     end = np.array([3.0, 3.0])
-    shocks = np.array([[99.0], [0.1], [0.2], [-0.1], [77.0]])
+    padded = np.array([[99.0], [0.1], [0.2], [-0.1], [77.0]])
+    # Five rows for three dates with nonzero outer rows could be boundary rows or
+    # a path that is too long: the call must say which.
+    with pytest.raises(ValueError, match="Pass exactly 3 rows"):
+        solve_perfect_foresight(model, periods=3, y_ss=[1, 1], y_end=end,
+                                shocks=padded, linear_solver=solver)
+    shocks = padded[1:4].copy()
     result = solve_perfect_foresight(model, periods=3, y_ss=[1, 1], y_end=end,
                                      shocks=shocks, linear_solver=solver)
     y = np.empty(3)
     lead = 3.0
     for t in range(2, -1, -1):
-        y[t] = 0.5 + 0.5 * lead + shocks[t + 1, 0]
+        y[t] = 0.5 + 0.5 * lead + shocks[t, 0]
         lead = y[t]
     assert result.converged
     np.testing.assert_allclose(result.path.y, y, atol=1e-10)

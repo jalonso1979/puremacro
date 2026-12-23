@@ -283,8 +283,11 @@ All $H$ augmented eigenvalues are identically zero, lying strictly inside the un
 
 ### 3.4 Automated Variance Decomposition
 
-`decompose_news` quantifies the fraction of forecast error variance attributable to surprise vs. news announcements:
-$$\text{FEVD}_v(h) = \frac{\sum_{j=0}^h \left( \text{IRF}_{v, \text{surp}}(j) \right)^2}{\text{Total Var}_v(h)} + \sum_{k=1}^H \frac{\sum_{j=0}^h \left( \text{IRF}_{v, \text{news-}k}(j) \right)^2}{\text{Total Var}_v(h)} = 1.0000$$
+`decompose_news` splits the forecast error variance between the surprise and the news at each lead. With $\sigma_0$ the standard deviation of the surprise, $\sigma_k$ that of the news announced $k$ periods ahead, and responses to unit innovations, the shares are
+$$\frac{\sigma_k^2 \sum_{j=0}^h \left( \text{IRF}_{v, k}(j) \right)^2}{\sum_{i=0}^{H} \sigma_i^2 \sum_{j=0}^h \left( \text{IRF}_{v, i}(j) \right)^2}, \qquad k = 0, 1, \dots, H,$$
+and they add up to one over the surprise ($k=0$) and the leads.
+
+The model does not declare $\sigma_0, \dots, \sigma_H$, so pass them in `news_std`: a sequence with the surprise first, or a mapping such as `{"surprise": 0.01, "news_4": 0.006}`, where omitted leads are zero. Without `news_std` every innovation has unit variance and the call warns. Those shares compare the propagation of innovations of equal size. They depend on `max_lead` (for an exogenous AR(1) variable at a long horizon the surprise gets $1/(H+1)$), so they must not be read as the importance of news.
 
 ### 3.5 Dynare `.mod` Anticipated Shocks Syntax
 
@@ -322,8 +325,9 @@ model = build_dynare(mod)
 res_news = news_irf(model, shock="eps_a", lead=4, horizon=20)
 print(res_news.summary())
 
-# 2. Decompose variance across surprise and leads 1..8
-decomp = decompose_news(model, shock="eps_a", horizon=20, max_lead=8)
+# 2. Decompose variance: a 1% surprise, and news one and two years ahead
+decomp = decompose_news(model, shock="eps_a", horizon=20, max_lead=8,
+                        news_std={"surprise": 0.010, "news_4": 0.006, "news_8": 0.004})
 print("\nVariance Shares (sum to 1.0):")
 print(decomp.variance_shares.round(4))
 
@@ -347,7 +351,7 @@ fig.savefig("output/dsge_news_shocks.png", bbox_inches="tight")
 | `osr(model, rule_params, weights, ...)` | `puremacro.dsge.policy` | `rule_params`, `weights`, `bounds`, `optimizer="Nelder-Mead"`, `xatol=1e-8`, `fatol=None`, `options=None` | `OSRResult` | Optimal simple rule by derivative-free minimization of the unconditional loss (section 1.6). |
 | `estimate_dsge_var(model, data, ...)` | `puremacro.dsge.dsge_var` | `model`, `data`, `p=4`, `lamb=None`, `identification="dsge"`, `lambda_grid=None` | `DSGEVARResult` | Del Negro & Schorfheide (2004) DSGE-VAR estimator and hyperparameter optimizer. |
 | `news_irf(model, shock, lead, ...)` | `puremacro.dsge.news` | `model`, `shock`, `lead=0`, `horizon=40`, `size=1.0` | `NewsIRFResult` | Companion state-space augmented impulse responses for anticipated news shocks. |
-| `decompose_news(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock=None`, `horizon=40`, `max_lead=8` | `NewsDecompositionResult` | Automated forecast error variance decomposition across surprise and news leads. |
+| `decompose_news(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock=None`, `horizon=40`, `max_lead=8`, `news_std=None` | `NewsDecompositionResult` | Forecast error variance decomposition across surprise and news leads; per unit innovation variance, with a warning, unless `news_std` is given. |
 | `plot_news_vs_surprise(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock`, `leads=(0, 2, 4, 8)`, `variables=None`, `horizon=40` | `tuple[Figure, Any]` | Multi-lead trajectory comparison visualization helper. |
 
 ### 4.2 Result Data Structures

@@ -40,12 +40,28 @@ import scipy.sparse.linalg as spla
 
 
 from ._equations import _steady_state_adapter
+from ._path_inputs import (
+    align_path,
+    align_shocks,
+    align_vector,
+    check_shock_columns,
+    fit_shock_dates,
+    mcp_pair,
+    model_auxiliaries,
+    normalize_mcp_bounds,
+    resolve_mcp_equations,
+    unpaired_mcp_bounds,
+    warn_if_not_at_rest,
+    _variable_index,
+)
 
 
 # Relative tolerance on the Newton STEP.
 _STEP_TOL = 1e-10
 # Armijo sufficient-decrease constant for backtracking line search.
 _ARMIJO_C = 1e-4
+# Dates of a path, and of every plan of a rolling simulation, when none are given.
+_DEFAULT_PERIODS = 100
 
 
 def _mcp_from_tags(model):
@@ -80,6 +96,36 @@ def _mcp_from_tags(model):
         bounds[name] = (bound, None) if relation.startswith(">") else (None, bound)
         equations[name] = (int(row), 1.0)
     return bounds, equations
+
+
+def _mcp_tag_rows(model) -> dict[str, tuple[int, float]]:
+    """Rows of the equations tagged for a variable, for bounds given in Python."""
+    try:
+        return _mcp_from_tags(model)[1]
+    except ValueError:
+        return {}
+
+
+def _declared_exogenous(model, endval: Mapping[str, float] | None, *, terminal: bool = True) -> dict[str, float]:
+    """Exogenous values declared by ``initval`` and, unless ``terminal=False``, over them ``endval``."""
+    names = tuple(getattr(model, "shocks", None) or ())
+    dag = getattr(model, "_dag", None) or model
+    params = getattr(model, "_params", None) or getattr(model, "parameter_values", None) or {}
+    declared: dict[str, float] = {}
+    for name, node in dict(getattr(dag, "initval", None) or {}).items():
+        if name in names and hasattr(node, "eval"):
+            try:
+                declared[name] = float(node.eval({}, params))
+            except (KeyError, ValueError, ArithmeticError):
+                continue
+    if terminal:
+        final = endval or getattr(model, "endval_values", None) or getattr(dag, "endval_values", None) or {}
+        declared.update({str(name): float(value) for name, value in dict(final).items() if name in names})
+    return declared
+
+
+_NOTHING_TO_ENFORCE = ("mcp=True requires explicit mcp_bounds or supported model MCP tags: without either "
+                       "there is no bound to enforce and the path would be unconstrained")
 
 
 def _validate_linear_solver(linear_solver: str, krylov_options: Mapping[str, Any] | None,
@@ -545,6 +591,10 @@ def find_steady_state(
 
     # Exogenous values
     if isinstance(exo_values, Mapping):
+        unknown = [str(name) for name in exo_values if name not in s_list and name not in v_list]
+        if unknown:
+            raise ValueError(f"exo_values names {unknown}, which the model does not declare; "
+                             f"declared shocks: {s_list}")
         exo_arr = np.array([float(exo_values.get(s, 0.0)) for s in s_list], dtype=float)
     elif exo_values is not None:
         exo_arr = np.asarray(exo_values, dtype=float).ravel()
@@ -584,12 +634,135 @@ def find_steady_state(
         if sol_df.success and np.max(np.abs(static_fn(sol_df.x))) < np.max(np.abs(static_fn(sol.x))):
             sol = sol_df
 
+    residual = float(np.max(np.abs(static_fn(sol.x)), initial=0.0))
+    if not residual <= max(tol, 1e-6):
+        warnings.warn(
+            f"find_steady_state: no steady state was found from this guess; the returned point leaves a "
+            f"static residual of {residual:.3g}. Give a better guess.",
+            RuntimeWarning, stacklevel=2)
     return np.asarray(sol.x, dtype=float)
+
+
+def _static_residual(model: Any, names: Sequence[str],
+                     exogenous: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
+    """The model's static equations at fixed exogenous values, in ``names`` order."""
+    from puremacro.dsge.build import _Vec
+
+    equations = getattr(model, "_dynare_equations", None)
+    if equations is None:
+        equations = model.compile_equations()
+    evaluate = _steady_state_adapter(equations)
+    params = getattr(model, "_params", None) or getattr(model, "parameter_values", {}) or {}
+    p_vec = _Vec(list(params), list(params.values()), what="parameter")
+    e_vec = _Vec(list(model.shocks), exogenous, what="shock")
+
+    def residual(values: np.ndarray) -> np.ndarray:
+        point = _Vec(list(names), values, what="variable")
+        return np.asarray(evaluate(point, point, point, e_vec, p_vec, steady_state=point), dtype=float)
+
+    return residual
+
+
+def _rolling_boundaries(
+    model: Any,
+    names: Sequence[str],
+    expected: np.ndarray,
+    residual_at: Callable[[np.ndarray], Callable[[np.ndarray], np.ndarray]],
+    *,
+    remedy: str | None = None,
+    stacklevel: int = 3,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Default initial state and terminal boundary of a solver that renews its plan.
+
+    The terminal boundary is the steady state at ``expected``, the exogenous
+    values at the last date of every plan. The initial state is the steady state
+    before the experiment, at the exogenous values that ``initval`` declares
+    (zero when it gives none). ``residual_at(exogenous)`` returns the static
+    equations. A declared steady state is kept where it satisfies them, and
+    solved from otherwise. When it does not hold at zero and ``initval`` gives no
+    other values, it stays the initial state: it belongs to exogenous values that
+    are not declared anywhere. ``remedy`` is given when the caller did not choose
+    ``expected``, which is then zero; it completes the warning that some
+    exogenous variable has another level at rest.
+    """
+    declared = getattr(model, "steady_state", None)
+    values = declared if declared is not None else getattr(model, "guess", None)
+    if values is None:
+        start = np.ones(len(names))
+    elif isinstance(values, (Mapping, pd.Series)):
+        start = np.array([float(values.get(name, 0.0)) for name in names], dtype=float)
+    else:
+        start = np.asarray(values, dtype=float).ravel()
+    solved_model = getattr(model, "_dynare_equations", None) is not None or not hasattr(model, "compile_equations")
+    auxiliaries = model_auxiliaries(model)
+    own = np.array([name not in auxiliaries for name in names], dtype=bool)
+
+    def gap(residual: Callable[[np.ndarray], np.ndarray], candidate: np.ndarray) -> float:
+        with np.errstate(all="ignore"):
+            try:
+                worst = float(np.max(np.abs(np.asarray(residual(candidate), dtype=float))))
+            except (ArithmeticError, ValueError):
+                return float("inf")
+        return worst if np.isfinite(worst) else float("inf")
+
+    def rest_point(exogenous: np.ndarray) -> tuple[np.ndarray, str, float]:
+        residual = residual_at(exogenous)
+        if declared is not None:
+            if gap(residual, start) <= 1e-6:
+                return start, "declared", 0.0
+            # The equations of a solved model may be written in deviations; they
+            # rest at zero whatever levels are declared.
+            if solved_model and gap(residual, np.zeros(len(names))) <= 1e-6:
+                return np.zeros(len(names)), "zero", 0.0
+        try:
+            with np.errstate(all="ignore"):
+                solved = find_steady_state(model, variables=names, exo_values=exogenous.tolist(),
+                                           guess=start.tolist())
+        except (TypeError, ValueError, ArithmeticError, np.linalg.LinAlgError):
+            solved = start
+        left = gap(residual, solved)
+        found = solved.shape == start.shape and np.isfinite(solved).all() and (
+            left <= 1e-6 * max(1.0, float(np.max(np.abs(solved), initial=0.0))))
+        return solved, "solved" if found else "none", left
+
+    def near_declared(point: np.ndarray) -> bool:
+        # A rounded declaration, or one that leaves out an auxiliary variable.
+        distance = np.abs(point - start) / np.maximum(1.0, np.abs(start))
+        return bool(np.all(distance[own] <= 1e-3))
+
+    shocks = tuple(str(name) for name in getattr(model, "shocks", ()) or ())
+    end, kind, left = rest_point(expected)
+    if kind == "none":
+        at = {name: float(value) for name, value in zip(shocks, expected)}
+        raise ValueError(
+            f"No steady state was found from the model's declared values with the exogenous variables at {at} "
+            f"(static residual {left:.3g}). {'' if remedy is None else remedy + ' '}Give better initval values, "
+            "declare a steady_state_model block, or pass y_ss explicitly")
+    levels = {name: value for name, value in _declared_exogenous(model, None, terminal=False).items() if value != 0.0}
+    if remedy is not None and levels:
+        warnings.warn(f"initval gives {levels} for exogenous variables. {remedy}", UserWarning, stacklevel=stacklevel)
+    elif remedy is not None and declared is not None and kind == "solved" and not near_declared(end):
+        warnings.warn("The declared steady state does not satisfy the equations with every exogenous variable at "
+                      f"zero, so the plans end at another one. {remedy}", UserWarning, stacklevel=stacklevel)
+
+    before = np.array([levels.get(name, 0.0) for name in shocks], dtype=float)
+    begin = end
+    if not np.array_equal(before, expected):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            begin, kind, left = rest_point(before)
+    if declared is not None and (kind == "none" or (
+            kind == "solved" and not levels and not near_declared(begin))):
+        begin = start
+    elif kind == "none":
+        raise ValueError(f"No steady state was found at the exogenous values {levels} that initval declares "
+                         f"(static residual {left:.3g}). Give better initval values or pass y_init explicitly")
+    return begin.copy(), end
 
 
 def simulate_surprise_shocks(
     model_or_equations: Any,
-    surprise_shocks: np.ndarray | Sequence[Any],
+    surprise_shocks: np.ndarray | Sequence[Any] | Mapping[str, Sequence[float]],
     *,
     horizon: int = 100,
     y_init: np.ndarray | None = None,
@@ -600,28 +773,61 @@ def simulate_surprise_shocks(
     tol: float = 1e-8,
     max_iter: int = 50,
     variable_names: Sequence[str] | None = None,
+    mcp_equations: Mapping[str | int, int | tuple[int, float]] | None = None,
     **kwargs,
 ) -> PerfectForesightResult | MCPResult:
-    """Solve rolling sequence of unanticipated surprise shocks (MIT shocks)."""
-    s_arr = np.asarray(surprise_shocks, dtype=float)
+    """Solve a rolling sequence of unanticipated shocks (MIT shocks).
+
+    At each date the shock of that date becomes known, the plan over ``horizon``
+    dates is solved again from the state reached, and its first date is kept.
+
+    Parameters
+    ----------
+    model_or_equations : model or callable
+        As in :func:`solve_perfect_foresight`.
+    surprise_shocks : array, DataFrame or mapping
+        One row per simulated date. A DataFrame or a mapping ``{shock: path}``
+        is read by name for a model with declared shocks; unknown names raise.
+    horizon : int
+        Dates in each plan.
+    y_init, y_ss : optional
+        State before the first date and terminal boundary of every plan. When
+        omitted, ``y_ss`` is the steady state at the exogenous values of the last
+        date of the plans (the last row of ``baseline_shocks``): the one the model
+        declares if it satisfies the equations there, and otherwise a solution
+        found from it. ``y_init`` is then the steady state before the experiment,
+        declared by the model or solved for at the exogenous values of ``initval``.
+        When ``y_ss`` is given, ``y_init`` equals it by default.
+    baseline_shocks : array, DataFrame or mapping, optional
+        Exogenous values expected in every plan after its first date; the last
+        row is repeated up to ``horizon``. The default is zero, with a warning if
+        the model declares another level at rest, such as productivity equal to 1.
+    mcp, mcp_bounds, mcp_equations
+        Complementarity bounds, as in :func:`solve_perfect_foresight`. With
+        bounds, each plan starts from the previous one shifted by one date.
+    **kwargs
+        Other options of :func:`solve_perfect_foresight`.
+    """
+    is_mcp = bool(mcp or mcp_bounds)
+    shock_labels = getattr(model_or_equations, "shocks", None)
+    s_arr = align_shocks(surprise_shocks, shock_labels, "surprise_shocks",
+                         reference=_declared_exogenous(model_or_equations, None))
+    if shock_labels is not None:
+        s_arr = check_shock_columns(s_arr, tuple(shock_labels), "surprise_shocks")
     if s_arr.ndim == 1:
         s_arr = s_arr.reshape(-1, 1)
     T_surprise, n_shocks = s_arr.shape
 
-    if hasattr(model_or_equations, "variables"):
-        v_list = list(variable_names or model_or_equations.variables)
-        ss_val = np.array([float(model_or_equations.steady_state[v]) for v in v_list]) if y_ss is None else np.asarray(y_ss, dtype=float).ravel()
-    else:
-        ss_val = np.asarray(y_ss, dtype=float).ravel() if y_ss is not None else np.zeros(1)
-        v_list = list(variable_names or [f"y_{i}" for i in range(len(ss_val))])
-
-    n_vars = len(ss_val) if y_init is None else len(np.asarray(y_init).ravel())
-    current_state = np.asarray(y_init, dtype=float).ravel() if y_init is not None else ss_val.copy()
-
     if baseline_shocks is not None:
-        base_exo = np.asarray(baseline_shocks, dtype=float)
+        base_exo = align_shocks(baseline_shocks, shock_labels, "baseline_shocks",
+                                reference=_declared_exogenous(model_or_equations, None))
+        if shock_labels is not None:
+            base_exo = check_shock_columns(base_exo, tuple(shock_labels), "baseline_shocks")
         if base_exo.ndim == 1 and n_shocks == 1:
             base_exo = base_exo.reshape(-1, 1)
+        if base_exo.ndim != 2 or base_exo.shape[1] != n_shocks or not len(base_exo):
+            raise ValueError(f"baseline_shocks has shape {base_exo.shape}, expected one row per date and "
+                             f"{n_shocks} column(s)")
         if base_exo.shape[0] < horizon:
             last_row = base_exo[-1:, :]
             pad = np.repeat(last_row, horizon - base_exo.shape[0], axis=0)
@@ -631,31 +837,73 @@ def simulate_surprise_shocks(
     else:
         base_exo = np.zeros((horizon, n_shocks), dtype=float)
 
+    start_val: np.ndarray | None = None
+    if hasattr(model_or_equations, "variables"):
+        v_list = list(variable_names or model_or_equations.variables)
+        if y_ss is not None:
+            ss_val = align_vector(y_ss, v_list, "y_ss", model_auxiliaries(model_or_equations))
+        else:
+            remedy = None if baseline_shocks is not None else (
+                "Every plan expects each exogenous variable at zero after its first date, because baseline_shocks "
+                "was not given; pass their values at rest in baseline_shocks.")
+            start_val, ss_val = _rolling_boundaries(
+                model_or_equations, v_list, base_exo[-1],
+                lambda exogenous: _static_residual(model_or_equations, v_list, exogenous), remedy=remedy)
+    else:
+        ss_val = align_vector(y_ss, variable_names, "y_ss") if y_ss is not None else np.zeros(1)
+        v_list = list(variable_names or [f"y_{i}" for i in range(len(ss_val))])
+
+    if y_init is not None:
+        current_state = align_vector(y_init, v_list, "y_init", model_auxiliaries(model_or_equations))
+    else:
+        current_state = ss_val.copy() if start_val is None else start_val
+    n_vars = len(current_state)
+
     realized_path = np.zeros((T_surprise, n_vars), dtype=float)
     total_iter = 0
     max_res = 0.0
     all_binding: dict[str, list[int]] = {}
     all_converged = True
     rolling_diagnostics = []
+    previous_plan: np.ndarray | None = None
 
     for t in range(T_surprise):
         exo_path_t = base_exo.copy()
         exo_path_t[0, :] = s_arr[t, :]
 
-        res_t = solve_perfect_foresight(
-            model_or_equations,
-            y_init=current_state,
-            y_ss=ss_val,
-            exogenous_path=exo_path_t,
-            n_periods=horizon,
+        def solve_plan(start: Any, state=current_state, exogenous=exo_path_t, first=t == 0):
+            options = dict(kwargs)
+            options["check_terminal"] = bool(first and kwargs.get("check_terminal", True))
+            if start is not None:
+                options["initial_path"] = start
+            return solve_perfect_foresight(
+                model_or_equations,
+                y_init=state,
+                y_ss=ss_val,
+                exogenous_path=exogenous,
+                n_periods=horizon,
+                mcp=mcp,
+                mcp_bounds=mcp_bounds,
+                mcp_equations=mcp_equations,
+                tol=tol,
+                max_iter=max_iter,
+                variable_names=v_list,
+                **options,
+            )
 
-            mcp=mcp,
-            mcp_bounds=mcp_bounds,
-            tol=tol,
-            max_iter=max_iter,
-            variable_names=v_list,
-            **kwargs,
-        )
+        if is_mcp and previous_plan is not None:
+            # The previous plan already carries the binding dates; the default
+            # start is the fallback when the new shock moves them too far.
+            with warnings.catch_warnings(record=True):
+                warnings.simplefilter("always")
+                res_t = solve_plan(np.vstack([previous_plan[1:], ss_val]))
+            if not res_t.converged:
+                res_t = solve_plan(None)
+        else:
+            res_t = solve_plan(None)
+        previous_plan = res_t.path.to_numpy()
+        if mcp_bounds:
+            mcp_equations = res_t.solver_diagnostics.get("mcp_equations", mcp_equations)
 
         current_state = res_t.path.iloc[0].to_numpy()
         realized_path[t, :] = current_state
@@ -664,7 +912,7 @@ def simulate_surprise_shocks(
         all_converged = all_converged and res_t.converged
         rolling_diagnostics.append(getattr(res_t, "solver_diagnostics", {}))
 
-        if mcp and hasattr(res_t, "binding_periods"):
+        if hasattr(res_t, "binding_periods"):
             for v_name, b_periods in res_t.binding_periods.items():
                 if 1 in b_periods:
                     all_binding.setdefault(v_name, []).append(t + 1)
@@ -675,7 +923,7 @@ def simulate_surprise_shocks(
         columns=v_list,
     )
 
-    if mcp:
+    if is_mcp:
         return MCPResult(
             path=path_df,
             converged=all_converged,
@@ -730,6 +978,7 @@ def solve_perfect_foresight(
     mcp_equations: Mapping[str | int, int | tuple[int, float]] | None = None,
     terminal_policy: Callable | None = None,
     terminal_jacobian: Callable | None = None,
+    check_terminal: bool = True,
 ) -> PerfectForesightResult | MCPResult:
     r"""Solve a nonlinear perfect-foresight path, optionally with MCP bounds.
 
@@ -739,6 +988,29 @@ def solve_perfect_foresight(
     ``endval`` argument, endogenous values are literal; an exogenous-only
     mapping requests a terminal steady-state solve. Residual callables may
     explicitly declare a ``steady_state`` argument to receive this reference.
+    A terminal boundary that is not a rest point at the terminal exogenous
+    values, such as the old steady state after a permanent change, warns; pass
+    ``check_terminal=False`` when a literal boundary is intended. The check runs
+    when the exogenous path ends in zeros or in a repeated row, and only for
+    models in which a lead carries the boundary into the path.
+
+    ``shocks`` (or ``exogenous_path``) holds one row per date: row 0 is date 1.
+    ``periods`` is the horizon, after which the terminal boundary holds. It
+    defaults to 100, or to the number of rows of a longer array. An array with
+    fewer rows than the horizon raises. Rows after ``periods`` are ignored, with a
+    warning when they are not zero. An array of ``periods + 2`` rows whose first
+    and last rows are zero is read with one boundary row at each end, with a
+    warning; if either is not zero the call raises. For a model, a DataFrame with
+    text columns or a mapping ``{shock: path}`` is read by name: unknown names
+    raise, omitted shocks are zero, and the paths of a mapping are completed with
+    zeros up to the horizon. ``y_init`` and ``y_end`` accept mappings and labelled
+    Series, also read by name; arrays follow the declared order.
+
+    ``surprise=True`` runs :func:`simulate_surprise_shocks`: each row of
+    ``shocks`` becomes known only at its own date. Without ``periods`` every row
+    is simulated and each plan covers 100 dates. ``periods`` sets both the number
+    of simulated dates and the length of the plans; call
+    :func:`simulate_surprise_shocks` to choose them separately.
 
     ``linear_solver='direct'`` retains the sparse Newton engine. ``'krylov'``
     uses the matrix-free stacked Newton-Krylov engine with the same prepared
@@ -750,13 +1022,26 @@ def solve_perfect_foresight(
     ``direct`` and ``krylov``.
     ``krylov_options`` accepts preconditioner, forcing, krylov_method, inner_m,
     outer_k, krylov_maxiter, side, max_log_move, time_block, progress and checkpoint.
-    Tolerances and initial-step dampening remain the named arguments above.
+    Tolerances and ``dampening`` remain the named arguments above. ``dampening``
+    is the fraction of the Newton step tried first. With the direct engine it
+    doubles, up to one, after each step taken without backtracking; with
+    ``'krylov'`` it caps every step.
 
     ``method='auto'`` uses sparse symbolic date derivatives for parsed models.
     ``jacobian_fn(lead,current,lag,shocks)`` may instead return ``(A,B,C)``.
-    ``mcp_equations`` explicitly maps bounded variables to residual row indices
-    or ``(row, sign)`` pairs; a positive sign means the residual is nonnegative
-    at a lower bound. Without it the historical loading heuristic is retained.
+
+    ``mcp=True`` enforces the ``[mcp='...']`` tags of the model, or
+    ``mcp_bounds={variable: (lower, upper)}`` when given (``None`` or an infinite
+    value for an absent bound), and raises when there is neither. Each bound
+    relaxes one equation, and which one is part of the model: the policy rule for
+    a policy rate, the Euler equation for a borrowing limit. ``mcp_equations``
+    states it, as a row index or a ``(row, sign)`` pair; a positive sign means
+    the residual is nonnegative at a lower bound. A variable may be left out when
+    an equation is tagged for it, or when only one row can be relaxed
+    without leaving another variable undetermined. Any other case raises and
+    lists the candidates; the order of the variables plays no role. The pairing
+    used is in ``solver_diagnostics["mcp_equations"]``.
+
     ``terminal_policy(last_state)`` replaces the last lead boundary, while
     ``y_end`` remains the fixed STEADY_STATE reference; its chain rule is
     included in both sparse direct and matrix-free Krylov Jacobian operators.
@@ -776,26 +1061,49 @@ def solve_perfect_foresight(
         mcp_bounds, tag_equations = _mcp_from_tags(model_or_equations)
         if mcp_equations is None:
             mcp_equations = tag_equations
-    if mcp_equations is not None and set(mcp_equations) != set(mcp_bounds or {}):
-        raise ValueError("mcp_equations must map exactly the variables in mcp_bounds")
+    if mcp and not mcp_bounds:
+        raise ValueError(_NOTHING_TO_ENFORCE)
     if mcp_bounds:
-        for _k, _b_tuple in mcp_bounds.items():
-            if not isinstance(_b_tuple, Sequence) or len(_b_tuple) != 2:
-                raise ValueError("MCP bounds must be (lower, upper) pairs")
-            _lb = None if _b_tuple[0] is None else float(_b_tuple[0])
-            _ub = None if _b_tuple[1] is None else float(_b_tuple[1])
-            if ((_lb is not None and not np.isfinite(_lb)) or
-                (_ub is not None and not np.isfinite(_ub)) or
-                (_lb is not None and _ub is not None and _lb > _ub)):
-                raise ValueError("MCP bounds must be finite and ordered")
+        mcp_bounds = normalize_mcp_bounds(mcp_bounds)
+    if mcp_equations is not None:
+        extra = [key for key in mcp_equations if key not in (mcp_bounds or {})]
+        if extra:
+            raise ValueError(f"mcp_equations must map exactly variables that mcp_bounds limits; it names {extra}, "
+                             f"and the bounds are on {list(mcp_bounds or {})}")
 
     # 1. Resolve horizon
-    if periods is not None:
-        eff_periods = int(periods)
-    elif n_periods is not None:
-        eff_periods = int(n_periods)
-    else:
-        eff_periods = 100
+    raw_shocks = shocks if shocks is not None else exogenous_path
+    shock_label = "shocks" if shocks is not None else "exogenous_path"
+    given_periods = periods if periods is not None else n_periods
+    exo_arr: np.ndarray | None = None
+    if raw_shocks is not None:
+        source = model_or_equations if equations_fn is None else None
+        source_shocks = getattr(source, "shocks", None)
+        # Surprises are the dates to simulate; any other path has to cover the horizon.
+        dates = given_periods if given_periods is not None or surprise else _DEFAULT_PERIODS
+        exo_arr = align_shocks(raw_shocks, source_shocks, shock_label, dates=dates,
+                               reference=_declared_exogenous(source, endval))
+        if source_shocks is not None:
+            exo_arr = check_shock_columns(exo_arr, tuple(source_shocks), shock_label)
+        if exo_arr.ndim == 0 or exo_arr.shape[0] == 0:
+            raise ValueError(f"{shock_label} must have at least one row")
+    eff_periods = _DEFAULT_PERIODS if given_periods is None else int(given_periods)
+    if given_periods is None and exo_arr is not None:
+        given_rows = int(exo_arr.shape[0])
+        if (given_rows == _DEFAULT_PERIODS + 2 and not np.any(exo_arr[0]) and not np.any(exo_arr[-1])
+                and not np.array_equal(exo_arr[:-2], exo_arr[1:-1])):
+            warnings.warn(
+                f"{shock_label} has {given_rows} rows and periods was not given: it is read as {given_rows} dates, "
+                f"with row 0 for date 1. Pass periods={_DEFAULT_PERIODS} if the first and last rows are boundary rows.",
+                UserWarning, stacklevel=2)
+        if not surprise:
+            if given_rows < _DEFAULT_PERIODS:
+                raise ValueError(
+                    f"{shock_label} length ({given_rows}) must be at least n_periods ({_DEFAULT_PERIODS}), the horizon "
+                    f"used when periods is not given. Pass periods={given_rows} to impose the terminal boundary after date "
+                    f"{given_rows}, or a longer path: a horizon that is too short changes the early dates too"
+                    + ("" if source_shocks is None else ". A mapping {shock: path} is completed with zeros"))
+            eff_periods = given_rows
 
     if eff_periods < 1:
         raise ValueError(f"n_periods must be at least 1, got {eff_periods}")
@@ -862,7 +1170,7 @@ def solve_perfect_foresight(
                     if v in v_names_list:
                         y_init_arr[v_names_list.index(v)] = float(val)
         else:
-            y_init_arr = np.asarray(y_init, dtype=float).ravel()
+            y_init_arr = align_vector(y_init, v_names_list, "y_init", model_auxiliaries(model))
 
         # Handle endval override / terminal steady state solve
         eff_endval = endval
@@ -875,9 +1183,9 @@ def solve_perfect_foresight(
                 # LinearModel.endval exposes them without a copied _endval.
                 eff_endval = getattr(model, "endval", None)
         if y_end is not None:
-            y_ss_arr = np.asarray(y_end, dtype=float).ravel()
+            y_ss_arr = align_vector(y_end, v_names_list, "y_end", model_auxiliaries(model))
         elif y_ss is not None:
-            y_ss_arr = np.asarray(y_ss, dtype=float).ravel()
+            y_ss_arr = align_vector(y_ss, v_names_list, "y_ss", model_auxiliaries(model))
         elif eff_endval:
             terminal_guess = np.array([
                 float(eff_endval.get(v, base_ss[i])) for i, v in enumerate(v_names_list)
@@ -907,24 +1215,21 @@ def solve_perfect_foresight(
             y_ss_arr = base_ss.copy()
 
         # Shocks
-        raw_shocks = shocks if shocks is not None else exogenous_path
         exo_sim: np.ndarray
-        if raw_shocks is None:
+        if exo_arr is None:
             if eff_endval:
                 end_exo = np.array([float(eff_endval.get(s, 0.0)) for s in s_names_list], dtype=float)
                 exo_sim = np.tile(end_exo, (eff_periods, 1))
             else:
                 exo_sim = np.zeros((eff_periods, len(s_names_list)), dtype=float)
+                levels = {name: value for name, value in _declared_exogenous(model, None).items() if value != 0.0}
+                if levels:
+                    warnings.warn(
+                        f"initval gives {levels} for exogenous variables, but no shocks were passed, so they are "
+                        "zero at every date. Pass their paths in shocks.", UserWarning, stacklevel=2)
         else:
-            exo_arr = np.asarray(raw_shocks, dtype=float)
-            if exo_arr.ndim == 1 and len(s_names_list) > 1:
-                exo_arr = exo_arr.reshape(-1, 1)
-            if exo_arr.shape[0] == eff_periods + 2:
-                exo_sim = exo_arr[1 : eff_periods + 1]
-            elif exo_arr.shape[0] >= eff_periods:
-                exo_sim = exo_arr[:eff_periods]
-            else:
-                raise ValueError(f"shocks length ({exo_arr.shape[0]}) must be at least n_periods ({eff_periods})")
+            exo_sim = exo_arr if surprise and given_periods is None else fit_shock_dates(
+                exo_arr, eff_periods, shock_label)
 
         if dyn_eqs is None:
             raise ValueError("Model has no dynamic residual equations")
@@ -943,21 +1248,14 @@ def solve_perfect_foresight(
         v_names = tuple(v_names_list)
     else:
         # Pure callable path
-        y_init_arr = np.asarray(y_init, dtype=float).ravel()
+        y_init_arr = align_vector(y_init, variable_names, "y_init")
         y_end_target = y_end if y_end is not None else y_ss
-        y_ss_arr = np.asarray(y_end_target, dtype=float).ravel().copy()
-        raw_shocks = shocks if shocks is not None else exogenous_path
-        if raw_shocks is None:
+        y_ss_arr = align_vector(y_end_target, variable_names, "y_end").copy()
+        if exo_arr is None:
             exo_sim = np.zeros(eff_periods, dtype=float)
         else:
-            exo_arr = np.asarray(raw_shocks, dtype=float)
-            if exo_arr.shape[0] == eff_periods + 2:
-                exo_sim = exo_arr[1 : eff_periods + 1]
-            elif exo_arr.shape[0] >= eff_periods:
-                exo_sim = exo_arr[:eff_periods]
-            else:
-                raise ValueError(f"exogenous_path length ({exo_arr.shape[0]}) must be at least n_periods ({eff_periods})")
-
+            exo_sim = exo_arr if surprise and given_periods is None else fit_shock_dates(
+                exo_arr, eff_periods, shock_label)
 
         if variable_names is not None:
             v_names = tuple(str(v) for v in variable_names)
@@ -995,11 +1293,81 @@ def solve_perfect_foresight(
             mcp_equations=mcp_equations,
             terminal_policy=terminal_policy,
             terminal_jacobian=terminal_jacobian,
+            check_terminal=check_terminal,
         )
+
+    # Setup MCP constraints if mcp is True or mcp_bounds provided
+    is_mcp = bool(mcp or mcp_bounds)
+    mcp_specs: list[tuple[int, int, float, str, Any, Any, str]] = []
+    unbounded: list[str] = []
+    resolved_equations: dict[Any, tuple[int, float]] = {}
+    if mcp_bounds:
+        if mcp_equations is None or unpaired_mcp_bounds(mcp_bounds, mcp_equations):
+            mcp_equations = resolve_mcp_equations(
+                model, eq_fn, v_names, y_ss_arr, exo_sim[0], mcp_bounds,
+                tagged=_mcp_tag_rows(model), stated=mcp_equations, start=y_init_arr)
+        for k, (lb_val, ub_val) in mcp_bounds.items():
+            v_idx = _variable_index(k, v_names)
+            if lb_val is None and ub_val is None:
+                unbounded.append(str(k))
+                continue
+            e_idx, s_sign = mcp_pair(mcp_equations[k], n_vars)
+            if any(spec[1] == e_idx for spec in mcp_specs):
+                raise ValueError("Each MCP condition must map to a distinct equation")
+            if lb_val is not None and ub_val is not None:
+                kind = "PINNED" if abs(lb_val - ub_val) < 1e-12 else "TWO_SIDED"
+            else:
+                kind = "LOWER" if ub_val is None else "UPPER"
+            resolved_equations[k] = (e_idx, s_sign)
+            mcp_specs.append((v_idx, e_idx, s_sign, kind, lb_val, ub_val, str(k)))
+
+    if check_terminal and terminal_policy is None and np.isfinite(y_ss_arr).all():
+        hint = ("After a permanent change, solve for the new steady state (model.steady(exo_values=...) or "
+                "find_steady_state) and pass it as y_end; in a .mod file, put steady; after the endval block. ")
+        if (model is not None and y_end is None and y_ss is None and not eff_endval
+                and getattr(model, "steady_state", None) is None):
+            hint = ("The model declares starting values but no steady state, so they were used as they stand; "
+                    "pass y_init and y_end from model.steady(). ")
+        warn_if_not_at_rest(eq_fn, y_ss_arr, exo_sim, v_names, mcp_specs=mcp_specs, hint=hint)
+
+    if mcp_specs and initial_path is None and not np.array_equal(y_init_arr, y_ss_arr):
+        # A straight line from a state on the bound keeps most dates near the
+        # kink, where the first Newton direction is useless. Start from the
+        # terminal value at every date and keep the line as the second choice.
+        weights = np.arange(1, eff_periods + 1)[:, None] / (eff_periods + 1.0)
+        starts = (np.tile(y_ss_arr, (eff_periods, 1)), (1.0 - weights) * y_init_arr + weights * y_ss_arr)
+        kept: tuple[Any, list] | None = None
+        error: Exception | None = None
+        for start in starts:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                try:
+                    trial = solve_perfect_foresight(
+                        model_or_equations, y_init=y_init_arr, y_end=y_ss_arr, shocks=exo_sim,
+                        periods=eff_periods, tol=tol, max_iter=max_iter, dampening=dampening,
+                        mcp=True, mcp_bounds=mcp_bounds, mcp_equations=mcp_equations,
+                        variable_names=v_names, initial_path=start, method=method, verbose=verbose,
+                        equations_fn=equations_fn, linear_solver=linear_solver, krylov_options=krylov_options,
+                        jacobian_fn=jacobian_fn, terminal_policy=terminal_policy,
+                        terminal_jacobian=terminal_jacobian, check_terminal=False)
+                except (ValueError, ArithmeticError, RuntimeError) as exc:
+                    # The Krylov engine raises RuntimeError without a last path.
+                    error = error or exc
+                    continue
+            if kept is None or trial.converged or trial.residual_norm < kept[0].residual_norm:
+                kept = (trial, list(caught))
+            if trial.converged:
+                break
+        if kept is None:
+            assert error is not None
+            raise error
+        for warning in kept[1]:
+            warnings.warn(warning.message, warning.category, stacklevel=2)
+        return kept[0]
 
     # Initial guess for Y (T x n_vars) via linear interpolation
     if initial_path is not None:
-        Y = np.asarray(initial_path, dtype=float).copy()
+        Y = align_path(initial_path, v_names, "initial_path").copy()
         if Y.shape != (eff_periods, n_vars):
             raise ValueError(f"initial_path shape {Y.shape} does not match ({eff_periods}, {n_vars})")
     else:
@@ -1068,73 +1436,6 @@ def solve_perfect_foresight(
         "variable_names": v_names, "equations": eq_fn,
         "terminal_policy": terminal_policy,
     }
-
-    # Setup MCP constraints if mcp is True or mcp_bounds provided
-    is_mcp = bool(mcp or (mcp_bounds is not None and len(mcp_bounds) > 0))
-    mcp_specs: list[tuple[int, int, float, str, Any, Any, str]] = []
-    if is_mcp and mcp_bounds:
-        B_test: np.ndarray | None = None
-        for k, b_tuple in mcp_bounds.items():
-            if isinstance(k, int):
-                v_idx = k
-            else:
-                k_str = str(k)
-                if k_str in v_names:
-                    v_idx = v_names.index(k_str)
-                else:
-                    raise ValueError(f"MCP variable {k!r} not in model variables {v_names}")
-
-            if not 0 <= v_idx < n_vars:
-                raise ValueError(f"MCP variable index {v_idx} is outside the model")
-            if not isinstance(b_tuple, Sequence) or len(b_tuple) != 2:
-                raise ValueError("MCP bounds must be (lower, upper) pairs")
-            lb_val = None if b_tuple[0] is None else float(b_tuple[0])
-            ub_val = None if b_tuple[1] is None else float(b_tuple[1])
-            if ((lb_val is not None and not np.isfinite(lb_val)) or
-                (ub_val is not None and not np.isfinite(ub_val)) or
-                (lb_val is not None and ub_val is not None and lb_val > ub_val)):
-                raise ValueError("MCP bounds must be finite and ordered")
-
-            # Explicit equation/sign mapping is required for parsed MCP tags.
-            explicit = mcp_equations.get(k) if mcp_equations is not None else None
-            if explicit is not None:
-                if isinstance(explicit, (int, np.integer)):
-                    e_idx, s_sign = int(explicit), 1.0
-                else:
-                    e_idx, s_sign = int(explicit[0]), float(explicit[1])
-                if not 0 <= e_idx < n_vars or s_sign not in (-1.0, 1.0):
-                    raise ValueError("MCP mapping requires a valid row and a sign of +1 or -1")
-            else:
-                if B_test is None:
-                    N = n_vars
-                    B_test = np.zeros((N, N))
-                    for j in range(N):
-                        yp_c = y_ss_arr.copy(); yp_c[j] += 1e-6
-                        ym_c = y_ss_arr.copy(); ym_c[j] -= 1e-6
-                        fp = np.asarray(eq_fn(y_ss_arr, yp_c, y_ss_arr, exo_sim[0]), dtype=float).ravel()
-                        fm = np.asarray(eq_fn(y_ss_arr, ym_c, y_ss_arr, exo_sim[0]), dtype=float).ravel()
-                        B_test[:, j] = (fp - fm) / (2.0 * 1e-6)
-                if abs(B_test[v_idx, v_idx]) > 1e-5:
-                    e_idx = v_idx
-                    s_sign = 1.0 if B_test[e_idx, v_idx] >= 0 else -1.0
-                else:
-                    e_idx = int(np.argmax(np.abs(B_test[:, v_idx])))
-                    s_sign = 1.0 if B_test[e_idx, v_idx] >= 0 else -1.0
-            if any(spec[1] == e_idx for spec in mcp_specs):
-                raise ValueError("Each MCP condition must map to a distinct equation")
-
-            if lb_val is not None and ub_val is not None and abs(lb_val - ub_val) < 1e-12:
-                kind = "PINNED"
-            elif lb_val is not None and ub_val is None:
-                kind = "LOWER"
-            elif lb_val is None and ub_val is not None:
-                kind = "UPPER"
-            elif lb_val is not None and ub_val is not None:
-                kind = "TWO_SIDED"
-            else:
-                kind = "NONE"
-
-            mcp_specs.append((v_idx, e_idx, s_sign, kind, lb_val, ub_val, str(k)))
 
     if linear_solver == "krylov":
         from .stacked_newton import StackedNewtonError, StackedProblem, solve_stacked_newton_krylov
@@ -1269,6 +1570,7 @@ def solve_perfect_foresight(
         step_norm = float("inf")
         jac_scale = 1.0
         stalled = False
+        damping = float(dampening)
 
         for it in range(max_iter):
             iterations = it + 1
@@ -1433,7 +1735,7 @@ def solve_perfect_foresight(
             dY = dY_flat.reshape(eff_periods, n_vars)
 
             y_scale = max(1.0, float(np.max(np.abs(Y))))
-            step_norm = float(np.max(np.abs(dampening * dY))) if np.all(np.isfinite(dY)) else float("inf")
+            step_norm = float(np.max(np.abs(dY))) if np.all(np.isfinite(dY)) else float("inf")
             res_ok = res_norm < tol * jac_scale
             step_ok = step_norm <= _STEP_TOL * y_scale
             if res_ok and step_ok:
@@ -1442,11 +1744,11 @@ def solve_perfect_foresight(
 
             # Armijo line search on merit function Psi = 0.5 * ||R||_2^2
             psi_curr = 0.5 * float(np.sum(R**2))
-            step_scale = float(dampening)
+            step_scale = damping
             accepted = False
             saw_finite_trial = False
 
-            for _ in range(15):
+            for halving in range(15):
                 Y_trial = Y + step_scale * dY
                 try:
                     R_trial = _eval_stacked(Y_trial)
@@ -1462,6 +1764,10 @@ def solve_perfect_foresight(
                             R = R_trial
                             res_norm = trial_res_norm
                             accepted = True
+                            # The factor limits the first steps only: once a step
+                            # is accepted without backtracking it relaxes to one.
+                            if halving == 0:
+                                damping = min(1.0, 2.0 * damping)
                             break
                 except Exception:
                     pass
@@ -1508,8 +1814,11 @@ def solve_perfect_foresight(
             )
         solver_diagnostics = direct_diagnostics
 
+    if resolved_equations:
+        solver_diagnostics = dict(solver_diagnostics, mcp_equations=dict(resolved_equations))
+
     # Clean up machine-precision numerical noise on active bounds for MCP
-    binding_dict: dict[str, list[int]] = {}
+    binding_dict: dict[str, list[int]] = {name: [] for name in unbounded}
     comp_residual = 0.0
     mcp_feasibility = 0.0
     snap_tol = max(tol, 1e-6)

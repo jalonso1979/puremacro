@@ -412,11 +412,14 @@ res_occbin.plot()
 ```
 
 `OccBinResult` attributes:
-- `simulation`: DataFrame of time paths for all variables.
-- `regime_history`: Sequence of booleans indicating whether the constraint bound at each period $t$.
-- `duration`: Total number of periods spent in the constrained regime.
+- `path` (also `simulated_path`, and `to_frame()` for a copy): DataFrame with the paths of all variables, indexed by date from 1.
+- `regimes`: list with the regime of each date, 0 for the reference and 1 for the constrained one; `regime_history` is the same sequence as an array.
+- `binding_periods`: number of dates at which the constraint binds.
+- `converged`, `iterations`: whether the sequence of regimes was verified, and in how many iterations. Check `converged` before using the path.
 - `.plot()`: Time-series plot with shaded intervals for the binding regime.
 - `.to_latex()`, `.to_typst()`, `.to_markdown()`: Multi-format table exports.
+
+`shock_sequence` has one row per date and one column per shock, in the order of `shocks`; a DataFrame or a mapping is read by shock name. Every row is known at date 1. Rows after `horizon` are ignored, with a warning when they are not zero.
 
 ---
 

@@ -23,6 +23,7 @@ Fernández-Villaverde & Rubio-Ramírez 2018), preserving:
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
@@ -33,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from puremacro.dsge.occbin import (
+    _shock_matrix,
     OccBinConstraint,
     _extract_model_matrices,
     _resolve_switching_row,
@@ -242,16 +244,11 @@ def solve_nonlinear_occbin(
         constrained_model, ref_model=reference_model
     )
     n_vars = len(variables)
-    n_shocks = len(shocks)
 
-    sh_arr = np.asarray(shock_sequence, dtype=np.float64)
-    if sh_arr.ndim == 1:
-        shocks_mat = np.zeros((horizon, n_shocks), dtype=np.float64)
-        shocks_mat[0, :] = sh_arr
-    else:
-        shocks_mat = np.zeros((horizon, n_shocks), dtype=np.float64)
-        n_r = min(horizon, sh_arr.shape[0])
-        shocks_mat[:n_r, :] = sh_arr[:n_r, :]
+    # The linear baseline above has already reported any row after the horizon.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        shocks_mat = _shock_matrix(shock_sequence, shocks, horizon)
 
     eq_row, _ = _resolve_switching_row(
         (A_p_0, A_0_0, A_m_0, B_u_0, c_0),

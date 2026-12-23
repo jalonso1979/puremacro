@@ -68,6 +68,7 @@ import numpy as np
 import pandas as pd
 import scipy.linalg
 
+from ._path_inputs import align_shocks, align_states, simulated_dates
 from ._results import TheoreticalMomentsResult
 if TYPE_CHECKING:
     from ._results import StochSimulResult
@@ -365,6 +366,12 @@ def _mean_dict(sol: Any, xs: np.ndarray, ys: np.ndarray, label: str) -> dict[str
         "states": pd.Series(xs, index=list(sol.state_names), name=f"{label}_states", dtype=float),
         "controls": pd.Series(ys, index=list(sol.control_names), name=f"{label}_controls", dtype=float),
     }
+
+
+def _first_order_state(sol: Any, x0: Any) -> np.ndarray:
+    """The state before the first date, by position or by variable name."""
+    named = align_states(x0, sol.state_names, (*sol.state_names, *sol.control_names), "x0")
+    return named if named is not None else np.asarray(x0, dtype=float)
 
 
 def _kron_jacobian(x: np.ndarray, power: int) -> np.ndarray:
@@ -790,7 +797,7 @@ class PrunedDSGESolution(SolutionQuality):
         half_h_ss = 0.5 * self.H_sigmasigma * sig2
         half_g_ss = 0.5 * self.G_sigmasigma * sig2
 
-        x1_prev = np.zeros(n_x) if x0 is None else np.asarray(x0, dtype=float)
+        x1_prev = np.zeros(n_x) if x0 is None else _first_order_state(self, x0)
         x2_prev = np.zeros(n_x)
         for t in range(total_t):
             e_t = eps[t]
@@ -842,8 +849,10 @@ class PrunedDSGESolution(SolutionQuality):
         shocks : np.ndarray, optional
             Pre-specified innovation array of shape (total_periods, n_shocks),
             used as the innovations ``u_t`` directly — never rescaled by
-            ``sigma``. If None, drawn as i.i.d. Gaussian ``N(0, sigma² Σ_u)``
-            with ``Σ_u = shock_cov``.
+            ``sigma``. A DataFrame with text columns or a mapping is read by shock
+            name; the paths of a mapping are completed with zeros, and leave no
+            burn-in when none is longer than ``periods``. If None, drawn as i.i.d.
+            Gaussian ``N(0, sigma² Σ_u)`` with ``Σ_u = shock_cov``.
         sigma : float, default 1.0
             Perturbation scale σ: scales the drawn innovations' standard
             deviation and the risk-correction terms ``0.5 ghs2 σ²``
@@ -887,7 +896,9 @@ class PrunedDSGESolution(SolutionQuality):
         if shocks is None:
             eps = self._draw_shocks(total_t, sigma, seed)
         else:
-            eps_arr = np.asarray(shocks, dtype=float)
+            if isinstance(shocks, Mapping) and simulated_dates(shocks, periods, burn) == periods:
+                burn, total_t = 0, periods
+            eps_arr = align_shocks(shocks, self.shock_names, dates=total_t)
             if eps_arr.ndim != 2 or eps_arr.shape[0] < total_t or eps_arr.shape[1] != n_e:
                 raise ValueError(
                     f"shocks shape {eps_arr.shape} incompatible with total_t={total_t}, n_shocks={n_e}"
@@ -947,7 +958,9 @@ class PrunedDSGESolution(SolutionQuality):
         if shocks is None:
             eps = self._draw_shocks(total_t, sigma, seed)
         else:
-            eps = np.asarray(shocks, dtype=float)[:total_t]
+            if isinstance(shocks, Mapping) and simulated_dates(shocks, periods, burn) == periods:
+                burn, total_t = 0, periods
+            eps = align_shocks(shocks, self.shock_names, dates=total_t)[:total_t]
 
         x = np.zeros((total_t, n_x))
         y = np.zeros((total_t, n_y))
@@ -1018,7 +1031,8 @@ class PrunedDSGESolution(SolutionQuality):
             also common to both. The keyword is kept for signature parity with
             :meth:`simulate`.
         x0 : np.ndarray, optional
-            First-order state before impact, ``x_{-1}`` (defaults to steady state = 0).
+            First-order state before impact, ``x_{-1}`` (defaults to steady state = 0),
+            in the order of ``state_names`` or labelled by variable name.
 
         Returns
         -------
@@ -2241,7 +2255,7 @@ class Order3PrunedSolution(SolutionQuality):
         half_h_ss = 0.5 * self.H_sigmasigma * sig2
         half_g_ss = 0.5 * self.G_sigmasigma * sig2
 
-        x1_prev = np.zeros(n_x) if x0 is None else np.asarray(x0, dtype=float)
+        x1_prev = np.zeros(n_x) if x0 is None else _first_order_state(self, x0)
         x2_prev = np.zeros(n_x)
         x3_prev = np.zeros(n_x)
 
@@ -2359,7 +2373,7 @@ class Order3PrunedSolution(SolutionQuality):
                     "simulate draw from N(0, sigma**2 Sigma_u).",
                     RuntimeWarning, stacklevel=2,
                 )
-            eps_arr = np.asarray(shocks, dtype=float)
+            eps_arr = align_shocks(shocks, self.shock_names, dates=simulated_dates(shocks, periods, burn))
             if eps_arr.ndim == 1:
                 eps_arr = eps_arr.reshape(-1, 1)
             if eps_arr.ndim != 2 or eps_arr.shape[1] != self.n_shocks:

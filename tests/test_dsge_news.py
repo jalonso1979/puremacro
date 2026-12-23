@@ -1,6 +1,8 @@
 """Comprehensive unit test suite for puremacro DSGE news and anticipated shocks engine."""
 from __future__ import annotations
 
+import warnings
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -162,6 +164,58 @@ def test_lead_zero_matches_surprise_irf(rbc_dynare_model: LinearModel):
         assert res_news.size == size
         assert res_news.horizon == 40
         assert res_news.model is m
+
+
+def _ar1_news_shares(rho, std, horizon):
+    """Shares of the exogenous z_t = rho*z_{t-1} + eps_t in closed form.
+
+    News announced k periods ahead moves z only from date k, so its response at
+    horizon j is rho^(j-k) and its variance is std_k^2 * sum_{i=0}^{h-k} rho^(2i).
+    """
+    variance = np.array([s**2 * sum(rho ** (2 * i) for i in range(horizon - k + 1)) for k, s in enumerate(std)])
+    return variance / variance.sum()
+
+
+@pytest.mark.parametrize("given", ["sequence", "mapping", "integers"])
+def test_news_shares_follow_the_given_standard_deviations(rbc_dynare_model: LinearModel, given):
+    m, horizon = rbc_dynare_model, 12
+    std = [0.8, 0.0, 0.5, 0.0, 0.3]
+    news_std = {"sequence": std, "mapping": {"surprise": 0.8, "news_2": 0.5, "news_4": 0.3},
+                "integers": {0: 0.8, 2: 0.5, 4: 0.3}}[given]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = decompose_news(m, shock="eps", horizon=horizon, max_lead=4, news_std=news_std)
+        # Only ratios matter, however small the innovations are.
+        scaled = decompose_news(m, shock="eps", horizon=horizon, max_lead=4,
+                                news_std=[1e-9 * value for value in std])
+    rho = float(m._params["rho"])
+    np.testing.assert_allclose(result.variance_shares.loc["z"], _ar1_news_shares(rho, std, horizon), atol=1e-10)
+    np.testing.assert_allclose(scaled.variance_shares, result.variance_shares, atol=1e-12)
+    # The other variables respond linearly, so each share is sigma^2 times the squared responses.
+    squares = np.array([(news_irf(m, "eps", lead=k, horizon=horizon).irf["c"] ** 2).sum() for k in range(5)])
+    weights = np.array(std) ** 2 * squares
+    np.testing.assert_allclose(result.variance_shares.loc["c"], weights / weights.sum(), atol=1e-12)
+    assert result.news_std == tuple(std)
+    assert "Standard deviations (surprise, leads 1..4): 0.8, 0, 0.5, 0, 0.3" in result.summary()
+
+
+def test_news_shares_without_standard_deviations_say_so(rbc_dynare_model: LinearModel):
+    m = rbc_dynare_model
+    rho = float(m._params["rho"])
+    for max_lead in (1, 8):
+        with pytest.warns(UserWarning, match="all have unit variance.*depend on max_lead"):
+            default = decompose_news(m, shock="eps", horizon=40, max_lead=max_lead)
+        np.testing.assert_allclose(default.variance_shares.loc["z"],
+                                   _ar1_news_shares(rho, np.ones(max_lead + 1), 40), atol=1e-10)
+        assert default.news_std is None and "per unit variance" in default.summary()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            equal = decompose_news(m, shock="eps", horizon=40, max_lead=max_lead, news_std=0.3)
+        pd.testing.assert_frame_equal(equal.variance_shares, default.variance_shares)
+    for bad, match in (([1.0, 1.0], "needs 3 values"), ({"news_5": 1.0}, "names 'news_5'"), ({"x": 1.0}, "names 'x'"),
+                       ([0.0, 0.0, 0.0], "not all zero"), ([1.0, -1.0, 0.0], "nonnegative")):
+        with pytest.raises(ValueError, match=match):
+            decompose_news(m, shock="eps", max_lead=2, news_std=bad)
 
 
 def test_decompose_news_variance_shares_sum_to_one(rbc_dynare_model: LinearModel):

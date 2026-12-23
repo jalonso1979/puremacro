@@ -66,14 +66,17 @@ inicial no aparece en esta ecuación:
 ```python
 forward_only = read_mod("var p; model; p=2*p(+1); end;")
 finite_path = forward_only.solve_perfect_foresight(
-    y_init=[0], y_end=[1], periods=4,
+    y_init=[0], y_end=[1], periods=4, check_terminal=False,
 )
 assert finite_path.converged
 np.testing.assert_allclose(finite_path.path.p, [16, 8, 4, 2], atol=1e-10)
 ```
 
 El ejemplo establece una trayectoria finita con el valor terminal suministrado;
-no selecciona una solución económica de horizonte infinito.
+no selecciona una solución económica de horizonte infinito. El precio 1 no es un
+punto de reposo de la ecuación (solo lo es 0), lo que suele delatar un valor
+terminal obsoleto tras un cambio permanente, así que el solucionador lo
+advertiría. Aquí la frontera es intencionada y `check_terminal=False` lo indica.
 
 ## Migrar desde `load_mod` de forma explícita
 

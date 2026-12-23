@@ -12,8 +12,8 @@ Demonstrates the macroeconomic modeling of news and anticipated structural shock
    a) Zero revision for predetermined physical states (a_t = 0 for t < 4).
    b) Immediate forward-looking jump of controls (output gap y_0, inflation pi_0) at announcement.
    c) Exact physical realization of the shock innovation at date t = 4.
-5. Computing the automated forecast error variance decomposition across surprise and news
-   components up to lead H=8 via decompose_news().
+5. Computing the forecast error variance decomposition across surprise and news components
+   up to lead H=8 via decompose_news(), for innovations of equal size.
 6. Plotting multi-lead trajectory comparisons via plot_news_vs_surprise(leads=[0, 2, 4, 8])
    and saving publication-ready figures to output/dsge_news_shocks.png.
 
@@ -36,8 +36,8 @@ Demuestra la modelización macroeconómica de noticias y choques anticipados
    a) Cero revisión en estados físicos predeterminados (a_t = 0 para t < 4).
    b) Salto inmediato en variables de control prospectivas (brecha y_0, inflación pi_0) en t=0.
    c) Realización física exacta de la perturbación en la fecha convenida t = 4.
-5. Descomposición automática de la varianza del error de pronóstico entre componentes sorpresa
-   y noticias hasta anticipación H=8 con decompose_news().
+5. Descomposición de la varianza del error de pronóstico entre la sorpresa y las noticias
+   hasta la anticipación H=8 con decompose_news(), para innovaciones del mismo tamaño.
 6. Comparación gráfica multilead con plot_news_vs_surprise(leads=[0, 2, 4, 8]) y guardado de
    figuras en output/dsge_news_shocks.png.
 
@@ -168,8 +168,11 @@ def main() -> tuple[NewsIRFResult, NewsDecompositionResult]:
     print("\n" + "=" * 80)
     print("FORECAST ERROR VARIANCE DECOMPOSITION: SURPRISE VS NEWS LEADS")
     print("=" * 80)
-    decomp = decompose_news(model, shock="eps_a", horizon=horizon, max_lead=8)
-    print("\nVariance Shares at Horizon H=20 (Rows strictly sum to 1.0000):")
+    # The model declares one standard deviation for eps_a and none for the news.
+    # Equal values compare the propagation of innovations of the same size; put
+    # estimated standard deviations here to measure the importance of news.
+    decomp = decompose_news(model, shock="eps_a", horizon=horizon, max_lead=8, news_std=1.0)
+    print("\nVariance Shares at Horizon H=20, equal innovation variances (rows sum to 1.0000):")
     print(decomp.variance_shares.round(4).to_string())
 
     # Verify unit row sums

@@ -120,6 +120,10 @@ def nk_zlb_model():
         "equations_fn": equations_fn,
         "y_ss": y_ss,
         "variable_names": ["pi", "x", "r"],
+        # The bound relaxes f3, the Taylor rule, where r enters with a minus sign:
+        # at the bound r exceeds the rule, so -f3 = r - rule >= 0. r also enters
+        # f2, so the residual function alone does not identify the equation.
+        "mcp_equations": {"r": (2, -1)},
         "r_target": r_target,
     }
 
@@ -296,6 +300,7 @@ def test_semismooth_newton_mcp_zlb_nk(nk_zlb_model):
         variable_names=v_names,
         mcp=True,
         mcp_bounds={"r": (0.0, None)},
+        mcp_equations=nk_zlb_model["mcp_equations"],
     )
 
     assert isinstance(res_mcp, MCPResult)
@@ -342,6 +347,7 @@ def test_mcp_pinned_rate_forward_guidance(nk_zlb_model):
         variable_names=v_names,
         mcp=True,
         mcp_bounds={"r": (pinned_val, pinned_val)},
+        mcp_equations=nk_zlb_model["mcp_equations"],
     )
 
     assert res_pinned.converged is True
@@ -378,6 +384,7 @@ def test_mcp_never_binding_matches_unconstrained(nk_zlb_model):
         variable_names=v_names,
         mcp=True,
         mcp_bounds={"r": (-5.0, None)},
+        mcp_equations=nk_zlb_model["mcp_equations"],
     )
 
     assert res_mcp.converged is True
@@ -409,6 +416,7 @@ def test_mcp_two_sided_bounds(nk_zlb_model):
         variable_names=v_names,
         mcp=True,
         mcp_bounds={"r": (lb, ub)},
+        mcp_equations=nk_zlb_model["mcp_equations"],
     )
 
     assert res_collar.converged is True
@@ -494,6 +502,7 @@ def test_mcp_result_presentation_methods(nk_zlb_model):
         variable_names=v_names,
         mcp=True,
         mcp_bounds={"r": (0.0, None)},
+        mcp_equations=nk_zlb_model["mcp_equations"],
     )
     assert isinstance(res, MCPResult)
 
@@ -623,6 +632,7 @@ def test_mcp_validation_and_errors(nk_zlb_model):
             max_iter=1,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations=nk_zlb_model["mcp_equations"],
         )
         assert res_fail.converged is False
         assert len(w) >= 1

@@ -1454,6 +1454,9 @@ class LinearModel(SolutionQuality):
         shocks : np.ndarray, optional
             Pre-specified shock innovations of shape ``(periods, n_shocks)``
             or ``(periods + burn, n_shocks)``. If provided, random draws are bypassed.
+            A DataFrame with text columns or a mapping is read by shock name;
+            the paths of a mapping are completed with zeros, up to ``periods``
+            when none is longer and otherwise up to ``periods + burn``.
         sigma : float | Mapping[str, float], optional
             Innovation standard deviations. A scalar applies to every
             shock; a mapping sets them by name (missing shocks get 0).
@@ -1464,8 +1467,10 @@ class LinearModel(SolutionQuality):
             Seed for ``numpy.random.default_rng``.
         burn : int, default 100
             Discarded initial periods.
-        initial_state : np.ndarray, optional
-            Initial state vector of length ``n_states``. Default is zeros.
+        initial_state : np.ndarray, Series or mapping, optional
+            State before the first date, in deviations: an array in the order of
+            ``states`` (or of ``variables``), or values labelled by variable name.
+            Default is zeros.
 
         Returns
         -------
@@ -1477,7 +1482,8 @@ class LinearModel(SolutionQuality):
         self._require_solution("simulate()")
         n_e = len(self.shocks)
         if shocks is not None:
-            shocks_in = np.asarray(shocks, dtype=float)
+            from ._path_inputs import align_shocks, simulated_dates
+            shocks_in = align_shocks(shocks, self.shocks, dates=simulated_dates(shocks, periods, burn))
             if shocks_in.ndim == 1:
                 if n_e == 1:
                     shocks_in = shocks_in.reshape(-1, 1)
@@ -1518,7 +1524,9 @@ class LinearModel(SolutionQuality):
         M_x, M_u = self._reported_loadings()
         out = np.zeros((total, self.n_states + self.n_controls))
         if initial_state is not None:
-            init_arr = np.asarray(initial_state, dtype=float).ravel()
+            from ._path_inputs import align_states
+            named = align_states(initial_state, self.states, self.variables, "initial_state")
+            init_arr = named if named is not None else np.asarray(initial_state, dtype=float).ravel()
             if len(init_arr) == self.n_states:
                 x = init_arr.copy()
             elif len(init_arr) == len(self.variables):
@@ -2412,7 +2420,7 @@ class LinearModel(SolutionQuality):
 
     def perfect_foresight(
         self,
-        periods: int = 100,
+        periods: int | None = None,
         shocks: Any | None = None,
         y_init: np.ndarray | None = None,
         y_end: np.ndarray | None = None,
@@ -2420,7 +2428,12 @@ class LinearModel(SolutionQuality):
         mcp_bounds: Mapping[str | int, tuple[float | None, float | None]] | None = None,
         **kwargs,
     ):
-        """Solve deterministic non-linear perfect foresight path via stacked Newton-Raphson."""
+        """Solve deterministic non-linear perfect foresight path via stacked Newton-Raphson.
+
+        ``periods`` defaults to 100, or to the number of rows of ``shocks`` when
+        there are more; an array with fewer rows needs ``periods``. See
+        :func:`puremacro.dsge.solve_perfect_foresight`.
+        """
         from puremacro.dsge.perfect_foresight import solve_perfect_foresight
 
         return solve_perfect_foresight(
@@ -2445,21 +2458,9 @@ class LinearModel(SolutionQuality):
         """Simulate rolling unanticipated surprise shocks under perfect foresight."""
         from puremacro.dsge.perfect_foresight import simulate_surprise_shocks
 
-        s_input: np.ndarray | Sequence[Any]
-        if isinstance(surprise_shocks, Mapping):
-            max_len = max([len(v) for v in surprise_shocks.values()], default=0)
-            s_arr = np.zeros((max_len, len(self.shocks)))
-            for sh_name, sh_path in surprise_shocks.items():
-                if sh_name in self.shocks:
-                    idx = list(self.shocks).index(sh_name)
-                    s_arr[:len(sh_path), idx] = sh_path
-            s_input = s_arr
-        else:
-            s_input = surprise_shocks
-
         return simulate_surprise_shocks(
             self,
-            surprise_shocks=s_input,
+            surprise_shocks=surprise_shocks,
             horizon=horizon,
             **kwargs,
         )

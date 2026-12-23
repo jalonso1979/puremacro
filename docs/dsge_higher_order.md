@@ -269,38 +269,58 @@ $$\frac{\partial \Phi}{\partial a} = 1 - \frac{a}{\sqrt{a^2 + b^2}}, \quad \frac
 Puremacro assembles the stacked block-tridiagonal Jacobian directly in sparse format, solving the entire non-linear trajectory in $O(T)$ operations with superlinear local convergence.
 
 ```python
-from puremacro.dsge import load_mod, solve_perfect_foresight
+from puremacro.dsge import read_mod, solve_perfect_foresight
 
 MOD_ZLB = """
-var y pi i;
-varexo eps_r;
-parameters beta sigma phi_pi phi_y;
-beta = 0.99; sigma = 1.0; phi_pi = 1.5; phi_y = 0.5;
+var y pi i g;
+varexo eps_g;
+parameters beta sigma kappa phi_pi phi_y rho_g ibar;
+beta = 0.99; sigma = 1.0; kappa = 0.1; phi_pi = 1.5; phi_y = 0.125;
+rho_g = 0.8; ibar = 0.01;
 
 model;
-  y = y(+1) - (1/sigma) * (i - pi(+1));
-  pi = beta * pi(+1) + 0.1 * y;
-  i = max(0, phi_pi * pi + phi_y * y + eps_r);
+  y = y(+1) - (1/sigma) * (i - ibar - pi(+1)) + g;
+  pi = beta * pi(+1) + kappa * y;
+  [name='policy rule', mcp='i > 0'] i = ibar + phi_pi * pi + phi_y * y;
+  g = rho_g * g(-1) + eps_g;
 end;
 
-initval; y = 0; pi = 0; i = 0.02; end;
+initval; y = 0; pi = 0; i = ibar; g = 0; end;
 """
 
-model = load_mod(MOD_ZLB)
+model = read_mod(MOD_ZLB)
 
-# Solve with Semismooth Newton MCP enforcing the Zero Lower Bound
+# Demand falls by 4% at date 1; the bound holds on the tagged policy rule
 res_mcp = solve_perfect_foresight(
     model,
-    periods=100,
-    shocks={"eps_r": [-0.05, -0.03, -0.01]},
+    periods=60,
+    shocks={"eps_g": [-0.04]},
     mcp=True,
-    mcp_bounds={"i": (0.0, np.inf)},
 )
+assert res_mcp.converged and res_mcp.path["i"].min() >= 0.0
+
+# The same shock without the bound: the policy rate goes negative
+free = solve_perfect_foresight(model, periods=60, shocks={"eps_g": [-0.04]})
 
 print(f"Converged in {res_mcp.iterations} iterations.")
-print("Binding ZLB periods:", res_mcp.binding_periods["i"])
-res_mcp.plot(title="NK Deflation Experiment with Active ZLB")
+print("Dates at the bound:", res_mcp.binding_periods["i"])
+print(res_mcp.path["y"].iloc[0], free.path["y"].iloc[0])
+res_mcp.plot(variables=["y", "pi", "i"], title="Demand shock with the lower bound")
 ```
+
+The bound holds for eight periods and the output gap falls by 25 percent at date
+1, against 6 percent when the policy rate can follow the rule. The equation is written without `max(0, ...)`:
+the tag replaces it by the complementarity condition. Load the file with
+`read_mod`, which does not need a linear solution; `load_mod` differentiates the
+model at the steady state and rejects a rule whose kink lies there.
+
+Without tags, give the bounds in Python and name the equation each one relaxes:
+`mcp_bounds={"i": (0.0, None)}, mcp_equations={"i": (2, 1)}` for the third
+equation, whose residual (left minus right side) is nonnegative at the bound.
+Use `None` or an infinite value for an absent bound. Without a tag or
+`mcp_equations` the call raises and lists the candidate equations, because
+relaxing the IS curve instead of the policy rule is a different model. See [variables, equation rows and signs](dsge_transitions.md#complementarity-variables-equation-rows-and-signs).
+`mcp=True` raises when the model has no tags and no bounds are given.
 
 ---
 

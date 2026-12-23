@@ -283,8 +283,11 @@ Los $H$ autovalores aumentados son idénticamente cero, situándose de forma tri
 
 ### 3.4 Descomposición Automática de Varianza
 
-La función `decompose_news` calcula la participación en la varianza del error de pronóstico atribuible a sorpresas frente a noticias:
-$$\text{FEVD}_v(h) = \frac{\sum_{j=0}^h \left( \text{IRF}_{v, \text{sorpresa}}(j) \right)^2}{\text{Var Total}_v(h)} + \sum_{k=1}^H \frac{\sum_{j=0}^h \left( \text{IRF}_{v, \text{noticia-}k}(j) \right)^2}{\text{Var Total}_v(h)} = 1.0000$$
+La función `decompose_news` reparte la varianza del error de pronóstico entre la sorpresa y las noticias de cada anticipación. Si $\sigma_0$ es la desviación estándar de la sorpresa, $\sigma_k$ la de las noticias anunciadas con $k$ períodos de antelación y las respuestas corresponden a innovaciones unitarias, las participaciones son
+$$\frac{\sigma_k^2 \sum_{j=0}^h \left( \text{IRF}_{v, k}(j) \right)^2}{\sum_{i=0}^{H} \sigma_i^2 \sum_{j=0}^h \left( \text{IRF}_{v, i}(j) \right)^2}, \qquad k = 0, 1, \dots, H,$$
+y suman uno entre la sorpresa ($k=0$) y las anticipaciones.
+
+El modelo no declara $\sigma_0, \dots, \sigma_H$, de modo que hay que indicarlas en `news_std`: una secuencia que empieza por la sorpresa o un diccionario como `{"surprise": 0.01, "news_4": 0.006}`, en el que las anticipaciones omitidas valen cero. Sin `news_std`, todas las innovaciones tienen varianza unitaria y la llamada emite una advertencia. Esas participaciones comparan la propagación de innovaciones del mismo tamaño. Dependen de `max_lead` (para una variable exógena AR(1), a horizontes largos, la sorpresa recibe $1/(H+1)$), por lo que no miden la importancia de las noticias.
 
 ### 3.5 Sintaxis Dynare `.mod` para Choques Anticipados
 
@@ -322,8 +325,9 @@ modelo = build_dynare(mod)
 res_news = news_irf(modelo, shock="eps_a", lead=4, horizon=20)
 print(res_news.summary())
 
-# 2. Descomponer varianza entre sorpresas y noticias 1..8
-decomp = decompose_news(modelo, shock="eps_a", horizon=20, max_lead=8)
+# 2. Descomponer la varianza: sorpresa del 1% y noticias a uno y dos años
+decomp = decompose_news(modelo, shock="eps_a", horizon=20, max_lead=8,
+                        news_std={"surprise": 0.010, "news_4": 0.006, "news_8": 0.004})
 print("\nParticipación en la Varianza (suman 1.0):")
 print(decomp.variance_shares.round(4))
 
@@ -347,7 +351,7 @@ fig.savefig("output/dsge_news_shocks.png", bbox_inches="tight")
 | `osr(model, rule_params, weights, ...)` | `puremacro.dsge.policy` | `rule_params`, `weights`, `bounds`, `optimizer="Nelder-Mead"`, `xatol=1e-8`, `fatol=None`, `options=None` | `OSRResult` | Regla simple óptima por minimización sin derivadas de la pérdida incondicional (sección 1.6). |
 | `estimate_dsge_var(model, data, ...)` | `puremacro.dsge.dsge_var` | `model`, `data`, `p=4`, `lamb=None`, `identification="dsge"`, `lambda_grid=None` | `DSGEVARResult` | Estimador y optimizador de hiperparámetros DSGE-VAR (Del Negro & Schorfheide 2004). |
 | `news_irf(model, shock, lead, ...)` | `puremacro.dsge.news` | `model`, `shock`, `lead=0`, `horizon=40`, `size=1.0` | `NewsIRFResult` | Funciones de impulso-respuesta en espacio de estados aumentado para noticias. |
-| `decompose_news(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock=None`, `horizon=40`, `max_lead=8` | `NewsDecompositionResult` | Descomposición automática de varianza entre sorpresas y noticias. |
+| `decompose_news(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock=None`, `horizon=40`, `max_lead=8`, `news_std=None` | `NewsDecompositionResult` | Descomposición de la varianza entre sorpresas y noticias; por unidad de varianza de las innovaciones, con una advertencia, salvo que se indique `news_std`. |
 | `plot_news_vs_surprise(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock`, `leads=(0, 2, 4, 8)`, `variables=None`, `horizon=40` | `tuple[Figure, Any]` | Asistente de visualización comparativa multilead. |
 
 ### 4.2 Estructuras de Datos de Resultados

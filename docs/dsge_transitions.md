@@ -65,23 +65,36 @@ because the argument is named `y_end`. The low-level alias `y_ss` has the same
 role. Bare `.mod` `endval` assignments and explicit terminal steady-state solves
 are distinct operations; see the model guide for command ordering.
 
+A boundary that is not a rest point at the terminal exogenous values determines
+the end of the path. The usual case is a mistake: a permanent change solved with
+the old steady state as `y_end`. The solvers therefore warn, and name the
+variable furthest from rest. They check only when the exogenous path ends in
+zeros or in a repeated row, and only when a lead carries the boundary into the
+path. Pass `check_terminal=False` when the literal boundary is intended.
+
 ### Array and date conventions
 
 | Object | Convention |
 | --- | --- |
-| `y_init`, `y_end` | One physical value per endogenous variable. `solve_transition` also accepts mappings keyed by variable name. |
-| `shocks` | Prefer shape `(T, m)`; row `0` is date `1`. For one shock, a length-`T` vector is also accepted. Zero shocks use shape `(T, 0)`. Values are actual exogenous inputs in the equations, with no automatic logarithm, percentage conversion or standard-deviation scaling. |
+| `y_init`, `y_end` | One physical value per endogenous variable, in declared order. Mappings and labelled Series are read by variable name; unknown or missing names raise. |
+| `shocks` | Prefer shape `(T, m)`; row `0` is date `1`. For one shock, a length-`T` vector is also accepted. Zero shocks use shape `(T, 0)`. Values are actual exogenous inputs in the equations, with no automatic logarithm, percentage conversion or standard-deviation scaling. For a model with declared shocks, a DataFrame or a mapping `{shock: path}` is read by name: unknown names raise, omitted shocks are zero, and so are the dates after a mapping's paths. |
 | `initial_path` | Physical levels, shape `(T, n)`, with no boundary rows. In continuation it initializes the baseline solve; accepted paths warm-start subsequent stages. |
 | Returned `.path` | A DataFrame indexed `1,...,T`, containing interior dates only. Horizon refinement can return more rows than the original shock path. |
 | `terminal_error` | `max(abs(y_T - y_end))`; a descriptive distance, not an extra equilibrium residual or automatic proof of truncation accuracy. |
 
-`solve_transition` derives `T` from the supplied shock path. Do not pass
+`solve_transition` derives `T` from the supplied shock path: the rows of an
+array, or the longest path of a mapping. Do not pass
 `periods`, `n_periods`, `exogenous_path`, `y_ss` or `surprise` to this wrapper;
-they conflict with its explicit experiment. For the lower-level
-`solve_perfect_foresight`, pass `periods=T` explicitly: omitting it does not infer
-the horizon from `shocks`. That lower-level API also accepts a legacy `T+2`-row
-shock array and drops its first/last rows, or truncates other longer arrays.
-Exactly `T` rows avoids that ambiguity.
+they conflict with its explicit experiment. In the lower-level
+`solve_perfect_foresight`, `periods` is the horizon and defaults to 100, or to
+the number of rows of a longer array. A mapping `{shock: path}` is completed with
+zeros up to the horizon. An array must have at least as many rows as the horizon,
+and fewer raise: with 40 rows, pass `periods=40`. The terminal boundary then holds
+after date 40, and a horizon that is too short changes the early dates too.
+Surplus rows are ignored, with a warning when they are not zero. An
+array of `periods+2` rows whose first and last rows are zero is read in an older
+layout, with one boundary row at each end, and warns. If either row is not
+zero, the call raises.
 
 ## Start from a nonlinear model
 
@@ -376,6 +389,12 @@ the extra dates, or a callable `shock_tail(old_T, new_T)` returning the extensio
 The arguments are horizon lengths, not one-based shock dates. No silent
 permanent-versus-transitory interpretation is imposed.
 
+With several shocks, name them in the tail as well: a mapping such as
+`{"e_a": 0.02}`, or the last row of the DataFrame of shocks, `shocks.iloc[-1]`, is
+read by name, and the shocks it leaves out are zero. A list or an array follows
+the order in which the model declares its shocks, whatever the column order of
+`shocks`; the call warns when the two orders differ.
+
 For example, if log productivity satisfies
 \(a_t=\rho a_{t-1}+u_t\), changing `y_end` alone does not hold productivity at
 `a_star`. From `a_0=0`, a permanent level `a_star` beginning at date 1 requires
@@ -404,7 +423,9 @@ assert permanent.horizon_history[-1]["accepted"]
 
 `horizon_history` records old/new horizons, the comparison window, the maximum
 difference, tolerance and acceptance. `terminal_error` can remain positive in a
-valid finite solution and is not used as a replacement for this comparison.
+valid finite solution and is not used as a replacement for this comparison. The
+comparison looks at early dates only: it also accepts a path whose last dates
+approach a stale `y_end`, which the rest-point warning reports.
 
 ## Announcements, surprises and belief revisions
 
@@ -455,9 +476,18 @@ constructed longer calendars if needed.
 
 For repeated one-period surprises, `simulate_surprise_shocks` instead solves a
 fixed rolling horizon, realizes its first date, and repeats. Its default future
-shock baseline is zero. `solve_perfect_foresight(..., surprise=True)` dispatches
-to that rolling experiment. `extended_path` can supply or draw the current
-innovation and likewise sets future innovations to zero. These future paths
+shock baseline is zero. When an exogenous variable has another level at rest,
+such as productivity equal to 1, pass that level in `baseline_shocks`; the plans
+then end at the steady state for the last row of the baseline. The call warns if
+the model declares such a level and no baseline is given.
+`solve_perfect_foresight(..., surprise=True)` dispatches
+to that rolling experiment. Without `periods` it simulates every row of `shocks`
+with plans of 100 dates; `periods` sets the number of dates and the length of the
+plans at the same time. `extended_path` can supply or draw the current
+innovation and likewise sets future innovations to zero (its `order` argument accepts only
+0). It checks the model's steady state at zero exogenous values, and solves for
+it when the model only declares starting values. Write an exogenous variable with
+another level at rest as a parameter plus an innovation. These future paths
 are a certainty-equivalent approximation; nonlinear expectations are not
 obtained merely by substituting a mean innovation into nonlinear equations.
 
@@ -477,7 +507,7 @@ equalities. This is why an active constraint's original equality residual need
 not be zero.
 
 `mcp_bounds` maps variable names or zero-based variable indices to `(lower, upper)`;
-use `None` for an absent bound. `mcp_equations` maps those same keys to a
+use `None` or an infinite value for an absent bound. `mcp_equations` maps those same keys to a
 zero-based residual row or `(row, sign)`. An integer row alone means sign `+1`.
 An explicit mapping must cover exactly the bounded variables, with distinct
 equation rows. Equation order need not match variable order.
@@ -529,10 +559,20 @@ equation and therefore uses `(0, -1)`. The final assertions check physical
 nonnegative gaps and a Fischer–Burmeister residual independently of the
 solver's flag.
 
-Use `mcp=True` to activate supported model tags. Explicit nonempty bounds also
-select the native MCP solver. Without explicit mappings/tags, the older Python
-bound interface retains its loading-based row/sign heuristic; supplying the
-mapping is clearer when equations have economic sign restrictions. This is the
+Use `mcp=True` to activate supported model tags; it raises when the model has
+none and no bounds are given. Explicit nonempty bounds also select the native
+MCP solver.
+
+Each bound relaxes one equation, and the choice is part of the model. A bound on
+a policy rate relaxes the policy rule. A borrowing limit relaxes the Euler
+equation, in which the debt does not even appear, while the budget constraint
+keeps holding. Relaxing another equation gives a path that converges and
+answers a different question. So state the equation, with a tag or with
+`mcp_equations`. A variable may be left out of the mapping, or the whole mapping
+omitted, only when one equation is tagged for the variable, or when a single row
+can be relaxed without leaving another variable undetermined. Otherwise the call raises and lists the candidate rows
+with their signs. The order of the variables plays no role, and
+`solver_diagnostics["mcp_equations"]` records the pairing used. This is the
 native semismooth solver and does not claim equivalence to every Dynare
 complementarity algorithm or option. Both `linear_solver="direct"` and
 `linear_solver="krylov"` support MCP bounds and tags; Krylov updates its active

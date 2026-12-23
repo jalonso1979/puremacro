@@ -16,8 +16,28 @@ import numpy as np
 import pandas as pd
 
 from ._equations import _steady_state_adapter
+from ._path_inputs import (
+    align_path,
+    align_shocks,
+    align_vector,
+    check_shock_columns,
+    model_auxiliaries,
+    normalize_mcp_bounds,
+    resolve_mcp_equations,
+    unpaired_mcp_bounds,
+    warn_if_not_at_rest,
+    _check_names,
+    _text_labels,
+)
 from .build import _Vec
-from .perfect_foresight import PerfectForesightResult, MCPResult, solve_perfect_foresight
+from .perfect_foresight import (
+    MCPResult,
+    PerfectForesightResult,
+    _declared_exogenous,
+    _mcp_from_tags,
+    _mcp_tag_rows,
+    solve_perfect_foresight,
+)
 from .stacked_newton import StackedNewtonError
 
 
@@ -114,9 +134,10 @@ def _positive(value, name, *, integer=False):
 def _metadata(model, y_init, y_end, variable_names):
     names = tuple(variable_names or getattr(model, "variables", ()) or
                   [f"y_{i}" for i in range(len(y_init))])
+    named = names if variable_names or getattr(model, "variables", ()) else None
+    auxiliary = model_auxiliaries(model)
     def vector(values, label):
-        array = np.asarray([values[name] for name in names] if isinstance(values, Mapping) else values,
-                           dtype=float).ravel().copy()
+        array = align_vector(values, named, label, auxiliary).copy()
         if array.size != len(names) or not np.isfinite(array).all():
             raise ValueError(f"{label} must have one finite entry per variable")
         return array
@@ -306,31 +327,71 @@ class _SteadyPreconditionerCache:
         return _ProblemPreconditionerFactory()
 
 
-def _resolve_mcp_specs(names, raw_eval, y_ss, eps0, mcp_bounds, mcp_equations):
-    n = len(names)
+def _shock_path(model, values, label, dates=None):
+    """An exogenous path in the model's shock order, named columns included."""
+    names = getattr(model, "shocks", None)
+    array = align_shocks(values, names, label, reference=_declared_exogenous(model, None), dates=dates)
+    return array if names is None else check_shock_columns(array, tuple(names), label)
+
+
+def _shock_labels(values):
+    """Shock names in the order the caller gave them, or None for an unnamed table."""
+    if isinstance(values, Mapping):
+        return tuple(str(name) for name in values)
+    if isinstance(values, pd.DataFrame):
+        return _text_labels(values.columns)
+    if isinstance(values, pd.Series):
+        # A row of a labelled table; a path of one shock carries dates instead.
+        return _text_labels(values.index)
+    return None
+
+
+def _shock_extension(model, values, dates, width, shocks):
+    """``shock_tail`` for ``dates`` extra dates, in the same shock order as the target path.
+
+    A mapping, a Series labelled by shock and a DataFrame with text columns are
+    read by name, with one value per shock or one per date. Anything else is
+    positional in the declared order; that warns when ``shocks`` was named in
+    another order and the difference matters.
+    """
+    names = getattr(model, "shocks", None)
+    labels = _shock_labels(values)
+    shape = (dates,) if width is None else (dates, width)
+    if names is None and isinstance(values, Mapping):
+        align_shocks(values, None, "shock_tail")
+    if isinstance(values, pd.Series) and labels is None and names is not None and values.name in names:
+        labels, values = (str(values.name),), {str(values.name): values.to_numpy()}
+    try:
+        if labels is not None and names is not None:
+            _check_names(labels, names, "shock_tail", "shock")
+            columns = {name: np.broadcast_to(np.squeeze(np.asarray(values[name], dtype=float)), (dates,))
+                       for name in labels}
+            return _shock_path(model, columns, "shock_tail").reshape(shape)
+        tail = np.broadcast_to(np.asarray(values, dtype=float), shape).copy()
+    except ValueError as exc:
+        if "broadcast" not in str(exc):
+            raise
+        raise ValueError("shock_tail must match each exogenous row, or return the full extension") from exc
+    given = _shock_labels(shocks)
+    if names is not None and given is not None and given != tuple(names) and np.any(tail != 0.0):
+        if set(given) != set(names) or np.any(tail != tail[..., :1]):
+            warnings.warn(
+                f"shock_tail has no shock names, so it is read in the order the model declares, {list(names)}, while "
+                f"shocks was given as {list(given)}. Pass shock_tail as a mapping or a labelled Series.",
+                UserWarning, stacklevel=3)
+    return tail
+
+
+def _resolve_mcp_specs(names, mcp_bounds, mcp_equations):
     specs = []
     if not mcp_bounds:
         return specs
-    B_test = None
-    if mcp_equations is None:
-        B_test = np.zeros((n, n), dtype=float)
-        for j in range(n):
-            yp_c = y_ss.copy()
-            yp_c[j] += 1e-6
-            ym_c = y_ss.copy()
-            ym_c[j] -= 1e-6
-            fp = np.asarray(raw_eval(y_ss, yp_c, y_ss, eps0), dtype=float).ravel()
-            fm = np.asarray(raw_eval(y_ss, ym_c, y_ss, eps0), dtype=float).ravel()
-            B_test[:, j] = (fp - fm) / (2.0 * 1e-6)
     for k, (lo, hi) in mcp_bounds.items():
         v_idx = int(k) if isinstance(k, int) else names.index(str(k))
-        explicit = mcp_equations.get(k) if mcp_equations is not None else None
-        if explicit is not None:
-            e_idx, s_sign = (int(explicit), 1.0) if isinstance(explicit, (int, np.integer)) else (int(explicit[0]), float(explicit[1]))
-        else:
-            assert B_test is not None
-            e_idx = v_idx if abs(B_test[v_idx, v_idx]) > 1e-5 else int(np.argmax(np.abs(B_test[:, v_idx])))
-            s_sign = 1.0 if B_test[e_idx, v_idx] >= 0 else -1.0
+        if lo is None and hi is None:
+            continue
+        explicit = mcp_equations[k]
+        e_idx, s_sign = (int(explicit), 1.0) if isinstance(explicit, (int, np.integer)) else (int(explicit[0]), float(explicit[1]))
         lb_val = None if lo is None else float(lo)
         ub_val = None if hi is None else float(hi)
         if lb_val is not None and ub_val is not None and abs(lb_val - ub_val) < 1e-12:
@@ -339,10 +400,8 @@ def _resolve_mcp_specs(names, raw_eval, y_ss, eps0, mcp_bounds, mcp_equations):
             kind = "LOWER"
         elif lb_val is None and ub_val is not None:
             kind = "UPPER"
-        elif lb_val is not None and ub_val is not None:
-            kind = "TWO_SIDED"
         else:
-            kind = "NONE"
+            kind = "TWO_SIDED"
         specs.append((v_idx, e_idx, s_sign, kind, lb_val, ub_val, str(k)))
     return specs
 
@@ -438,7 +497,10 @@ def solve_transition(
 ) -> TransitionResult:
     """Solve the exact target transition with optional continuation/refinement.
 
-    The shock array defines the initial horizon. Continuation starts at the
+    ``shocks`` defines the initial horizon: the rows of an array or DataFrame, or
+    the longest path of a mapping ``{shock: path}``, whose shorter paths end in
+    zeros. Give the path as many dates as the model needs to settle. DataFrames
+    with text columns and mappings are read by shock name. Continuation starts at the
     stated ``baseline_shocks`` (default zero) and ``baseline_end`` (default
     ``y_init``), verifies that problem, then adaptively approaches the target.
     A failed stage halves its step; only a successful lambda=1 is the target.
@@ -449,6 +511,12 @@ def solve_transition(
 
     Horizon doubling requires an explicit ``shock_tail`` and ``max_periods``;
     no assumption about permanent versus transitory shocks is made silently.
+    ``shock_tail`` is one row repeated over the extra dates, or a function
+    ``shock_tail(old_T, new_T)`` that returns a row or the full extension. A
+    mapping, a Series labelled by shock (such as the last row of a DataFrame of
+    shocks) and a DataFrame are read by name, with zero for the shocks they leave
+    out. A tail without names follows the order in which the model declares its
+    shocks, not the column order of ``shocks``.
     Acceptance uses the maximum absolute change over ``compare_periods``.
 
     ``variable_bounds`` are open economic domains, mapped through log/logit
@@ -466,15 +534,18 @@ def solve_transition(
         raise ValueError("Require 0 < min_step <= initial_step <= 1")
     names, initial, terminal, vector = _metadata(model_or_equations, y_init, y_end, variable_names)
     baseline_terminal = initial.copy() if baseline_end is None else vector(baseline_end, "baseline_end")
-    target = np.asarray(shocks, dtype=float).copy()
+    target = _shock_path(model_or_equations, shocks, "shocks").copy()
     if target.ndim not in (1, 2) or len(target) < 1 or not np.isfinite(target).all():
         raise ValueError("shocks must be a finite one- or two-dimensional path")
     T = len(target)
-    baseline = np.zeros_like(target) if baseline_shocks is None else np.asarray(baseline_shocks, dtype=float).copy()
+    baseline = np.zeros_like(target) if baseline_shocks is None else _shock_path(
+        model_or_equations, baseline_shocks, "baseline_shocks", dates=T).copy()
     if baseline.shape != target.shape or not np.isfinite(baseline).all():
         raise ValueError("baseline_shocks must have the target shock path shape")
     if any(key in solver_options for key in ("periods", "n_periods", "exogenous_path", "y_ss", "surprise")):
         raise ValueError("The explicit shocks/boundaries define this transition; conflicting solver options")
+    if initial_path is not None:
+        initial_path = align_path(initial_path, names, "initial_path")
     if horizon_tolerance is not None:
         horizon_tolerance = _positive(horizon_tolerance, "horizon_tolerance")
     if normalized_horizon_tolerance is not None:
@@ -502,6 +573,10 @@ def solve_transition(
     scales = _scale(equation_scale, names, "equation_scale")
     evaluate = _equations(model_or_equations, names)
     options = dict(solver_options)
+    check_terminal = bool(options.pop("check_terminal", True)) and options.get("terminal_policy") is None
+    options["check_terminal"] = False
+    if options.get("mcp_bounds"):
+        options["mcp_bounds"] = normalize_mcp_bounds(options["mcp_bounds"])
     tolerance = float(options.get("tol", 1e-8))
     _positive(tolerance, "tol")
     cache = _SteadyPreconditionerCache()
@@ -544,7 +619,6 @@ def solve_transition(
         if opts.get("mcp") and opts.get("mcp_bounds") is None:
             # Resolve source tags before replacing the model by a transformed
             # callback; the callback intentionally has no parsing metadata.
-            from .perfect_foresight import _mcp_from_tags
             tag_bounds, tag_equations = _mcp_from_tags(stage_model)
             if not tag_bounds:
                 raise ValueError("mcp=True requires explicit mcp_bounds or supported model MCP tags")
@@ -553,6 +627,12 @@ def solve_transition(
                 opts["mcp_equations"] = tag_equations
         def raw(yp, yc, yl, eps):
             return np.asarray(stage_evaluate(yp, yc, yl, eps, steady_state=boundary))
+        if opts.get("mcp_bounds") and unpaired_mcp_bounds(opts["mcp_bounds"], opts.get("mcp_equations")):
+            # The transformed callback has no equation text, so the pairing is
+            # settled here, once, in the model's own equations and units.
+            options["mcp_equations"] = opts["mcp_equations"] = resolve_mcp_equations(
+                stage_model, raw, names, boundary, exogenous[0], opts["mcp_bounds"],
+                tagged=_mcp_tag_rows(stage_model), stated=opts.get("mcp_equations"), start=initial)
         def transformed(zp, zc, zl, eps):
             values = [coords.decode(z) for z in (zp, zc, zl)]
             if any(not np.isfinite(value).all() or np.any(value.real <= coords.lower)
@@ -623,10 +703,7 @@ def solve_transition(
                     "preconditioner" not in krylov_settings and "time_block" not in krylov_settings):
                 from .stacked_newton import StackedProblem
                 mcp_specs_trans = (
-                    _resolve_mcp_specs(
-                        names, transformed, zend, exogenous[0],
-                        opts.get("mcp_bounds"), opts.get("mcp_equations"),
-                    )
+                    _resolve_mcp_specs(names, opts.get("mcp_bounds"), opts.get("mcp_equations"))
                     if (opts.get("mcp") or opts.get("mcp_bounds")) else None
                 )
                 problem = StackedProblem(
@@ -652,9 +729,7 @@ def solve_transition(
             residuals = evaluate_path(physical)
             if isinstance(numerical, MCPResult):
                 last_scaled = float(numerical.residual_norm)
-                mcp_specs_phys = _resolve_mcp_specs(
-                    names, raw, boundary, exogenous[0], raw_mcp_bounds, opts.get("mcp_equations"),
-                )
+                mcp_specs_phys = _resolve_mcp_specs(names, raw_mcp_bounds, opts.get("mcp_equations"))
                 last_physical, last_mcp_feas, last_mcp_comp, _ = _evaluate_physical_mcp(
                     physical, residuals, mcp_specs_phys, bool(numerical.converged),
                 )
@@ -732,6 +807,20 @@ def solve_transition(
             normalized_horizon_error=last_norm_horizon,
         )
 
+    def boundary_is_stale(exogenous):
+        bounds, rows = options.get("mcp_bounds"), options.get("mcp_equations")
+        if options.get("mcp") and bounds is None:
+            bounds, tag_rows = _mcp_from_tags(model_or_equations)
+            rows = tag_rows if rows is None else rows
+        if bounds and rows is None:
+            return False
+        return warn_if_not_at_rest(
+            lambda yp, yc, yl, eps: evaluate(yp, yc, yl, eps, steady_state=terminal),
+            terminal, exogenous, names, mcp_specs=_resolve_mcp_specs(names, bounds, rows),
+            hint="After a permanent change, solve for the new steady state (model.steady(exo_values=...) or "
+                 "find_steady_state) and pass it as y_end; the horizon comparison does not detect this. ",
+            stacklevel=4)
+
     accepted = None
     if continuation:
         accepted = attempt(baseline, baseline_terminal, initial_path, 0.0)
@@ -757,6 +846,8 @@ def solve_transition(
         accepted = attempt(target, terminal, initial_path, 1.0)
         if accepted is None:
             return result(False, "target_failed")
+    if check_terminal:
+        check_terminal = not boundary_is_stale(target)
     if horizon_tolerance is None and normalized_horizon_tolerance is None:
         return result(True, "target_solved")
     assert max_periods is not None
@@ -766,12 +857,12 @@ def solve_transition(
         new_T = min(2 * T, max_periods)
         if new_T <= T:
             return result(False, "horizon_budget_exhausted")
-        tail = np.asarray(shock_tail(T, new_T) if callable(shock_tail) else shock_tail, dtype=float)
-        try:
-            tail = np.broadcast_to(tail, (new_T - T,) + target.shape[1:]).copy()
-        except ValueError as exc:
-            raise ValueError("shock_tail must match each exogenous row, or return the full extension") from exc
+        tail = _shock_extension(
+            model_or_equations, shock_tail(T, new_T) if callable(shock_tail) else shock_tail, new_T - T,
+            target.shape[1] if target.ndim == 2 else None, shocks)
         target = np.concatenate((target, tail), axis=0)
+        if check_terminal:
+            check_terminal = not boundary_is_stale(target)
         guess = np.vstack((accepted.path.to_numpy(), np.tile(terminal, (new_T - T, 1))))
         trial = attempt(target, terminal, guess, 1.0)
         if trial is None:
@@ -824,7 +915,7 @@ def solve_announced_path(
     previous_date, previous_shocks = 0, None
     for announcement in announcements:
         date = _positive(announcement.date, "announcement date", integer=True)
-        path = np.array(announcement.shocks, dtype=float, copy=True)
+        path = np.array(_shock_path(model_or_equations, announcement.shocks, "announcement shocks"), copy=True)
         if path.ndim not in (1, 2) or not len(path) or not np.isfinite(path).all():
             raise ValueError("Each announcement requires a finite full-calendar shock path")
         if date <= previous_date or date > len(path):
@@ -850,6 +941,8 @@ def solve_announced_path(
         records.append(dict(date=date, converged=plan.converged, residual_norm=plan.residual_norm,
                             terminal=terminal.copy(), shocks=beliefs.copy(),
                             solver_diagnostics=getattr(plan, "solver_diagnostics", {})))
+        if solver_options.get("mcp_bounds") and "mcp_equations" in plan.solver_diagnostics:
+            solver_options["mcp_equations"] = plan.solver_diagnostics["mcp_equations"]
         iterations += plan.iterations
         residual = max(residual, plan.residual_norm)
         if not plan.converged:

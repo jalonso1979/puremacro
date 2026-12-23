@@ -457,7 +457,7 @@ axes[1, 1].legend()
 # What fraction of the forecast-error variance of each variable comes from the surprise component and from each news lead $k \in \{1, 2, 3, 4\}$? `decompose_news` gives the surprise and every lead a **unit innovation variance**, so these shares describe the propagation of equally sized innovations, not an estimate of how important news is in the data.
 
 # %%
-decomp = decompose_news(m_dsge_var, shock="eps_a", max_lead=4, horizon=16)
+decomp = decompose_news(m_dsge_var, shock="eps_a", max_lead=4, horizon=16, news_std=1.0)
 
 print(decomp.summary())
 

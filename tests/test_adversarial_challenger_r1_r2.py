@@ -405,6 +405,9 @@ class TestTask5SemismoothNewtonMCPStressTesting:
             "equations_fn": equations_fn,
             "y_ss": y_ss,
             "variable_names": ["pi", "x", "r"],
+            # The bound relaxes the Taylor rule f3, written "rule - r": the margin
+            # that is nonnegative at the bound is -f3. r also enters f2.
+            "mcp_equations": {"r": (2, -1)},
             "r_target": r_target,
         }
 
@@ -456,6 +459,7 @@ class TestTask5SemismoothNewtonMCPStressTesting:
             variable_names=v_names,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations=nk_model["mcp_equations"],
             tol=1e-10,
         )
 
@@ -493,6 +497,7 @@ class TestTask5SemismoothNewtonMCPStressTesting:
             variable_names=v_names,
             mcp=True,
             mcp_bounds={"r": (pinned_rate, pinned_rate)},
+            mcp_equations=nk_model["mcp_equations"],
             tol=1e-10,
         )
 
@@ -522,6 +527,7 @@ class TestTask5SemismoothNewtonMCPStressTesting:
             variable_names=v_names,
             mcp=True,
             mcp_bounds={"r": (lb, ub)},
+            mcp_equations=nk_model["mcp_equations"],
             tol=1e-10,
         )
 

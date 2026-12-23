@@ -23,7 +23,9 @@ def test_trajectory_preserves_unrelated_optional_callback_argument(solver):
                                y_ss=[0.0], shocks=np.zeros((3, 1)))
     else:
         result = solve_perfect_foresight(residual, periods=3, y_init=[0.0], y_ss=[0.0],
-                                        mcp=solver == "mcp", surprise=solver == "surprise")
+                                        mcp=solver == "mcp",
+                                        mcp_bounds={0: (-10.0, None)} if solver == "mcp" else None,
+                                        surprise=solver == "surprise")
     assert result.converged
     np.testing.assert_allclose(result.path.to_numpy(), 2.0, atol=1e-10)
 

@@ -66,14 +66,17 @@ enter this equation:
 ```python
 forward_only = read_mod("var p; model; p=2*p(+1); end;")
 finite_path = forward_only.solve_perfect_foresight(
-    y_init=[0], y_end=[1], periods=4,
+    y_init=[0], y_end=[1], periods=4, check_terminal=False,
 )
 assert finite_path.converged
 np.testing.assert_allclose(finite_path.path.p, [16, 8, 4, 2], atol=1e-10)
 ```
 
 This example establishes a finite path under the supplied terminal value; it
-does not select an infinite-horizon economic solution.
+does not select an infinite-horizon economic solution. The price 1 is not a rest
+point of the equation (only 0 is), which is the usual sign of a stale terminal
+value after a permanent change, so the solver would warn. Here the boundary is
+intended, and `check_terminal=False` says so.
 
 ## Migrate from `load_mod` deliberately
 

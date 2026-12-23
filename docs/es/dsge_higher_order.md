@@ -269,38 +269,60 @@ $$\frac{\partial \Phi}{\partial a} = 1 - \frac{a}{\sqrt{a^2 + b^2}}, \quad \frac
 Puremacro ensambla el jacobiano apilado en formato disperso de bloques tridiagonales, resolviendo la transición no lineal global con complejidad $O(T)$ y convergencia local superlineal.
 
 ```python
-from puremacro.dsge import load_mod, solve_perfect_foresight
+from puremacro.dsge import read_mod, solve_perfect_foresight
 
 MOD_ZLB = """
-var y pi i;
-varexo eps_r;
-parameters beta sigma phi_pi phi_y;
-beta = 0.99; sigma = 1.0; phi_pi = 1.5; phi_y = 0.5;
+var y pi i g;
+varexo eps_g;
+parameters beta sigma kappa phi_pi phi_y rho_g ibar;
+beta = 0.99; sigma = 1.0; kappa = 0.1; phi_pi = 1.5; phi_y = 0.125;
+rho_g = 0.8; ibar = 0.01;
 
 model;
-  y = y(+1) - (1/sigma) * (i - pi(+1));
-  pi = beta * pi(+1) + 0.1 * y;
-  i = max(0, phi_pi * pi + phi_y * y + eps_r);
+  y = y(+1) - (1/sigma) * (i - ibar - pi(+1)) + g;
+  pi = beta * pi(+1) + kappa * y;
+  [name='policy rule', mcp='i > 0'] i = ibar + phi_pi * pi + phi_y * y;
+  g = rho_g * g(-1) + eps_g;
 end;
 
-initval; y = 0; pi = 0; i = 0.02; end;
+initval; y = 0; pi = 0; i = ibar; g = 0; end;
 """
 
-model = load_mod(MOD_ZLB)
+model = read_mod(MOD_ZLB)
 
-# Solución con Newton semisuave MCP garantizando la cota inferior cero
+# La demanda cae un 4% en la fecha 1; la cota actúa sobre la regla etiquetada
 res_mcp = solve_perfect_foresight(
     model,
-    periods=100,
-    shocks={"eps_r": [-0.05, -0.03, -0.01]},
+    periods=60,
+    shocks={"eps_g": [-0.04]},
     mcp=True,
-    mcp_bounds={"i": (0.0, np.inf)},
 )
+assert res_mcp.converged and res_mcp.path["i"].min() >= 0.0
+
+# El mismo choque sin la cota: la tasa de política se vuelve negativa
+free = solve_perfect_foresight(model, periods=60, shocks={"eps_g": [-0.04]})
 
 print(f"Convergencia en {res_mcp.iterations} iteraciones.")
-print("Períodos con ZLB activa:", res_mcp.binding_periods["i"])
-res_mcp.plot(title="Experimento deflacionario Nuevo Keynesiano con ZLB vinculante")
+print("Fechas en la cota:", res_mcp.binding_periods["i"])
+print(res_mcp.path["y"].iloc[0], free.path["y"].iloc[0])
+res_mcp.plot(variables=["y", "pi", "i"], title="Choque de demanda con la cota inferior")
 ```
+
+La cota se mantiene activa ocho períodos y la brecha del producto cae un 25 por
+ciento en la fecha 1, frente a un 6 por ciento cuando la tasa de política puede
+seguir la regla. La ecuación se escribe sin `max(0, ...)`: la
+etiqueta la sustituye por la condición de complementariedad. Cargue el archivo
+con `read_mod`, que no necesita una solución lineal; `load_mod` deriva el modelo
+en el estado estacionario y rechaza una regla cuyo quiebre está en ese punto.
+
+Sin etiquetas, indique las cotas en Python y la ecuación que relaja cada una:
+`mcp_bounds={"i": (0.0, None)}, mcp_equations={"i": (2, 1)}` para la tercera
+ecuación, cuyo residuo (lado izquierdo menos derecho) es no negativo en la cota.
+Use `None` o un valor infinito para una cota ausente. Sin etiqueta ni
+`mcp_equations`, la llamada genera un error que enumera las ecuaciones
+candidatas, porque relajar la curva IS en lugar de la regla de política es otro
+modelo. Consulte [variables, filas y signos](dsge_transitions.md#complementariedad-variables-filas-y-signos).
+`mcp=True` genera un error si el modelo no tiene etiquetas y no se dan cotas.
 
 ---
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from puremacro.dsge import (
     BlockDAG,
@@ -12,6 +13,7 @@ from puremacro.dsge import (
     estimate_hank_irf_matching,
     estimate_hank_whittle,
     hank_loglik_whittle,
+    solve_hank_nonlinear_transition,
 )
 
 
@@ -110,6 +112,97 @@ def test_het_block_and_solved_block_integration():
     mkt = SimpleBlock("mkt", inputs=("c_hh", "x"), outputs=("mkt",), fn=lambda v, p: {"mkt": v["c_hh"] - v["x"]})
     dag = BlockDAG([solved, hh, mkt], unknowns=("x",), exogenous=("eps",), targets=("mkt",))
     assert len(dag.blocks) == 3
+
+
+@pytest.mark.parametrize("window", [{}, {"max_lag": 0, "max_lead": 0}, {"max_lag": 3}, {"max_lag": 6}])
+def test_simple_block_jacobian_contains_every_lag_and_lead(window):
+    # Annual inflation is the four-quarter mean, so its Jacobian has 1/4 on the
+    # diagonal and on three lags, and every complete row sums to one.
+    T = 8
+    annual = SimpleBlock(
+        "annual", ["pi"], ["pi4"],
+        lambda v, p: {"pi4": (v["pi"] + v["pi"](-1) + v["pi"](-2) + v["pi"](-3)) / 4}, **window)
+    J = annual.jacobian({"pi": 0.0}, {}, T)["pi4"]["pi"]
+    expected = sum(np.eye(T, k=-lag) for lag in range(4)) / 4
+    np.testing.assert_allclose(J, expected, atol=1e-15)
+    np.testing.assert_allclose(J[3:].sum(axis=1), 1.0, atol=1e-15)
+
+
+def test_simple_block_jacobian_matches_differences_of_the_block_itself():
+    T = 9
+
+    def fn(v, p):
+        # The second lead is requested only once the first is above 1.5.
+        far = v["x"](5) if float(np.min(np.asarray(getattr(v["x"](3), "val", v["x"](3))))) > 1.5 else 0.0
+        return {"y": v["x"] * v["z"](-4) + p["a"] * v["x"](3) ** 2 + far}
+
+    block = SimpleBlock("b", ["x", "z"], ["y"], fn)
+    steady, params = {"x": 2.0, "z": 3.0}, {"a": 0.7}
+    J = block.jacobian(steady, params, T)["y"]
+    for name in ("x", "z"):
+        numeric = np.empty((T, T))
+        for column in range(T):
+            sides = []
+            for sign in (1.0, -1.0):
+                paths = {key: np.full(T, value) for key, value in steady.items()}
+                paths[name][column] += sign * 1e-5
+                sides.append(block.evaluate(paths, steady, params, T)["y"])
+            numeric[:, column] = (sides[0] - sides[1]) / 2e-5
+        np.testing.assert_allclose(J[name], numeric, atol=1e-8)
+
+
+def test_nonlinear_transition_solves_the_solved_blocks():
+    # u^2 = x inside the solved block and u = z in the market, so x = z^2.
+    T = 6
+    root = SolvedBlock("root", ["u"], ["res"], SimpleBlock(
+        "inner", ["u", "x"], ["res"], lambda v, p: {"res": v["u"] ** 2 - v["x"]}))
+    market = SimpleBlock("market", ["u", "z"], ["gap"], lambda v, p: {"gap": v["u"] - v["z"]})
+    dag = BlockDAG([root, market], ["x"], ["z"], ["gap"])
+    steady = {"u": 1.0, "x": 1.0, "z": 1.0, "res": 0.0, "gap": 0.0}
+    result = dag.solve_nonlinear_transition(steady, {}, {"z": np.array([0.2, 0.1])}, T=T)
+    assert result.converged
+    np.testing.assert_allclose(result.paths["x"], np.r_[1.44, 1.21, np.ones(T - 2)], atol=1e-9)
+    with pytest.raises(RuntimeError, match="'root' was not solved"):
+        root.evaluate({"x": np.full(T, -1.0)}, steady, {}, T)
+
+
+def _root_dag():
+    root = SolvedBlock("root", ["u"], ["res"], SimpleBlock(
+        "inner", ["u", "x"], ["res"], lambda v, p: {"res": v["u"] ** 2 - v["x"]}))
+    market = SimpleBlock("market", ["u", "z"], ["gap"], lambda v, p: {"gap": v["u"] - v["z"]})
+    return root, BlockDAG([root, market], ["x"], ["z"], ["gap"])
+
+
+@pytest.mark.parametrize("size", [-0.45, -0.5, -0.55, -0.7, -0.9, 3.0])
+@pytest.mark.parametrize("solver", ["dag", "hank"])
+def test_nonlinear_transition_survives_an_infeasible_linear_prediction(size, solver):
+    """x = z^2 in closed form. The linear prediction is 1 + 2*size: negative below -0.5, where u^2 = x has no root."""
+    _, dag = _root_dag()
+    steady = {"u": 1.0, "x": 1.0, "z": 1.0, "res": 0.0, "gap": 0.0}
+    shock = size * 0.8 ** np.arange(6)
+    if solver == "dag":
+        result = dag.solve_nonlinear_transition(steady, {}, {"z": shock}, T=6)
+    else:
+        result = solve_hank_nonlinear_transition(dag, {"z": shock}, steady, horizon=6)
+    assert result.converged
+    np.testing.assert_allclose(result.paths["u"], 1.0 + shock, atol=1e-7)
+    np.testing.assert_allclose(result.paths["x"], (1.0 + shock) ** 2, atol=1e-7)
+
+
+@pytest.mark.parametrize("level", [1e-6, 1e-3, 0.25, 4.0, 400.0])
+def test_solved_block_is_solved_far_from_its_steady_state(level):
+    root, _ = _root_dag()
+    path = np.r_[level, np.ones(3)]
+    solved = root.evaluate({"x": path}, {"u": 1.0, "x": 1.0}, {}, 4)
+    np.testing.assert_allclose(solved["u"], np.sqrt(path), atol=1e-6)
+
+
+def test_dag_rejects_unknown_shocks_and_reports_values_after_the_horizon():
+    dag, steady, params = _build_nk_ssj_dag()[:3]
+    with pytest.raises(ValueError, match="not exogenous in this BlockDAG"):
+        dag.impulse_responses(steady, params, {"eps_typo": np.ones(3)}, T=20)
+    with pytest.warns(UserWarning, match="values after date 19 are ignored"):
+        dag.impulse_responses(steady, params, {"eps_m": np.r_[np.zeros(25), 0.01]}, T=20)
 
 
 def test_whittle_loglik_white_noise_exact_parseval_and_estimation():

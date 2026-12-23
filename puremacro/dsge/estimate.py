@@ -484,7 +484,9 @@ def _make_differentiable_occbin_neg_log_posterior(
 
     n_shocks = len(m_unconstrained.shocks)
     if shock_sequence is not None:
-        sh_seq = np.asarray(shock_sequence, dtype=float)
+        # Names are read, and rows after the horizon reported, once and not at every draw.
+        from puremacro.dsge.occbin import _shock_matrix
+        sh_seq = _shock_matrix(shock_sequence, list(m_unconstrained.shocks), int(H))
     else:
         sh_cols = [s for s in m_unconstrained.shocks if s in data.columns]
         if len(sh_cols) == n_shocks:

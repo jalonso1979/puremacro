@@ -544,6 +544,7 @@ class TestTier1FeatureCoverage:
             shocks=shocks_path,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         
         assert hasattr(res, "path")
@@ -1105,6 +1106,7 @@ class TestTier2BoundaryAndCornerCases:
             shocks=shocks_path,
             mcp=True,
             mcp_bounds={"r": (0.0, 0.0)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         
         r_path = res.path["r"].to_numpy() if "r" in res.path.columns else res.path.iloc[:, 2].to_numpy()
@@ -1125,6 +1127,7 @@ class TestTier2BoundaryAndCornerCases:
             shocks=shocks_path,
             mcp=True,
             mcp_bounds={"r": (-100.0, None)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         
         res_uncons = solve_pf_mcp(
@@ -1151,6 +1154,7 @@ class TestTier2BoundaryAndCornerCases:
             shocks=shocks_path,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         
         r_path = res.path["r"].to_numpy() if "r" in res.path.columns else res.path.iloc[:, 2].to_numpy()
@@ -1488,6 +1492,7 @@ class TestTier3CrossFeatureCombinations:
             shocks=shocks,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         assert hasattr(res, "path")
 
@@ -1591,6 +1596,7 @@ class TestTier4RealWorldScenarios:
             shocks=shocks_zlb,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         
         # With fiscal stimulus at ZLB
@@ -1603,6 +1609,7 @@ class TestTier4RealWorldScenarios:
             shocks=shocks_stim,
             mcp=True,
             mcp_bounds={"r": (0.0, None)},
+            mcp_equations={"r": (2, 1)},  # row 2: r minus its Taylor rule
         )
         
         assert hasattr(res_zlb, "path")

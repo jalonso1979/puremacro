@@ -348,6 +348,16 @@ print("Régimen por período (1 = restringido):", res_occbin.regimes)
 res_occbin.plot()
 ```
 
+Atributos de `OccBinResult`:
+- `path` (también `simulated_path`, y `to_frame()` para obtener una copia): DataFrame con las trayectorias de todas las variables, con las fechas desde 1 como índice.
+- `regimes`: lista con el régimen de cada fecha, 0 para el de referencia y 1 para el restringido; `regime_history` es la misma secuencia como arreglo.
+- `binding_periods`: número de fechas en que la restricción está activa.
+- `converged`, `iterations`: si se verificó la secuencia de regímenes y en cuántas iteraciones. Compruebe `converged` antes de usar la trayectoria.
+- `.plot()`: gráfico de las series con los intervalos restringidos sombreados.
+- `.to_latex()`, `.to_typst()`, `.to_markdown()`: exportación de tablas en varios formatos.
+
+`shock_sequence` tiene una fila por fecha y una columna por choque, en el orden de `shocks`; un DataFrame o un diccionario se lee por nombre de choque. Todas las filas se conocen en la fecha 1. Las filas posteriores a `horizon` se ignoran, con una advertencia si no son nulas.
+
 ---
 
 ### 8. Simulación no lineal y previsión perfecta

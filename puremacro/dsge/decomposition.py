@@ -684,7 +684,8 @@ def compute_shock_decomposition(
     data : pd.DataFrame
         Observed time-series data with column names matching model variables.
     initial_state : np.ndarray, optional
-        Initial state vector x_0 at t=0 (before the t=0 innovation). If None,
+        Initial state vector x_0 at t=0 (before the t=0 innovation), in the order
+        of the model's states or labelled by variable name. If None,
         estimated via the Kalman smoother initialized from the unconditional mean.
     sigma : float | Mapping[str, float] | Sequence[float], optional
         Shock standard deviations. Defaults to the covariance declared with
@@ -766,7 +767,9 @@ def compute_shock_decomposition(
 
     # Set up Kalman smoother initial conditions
     if initial_state is not None:
-        s_0 = np.asarray(initial_state, dtype=float)
+        from ._path_inputs import align_states
+        named = align_states(initial_state, states, variables, "initial_state")
+        s_0 = named if named is not None else np.asarray(initial_state, dtype=float)
         a0 = np.hstack([s_0, np.zeros(n_u)])
         P0 = scipy.linalg.block_diag(1e-15 * np.eye(n_s), Qm)
     else:

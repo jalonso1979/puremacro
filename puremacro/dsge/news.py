@@ -23,6 +23,7 @@ Schmitt-Grohé, S. & Uribe, M. (2012). "What's News in Business Cycles."
 from __future__ import annotations
 
 import copy
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Mapping, Sequence, Tuple
 
@@ -241,6 +242,10 @@ class NewsDecompositionResult:
         Underlying LinearModel.
     dynamic_shares : dict[str, pd.DataFrame] | None, optional
         Per-variable variance shares indexed by horizon 0..horizon.
+    news_std : tuple[float, ...] | None, optional
+        Standard deviations of the surprise and of the news at leads
+        1..max_lead behind the shares. None when they were not given: the shares
+        then compare innovations of equal size and are not variances of the model.
     """
 
     variance_shares: pd.DataFrame
@@ -250,6 +255,7 @@ class NewsDecompositionResult:
     max_lead: int
     model: Any
     dynamic_shares: dict[str, pd.DataFrame] | None = None
+    news_std: tuple[float, ...] | None = None
 
     @property
     def total_news(self) -> pd.Series:
@@ -281,6 +287,10 @@ class NewsDecompositionResult:
         lines = [
             "=" * 78,
             f"News Shock Variance Decomposition: shock='{self.shock}', horizon={self.horizon}, max_lead={self.max_lead}",
+            ("Shares per unit variance of the surprise and of every lead (news_std not given)"
+             if self.news_std is None else
+             "Standard deviations (surprise, leads 1.." + str(self.max_lead) + "): "
+             + ", ".join(f"{value:g}" for value in self.news_std)),
             "-" * 78,
             df_display.round(4).to_string(),
             "=" * 78,
@@ -341,7 +351,8 @@ class NewsDecompositionResult:
         target_ax.set_yticks(y_pos)
         target_ax.set_yticklabels(display_df.index)
         target_ax.set_xlim(0.0, 1.0)
-        target_ax.set_xlabel("Variance Share (Fraction)")
+        target_ax.set_xlabel("Variance Share (Fraction)" if self.news_std is not None else
+                             "Variance Share (Fraction, Unit Innovation Variances)")
         target_ax.set_title(
             f"News Shock Variance Decomposition ({self.shock}, h={self.horizon})",
             fontsize=11,
@@ -682,17 +693,51 @@ def news_irf(
     )
 
 
+def _news_standard_deviations(
+    news_std: float | Sequence[float] | Mapping[Any, float], max_lead: int
+) -> np.ndarray:
+    """Standard deviations of the surprise and of leads ``1..max_lead``."""
+    if isinstance(news_std, Mapping):
+        values = np.zeros(max_lead + 1)
+        for key, value in news_std.items():
+            text = str(key)
+            lead = 0 if text == "surprise" else text.removeprefix("news_")
+            if not str(lead).isdigit() or int(lead) > max_lead:
+                raise ValueError(f"news_std names {key!r}; use 'surprise' or 0, and 'news_k' or k for leads "
+                                 f"k = 1..{max_lead}")
+            values[int(lead)] = float(value)
+    else:
+        values = np.asarray(news_std, dtype=float)
+        if values.ndim == 0:
+            values = np.full(max_lead + 1, float(values))
+    if values.shape != (max_lead + 1,):
+        raise ValueError(f"news_std needs {max_lead + 1} values, the surprise first and then leads 1..{max_lead}; "
+                         f"got shape {values.shape}")
+    if not np.isfinite(values).all() or np.any(values < 0.0) or not np.any(values > 0.0):
+        raise ValueError("news_std must be finite, nonnegative and not all zero")
+    return values
+
+
 def decompose_news(
     model: LinearModel,
     shock: str | None = None,
     horizon: int = 40,
     max_lead: int = 8,
+    *,
+    news_std: float | Sequence[float] | Mapping[Any, float] | None = None,
 ) -> NewsDecompositionResult:
     """Compute forecast error variance decomposition separating surprise from news shocks.
 
     Decomposes the forecast error variance of all variables into contemporaneous
     surprise innovation eta^0 and news innovations eta^1, ..., eta^H.
     Variance shares strictly sum to 1.0 across surprise and all news leads.
+
+    The shares depend on the standard deviations of the surprise and of the news
+    at each lead, which the model does not declare. Give them in ``news_std`` to
+    obtain a variance decomposition. Without them every innovation has unit
+    variance: the shares then compare the propagation of innovations of equal
+    size, fall mechanically for the surprise as ``max_lead`` grows, and say
+    nothing about how important news is. That case warns.
 
     Parameters
     ----------
@@ -705,6 +750,12 @@ def decompose_news(
         Forecast horizon for the variance decomposition.
     max_lead : int, default 8
         Maximum news lead H to decompose (H >= 1).
+    news_std : float, sequence or mapping, optional
+        Innovation standard deviations: ``max_lead + 1`` values (the surprise,
+        then leads 1..max_lead), or a mapping from ``"surprise"`` or 0 and
+        ``"news_k"`` or k, in which omitted components are zero. Only their ratios
+        matter for the shares. A single number states equal standard deviations
+        and gives the default shares without the warning.
 
     Returns
     -------
@@ -731,6 +782,16 @@ def decompose_news(
 
     H = int(max_lead)
     n_vars = len(model.variables)
+    if news_std is None:
+        warnings.warn(
+            f"decompose_news: news_std was not given, so the surprise and leads 1..{H} all have unit variance. "
+            "The shares compare innovations of equal size and depend on max_lead; they do not measure how "
+            "important news is. Pass news_std with the standard deviation of each component.",
+            UserWarning, stacklevel=2)
+        std = np.ones(H + 1)
+    else:
+        std = _news_standard_deviations(news_std, H)
+    weights = (std / std.max()) ** 2
 
     # 1. Compute unit IRF for surprise shock
     irf_surp = news_irf(model, shock=shock_name, lead=0, horizon=horizon, size=1.0).irf
@@ -743,9 +804,10 @@ def decompose_news(
 
     # 3. Dynamic cumulative variance profiles
     # V_{v, k}(h) = sum_{j=0}^h (Y_{v, k}(j))^2
-    cum_surp = (irf_surp.to_numpy() ** 2).cumsum(axis=0)  # shape (horizon+1, n_vars)
+    # times the innovation variance of the component, up to a common factor.
+    cum_surp = weights[0] * (irf_surp.to_numpy() ** 2).cumsum(axis=0)  # shape (horizon+1, n_vars)
     cum_news = [
-        (irf.to_numpy() ** 2).cumsum(axis=0) for irf in irf_news
+        weights[k] * (irf.to_numpy() ** 2).cumsum(axis=0) for k, irf in enumerate(irf_news, start=1)
     ]  # H arrays of shape (horizon+1, n_vars)
 
     cols = ["surprise"] + [f"news_{k}" for k in range(1, H + 1)]
@@ -800,6 +862,7 @@ def decompose_news(
         max_lead=H,
         model=model,
         dynamic_shares=dynamic_shares,
+        news_std=None if news_std is None else tuple(float(value) for value in std),
     )
 
 

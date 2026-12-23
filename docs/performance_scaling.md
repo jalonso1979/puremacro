@@ -7,8 +7,7 @@ matrix-free stacked Newton-Krylov engine. The default `"direct"` retains the
 sparse direct solver. Both use the same model/callable preparation, shock paths,
 initial history, literal or solved terminal conditions, and fixed
 `STEADY_STATE()` reference. `extended_path` forwards the choice at every date;
-surprise-shock simulation also forwards it. MCP with Krylov raises an explicit
-error before numerical evaluation.
+surprise-shock simulation also forwards it. Both backends support MCP bounds.
 
 ```python
 import numpy as np
@@ -29,8 +28,9 @@ print(result.solver_diagnostics["converged_by"])
 
 The Krylov route requires a small residual relative to the terminal Jacobian
 scale **and** a small full Newton direction. The tolerance is `tol`, the step
-tolerance is `1e-10 * max(1, |path|_inf)`, and `dampening` caps the initial line
-search step. A numerical failure warns and returns `converged=False` with its
+tolerance is `1e-10 * max(1, |path|_inf)`, and `dampening` caps the line-search
+step of every iteration (with the direct backend it limits the first steps only
+and then relaxes to one). A numerical failure warns and returns `converged=False` with its
 last path and diagnostics. It never silently changes to the direct backend.
 Invalid inputs and errors from residual callbacks still raise. Inspect
 `solver_diagnostics["linear_history"]` for Krylov status, recomputed linear

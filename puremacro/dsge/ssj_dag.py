@@ -30,6 +30,7 @@ solver in pure NumPy/SciPy:
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
@@ -89,6 +90,102 @@ def _toeplitz_shift_matrix(T: int, lead: int, weight: float) -> np.ndarray:
         idx = np.arange(lag, T)
         mat[idx, idx - lag] = weight
     return mat
+
+
+class _SecantInverse:
+    """The inverse of a steady-state Jacobian, corrected by the changes seen along an iteration.
+
+    Far from the steady state the fixed Jacobian converges slowly or cycles.
+    Broyden's (good) rank-one update needs no further derivative and keeps the
+    steady-state factorization.
+    """
+
+    def __init__(self, jacobian: np.ndarray) -> None:
+        self._factor = scipy.linalg.lu_factor(jacobian)
+        self._updates: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def apply(self, vector: np.ndarray) -> np.ndarray:
+        out = scipy.linalg.lu_solve(self._factor, vector)
+        for left, right in self._updates:
+            out = out + left * float(right @ out)
+        return out
+
+    def update(self, step: np.ndarray, change: np.ndarray) -> None:
+        """Make the inverse map the observed ``change`` in the residual to ``step``."""
+        image = self.apply(change)
+        scale = float(step @ image)
+        if abs(scale) > 1e-10 * float(np.linalg.norm(step) * np.linalg.norm(image)):
+            self._updates.append(((step - image) / scale, step.copy()))
+
+    def reset(self) -> bool:
+        """Return to the steady-state Jacobian; False when nothing had been changed."""
+        changed = bool(self._updates)
+        self._updates.clear()
+        return changed
+
+
+def _descend(
+    residual: Callable[[np.ndarray], tuple[np.ndarray, Any]],
+    point: np.ndarray,
+    gap: np.ndarray,
+    extra: Any,
+    inverse: _SecantInverse,
+    tolerance: Callable[[np.ndarray], float],
+    max_iter: int,
+) -> tuple[np.ndarray, np.ndarray, Any, int]:
+    """Quasi-Newton steps with halving until the largest residual is within ``tolerance``.
+
+    A trial point at which the residual cannot be evaluated counts as a step that
+    is too long. Returns the last point accepted, its residual, whatever else
+    ``residual`` returned there, and the number of iterations.
+    """
+    norm, iterations = float(np.max(np.abs(gap))), 0
+    while norm > tolerance(point) and iterations < max_iter:
+        iterations += 1
+        direction, step, accepted = -inverse.apply(gap), 1.0, False
+        while step >= 1e-6:
+            trial = point + step * direction
+            try:
+                with np.errstate(all="ignore"):
+                    trial_gap, trial_extra = residual(trial)
+                trial_norm = float(np.max(np.abs(trial_gap)))
+            except (ArithmeticError, ValueError, RuntimeError, np.linalg.LinAlgError):
+                trial_norm = float("nan")
+            if np.isfinite(trial_norm) and trial_norm < norm:
+                inverse.update(trial - point, trial_gap - gap)
+                point, gap, extra, norm, accepted = trial, trial_gap, trial_extra, trial_norm, True
+                break
+            step *= 0.5
+        if not accepted and not inverse.reset():
+            break
+    return point, gap, extra, iterations
+
+
+def _feasible_start(
+    residual: Callable[[np.ndarray], tuple[np.ndarray, Any]],
+    guess: np.ndarray,
+    rest: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, Any]:
+    """The first point from ``guess`` towards ``rest`` at which ``residual`` can be evaluated.
+
+    The linear prediction of a large shock can leave the domain of a block, for
+    example with a negative argument of a root, although the model has a solution.
+    """
+    error: Exception | None = None
+    for share in (*0.5 ** np.arange(12), 0.0):
+        point = rest + share * (guess - rest)
+        try:
+            with np.errstate(all="ignore"):
+                gap, extra = residual(point)
+        except (ArithmeticError, ValueError, RuntimeError, np.linalg.LinAlgError) as exc:
+            error = error or exc
+            continue
+        if np.isfinite(gap).all():
+            return point, gap, extra
+    if error is not None:
+        raise error
+    raise RuntimeError("The equations have no finite value at the linear prediction, at the steady state of the "
+                       "unknowns, or in between: the shock may be too large for this model")
 
 
 class _ShiftedVarProxy:
@@ -165,10 +262,10 @@ class SimpleBlock:
         Function `(vars_dict, params_dict) -> outputs_dict`. Inside `fn`, any
         input variable `x = vars_dict["x"]` can be used directly for date `t` or
         called as `x(-1)` / `x(+1)` for lags and leads.
-    max_lag : int, default 2
-        Maximum lag order probed during automatic Toeplitz Jacobian assembly.
-    max_lead : int, default 2
-        Maximum lead order probed during automatic Toeplitz Jacobian assembly.
+    max_lag, max_lead : int, default 2
+        Lags and leads seeded in the first differentiation pass. They do not
+        limit the block: when `fn` asks for a longer shift, the pass is repeated
+        with a window that contains it, so every shift enters the Jacobian.
     """
 
     name: str
@@ -195,6 +292,33 @@ class SimpleBlock:
         object.__setattr__(self, "max_lag", int(max_lag))
         object.__setattr__(self, "max_lead", int(max_lead))
 
+    def _differentiate(
+        self,
+        steady_state: Mapping[str, float],
+        params: Mapping[str, float],
+        shifts: list[int],
+    ) -> tuple[Mapping[str, Any], set[int]]:
+        """Evaluate `fn` on dual numbers seeded at `shifts`; also return the shifts it used."""
+        n_shifts = len(shifts)
+        dual_vec = seed_dual_vector(np.array(
+            [float(steady_state[inp]) for inp in self.inputs for _ in shifts], dtype=np.float64))
+        requested = {0}
+
+        def _make_resolver(offset: int, ss_v: float) -> Callable[[int], Any]:
+            def _resolve(lead: int) -> Any:
+                requested.add(lead)
+                # A shift outside the window has no seed yet; the caller widens it.
+                return dual_vec[offset + shifts.index(lead)] if lead in shifts else ss_v
+
+            return _resolve
+
+        proxies: dict[str, Any] = {}
+        for i, inp in enumerate(self.inputs):
+            offset = i * n_shifts
+            proxies[inp] = _ShiftedVarProxy(
+                dual_vec[offset + shifts.index(0)], _make_resolver(offset, float(steady_state[inp])))
+        return self.fn(proxies, params), requested
+
     def jacobian(
         self,
         steady_state: Mapping[str, float],
@@ -202,36 +326,15 @@ class SimpleBlock:
         T: int,
     ) -> dict[str, dict[str, np.ndarray]]:
         """Assemble exact `(T, T)` Toeplitz sequence-space Jacobians via `DualArray`."""
-        shifts = list(range(-self.max_lag, self.max_lead + 1))
+        first, last = -max(self.max_lag, 0), max(self.max_lead, 0)
+        while True:
+            shifts = list(range(first, last + 1))
+            raw_out, requested = self._differentiate(steady_state, params, shifts)
+            if min(requested) >= first and max(requested) <= last:
+                break
+            first, last = min(first, *requested), max(last, *requested)
         n_shifts = len(shifts)
-        n_in = len(self.inputs)
-        P = n_in * n_shifts
-
-        base_vals = np.array(
-            [float(steady_state[inp]) for inp in self.inputs for _ in shifts],
-            dtype=np.float64,
-        )
-        dual_vec = seed_dual_vector(base_vals)
-
-        var_proxies: dict[str, Any] = {}
-        for i, inp in enumerate(self.inputs):
-            offset = i * n_shifts
-            zero_idx = offset + shifts.index(0)
-
-            def _make_resolver(off: int, ss_v: float):
-                def _resolve(lead: int) -> Any:
-                    if lead in shifts:
-                        return dual_vec[off + shifts.index(lead)]
-                    return ss_v
-
-                return _resolve
-
-            var_proxies[inp] = _ShiftedVarProxy(
-                dual_vec[zero_idx],
-                _make_resolver(offset, float(steady_state[inp])),
-            )
-
-        raw_out = self.fn(var_proxies, params)
+        P = len(self.inputs) * n_shifts
         jac_out: dict[str, dict[str, np.ndarray]] = {out: {} for out in self.outputs}
 
         for out_name in self.outputs:
@@ -426,6 +529,42 @@ class SolvedBlock:
             for c, u_name in enumerate(self.unknowns):
                 out[u_name][inp] = G_x[c * T : (c + 1) * T, :]
         return out
+
+    def evaluate(
+        self,
+        paths: Mapping[str, np.ndarray],
+        steady_state: Mapping[str, float],
+        params: Mapping[str, float],
+        T: int,
+    ) -> dict[str, np.ndarray]:
+        """Solve the nonlinear block for its unknowns along the given input paths.
+
+        Quasi-Newton iteration from the unknowns in `paths` (their steady state
+        when absent), starting with the steady-state Jacobian. Raises
+        `RuntimeError` when the targets cannot be brought to zero.
+        """
+        inner_J = self.inner_block.jacobian(steady_state, params, T)
+        jacobian = np.block([[inner_J[target][name] for name in self.unknowns] for target in self.targets])
+        rest = np.concatenate([np.full(T, float(steady_state[name])) for name in self.unknowns])
+        guess = np.concatenate([
+            np.asarray(paths.get(name, np.full(T, float(steady_state[name]))), dtype=np.float64)
+            for name in self.unknowns])
+
+        def residual(stacked: np.ndarray) -> tuple[np.ndarray, None]:
+            current = {**paths, **dict(zip(self.unknowns, np.split(stacked, len(self.unknowns))))}
+            values = self.inner_block.evaluate(current, steady_state, params, T)
+            return np.concatenate([values[target] for target in self.targets]), None
+
+        point, norm = guess, float("inf")
+        for start in (guess, rest):
+            point, gap, _ = _feasible_start(residual, start, rest)
+            point, gap, _, _ = _descend(residual, point, gap, None, _SecantInverse(jacobian),
+                                        lambda u: 1e-13 * max(1.0, float(np.max(np.abs(u)))), 200)
+            norm = float(np.max(np.abs(gap)))
+            if norm <= 1e-9:
+                return dict(zip(self.unknowns, np.split(point, len(self.unknowns))))
+        raise RuntimeError(f"SolvedBlock {self.name!r} was not solved along these paths: "
+                           f"largest target residual {norm:.3g}")
 
 
 @dataclass(frozen=True)
@@ -637,12 +776,19 @@ class BlockDAG:
         levels: bool = False,
     ) -> SSJDAGResult:
         """Compute linear Sequence-Space impulse responses to arbitrary shock paths `dz`."""
+        unknown = [str(name) for name in shocks if name not in self.exogenous]
+        if unknown:
+            raise ValueError(f"shocks names {unknown}, which are not exogenous in this BlockDAG; "
+                             f"exogenous: {list(self.exogenous)}")
         G_all, H_U, cond_H_U = self.ge_jacobians(steady_state, params, T)
 
         dz_map: dict[str, np.ndarray] = {}
         for z in self.exogenous:
             if z in shocks:
                 arr = np.asarray(shocks[z], dtype=np.float64).ravel()
+                if np.any(arr[T:] != 0.0):
+                    warnings.warn(f"The path of {z!r} has {len(arr)} dates and T={T}: the values after date "
+                                  f"{T - 1} are ignored. Raise T to include them.", UserWarning, stacklevel=2)
                 pad = np.zeros(T, dtype=np.float64)
                 pad[: min(T, len(arr))] = arr[: min(T, len(arr))]
                 dz_map[z] = pad
@@ -686,10 +832,13 @@ class BlockDAG:
         tol: float = 1e-10,
         max_iter: int = 50,
     ) -> SSJDAGResult:
-        """Solve nonlinear transition paths along the DAG using $H_U^{-1}$ quasi-Newton iteration."""
+        """Solve nonlinear transition paths along the DAG by quasi-Newton iteration from $H_U^{-1}$.
+
+        The iteration starts at the linear response, or closer to the steady state
+        when a block has no value there, and updates the inverse Jacobian with the
+        changes it observes. Check `converged` before using the paths.
+        """
         G_all, H_U, cond_H_U = self.ge_jacobians(steady_state, params, T)
-        lu, piv = scipy.linalg.lu_factor(H_U)
-        n_u = len(self.unknowns)
 
         paths: dict[str, np.ndarray] = {
             k: np.full(T, float(v), dtype=np.float64) for k, v in steady_state.items()
@@ -699,47 +848,22 @@ class BlockDAG:
         for col in lin_res.paths.columns:
             paths[col] = lin_res.paths[col].to_numpy().copy()
 
-        u_vec = np.concatenate([paths[u] for u in self.unknowns])
-
         def _eval_dag(u_flat: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
             cur = dict(paths)
             for c, u_name in enumerate(self.unknowns):
                 cur[u_name] = u_flat[c * T : (c + 1) * T]
             for blk in self.blocks:
-                if isinstance(blk, (SimpleBlock, HetBlock)):
-                    cur.update(blk.evaluate(cur, steady_state, params, T))
+                cur.update(blk.evaluate(cur, steady_state, params, T))
             h_flat = np.concatenate([cur[t] for t in self.targets])
             return h_flat, cur
 
-        h_vec, cur_paths = _eval_dag(u_vec)
+        u_vec, h_vec, cur_paths = _feasible_start(
+            _eval_dag, np.concatenate([paths[u] for u in self.unknowns]),
+            np.concatenate([np.full(T, float(steady_state[u])) for u in self.unknowns]))
+        u_vec, h_vec, cur_paths, it = _descend(
+            _eval_dag, u_vec, h_vec, cur_paths, _SecantInverse(H_U), lambda u: tol, max_iter)
         res_norm = float(np.max(np.abs(h_vec)))
-        it = 0
         converged = res_norm <= tol
-
-        while not converged and it < max_iter:
-            it += 1
-            du = -scipy.linalg.lu_solve((lu, piv), h_vec)
-            step = 1.0
-            accepted = False
-            while step >= 1e-6:
-                u_trial = u_vec + step * du
-                try:
-                    h_trial, cur_trial = _eval_dag(u_trial)
-                    norm_trial = float(np.max(np.abs(h_trial)))
-                    if np.isfinite(norm_trial) and norm_trial < res_norm:
-                        u_vec = u_trial
-                        h_vec = h_trial
-                        cur_paths = cur_trial
-                        res_norm = norm_trial
-                        accepted = True
-                        break
-                except Exception:
-                    pass
-                step *= 0.5
-            if not accepted:
-                break
-            if res_norm <= tol:
-                converged = True
 
         df = pd.DataFrame(cur_paths, index=pd.RangeIndex(0, T, name="t"))
         return SSJDAGResult(

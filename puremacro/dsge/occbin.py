@@ -90,6 +90,7 @@ import pandas as pd
 import scipy.linalg
 
 from puremacro.dsge._equations import _steady_state_adapter
+from puremacro.dsge._path_inputs import align_shocks
 from puremacro.dsge.build import LinearModel, _Vec, _CSTEP, _FDSTEP
 
 
@@ -1095,6 +1096,35 @@ def _constrained_regime_at(m_k: Any, ref_m: Any, par_dict: Mapping[str, float],
     )
 
 
+def _shock_matrix(shock_sequence: Any, shocks: Sequence[str], horizon: int) -> np.ndarray:
+    """The shock sequence as a ``horizon`` by shocks array.
+
+    A vector is the date-1 innovation of every shock. A DataFrame with text
+    columns, a mapping and a Series labelled by shock are read by name. Shorter
+    sequences end in zeros; rows after ``horizon`` are ignored, with a warning
+    when they are not zero.
+    """
+    if isinstance(shock_sequence, pd.Series):
+        labelled = all(isinstance(name, str) for name in shock_sequence.index)
+        shock_sequence = shock_sequence.to_dict() if labelled else shock_sequence.to_numpy()
+    values = align_shocks(shock_sequence, shocks, "shock_sequence")
+    if values.ndim == 1:
+        if len(values) != len(shocks):
+            raise ValueError(f"1D shock sequence has length {len(values)}, expected {len(shocks)} shocks: {shocks}")
+        values = values.reshape(1, -1)
+    elif values.ndim != 2:
+        raise ValueError("shock_sequence must be 1D or 2D array")
+    if values.shape[1] != len(shocks):
+        raise ValueError(f"shock sequence columns {values.shape[1]} != model shocks {len(shocks)}")
+    if np.any(values[horizon:] != 0.0):
+        warnings.warn(
+            f"shock_sequence has {len(values)} rows for a horizon of {horizon}: the shocks after date {horizon} "
+            "are ignored. Raise horizon to include them.", UserWarning, stacklevel=_stacklevel_outside_module())
+    out = np.zeros((horizon, len(shocks)))
+    out[:min(len(values), horizon)] = values[:horizon]
+    return out
+
+
 def _safe_solve(A: np.ndarray, B: np.ndarray) -> np.ndarray:
     """Solve A X = B safely with fallback to least squares if singular."""
     try:
@@ -1388,23 +1418,9 @@ def solve_occbin(
     )
 
     n_vars = len(variables)
-    n_shocks = len(shocks)
 
     # Standardize shock sequence to shape (horizon, n_shocks)
-    sh_arr = np.asarray(shock_sequence, dtype=float)
-    if sh_arr.ndim == 1:
-        if len(sh_arr) != n_shocks:
-            raise ValueError(f"1D shock sequence has length {len(sh_arr)}, expected {n_shocks} shocks: {shocks}")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[0, :] = sh_arr
-    elif sh_arr.ndim == 2:
-        n_rows, n_cols = sh_arr.shape
-        if n_cols != n_shocks:
-            raise ValueError(f"shock sequence columns {n_cols} != model shocks {n_shocks}")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[: min(n_rows, horizon), :] = sh_arr[: min(n_rows, horizon), :]
-    else:
-        raise ValueError("shock_sequence must be 1D or 2D array")
+    shocks_mat = _shock_matrix(shock_sequence, shocks, horizon)
 
     # 2. Reference-regime decision rule X_t = P_0 X_{t-1}, used to seed the
     #    backward recursion at t = horizon + 1.
@@ -1724,23 +1740,9 @@ def solve_differentiable_occbin(
     )
 
     n_vars = len(variables)
-    n_shocks = len(shocks)
 
     # Standardize shock sequence to shape (horizon, n_shocks)
-    sh_arr = np.asarray(shock_sequence, dtype=float)
-    if sh_arr.ndim == 1:
-        if len(sh_arr) != n_shocks:
-            raise ValueError(f"1D shock sequence has length {len(sh_arr)}, expected {n_shocks} shocks: {shocks}")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[0, :] = sh_arr
-    elif sh_arr.ndim == 2:
-        n_rows, n_cols = sh_arr.shape
-        if n_cols != n_shocks:
-            raise ValueError(f"shock sequence columns {n_cols} != model shocks {n_shocks}")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[: min(n_rows, horizon), :] = sh_arr[: min(n_rows, horizon), :]
-    else:
-        raise ValueError("shock_sequence must be 1D or 2D array")
+    shocks_mat = _shock_matrix(shock_sequence, shocks, horizon)
 
     # 2. Reference-regime decision rule X_t = P_0 X_{t-1}
     dr = reference_model.decision_rules() if hasattr(reference_model, "decision_rules") else None
@@ -2319,7 +2321,6 @@ def solve_multiconstraint_occbin(
     ref_matrices = _extract_model_matrices(m_unconstrained)
     A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, variables, shocks = ref_matrices
     n_vars = len(variables)
-    n_shocks = len(shocks)
 
     # Standardize m_constrained_dict
     if isinstance(m_constrained_dict, Mapping):
@@ -2358,20 +2359,7 @@ def solve_multiconstraint_occbin(
     regime_matrices = _build_multi_regime_matrices(ref_matrices, constraint_info)
 
     # Standardize shock sequence
-    sh_arr = np.asarray(shock_seq, dtype=float)
-    if sh_arr.ndim == 1:
-        if len(sh_arr) != n_shocks:
-            raise ValueError(f"1D shock sequence has length {len(sh_arr)}, expected {n_shocks}: {shocks}")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[0, :] = sh_arr
-    elif sh_arr.ndim == 2:
-        n_rows, n_cols = sh_arr.shape
-        if n_cols != n_shocks:
-            raise ValueError(f"shock sequence columns {n_cols} != model shocks {n_shocks}")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[: min(n_rows, horizon), :] = sh_arr[: min(n_rows, horizon), :]
-    else:
-        raise ValueError("shock_seq must be 1D or 2D array")
+    shocks_mat = _shock_matrix(shock_seq, shocks, horizon)
 
     # Reference decision rule
     dr = m_unconstrained.decision_rules()
@@ -3055,24 +3043,10 @@ def solve_pruned_occbin(
         constrained_model, ref_model=reference_model
     )
     n_vars = len(variables)
-    n_shocks = len(shocks)
 
-    sh_arr = np.asarray(shock_sequence, dtype=float)
-    if not np.all(np.isfinite(sh_arr)):
+    shocks_mat = _shock_matrix(shock_sequence, shocks, horizon)
+    if not np.all(np.isfinite(shocks_mat)):
         raise ValueError("shock_sequence must contain finite values")
-    if sh_arr.ndim == 1:
-        if len(sh_arr) != n_shocks:
-            raise ValueError(f"1D shock sequence has length {len(sh_arr)}, expected {n_shocks} shocks")
-        shocks_mat = np.zeros((horizon, n_shocks))
-        shocks_mat[0, :] = sh_arr
-    elif sh_arr.ndim == 2:
-        shocks_mat = np.zeros((horizon, n_shocks))
-        n_rows, n_cols = sh_arr.shape
-        if n_cols != n_shocks:
-            raise ValueError(f"shock sequence columns {n_cols} != model shocks {n_shocks}")
-        shocks_mat[: min(n_rows, horizon), :] = sh_arr[: min(n_rows, horizon), :]
-    else:
-        raise ValueError("shock_sequence must be 1D or 2D array")
 
     _resolve_switching_row(
         (A_p_0, A_0_0, A_m_0, B_u_0, c_0),

@@ -457,7 +457,7 @@ axes[1, 1].legend()
 # ¿Qué proporción de la varianza del error de pronóstico de cada variable proviene de la sorpresa y de cada anticipación $k \in \{1, 2, 3, 4\}$? `decompose_news` asigna **varianza unitaria de innovación** tanto a la sorpresa como a cada anticipación. Las participaciones describen la propagación de innovaciones del mismo tamaño, no una estimación de la importancia de las noticias en los datos.
 
 # %%
-decomp = decompose_news(m_dsge_var, shock="eps_a", max_lead=4, horizon=16)
+decomp = decompose_news(m_dsge_var, shock="eps_a", max_lead=4, horizon=16, news_std=1.0)
 
 print(decomp.summary())
 

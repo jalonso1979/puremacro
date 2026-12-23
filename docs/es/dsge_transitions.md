@@ -67,23 +67,38 @@ cumple la misma función. Una asignación `.mod` `endval` y una resolución
 explícita del estado estacionario terminal son operaciones distintas; consulte
 la guía del modelo para el orden de comandos.
 
+Una frontera que no es un punto de reposo con los valores exógenos terminales
+determina el final de la trayectoria. El caso habitual es un error: resolver un
+cambio permanente con el estado estacionario anterior como `y_end`. Por eso los
+solucionadores lo advierten e indican la variable más alejada del reposo. La
+comprobación se hace solo si la trayectoria exógena termina en ceros o en una
+fila repetida, y solo si algún adelanto transmite la frontera a la trayectoria.
+Indique `check_terminal=False` cuando la frontera literal sea intencionada.
+
 ### Convenciones de arreglos y fechas
 
 | Objeto | Convención |
 | --- | --- |
-| `y_init`, `y_end` | Un valor físico por variable endógena. `solve_transition` también acepta diccionarios por nombre de variable. |
-| `shocks` | Se recomienda forma `(T, m)`; la fila `0` corresponde a la fecha `1`. Para un choque se acepta un vector de longitud `T`. Sin choques se usa `(T, 0)`. Son entradas exógenas efectivas de las ecuaciones, sin logaritmos, conversiones porcentuales ni escalamiento por desviación estándar automáticos. |
+| `y_init`, `y_end` | Un valor físico por variable endógena, en el orden declarado. Los diccionarios y las Series etiquetadas se leen por nombre de variable; los nombres desconocidos o ausentes generan un error. |
+| `shocks` | Se recomienda forma `(T, m)`; la fila `0` corresponde a la fecha `1`. Para un choque se acepta un vector de longitud `T`. Sin choques se usa `(T, 0)`. Son entradas exógenas efectivas de las ecuaciones, sin logaritmos, conversiones porcentuales ni escalamiento por desviación estándar automáticos. En un modelo con choques declarados, un DataFrame o un diccionario `{choque: trayectoria}` se lee por nombre: los nombres desconocidos generan un error y los choques omitidos valen cero, al igual que las fechas posteriores a las trayectorias de un diccionario. |
 | `initial_path` | Niveles físicos de forma `(T, n)`, sin filas de frontera. En continuación inicializa la resolución de la base; las trayectorias aceptadas inicializan las etapas siguientes. |
 | `.path` devuelta | DataFrame con índice `1,...,T`, solo fechas interiores. El refinamiento puede devolver más filas que la trayectoria original de choques. |
 | `terminal_error` | `max(abs(y_T - y_end))`; distancia descriptiva, no un residuo adicional de equilibrio ni una prueba automática de precisión del truncamiento. |
 
-`solve_transition` obtiene `T` de la trayectoria de choques. No pase `periods`,
+`solve_transition` obtiene `T` de la trayectoria de choques: las filas de un
+arreglo o la trayectoria más larga de un diccionario. No pase `periods`,
 `n_periods`, `exogenous_path`, `y_ss` ni `surprise` a esta interfaz: entran en
 conflicto con su experimento explícito. En la interfaz de menor nivel
-`solve_perfect_foresight`, indique `periods=T`: omitirlo no deduce el horizonte
-de `shocks`. Esa API también admite un arreglo heredado de `T+2` filas y
-descarta la primera y la última, o trunca otros arreglos más largos.
-Exactamente `T` filas evita esa ambigüedad.
+`solve_perfect_foresight`, `periods` es el horizonte y vale 100 por defecto, o el
+número de filas de un arreglo más largo. Un diccionario `{choque: trayectoria}`
+se completa con ceros hasta el horizonte. Un arreglo debe tener al menos tantas
+filas como el horizonte; con menos se genera un error. Si tiene 40 filas, indique
+`periods=40`. La frontera terminal se cumple entonces después de la fecha 40, y
+un horizonte demasiado corto altera también las primeras fechas. Las filas
+sobrantes se ignoran, con una advertencia si no son nulas. Un arreglo de `periods+2` filas cuya primera y
+última fila son nulas se lee con un formato anterior, con una fila de frontera
+en cada extremo, y emite una advertencia. Si alguna de las dos no es nula, la
+llamada genera un error.
 
 ## Comenzar con un modelo no lineal
 
@@ -391,6 +406,12 @@ extensión. Sus argumentos son longitudes de horizonte, no fechas de choques
 contadas desde uno. No se impone silenciosamente una interpretación permanente
 o transitoria.
 
+Si hay varios choques, nómbrelos también en la cola: un diccionario como
+`{"e_a": 0.02}`, o la última fila del DataFrame de choques, `shocks.iloc[-1]`, se
+lee por nombre, y los choques que no aparecen valen cero. Una lista o un arreglo
+siguen el orden en que el modelo declara sus choques, sea cual sea el orden de
+las columnas de `shocks`; la llamada lo advierte cuando ambos órdenes difieren.
+
 Por ejemplo, si la productividad logarítmica satisface
 \(a_t=\rho a_{t-1}+u_t\), cambiar solo `y_end` no mantiene la productividad
 en `a_star`. Desde `a_0=0`, un nivel permanente `a_star` que comienza en la
@@ -419,7 +440,9 @@ assert permanent.horizon_history[-1]["accepted"]
 
 `horizon_history` registra los horizontes anterior/nuevo, la ventana, diferencia
 máxima, tolerancia y aceptación. `terminal_error` puede ser positivo en una
-solución finita válida y no sustituye esta comparación.
+solución finita válida y no sustituye esta comparación. La comparación mira solo
+las primeras fechas: también acepta una trayectoria cuyo final se acerca a un
+`y_end` obsoleto, caso que señala la advertencia sobre el punto de reposo.
 
 ## Anuncios, sorpresas y revisiones de creencias
 
@@ -473,10 +496,19 @@ más largos construidos explícitamente.
 
 Para sorpresas repetidas de un periodo, `simulate_surprise_shocks` resuelve
 en cambio un horizonte móvil fijo, realiza la primera fecha y repite. Su base
-predeterminada de choques futuros es cero.
-`solve_perfect_foresight(..., surprise=True)` utiliza ese experimento móvil.
+predeterminada de choques futuros es cero. Si una variable exógena tiene otro
+nivel en reposo, como una productividad igual a 1, indíquelo en
+`baseline_shocks`; los planes terminan entonces en el estado estacionario que
+corresponde a la última fila de esa base. La llamada emite una advertencia si el
+modelo declara un nivel así y no se indica la base.
+`solve_perfect_foresight(..., surprise=True)` utiliza ese experimento móvil. Sin
+`periods` simula todas las filas de `shocks` con planes de 100 fechas; `periods`
+fija a la vez el número de fechas y la longitud de los planes.
 `extended_path` puede recibir o generar la innovación actual y también fija
-las futuras en cero. Esas trayectorias son una aproximación de equivalencia
+las futuras en cero (su argumento `order` solo admite 0). Comprueba el estado
+estacionario del modelo con valores exógenos nulos y lo calcula cuando este solo
+declara valores iniciales. Escriba una variable exógena con otro nivel en reposo
+como un parámetro más una innovación. Esas trayectorias son una aproximación de equivalencia
 cierta; sustituir la innovación media en ecuaciones no lineales no calcula por
 sí solo las expectativas no lineales.
 
@@ -496,7 +528,7 @@ el residuo de la igualdad original no tiene por qué anularse con una restricci�
 activa.
 
 `mcp_bounds` asigna nombres o índices de variable desde cero a `(lower, upper)`;
-`None` indica una cota ausente. `mcp_equations` asigna las mismas claves a una
+`None` o un valor infinito indica una cota ausente. `mcp_equations` asigna las mismas claves a una
 fila de residuo desde cero o a `(row, sign)`. Una fila entera sola significa
 signo `+1`. La asignación explícita debe cubrir exactamente las variables
 acotadas, con filas distintas. Los órdenes de ecuaciones y variables pueden diferir.
@@ -548,11 +580,22 @@ ecuación deliberadamente y por eso usa `(0, -1)`. Las comprobaciones finales
 verifican brechas físicas no negativas y un residuo Fischer–Burmeister
 independientemente de la bandera del solucionador.
 
-Use `mcp=True` para activar las etiquetas admitidas. Cotas explícitas no vacías
-también seleccionan MCP nativo. Sin asignaciones/etiquetas explícitas, la
-interfaz Python anterior conserva su heurística de cargas para fila/signo;
-especificar la asignación aclara las restricciones económicas de signo.
-Se utiliza el solucionador semisuave nativo, sin afirmar equivalencia con
+Use `mcp=True` para activar las etiquetas admitidas; genera un error si el modelo
+no tiene ninguna y no se dan cotas. Cotas explícitas no vacías también
+seleccionan MCP nativo.
+
+Cada cota relaja una ecuación, y esa elección forma parte del modelo. La cota de
+una tasa de política relaja la regla de política. Un límite de endeudamiento
+relaja la ecuación de Euler, en la que la deuda ni siquiera aparece, mientras la
+restricción presupuestaria sigue cumpliéndose. Relajar otra ecuación produce una
+trayectoria que converge y responde a una pregunta distinta. Por eso hay que
+indicar la ecuación, con una etiqueta o con `mcp_equations`. Una variable solo
+puede faltar en la asignación, u omitirse esta por completo, cuando hay una
+ecuación etiquetada para la variable, o cuando una única fila puede relajarse sin
+dejar indeterminada otra variable. En los demás
+casos la llamada genera un error que enumera las filas candidatas con sus
+signos. El orden de las variables no interviene, y
+`solver_diagnostics["mcp_equations"]` registra la asociación utilizada. Se utiliza el solucionador semisuave nativo, sin afirmar equivalencia con
 todos los algoritmos u opciones de complementariedad de Dynare. Tanto
 `linear_solver="direct"` como `linear_solver="krylov"` admiten cotas y etiquetas
 MCP; Krylov actualiza su proyección por filas activas y el precondicionador

@@ -7,8 +7,8 @@ de Newton-Krylov apilado sin matriz explícita. El valor predeterminado `"direct
 conserva el solucionador disperso directo. Ambos comparten la preparación del
 modelo, los choques, la historia inicial, las condiciones terminales literales
 o resueltas y la referencia fija de `STEADY_STATE()`. `extended_path` transmite
-la selección en cada fecha; la simulación de choques sorpresa también. MCP con
-Krylov genera un error explícito antes de evaluar el modelo numéricamente.
+la selección en cada fecha; la simulación de choques sorpresa también. Ambos
+motores admiten cotas MCP.
 
 ```python
 import numpy as np
@@ -29,8 +29,9 @@ print(result.solver_diagnostics["converged_by"])
 
 Krylov exige un residuo pequeño respecto a la escala del Jacobiano terminal
 **y** una dirección completa de Newton pequeña. La tolerancia es `tol`; la del
-paso es `1e-10 * max(1, |path|_inf)`. `dampening` limita el paso inicial de la
-búsqueda. Un fallo numérico emite una advertencia y devuelve `converged=False`
+paso es `1e-10 * max(1, |path|_inf)`. `dampening` limita el paso de búsqueda en
+todas las iteraciones (con el motor directo limita solo los primeros pasos y
+después aumenta hasta uno). Un fallo numérico emite una advertencia y devuelve `converged=False`
 con la última trayectoria y los diagnósticos. Nunca cambia silenciosamente al
 motor directo. Las entradas inválidas y los errores de las funciones de residuos
 siguen generando excepciones. `solver_diagnostics["linear_history"]` muestra el

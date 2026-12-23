@@ -25,7 +25,7 @@ import pandas as pd
 import scipy.linalg
 
 from puremacro.dsge._gradients import solve_sylvester_generalized, sylvester_order2_tangent
-from puremacro.dsge.ssj_dag import BlockDAG, HetBlock, SimpleBlock
+from puremacro.dsge.ssj_dag import BlockDAG, HetBlock, SimpleBlock, _feasible_start
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 if TYPE_CHECKING:
@@ -540,7 +540,10 @@ def solve_hank_nonlinear_transition(
         Supplied equations, or the reduced demonstration when None. The default
         uses prescribed MPC and constraint-fraction formulas, not household EGM.
     shocks : Mapping or Sequence, optional
-        Exogenous shock sequence or dictionary mapping shock names to sequences.
+        Exogenous shock sequence or dictionary mapping shock names to sequences,
+        as deviations from the steady state of each exogenous variable. Shorter
+        sequences end in zeros; nonzero values after the horizon warn. When
+        omitted, a shock of 0.01 that decays by 30 percent per period.
     steady_state : Mapping, optional
         Steady-state variable values.
     params : Mapping, optional
@@ -558,7 +561,11 @@ def solve_hank_nonlinear_transition(
     backtracking : bool, default True
         Whether to employ monotonic Armijo backtracking line search.
     shock_var : str, default 'r'
-        Default shock variable name when `shocks` is passed as a 1D sequence.
+        Exogenous variable that receives `shocks` when it is a 1D sequence, or
+        the default shock when it is omitted. If the model has no exogenous
+        variable 'r', the first one is used ('eps_m', the policy shock, in the
+        demonstration), with a warning when `shocks` was given. The result states
+        it in `shock_var`. Any other name must be exogenous in the model.
 
     Returns
     -------
@@ -597,7 +604,21 @@ def solve_hank_nonlinear_transition(
     # Process exogenous shock paths
     shock_dict: dict[str, np.ndarray] = {}
     shock_impact = 0.0
+    if not isinstance(raw_shocks, Mapping) and shock_var not in dag.exogenous:
+        if shock_var != "r" or not dag.exogenous:
+            raise ValueError(f"shock_var {shock_var!r} is not exogenous in this model; "
+                             f"exogenous: {list(dag.exogenous)}")
+        shock_var = dag.exogenous[0]
+        if raw_shocks is not None:
+            warnings.warn(f"The model has no exogenous variable 'r': the shock path is applied to {shock_var!r}. "
+                          f"Pass shock_var={shock_var!r} to state it.", UserWarning, stacklevel=2)
     effective_shock_var = shock_var
+    for name, values in (raw_shocks if isinstance(raw_shocks, Mapping) else {shock_var: raw_shocks}).items():
+        late = np.zeros(0) if values is None else np.asarray(values, dtype=np.float64).ravel()[sim_T:]
+        if np.any(late != 0.0):
+            warnings.warn(f"The path of {str(name)!r} has {sim_T + len(late)} dates and the horizon is {sim_T}: the "
+                          f"values after date {sim_T - 1} are ignored. Raise horizon to include them.",
+                          UserWarning, stacklevel=2)
 
     if raw_shocks is None:
         shock_arr = 0.01 * (0.7 ** np.arange(sim_T))
@@ -653,8 +674,6 @@ def solve_hank_nonlinear_transition(
         k: linear_df[k].to_numpy().copy() if k in linear_df.columns else np.full(sim_T, float(ss.get(k, 0.0)), dtype=np.float64)
         for k in set(list(ss.keys()) + list(linear_df.columns))
     }
-    for z, z_path in shock_dict.items():
-        paths[z] = z_path.copy()
 
     u_vec = np.concatenate([paths[u] for u in dag.unknowns])
 
@@ -668,7 +687,8 @@ def solve_hank_nonlinear_transition(
         h_flat = np.concatenate([cur[t] for t in dag.targets])
         return h_flat, cur
 
-    h_vec, cur_paths = _eval_dag(u_vec)
+    u_vec, h_vec, cur_paths = _feasible_start(
+        _eval_dag, u_vec, np.concatenate([np.full(sim_T, float(ss[u])) for u in dag.unknowns]))
     res_norm = float(np.max(np.abs(h_vec)))
     merit = float(np.linalg.norm(h_vec))
 

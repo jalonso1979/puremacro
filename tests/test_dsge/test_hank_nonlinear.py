@@ -14,6 +14,8 @@ Verifies:
 """
 from __future__ import annotations
 
+import warnings
+
 import matplotlib
 matplotlib.use("Agg")  # Non-interactive headless backend
 
@@ -271,6 +273,41 @@ def test_sylvester_order2_tangent_integration():
 # ===========================================================================
 # 3. Result Container and Export Methods Tests
 # ===========================================================================
+
+def test_exogenous_variables_move_around_their_steady_state():
+    # x = z^2 with z = 1 at rest: a path of 0.2 and 0.1 gives 1.2^2 and 1.1^2.
+    market = SimpleBlock("market", ["x", "z"], ["gap"], lambda v, p: {"gap": v["x"] - v["z"] ** 2})
+    dag = BlockDAG([market], ["x"], ["z"], ["gap"])
+    result = solve_hank_nonlinear_transition(dag, {"z": [0.2, 0.1]}, {"x": 1.0, "z": 1.0, "gap": 0.0}, horizon=4)
+    assert result.converged
+    np.testing.assert_allclose(result.paths["z"], [1.2, 1.1, 1.0, 1.0], atol=1e-15)
+    np.testing.assert_allclose(result.paths["x"], [1.44, 1.21, 1.0, 1.0], atol=1e-8)
+
+
+def test_a_plain_shock_sequence_reaches_an_exogenous_variable():
+    """The one-dimensional form used to be stored under a name no equation reads."""
+    T = 30
+    path = 0.02 * 0.7 ** np.arange(T)
+    named = solve_hank_nonlinear_transition(shocks={"eps_m": path}, horizon=T).to_dataframe()
+    assert named["Y"].iloc[0] < 1.0 - 1e-3          # a policy tightening lowers output
+    with pytest.warns(UserWarning, match="applied to 'eps_m'"):
+        default = solve_hank_nonlinear_transition(shocks=path, horizon=T)
+    stated = solve_hank_nonlinear_transition(shocks=path, horizon=T, shock_var="eps_m")
+    with pytest.warns(UserWarning, match="values after date 9 are ignored"):
+        solve_hank_nonlinear_transition(shocks={"eps_m": path}, horizon=10)
+    with warnings.catch_warnings():
+        # Without shocks the demonstration uses its own policy shock and has nothing to report.
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message="Reduced nonlinear HANK demonstration")
+        assert solve_hank_nonlinear_transition(horizon=T).shock_var == "eps_m"
+    for result in (default, stated):
+        assert result.shock_var == "eps_m"
+        pd.testing.assert_frame_equal(result.to_dataframe()[named.columns], named)
+    with pytest.raises(ValueError, match="not exogenous"):
+        solve_hank_nonlinear_transition(shocks=path, horizon=T, shock_var="eps_typo")
+    with pytest.raises(ValueError, match="not exogenous"):
+        solve_hank_nonlinear_transition(shocks={"eps_typo": path}, horizon=T)
+
 
 def test_result_containers_and_exports():
     """Verify summary tables, DataFrame conversion, text export formats, and plotting."""

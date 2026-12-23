@@ -9,7 +9,7 @@ stacked Newton-Raphson engine.
 """
 from __future__ import annotations
 
-import math
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any, Callable
 
@@ -17,9 +17,28 @@ import numpy as np
 import pandas as pd
 
 from ._equations import _steady_state_adapter
+from ._path_inputs import (
+    align_shocks,
+    align_vector,
+    model_auxiliaries,
+    normalize_mcp_bounds,
+    resolve_mcp_equations,
+    simulated_dates,
+    unpaired_mcp_bounds,
+    warn_if_not_at_rest,
+)
 from ._results import ExtendedPathResult
 from .build import _Vec
-from .perfect_foresight import solve_perfect_foresight, _validate_linear_solver
+from .perfect_foresight import (
+    _NOTHING_TO_ENFORCE,
+    _declared_exogenous,
+    _mcp_from_tags,
+    _mcp_tag_rows,
+    _rolling_boundaries,
+    _static_residual,
+    _validate_linear_solver,
+    solve_perfect_foresight,
+)
 
 __all__ = ["extended_path", "ExtendedPathResult"]
 
@@ -70,21 +89,36 @@ def extended_path(
         Number of realized simulation periods to return (after ``burn``).
     horizon : int, default 100
         Forward anticipation horizon :math:`T_H` at each simulation date.
-    shocks : np.ndarray, optional
+    shocks : np.ndarray | pd.DataFrame | Mapping[str, Sequence[float]], optional
         Pre-specified structural shock innovations of shape ``(periods, n_shocks)``
-        or ``(periods + burn, n_shocks)``. If provided, random generation is bypassed.
+        or ``(periods + burn, n_shocks)``; row 0 is the first simulated date. If
+        provided, random generation is bypassed. ``burn`` dates are discarded only
+        when the path covers them. Rows after the last simulated date are ignored,
+        with a warning when they are not zero. A DataFrame with text columns or a
+        mapping is read by shock name, and unknown names raise. The paths of a
+        mapping are completed with zeros: up to ``periods`` when none is longer,
+        and otherwise up to ``periods + burn``.
     sigma : float | Mapping[str, float] | np.ndarray, optional
         Standard deviation(s) of structural shocks. Scalar applies to all shocks;
-        mapping sets by shock name. Default: 1.0 or model's declared shock covariance.
+        a mapping sets them by shock name, with 0 for omitted shocks and an error for
+        unknown names; a vector gives one per shock and a matrix is their covariance.
+        Default: 1.0 or model's declared shock covariance.
     seed : int, default 0
         Seed for ``numpy.random.default_rng``.
     burn : int, default 0
         Number of discarded initial burn-in periods.
     y_init : np.ndarray | Mapping[str, float], optional
         Initial predetermined state vector :math:`y_{-1}` at :math:`t=0`.
-        Defaults to steady state :math:`y_{ss}`.
+        Defaults to ``y_ss`` when it is given, and otherwise to the model's steady state.
     y_ss : np.ndarray | Mapping[str, float], optional
-        Terminal steady state vector :math:`y_{ss}`. If None, inferred from model.
+        Terminal steady state vector :math:`y_{ss}`. If None, the model's steady
+        state is used after checking it against the equations with every exogenous
+        variable at zero; a model that only declares starting values is solved for
+        it, and the call raises when no steady state is found. An exogenous
+        variable with another level at rest, such as productivity equal to 1,
+        warns, because every plan expects it to be zero after the current date. A residual function needs ``y_ss`` unless zero is
+        its steady state. A vector passed here that is not a rest point at zero
+        innovations warns (``check_terminal=False`` silences it).
     tol : float, default 1e-8
         Convergence tolerance for stacked Newton-Raphson residual infinity-norm.
     max_iter : int, default 50
@@ -92,22 +126,27 @@ def extended_path(
     dampening : float, default 1.0
         Initial Newton step dampening factor in :math:`(0, 1]`.
     order : int, default 0
-        Approximation order of future expectations (0 corresponds to standard
-        Fair-Taylor certainty equivalence).
+        Only 0 is available: the standard Fair-Taylor method, which sets future
+        innovations to their mean of zero. Any other value raises
+        ``NotImplementedError``; integration over future innovations (the
+        stochastic extended path) is not implemented.
     variable_names : Sequence[str], optional
         Names of endogenous variables. Inferred from model when omitted.
     shock_names : Sequence[str], optional
         Names of structural shocks. Inferred from model when omitted.
     mcp : bool, default False
-        Whether to enforce mixed complementarity conditions (e.g. ZLB).
+        Whether to enforce mixed complementarity conditions (e.g. ZLB): the
+        ``[mcp='...']`` tags of the model, or ``mcp_bounds`` when given. Raises
+        when there is nothing to enforce.
     mcp_bounds : Mapping[str | int, tuple[float | None, float | None]], optional
-        Bounds for complementarity constraints.
+        Bounds for complementarity constraints. Each is paired with its equation
+        as in :func:`solve_perfect_foresight`; pass ``mcp_equations`` to state it.
     strict : bool, default False
         If True, raises ``RuntimeError`` if the Newton solver fails to converge
         at any period. If False, marks ``converged=False`` and returns trajectory.
     linear_solver : {"direct", "krylov"}, default "direct"
-        Perfect-foresight backend used at every rolling date. Krylov does not
-        support MCP; terminal boundaries and shock expectations are unchanged.
+        Perfect-foresight backend used at every rolling date. Terminal boundaries
+        and shock expectations do not depend on it.
     krylov_options : mapping, optional
         Controls forwarded to :func:`solve_perfect_foresight`.
     reuse_preconditioner : bool, default True
@@ -125,6 +164,10 @@ def extended_path(
         residual norms, and presentation export methods.
     """
     # 1. Parameter Validation
+    if isinstance(order, bool) or not isinstance(order, (int, np.integer)) or order != 0:
+        raise NotImplementedError(
+            f"extended_path supports order=0 only, got {order!r}: future innovations are set to zero and are "
+            "not integrated over. Use a second- or third-order perturbation when risk matters")
     _validate_linear_solver(linear_solver, krylov_options, mcp, mcp_bounds)
     periods = int(periods)
     horizon = int(horizon)
@@ -180,6 +223,7 @@ def extended_path(
 
     n_shocks = len(s_names)
     y_ss_arr: np.ndarray | None = None
+    check_terminal = bool(kwargs.pop("check_terminal", True))
 
     # 3. Pre-Compile Equations Function (one-time compilation)
     if model is not None and hasattr(model, "compile_equations") and hasattr(model, "variables"):
@@ -241,44 +285,27 @@ def extended_path(
         raise ValueError("model_or_equations must be a DSGE model or callable residual function")
 
     # 4. Steady State & Log-Linear Resolution
+    zero_shocks = np.zeros(n_shocks, dtype=float)
+    default_init: np.ndarray | None = None
     if y_ss is not None:
-        if isinstance(y_ss, Mapping):
-            y_ss_arr = np.array([float(y_ss.get(v, 0.0)) for v in v_names], dtype=float)
-        else:
-            y_ss_arr = np.asarray(y_ss, dtype=float).ravel()
+        y_ss_arr = align_vector(y_ss, v_names or None, "y_ss", model_auxiliaries(model))
     elif model is not None:
-        if hasattr(model, "steady_state") and model.steady_state is not None:
-            if isinstance(model.steady_state, Mapping) or hasattr(model.steady_state, "get"):
-                candidate_ss = np.array([float(model.steady_state.get(v, 0.0)) for v in v_names], dtype=float)
-            elif hasattr(model.steady_state, "to_dict"):
-                ss_d = model.steady_state.to_dict()
-                candidate_ss = np.array([float(ss_d.get(v, 0.0)) for v in v_names], dtype=float)
-            else:
-                candidate_ss = np.asarray(model.steady_state, dtype=float).ravel()
-        else:
-            candidate_ss = np.zeros(len(v_names), dtype=float)
+        def linear_residual(values: np.ndarray) -> np.ndarray:
+            return np.asarray(eq_fn(values, values, values, zero_shocks), dtype=float)
 
-        zeros = np.zeros(len(v_names), dtype=float)
-        zero_shocks = np.zeros(n_shocks, dtype=float)
-        with np.errstate(all="ignore"):
-            try:
-                res_zero = float(np.max(np.abs(eq_fn(zeros, zeros, zeros, zero_shocks))))
-            except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-                res_zero = float("inf")
-
-            if res_zero < 1e-6:
-                try:
-                    res_cand = float(np.max(np.abs(eq_fn(candidate_ss, candidate_ss, candidate_ss, zero_shocks))))
-                except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-                    res_cand = float("inf")
-                if res_cand > 1e-6:
-                    y_ss_arr = zeros
-                else:
-                    y_ss_arr = candidate_ss
-            else:
-                y_ss_arr = candidate_ss
+        nonlinear = getattr(model, "_dynare_equations", None) is not None or hasattr(model, "compile_equations")
+        default_init, y_ss_arr = _rolling_boundaries(
+            model, v_names, zero_shocks,
+            lambda exogenous: _static_residual(model, v_names, exogenous) if nonlinear else linear_residual,
+            remedy="extended_path expects each exogenous variable at zero after the current date; write one with "
+                   "another level at rest as a parameter plus an innovation.")
     else:
         y_ss_arr = np.zeros(len(v_names) if v_names else 1, dtype=float)
+        with np.errstate(all="ignore"):
+            gap = np.max(np.abs(np.asarray(eq_fn(y_ss_arr, y_ss_arr, y_ss_arr, zero_shocks), dtype=float)))
+        if not gap <= 1e-6:
+            raise ValueError("extended_path needs y_ss for this residual function: zero is not a steady state "
+                             f"(static residual {gap:.3g})")
 
     n_vars = len(y_ss_arr)
     if not v_names:
@@ -287,19 +314,26 @@ def extended_path(
     # 5. Initial State Resolution
     if y_init is not None:
         if isinstance(y_init, Mapping):
-            y_init_arr = np.array(
-                [float(y_init.get(v, y_ss_arr[i])) for i, v in enumerate(v_names)], dtype=float
-            )
+            # Variables left out of a mapping start at their steady state.
+            given = align_vector({**dict(zip(v_names, y_ss_arr)), **y_init}, v_names, "y_init")
+            # The auxiliary of a longer lead or lag follows its variable.
+            for name, info in model_auxiliaries(model).items():
+                root = str(info.get("root"))
+                if info.get("kind") in ("lag", "lead") and name not in y_init and root in y_init:
+                    given[v_names.index(name)] = float(y_init[root])
+            y_init_arr = given
         else:
-            y_init_arr = np.asarray(y_init, dtype=float).ravel()
+            y_init_arr = align_vector(y_init, v_names, "y_init", model_auxiliaries(model))
         if len(y_init_arr) != n_vars:
             raise ValueError(f"y_init dimension ({len(y_init_arr)}) does not match n_vars ({n_vars})")
     else:
-        y_init_arr = y_ss_arr.copy()
+        y_init_arr = y_ss_arr.copy() if default_init is None else default_init
 
     # 6. Exogenous Shocks Resolution
     if shocks is not None:
-        shocks_in = np.asarray(shocks, dtype=float)
+        named = s_names if shock_names is not None or model is not None else None
+        shocks_in = align_shocks(shocks, named, "shocks", dates=simulated_dates(shocks, periods, burn),
+                                 reference=_declared_exogenous(model, None))
         if shocks_in.ndim == 1:
             if n_shocks == 1:
                 shocks_in = shocks_in.reshape(-1, 1)
@@ -320,9 +354,21 @@ def extended_path(
         elif shocks_in.shape[0] == periods:
             total_periods = periods
             actual_burn = 0
+        elif shocks_in.shape[0] > periods + burn:
+            # Future innovations are never expected, so later rows cannot move
+            # the dates returned here.
+            total_periods = periods + burn
+            actual_burn = burn
+            if np.any(shocks_in[total_periods:] != 0.0):
+                warnings.warn(
+                    f"shocks has {shocks_in.shape[0]} rows for {total_periods} simulated dates: rows "
+                    f"{total_periods} to {shocks_in.shape[0] - 1} are ignored. Raise periods to include them.",
+                    UserWarning, stacklevel=2)
+            shocks_in = shocks_in[:total_periods]
         elif shocks_in.shape[0] > periods:
-            total_periods = shocks_in.shape[0]
-            actual_burn = total_periods - periods
+            raise ValueError(
+                f"shocks has {shocks_in.shape[0]} rows, but periods={periods} and burn={burn} need "
+                f"{periods} rows (no burn-in) or {periods + burn} rows")
         else:
             raise ValueError(
                 f"shocks row count ({shocks_in.shape[0]}) is less than periods ({periods})"
@@ -333,7 +379,7 @@ def extended_path(
         actual_burn = burn
         rng = np.random.default_rng(seed)
 
-        if sigma == 0.0 or sigma == 0:
+        if isinstance(sigma, (int, float, np.number)) and sigma == 0:
             all_shocks = np.zeros((total_periods, n_shocks), dtype=float)
         elif sigma is None:
             if model is not None and hasattr(model, "_shock_cov") and model._shock_cov is not None:
@@ -351,6 +397,10 @@ def extended_path(
         elif isinstance(sigma, (int, float, np.floating)):
             all_shocks = rng.standard_normal((total_periods, n_shocks)) * float(sigma)
         elif isinstance(sigma, Mapping):
+            unknown = [str(name) for name in sigma if name not in s_names]
+            if unknown:
+                raise ValueError(f"sigma names {unknown}, which the model does not declare; "
+                                 f"declared shocks: {list(s_names)}")
             sd = np.array([float(sigma.get(s, 0.0)) for s in s_names], dtype=float)
             all_shocks = rng.standard_normal((total_periods, n_shocks)) * sd
         elif isinstance(sigma, np.ndarray):
@@ -375,6 +425,24 @@ def extended_path(
 
     kwargs_pf = kwargs.copy()
     user_y_end = kwargs_pf.pop("y_end", None)
+    mcp_equations = kwargs_pf.pop("mcp_equations", None)
+    is_mcp = bool(mcp or mcp_bounds)
+    if mcp and mcp_bounds is None:
+        mcp_bounds, tag_equations = _mcp_from_tags(model) if model is not None else ({}, {})
+        mcp_equations = tag_equations if mcp_equations is None else mcp_equations
+    if mcp and not mcp_bounds:
+        raise ValueError(_NOTHING_TO_ENFORCE)
+    if mcp_bounds:
+        # The rolling solves see a bare residual function, so tags and equation
+        # texts are used here.
+        mcp_bounds = normalize_mcp_bounds(mcp_bounds)
+        if unpaired_mcp_bounds(mcp_bounds, mcp_equations):
+            mcp_equations = resolve_mcp_equations(
+                model, eq_fn, v_names, y_ss_arr, zero_shocks, mcp_bounds,
+                tagged=_mcp_tag_rows(model), stated=mcp_equations, start=y_init_arr)
+    if check_terminal and y_ss is not None and user_y_end is None and not is_mcp:
+        warn_if_not_at_rest(eq_fn, y_ss_arr, np.zeros((2, n_shocks)), v_names, label="y_ss",
+                            hint="Omit y_ss to use the model's own steady state, or pass model.steady(). ")
     if kwargs_pf.get("jacobian_fn") is None and kwargs_pf.get("method", "auto") in ("auto", "analytic"):
         dag = getattr(model, "_dag", model)
         if dag is not None and hasattr(dag, "equations") and tuple(dag.variables) == tuple(v_names):
@@ -444,25 +512,38 @@ def extended_path(
                 return cache.get(problem)
             rolling_krylov_options = dict(krylov_options or {}, preconditioner=cached_preconditioner)
 
-        res_t = solve_perfect_foresight(
-            model_or_equations=None,
-            y_init=current_state,
-            y_ss=y_ss_arr,
-            y_end=y_end_t,
-            exogenous_path=forward_exo,
-            periods=horizon,
-            initial_path=warm_guess,
-            tol=tol,
-            max_iter=max_iter,
-            dampening=dampening,
-            mcp=mcp,
-            mcp_bounds=mcp_bounds,
-            variable_names=v_names,
-            equations_fn=eq_fn,
-            linear_solver=linear_solver,
-            krylov_options=rolling_krylov_options,
-            **kwargs_pf,
-        )
+        def solve_date(start: np.ndarray | None, state=current_state, exogenous=forward_exo,
+                       y_end=y_end_t, options=rolling_krylov_options):
+            return solve_perfect_foresight(
+                model_or_equations=None,
+                y_init=state,
+                y_ss=y_ss_arr,
+                y_end=y_end,
+                exogenous_path=exogenous,
+                periods=horizon,
+                initial_path=start,
+                tol=tol,
+                max_iter=max_iter,
+                dampening=dampening,
+                mcp=mcp,
+                mcp_bounds=mcp_bounds,
+                mcp_equations=mcp_equations,
+                variable_names=v_names,
+                equations_fn=eq_fn,
+                linear_solver=linear_solver,
+                krylov_options=options,
+                check_terminal=False,
+                **kwargs_pf,
+            )
+
+        if is_mcp:
+            with warnings.catch_warnings(record=True):
+                warnings.simplefilter("always")
+                res_t = solve_date(warm_guess)
+            if not res_t.converged:
+                res_t = solve_date(None)
+        else:
+            res_t = solve_date(warm_guess)
         rolling_diagnostics.append(dict(getattr(res_t, "solver_diagnostics", {})))
 
         y_t = res_t.path.iloc[0].to_numpy()
