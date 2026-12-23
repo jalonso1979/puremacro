@@ -314,6 +314,7 @@ def test_smoother_and_decomposition_options_data_and_selections():
     direct = model.smoother(frame, prefilter=True)
     pd.testing.assert_frame_equal(result.invocations[0].result.smoothed_obs, direct.smoothed_obs)
     assert list(result.invocations[0].selected_result.smoothed_obs) == ["y"]
+    assert list(result.invocations[0].selected_result.smoothed_variables) == ["y"]
     pd.testing.assert_frame_equal(result.smoother.smoothed_obs, model.smoother(frame).smoothed_obs)
     pd.testing.assert_frame_equal(result.shock_decomposition.components["x"], model.shock_decomposition(frame).components["x"])
     assert result.invocations[2].effective_options["first_obs"] == 2

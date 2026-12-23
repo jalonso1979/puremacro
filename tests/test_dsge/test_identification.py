@@ -86,10 +86,10 @@ def test_validation_9_planted_unidentified_product():
     assert res.j1_collinearity.loc["theta1", "worst_partner"] == "theta2"
     assert res.j1_collinearity.loc["theta2", "worst_partner"] == "theta1"
 
-    # Human-readable linear combination
-    assert len(res.j1_null_combinations) == 1
-    comb = res.j1_null_combinations[0]
-    assert "0.7071 * theta1 - 0.7071 * theta2 = 0" in comb
+    # Human-readable direction. It leaves the product theta1 * theta2, which is
+    # all the model depends on, unchanged to first order; the text used to read
+    # "... = 0", an equation the parameters do not satisfy in general.
+    assert res.j1_null_combinations == ("theta1 +0.7071, theta2 -0.7071",)
 
 
 def test_validation_9_planted_unidentified_sum():
@@ -115,7 +115,8 @@ def test_validation_9_planted_unidentified_sum():
     expected_null = np.array([[1.0 / np.sqrt(2.0), -1.0 / np.sqrt(2.0)]])
     assert np.allclose(res.j1_null_space, expected_null, atol=1e-6)
     assert np.allclose(res.j2_null_space, expected_null, atol=1e-6)
-    assert "0.7071 * alpha - 0.7071 * beta = 0" in res.j1_null_combinations[0]
+    # alpha + beta is constant along the direction.
+    assert res.j1_null_combinations == ("alpha +0.7071, beta -0.7071",)
 
 
 # --- Well-Identified Model Tests ---------------------------------------------
@@ -361,7 +362,8 @@ def test_presentation_methods_contract():
     assert "UNIDENTIFIED" in s
     assert "J1 (Solution) rank     : 1 / 2" in s
     assert "J2 (Moments) rank      : 1 / 2" in s
-    assert "0.7071 * theta1 - 0.7071 * theta2 = 0" in s
+    assert "theta1 +0.7071, theta2 -0.7071" in s
+    assert "UNIDENTIFIED DIRECTIONS" in s
 
     # 3. plot()
     ax1 = res.plot()

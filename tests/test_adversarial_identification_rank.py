@@ -2,7 +2,7 @@
 
 Comprehensive empirical verification covering:
 1. Identifiable 3-shock New Keynesian model (full rank 9/9, finite condition numbers, empty null spaces).
-2. Unidentifiable 1-shock New Keynesian model (rank deficiency 5/6, exact Taylor collinearity 0.8480 phi_pi + 0.5300 phi_y = 0).
+2. Unidentifiable 1-shock New Keynesian model (rank deficiency 5/6, exact Taylor collinearity along (0.8480, 0.5300) in (phi_pi, phi_y)).
 3. Planted redundancies: product model, sum model, asymmetric product (rank 1/2, null vector [1/sqrt(2), -1/sqrt(2)]).
 4. Near-singular parameter configurations and collinear parameter pair warnings (R^2 > 0.95, cond > 1e4).
 5. Publication presentation methods: .rank_scorecard(), .summary(), .to_markdown(), .to_latex(), .to_typst().
@@ -173,12 +173,12 @@ def test_unidentifiable_1shock_nk_taylor_collinearity_6params():
     assert res.j1_null_space.shape == (1, 6)
     assert res.jh_null_space.shape == (1, 6)
 
-    # 4. Verify exact Taylor rule collinearity direction: 0.8480 * phi_pi + 0.5300 * phi_y = 0
+    # 4. Verify exact Taylor rule collinearity direction: (phi_pi, phi_y) moves along (0.8480, 0.5300)
     assert len(res.j1_null_combinations) == 1
-    assert "0.8480 * phi_pi + 0.5300 * phi_y = 0" in res.j1_null_combinations[0]
+    assert "phi_pi +0.8480, phi_y +0.5300" in res.j1_null_combinations[0]
 
     assert len(res.jh_null_combinations) == 1
-    assert "0.8480 * phi_pi + 0.5300 * phi_y = 0" in res.jh_null_combinations[0]
+    assert "phi_pi +0.8480, phi_y +0.5300" in res.jh_null_combinations[0]
 
     # Verify vector components numerically
     v_j1 = res.j1_null_space[0]
@@ -216,7 +216,7 @@ def test_unidentifiable_1shock_nk_taylor_collinearity_5params():
     assert res.j1_n_params == 5
 
     assert len(res.j1_null_combinations) == 1
-    assert "0.8480 * phi_pi + 0.5300 * phi_y = 0" in res.j1_null_combinations[0]
+    assert "phi_pi +0.8480, phi_y +0.5300" in res.j1_null_combinations[0]
 
 
 def test_planted_redundancies_product_and_sum():
@@ -250,7 +250,7 @@ def test_planted_redundancies_product_and_sum():
     assert np.allclose(res_prod.jh_null_space, expected_null, atol=1e-5)
     assert np.allclose(res_prod.js_null_space, expected_null, atol=1e-5)
 
-    assert res_prod.j1_null_combinations[0] == "0.7071 * theta1 - 0.7071 * theta2 = 0"
+    assert res_prod.j1_null_combinations[0] == "theta1 +0.7071, theta2 -0.7071"
 
     # 2. Sum model: y_t = (alpha + beta) * y_{t-1} + eps_t
     def eqs_sum(xp, x, e, p):
@@ -297,7 +297,10 @@ def test_planted_redundancies_product_and_sum():
     assert res_asym.jh_rank == 1
     expected_asym_null = np.array([[1.0 / np.sqrt(17.0), -4.0 / np.sqrt(17.0)]])
     assert np.allclose(res_asym.j1_null_space, expected_asym_null, atol=1e-3)
-    assert "0.2425 * theta1 - 0.9701 * theta2 = 0" in res_asym.j1_null_combinations[0]
+    assert res_asym.j1_null_combinations[0] == "theta1 +0.2425, theta2 -0.9701"
+    # theta1^2 theta2 is flat along the direction: 2 t1 t2 v1 + t1^2 v2 = 0.
+    v1, v2 = res_asym.j1_null_space[0]
+    assert 2 * 0.5 * 1.0 * v1 + 0.5 ** 2 * v2 == pytest.approx(0.0, abs=1e-6)
 
 
 def test_near_singular_configurations_and_collinear_warnings():
@@ -414,7 +417,7 @@ def test_publication_presentation_suite():
 
 def test_adversarial_edge_cases():
     """Stress-test 7: Edge cases: unused parameter, single parameter, underdetermined moments."""
-    # 1. Unused parameter: must have sensitivity 0 and null combination 1.0000 * dummy = 0
+    # 1. Unused parameter: must have sensitivity 0 and the null direction is its own axis
     def eqs_dummy(xp, x, e, p):
         return [xp.y - p.rho * x.y - e.eps]
 
@@ -430,7 +433,7 @@ def test_adversarial_edge_cases():
     res_dum = dsge.identification(m_dum, params=["rho", "dummy"], varobs=["y"])
     assert res_dum.j1_rank == 1
     assert res_dum.j1_n_params == 2
-    assert "1.0000 * dummy = 0" in res_dum.j1_null_combinations[0]
+    assert res_dum.j1_null_combinations[0] == "dummy +1.0000"  # dummy itself is 1, not 0
     assert res_dum.strength.loc["dummy", "sensitivity"] == 0.0
 
     # 2. Single parameter model (no division by zero in collinearity)

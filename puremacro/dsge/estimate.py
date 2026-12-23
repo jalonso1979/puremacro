@@ -558,6 +558,7 @@ def _make_differentiable_occbin_neg_log_posterior(
 
     obs_list = list(observed_vars)
     y_target = data[obs_list].to_numpy(dtype=float)
+    observed = ~np.isnan(y_target)
     T_data = len(data)
     H = horizon if horizon is not None else max(T_data, 20)
 
@@ -622,7 +623,8 @@ def _make_differentiable_occbin_neg_log_posterior(
             sim_mat = sim_df[obs_list].iloc[:T_data].to_numpy(dtype=float)
 
             var_meas = max(1e-6, sigma_meas ** 2)
-            diff = y_target - sim_mat
+            # Independent errors: a missing entry is a factor left out.
+            diff = (y_target - sim_mat)[observed]
             sse = float(np.sum(diff ** 2))
             n_tot = diff.size
             ll = -0.5 * (n_tot * np.log(2.0 * np.pi * var_meas) + sse / var_meas)
@@ -949,7 +951,14 @@ def estimate_dsge(
     only: the filter runs through the first ``presample`` observations from
     the chosen initialisation and the likelihood is that of the remaining
     observations conditional on them. ``data_n_obs`` of the result counts
-    the observations that enter the likelihood. New in 4.6.0.
+    the rows of ``data`` after the presample, rows with missing entries
+    included. New in 4.6.0.
+
+    NaN in ``data`` marks a missing observation. The filter skips that entry,
+    so the likelihood is the exact one of the observations there are; with
+    missing data, ``method="nuts"`` differentiates it numerically.
+    ``method="particle_smc"`` needs complete data and raises an error. A
+    column without any observation is an error in every method.
 
     Supports standard linear Kalman filtering (method="kalman"),
     Piecewise Kalman Filtering (method="piecewise_kalman") for occasionally
@@ -982,8 +991,12 @@ def estimate_dsge(
             "estimate_dsge: chain_seeds applies to the Markov chain methods; "
             "method='particle_smc' has no chains, use seed"
         )
-    if method not in ("piecewise_kalman", "particle_smc") and constraint is None and data[list(observed_vars)].isna().any().any():
-        raise ValueError("data contains NaN in observed_vars")
+    unobserved = [v for v in observed_vars if data[v].isna().all()]
+    if unobserved:
+        raise ValueError(
+            f"data has no observation at all for {unobserved}; drop them from the "
+            "observables or check how the data were merged."
+        )
     y = data[list(observed_vars)].to_numpy()
     presample = int(presample)
     if (presample != 0 or lik_init != "stationary") and method != "kalman":
@@ -1417,6 +1430,8 @@ def estimate_dsge(
                     return -np.inf, np.zeros(len(v))
                 return lp, np.asarray(custom_grad_fn(v), dtype=float)
         elif (model_template is not None
+              # The analytic score needs a complete panel.
+              and not np.isnan(np.asarray(y, dtype=float)).any()
               and all(name in (getattr(model_template, "_params", None) or {}) for name in names)):
             from puremacro.dsge._gradients import log_posterior_and_gradient
 

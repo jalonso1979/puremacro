@@ -189,6 +189,10 @@ print(cf_res.shocks)
 fig = cf_res.plot(variables=["y", "pi", "r"])
 ```
 
+Targets, forecasts and bands are values of the variables, also for a log-linear `build` model: 10% above the steady state is `1.10 * m.steady_state["c"]`. Horizon `h` is row `h - 1` of `m.irf(...)`, and `m.simulate(periods=H, shocks=cf_res.shocks, burn=0)`, with `H` the forecast horizon, returns the same path in deviations from the steady state (log deviations for a log-linear model). A nonzero `x0` goes to `simulate` as `initial_state`, an array in the order of `m.states`. To start from the end of a sample, pass `x0=m.smoother(data).terminal_state`.
+
+`ci=` and `n_sims=` describe the experiment of the mean path: the shocks that are not in `controlled_shocks` keep their own distribution, and the controlled ones adjust in every draw so that the targets hold. When every shock is controlled this is the Waggoner–Zha distribution. Up to 7.1.1 the bands were always the Waggoner–Zha ones, which are too narrow when only some shocks are controlled; omit `controlled_shocks` to condition every shock on the targets. Dynare's `conditional_forecast` gives the same bands within the condition window and then sets the controlled shocks to zero.
+
 ### 4.2 Grouped Historical Shock Decompositions (`shock_groups;`)
 
 In `.mod` files, users can declare shock group categories:

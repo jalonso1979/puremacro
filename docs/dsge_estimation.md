@@ -50,6 +50,8 @@ print(res.summary().round(3))
 
 `priors` and `varobs` default to the file's own blocks, so nothing is declared twice. Pass them explicitly to override.
 
+Leave NaN where an observation is missing (a ragged edge, a gap, the first growth rate). The filter skips those entries, so the likelihood is that of the observations there are. Up to 7.1.1 `estimate` refused such data. The particle filter (`method="particle_smc"`) and `estimate_sw07` still need complete data and raise an error.
+
 ## What the file has to declare
 
 `varobs` names the observed series, in any order; the data frame supplies a column per name. `estimated_params` names what is estimated and how.
@@ -121,14 +123,26 @@ print(f"log-likelihood {sm.loglik:.3f}")
 print(sm.summary())
 ```
 
-`sm.states`, `sm.shocks`, `sm.smoothed_obs` and `sm.filtered_states` are data frames indexed like the input. `sm.shock_decomposition()` gives the historical decomposition for the same model and data.
+`sm.smoothed_variables` holds every model variable at its own date, observed or not (Dynare's `oo_.SmoothedVariables`), and `sm.updated_variables` its one-sided counterpart. `sm.shocks` holds the smoothed shocks and `sm.smoothed_obs` the fitted observables. All are data frames indexed like the input.
+
+`sm.states` and `sm.filtered_states` hold the state that *enters* each period. For a `.mod` or `build_dynare` model that is the state of the previous date, so a plot of `sm.states["y"]` is one period late; use `sm.smoothed_variables["y"]`. The state after the last observation is `sm.terminal_state`, the starting point (`x0`) for a conditional forecast.
+
+`sm.shock_decomposition()` decomposes this smoother run: it uses the shocks and the initial state in `sm`, and therefore the same observables, shock covariance, measurement error, prefilter and trends. The contributions add up to `sm.smoothed_variables`; measurement error is the `residual` column. Up to 7.1.1 it ran a second smoother without measurement error, prefilter or trends.
+
+Data are in the units of the model: levels for `load_mod` and `build_dynare`, logs for the log-linear models that `build` returns by default. Level data for a log-linear model raise a warning.
+
+A model with unit roots has no unconditional distribution. The smoother, the forecast and the decomposition start the unit-root directions from the exact diffuse prior and the rest from the unconditional distribution, as Dynare does with `diffuse_filter`.
+
+A series that is an identity of others, such as the real rate next to the nominal rate and inflation, adds no information. The smoothed shocks, the decomposition and the forecast are those of the model without it, whatever the units of the data, but `sm.loglik` has no meaning then: the model gives such data no density.
+
+With `prefilter=True` the data must be demeaned. If the call also declares `observation_trends`, demean around the trend: `(data - trend) - (data - trend).mean() + trend`. Dynare removes both means itself.
 
 ```python
 fc = model.forecast(horizon=12, data=data, ci=0.90)
 print(fc.mean.head(3).round(4))
 ```
 
-The band reflects shock uncertainty only — the parameters are held fixed at the values the model was solved with.
+The band covers the future shocks, the uncertainty about the state at the end of the sample and, for an observable, its measurement error. The parameters are held fixed at the values the model was solved with. Dynare's `forecast` command holds the terminal state fixed, so its band is narrower for variables that the data do not pin down; the means are the same.
 
 Carrying the innovation in the state makes the predicted covariance structurally rank-deficient (the augmented state has `n_states + n_shocks` dimensions driven by `n_shocks` innovations), so `kalman_smoother` uses the Durbin–Koopman backward recursion, which inverts only the innovation covariance `F_t` and never the predicted state covariance. Up to 4.6.0 it used the Rauch–Tung–Striebel gain built from `numpy.linalg.pinv` of that matrix; on a small RBC its smallest singular value sat at pinv's default cutoff, so the first smoothed period differed by up to ~3e-06 between LAPACK builds. With no measurement error the fitted observables now reproduce the data at every period, the first included.
 
@@ -316,7 +330,7 @@ The analysis evaluates two fundamental Jacobians:
 
 The returned `IdentificationResult` reports:
 - **Rank deficiency**: whether $J_1$ and $J_2$ are full rank, and the dimension of their null spaces.
-- **Null-space parameter combinations**: exact linear combinations spanning the null space (e.g. `0.7071 * theta1 - 0.7071 * theta2 = 0`), revealing redundant or proportional parameters.
+- **Unidentified directions**: the null space written as joint changes of the parameters. `theta1 +0.7071, theta2 -0.7071` means that raising `theta1` and lowering `theta2` in those proportions leaves the model's observable behaviour unchanged to first order, so the data cannot separate them. It is a direction of movement, not an equation that the parameters satisfy.
 - **Multi-way collinearity ($R^2$)**: $R^2$ from regressing each Jacobian column on all others; values near $1.0$ flag collinear parameters.
 - **Identification strength**: Ratto's sensitivity and normalized strength measures.
 

@@ -189,6 +189,10 @@ print(cf_res.shocks)
 fig = cf_res.plot(variables=["y", "pi", "r"])
 ```
 
+Los objetivos, los pronósticos y las bandas son valores de las variables, también en un modelo log-lineal de `build`: un 10% por encima del estado estacionario es `1.10 * m.steady_state["c"]`. El horizonte `h` corresponde a la fila `h - 1` de `m.irf(...)`, y `m.simulate(periods=H, shocks=cf_res.shocks, burn=0)`, con `H` igual al horizonte del pronóstico, devuelve la misma trayectoria en desviaciones respecto al estado estacionario (desviaciones logarítmicas en un modelo log-lineal). Si `x0` no es cero, páselo a `simulate` como `initial_state`: un vector en el orden de `m.states`. Para partir del final de una muestra, pase `x0=m.smoother(data).terminal_state`.
+
+`ci=` y `n_sims=` describen el mismo experimento que la trayectoria media: las perturbaciones que no están en `controlled_shocks` conservan su propia distribución y las controladas se ajustan en cada extracción para que se cumplan los objetivos. Si se controlan todas, el resultado es la distribución de Waggoner y Zha. Hasta la 7.1.1 las bandas eran siempre las de Waggoner y Zha, demasiado estrechas cuando solo se controla una parte de las perturbaciones; omita `controlled_shocks` para condicionar todas a los objetivos. El comando `conditional_forecast` de Dynare da las mismas bandas dentro de la ventana de condiciones y después fija en cero las perturbaciones controladas.
+
 ### 4.2 Descomposiciones históricas por grupos de shocks (`shock_groups;`)
 
 En los archivos `.mod`, es posible declarar agrupaciones lógicas de perturbaciones:

@@ -11,6 +11,7 @@ for VARs. International Economic Review, 45(2), 643-673.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Sequence
 
@@ -24,6 +25,7 @@ import scipy.optimize
 import scipy.special
 import scipy.stats
 
+from puremacro._warnings import _caller_stacklevel
 from puremacro.dsge._moments import first_order_moments
 from puremacro.var.irf import fevd as _var_fevd
 from puremacro.var.irf import irf as _var_irf
@@ -92,6 +94,11 @@ class DSGEVARResult:
         Underlying solved DSGE LinearModel.
     identification : str
         Identification scheme used ('dsge' or 'cholesky').
+    lambda_at_bound : str or None
+        ``"upper"`` or ``"lower"`` when the marginal data density is highest at
+        that end of the search interval, so that ``hat_lambda`` is where the
+        search stopped and not an optimum; None for an interior optimum or a
+        fixed lambda.
     """
 
     lamb: float
@@ -115,6 +122,7 @@ class DSGEVARResult:
     T: int
     model: Any
     identification: str
+    lambda_at_bound: str | None = None
 
     def irf(
         self,
@@ -297,6 +305,8 @@ class DSGEVARResult:
         """Publication-grade summary table of DSGE-VAR estimation."""
         n = len(self.names)
         hat_str = f"{self.hat_lambda:.4f}" if self.hat_lambda is not None else "None (fixed)"
+        if self.lambda_at_bound:
+            hat_str += f" (at the {self.lambda_at_bound} search bound: not an optimum)"
         lines = [
             "=" * 78,
             "DSGE-VAR Estimation (Del Negro & Schorfheide 2004)",
@@ -410,7 +420,8 @@ class DSGEVARResult:
                     color="red",
                     linestyle="--",
                     linewidth=1.2,
-                    label=f"Optimal $\\hat{{\\lambda}} = {self.hat_lambda:.2f}$",
+                    label=(f"Search bound $\\lambda = {self.hat_lambda:.2f}$" if self.lambda_at_bound
+                           else f"Optimal $\\hat{{\\lambda}} = {self.hat_lambda:.2f}$"),
                 )
             target_ax.set_title(
                 r"DSGE-VAR Marginal Data Density $\ln p(Y|\lambda, \theta)$",
@@ -486,6 +497,7 @@ def estimate_dsge_var(
     identification: str = "dsge",
     lambda_grid: Sequence[float] | None = None,
     check_bounds: bool = True,
+    lambda_bounds: tuple[float, float] | None = None,
 ) -> DSGEVARResult:
     """Estimate Del Negro & Schorfheide (2004) DSGE-VAR(lambda).
 
@@ -494,12 +506,16 @@ def estimate_dsge_var(
     model : Any
         Solved LinearModel instance with .solution, .states, .controls, .shocks.
     data : pd.DataFrame or np.ndarray
-        Observable time series data matrix.
+        Observable time series data matrix, in the units of the model: logs
+        for a variable with ``units[name] == "log"`` (the default of
+        :func:`~puremacro.dsge.build`), levels otherwise.
     p : int, default 4
         VAR lag order.
     lamb : float, 'optimal', or None, default None
         Prior weight parameter lambda. If None or 'optimal', maximizes the
-        marginal data density over lambda in [0.2, 5.0].
+        marginal data density over lambda in ``lambda_bounds``. When the
+        density is highest at an end of that interval, a ``UserWarning`` says
+        so and the result's ``lambda_at_bound`` names the end.
     varobs : Sequence[str] or None, default None
         Names of observable variables. If None, inferred from DataFrame columns
         or model variables.
@@ -513,6 +529,9 @@ def estimate_dsge_var(
         Grid of lambda candidate values to evaluate log marginal data density.
     check_bounds : bool, default True
         If True, enforces proper prior bound lambda >= lambda_min = (k + n) / T.
+    lambda_bounds : tuple of (float, float), optional
+        Search interval for the optimal lambda, ``(0.2, 5.0)`` by default. The
+        lower end is raised to ``lambda_min`` when that is larger.
 
     Returns
     -------
@@ -640,7 +659,15 @@ def estimate_dsge_var(
         for l in range(p)
     ]
 
-    mu_y = model.steady_state.loc[list(obs_names)].to_numpy(dtype=float).reshape(n, 1)
+    # The mean of the data the model implies, in the units of its measurement
+    # equation: the steady state, or its log for a log-unit variable.
+    from puremacro.dsge.observation import make_state_space_from_varobs
+    from puremacro.dsge.smoother import _warn_levels_for_logs
+
+    d_obs = make_state_space_from_varobs(model, obs_names).d
+    assert d_obs is not None
+    mu_y = d_obs.reshape(n, 1)
+    _warn_levels_for_logs("estimate_dsge_var", model, obs_names, Y_arr, not intercept)
 
     # Assemble theoretical moments Gamma_XX, Gamma_XY, Gamma_YY
     if intercept:
@@ -742,6 +769,7 @@ def estimate_dsge_var(
 
     # 7. Determine lambda (grid, optimize, or fixed)
     hat_lambda: float | None = None
+    lambda_at_bound: str | None = None
     log_mdd_grid: pd.DataFrame | None = None
 
     if lambda_grid is not None:
@@ -752,20 +780,27 @@ def estimate_dsge_var(
     should_optimize = lamb is None or (isinstance(lamb, str) and lamb.lower() == "optimal")
 
     if should_optimize:
-        if log_mdd_grid is None:
-            default_grid = np.unique(
-                np.clip(
-                    np.array([0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]),
-                    lambda_min + 1e-3,
-                    None,
-                )
+        lo, hi = (0.2, 5.0) if lambda_bounds is None else (float(v) for v in lambda_bounds)
+        if not (0.0 <= lo < hi and np.isfinite(hi)):
+            raise ValueError(
+                f"lambda_bounds must be finite with 0 <= lower < upper; got {lambda_bounds!r}"
             )
+        # Bounded scalar optimization, by default over [max(lambda_min + 1e-4, 0.2), 5.0]
+        lower_bound = max(lambda_min + 1e-4, lo)
+        upper_bound = max(hi, lower_bound + 1.0) if lambda_bounds is None else hi
+        if upper_bound <= lower_bound:
+            raise ValueError(
+                f"lambda_bounds={lambda_bounds!r} leaves nothing to search: a proper "
+                f"prior needs lambda >= (k + n) / T = {lambda_min:.4f}."
+            )
+        if log_mdd_grid is None:
+            candidates = np.array([0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0])
+            if lambda_bounds is not None:
+                candidates = np.geomspace(max(lower_bound, 1e-2), upper_bound, 12)
+            default_grid = np.unique(np.clip(candidates, lambda_min + 1e-3, None))
             grid_mdds = [compute_log_mdd(lv) for lv in default_grid]
             log_mdd_grid = pd.DataFrame({"lambda": default_grid, "log_mdd": grid_mdds})
 
-        # Bounded scalar optimization over [max(lambda_min + 1e-4, 0.2), 5.0]
-        lower_bound = max(lambda_min + 1e-4, 0.2)
-        upper_bound = max(5.0, lower_bound + 1.0)
         opt_res = scipy.optimize.minimize_scalar(
             lambda l_val: -compute_log_mdd(l_val),
             bounds=(lower_bound, upper_bound),
@@ -773,6 +808,27 @@ def estimate_dsge_var(
             options={"xatol": 1e-4},
         )
         hat_lambda = float(opt_res.x)
+        # The bounded search never evaluates the ends. An end at least as good
+        # as the point it returns means the density is still rising there.
+        best = compute_log_mdd(hat_lambda)
+        for side, end in (("upper", upper_bound), ("lower", lower_bound)):
+            if compute_log_mdd(end) >= best:
+                lambda_at_bound = side
+                warnings.warn(
+                    f"estimate_dsge_var: the marginal data density is highest at the {side} "
+                    f"end of the search interval [{lower_bound:.4g}, {upper_bound:.4g}], so "
+                    f"hat_lambda = {hat_lambda:.4g} is where the search stopped, not an "
+                    "optimum. " + (
+                        "Pass a larger lambda_bounds; if the density keeps rising, the data "
+                        "do not reject the restrictions of the DSGE model."
+                        if side == "upper" else
+                        "The data prefer less weight on the DSGE model than the interval "
+                        "(or a proper prior) allows."
+                    ),
+                    UserWarning,
+                    stacklevel=_caller_stacklevel(),
+                )
+                break
         chosen_lambda = hat_lambda
     else:
         chosen_lambda = float(lamb)  # type: ignore[arg-type]
@@ -859,4 +915,5 @@ def estimate_dsge_var(
         T=T,
         model=model,
         identification=identification,
+        lambda_at_bound=lambda_at_bound,
     )

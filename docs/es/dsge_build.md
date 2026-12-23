@@ -477,8 +477,9 @@ print(fevd_res.summary())
 print(fevd_res.to_latex())
 
 # 2. Descomposición histórica de choques de una muestra (aquí simulada del modelo;
-#    pase sus datos observados con una columna por variable)
-data = m.simulate(periods=80, seed=1)
+#    pase sus datos observados con una columna por variable). Un modelo de build()
+#    es log-lineal salvo con linearize="level", así que sus datos van en logaritmos.
+data = np.log(m.steady_state) + m.simulate(periods=80, seed=1)
 decomp_res = m.shock_decomposition(data)
 print(decomp_res.summary())
 

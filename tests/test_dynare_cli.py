@@ -216,3 +216,26 @@ def test_cli_ordered_execute_exit_codes(tmp_path: Path):
     summary = json.loads((out_fail / "command_summary.json").read_text(encoding="utf-8"))
     assert summary["status"] == "failed"
     assert summary["invocations"][0]["status"] == "failed"
+
+
+def test_cli_smoother_exports_variables_at_their_own_dates(tmp_path: Path):
+    """y is observed, so its smoothed value at t is the datum of t. The states
+    file holds the state entering t, that is the datum of t - 1."""
+    mod = tmp_path / "ar1.mod"
+    mod.write_text("""
+    var y; varexo e; parameters rho; rho = 0.8;
+    model(linear); y = rho*y(-1) + e; end;
+    steady_state_model; y = 0; end;
+    shocks; var e; stderr 1; end;
+    varobs y;
+    calib_smoother;
+    """)
+    data = pd.DataFrame({"y": [0.3, -0.2, 0.9, 1.4, 0.1]})
+    data.to_csv(tmp_path / "data.csv")
+    out = tmp_path / "out"
+    assert run_cli(["execute", str(mod), "--data", str(tmp_path / "data.csv"),
+                    "--outdir", str(out), "--quiet"]) == 0
+    dated = pd.read_csv(out / "smoothed_variables.csv", index_col=0)
+    np.testing.assert_allclose(dated["y"], data["y"], atol=1e-12)
+    entering = pd.read_csv(out / "smoothed_states.csv", index_col=0)
+    np.testing.assert_allclose(entering["y"][1:], data["y"][:-1], atol=1e-12)

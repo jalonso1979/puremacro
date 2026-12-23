@@ -966,8 +966,10 @@ def _shock_variances(sigmas: np.ndarray, shocks: Sequence[str]) -> np.ndarray:
             "time, which is only defined for uncorrelated innovations; "
             "dropping the off-diagonal would decompose a total that differs "
             "from the model's own variance. Re-specify the shocks as "
-            "orthogonal, or pass explicit standard deviations via `sigma=` to "
-            "decompose the diagonal part deliberately."
+            "orthogonal, pass orthogonalization='cholesky' to compute_fevd() or "
+            "fevd_result() for the Cholesky shares in declaration order that "
+            "model.fevd() reports, or pass explicit standard deviations via "
+            "`sigma=` to decompose the diagonal part deliberately."
         )
     return np.clip(diag, 0.0, None)
 

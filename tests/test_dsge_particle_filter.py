@@ -492,3 +492,52 @@ class TestInputValidation:
     def test_missing_data_columns(self, nk_model_setup, synthetic_nk_data):
         with pytest.raises(ValueError, match="not found in data columns"):
             particle_filter(nk_model_setup["m"], synthetic_nk_data, ["nonexistent_var"])
+
+
+@pytest.mark.parametrize("method", ["bootstrap", "tempered"])
+def test_log_linear_model_is_filtered_on_data_in_logs(method):
+    """The likelihood of log data is a multivariate normal density.
+
+    Log utility and full depreciation make the model exactly log-linear (Brock
+    and Mirman 1972): with a = 0.33 and b = 0.98,
+    log c_t = log(1 - ab) + z_t + a log k_t, log k_{t+1} = log(ab) + z_t + a log k_t
+    and z_{t+1} = 0.9 z_t + 0.01 eps_t. The filter added the log deviations to
+    the level of steady-state consumption.
+    """
+    from scipy.stats import multivariate_normal
+
+    from puremacro.dsge import build
+
+    a, ab = 0.33, 0.33 * 0.98
+
+    def eqs(xp, x, e, p):
+        return [
+            1 / x.c - ab * xp.z * xp.k ** (a - 1) / xp.c,
+            x.c + xp.k - x.z * x.k ** a,
+            xp.z - x.z ** 0.9 * np.exp(0.01 * e.eps),
+        ]
+
+    model = build(eqs, variables=["c", "k", "z"], states=["k", "z"], shocks=["eps"],
+                  params={}, guess=dict(c=0.4, k=0.18, z=1.0))
+    # Moving average of log c in eps, truncated where 0.9^j is below 1e-13.
+    psi, k, z = [], 0.0, 0.0
+    for j in range(300):
+        psi.append(z + a * k)
+        k, z = z + a * k, 0.9 * z + (0.01 if j == 0 else 0.0)
+    psi = np.array(psi)
+    n, noise = 40, 0.01
+    gamma = np.array([psi[: len(psi) - h] @ psi[h:] for h in range(n)])
+    cov = gamma[np.abs(np.subtract.outer(np.arange(n), np.arange(n)))] + noise ** 2 * np.eye(n)
+    # log c* with k* = (ab)^(1/(1-a))
+    mean = np.log(1 - ab) + a * np.log(ab) / (1 - a)
+    y = multivariate_normal(np.full(n, mean), cov).rvs(random_state=2)
+    want = multivariate_normal(np.full(n, mean), cov).logpdf(y)
+
+    res = particle_filter(model, pd.DataFrame({"c": y}), ["c"], n_particles=2_000,
+                          method=method, measurement_error={"c": noise}, ridge=1e-12, seed=0)
+    # Monte Carlo error; the wrong constant costs more than a thousand points.
+    assert res.log_likelihood == pytest.approx(want, abs=1.0)
+    assert abs(res.filtered_states["c"].mean() - y.mean()) < noise
+    with pytest.warns(UserWarning, match=r"log-linear in \['c'\]"):
+        particle_filter(model, pd.DataFrame({"c": np.exp(y)}), ["c"], n_particles=50,
+                        method=method, measurement_error={"c": noise}, seed=0)

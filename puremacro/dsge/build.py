@@ -684,7 +684,8 @@ class LinearModel(SolutionQuality):
             VAR lag order.
         lamb : float, 'optimal', or None, default None
             Prior weight parameter lambda. If None or 'optimal', maximizes
-            the marginal data density over lambda in [0.2, 5.0].
+            the marginal data density over lambda in [0.2, 5.0], or in
+            ``lambda_bounds`` when given.
         **kwargs : Any
             Additional keyword arguments passed to :func:`estimate_dsge_var`.
 
@@ -873,6 +874,7 @@ class LinearModel(SolutionQuality):
             state_variables=self.states,
             variable_names=self.variables,
             shock_names=self.shocks,
+            units=dict(self.units) if self.units else None,
         )
 
     @property
@@ -1109,7 +1111,9 @@ class LinearModel(SolutionQuality):
         -------
         pd.DataFrame
             MultiIndex DataFrame [Variable, Horizon] with percentage shares for
-            each shock. Rows with zero forecast-error variance are NaN.
+            each shock. Rows with zero forecast-error variance are NaN. When
+            the shocks are correlated, ``.attrs`` records the convention:
+            ``{"orthogonalization": "cholesky", "shock_order": (...)}``.
         """
         self._require_solution("fevd()")
         if len(self.shocks) > 1:
@@ -1131,32 +1135,60 @@ class LinearModel(SolutionQuality):
             asymptotic=asymptotic,
             floor=roundoff_variance_floor(self, self.variables, self._shock_covariance(sigma)),
         )
-        return table * 100.0
+        table = table * 100.0
+        if np.any(impulses != np.diag(np.diag(impulses))):
+            table.attrs.update(
+                orthogonalization="cholesky", shock_order=tuple(self.shocks))
+        return table
 
     def fevd_result(
         self,
         horizons: Sequence[int | None] | None = None,
         sigma: float | Mapping[str, float] | None = None,
+        *,
+        orthogonalization: str | None = None,
     ):
-        """Compute Forecast Error Variance Decomposition as a FEVDResult."""
+        """Compute Forecast Error Variance Decomposition as a FEVDResult.
+
+        For correlated shocks pass ``orthogonalization="cholesky"`` to get the
+        shares :meth:`fevd` reports. Arguments as in
+        :func:`~puremacro.dsge.compute_fevd`.
+        """
         from .decomposition import compute_fevd
         # Correlated shocks have no decomposition here unless sigma= names all
         # of them: that call asks for the uncorrelated one.
         complete = isinstance(sigma, Mapping) and set(self.shocks) <= set(sigma)
         if len(self.shocks) > 1 and not complete:
             self._warn_unit_variance("fevd_result()", sigma)
-        return compute_fevd(self, horizons=horizons, sigma=sigma)
+        return compute_fevd(
+            self, horizons=horizons, sigma=sigma, orthogonalization=orthogonalization)
 
     def shock_decomposition(
         self,
         data: pd.DataFrame,
         initial_state: np.ndarray | None = None,
         sigma: float | Mapping[str, float] | None = None,
+        *,
+        varobs: Sequence[str] | None = None,
+        shock_cov: np.ndarray | None = None,
+        measurement_error: Mapping[str, float] | None = None,
+        prefilter: bool = False,
+        observation_trends: Mapping[str, float] | None = None,
     ):
-        """Compute Historical Shock Decomposition as a ShockDecompResult."""
+        """Compute Historical Shock Decomposition as a ShockDecompResult.
+
+        Arguments as in :func:`~puremacro.dsge.compute_shock_decomposition`.
+        To decompose a smoother run, call
+        ``self.smoother(data, ...).shock_decomposition()``, which keeps that
+        run's settings.
+        """
         from .decomposition import compute_shock_decomposition
         self._warn_unit_variance("shock_decomposition()", sigma)
-        return compute_shock_decomposition(self, data, initial_state=initial_state, sigma=sigma)
+        return compute_shock_decomposition(
+            self, data, initial_state=initial_state, sigma=sigma, varobs=varobs,
+            shock_cov=shock_cov, measurement_error=measurement_error,
+            prefilter=prefilter, observation_trends=observation_trends,
+        )
 
     # -- estimation ----------------------------------------------------
 
@@ -1368,7 +1400,8 @@ class LinearModel(SolutionQuality):
                     f"Model has {unident_count} structurally unidentified parameter direction(s). "
                     f"J1 rank: {ident_res.j1_rank}/{ident_res.j1_n_params}, "
                     f"J2 rank: {ident_res.j2_rank}/{ident_res.j2_n_params}. "
-                    f"Offending parameter combination(s): {list(offending)}"
+                    f"Unidentified direction(s), as joint changes of the "
+                    f"parameters that the observables cannot detect: {list(offending)}"
                 )
                 if check_identification == "raise":
                     raise ValueError(msg)
@@ -1380,13 +1413,17 @@ class LinearModel(SolutionQuality):
             measurement_error=measurement_error, prefilter=prefilter,
             ridge=ridge,
         )
+        from .smoother import _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned
+
         frame = data
         if observation_trends:
-            from .smoother import _trend_matrix
-
             frame = data.copy()
             trend = _trend_matrix(observation_trends, obs, len(data))
             frame[obs] = frame[obs].to_numpy(dtype=float) - trend
+        if all(v in frame.columns for v in obs):
+            y_obs = frame[obs].to_numpy(dtype=float)
+            _warn_levels_for_logs("estimate", self, obs, y_obs, prefilter)
+            _warn_not_demeaned("estimate", obs, y_obs, prefilter, observation_trends)
 
         # method="nuts" differentiates the likelihood analytically through
         # model_template (puremacro.dsge._gradients), which re-solves only
@@ -1439,7 +1476,10 @@ class LinearModel(SolutionQuality):
         ``measurement_error`` to the standard deviations its ``shocks`` block
         calibrates for observed variables (pass ``{}`` for none). Returns a
         :class:`~puremacro.dsge._results.SmootherResult` carrying the smoothed
-        states, the smoothed structural innovations and the fitted observables.
+        variables at their own dates (``smoothed_variables``), the smoothed
+        structural innovations, the fitted observables and the state that
+        enters each period (``states``). Arguments as in
+        :func:`~puremacro.dsge.smooth_model`.
         """
         from .smoother import smooth_model
 
@@ -1450,9 +1490,10 @@ class LinearModel(SolutionQuality):
         """Forecast the observables ``horizon`` periods ahead.
 
         With ``data=``, the forecast starts from the terminal filtered state;
-        without it, from the steady state. The band reflects shock uncertainty
-        (and, for an observable, its calibrated measurement error, as in
-        :meth:`smoother`) — the parameters are held fixed.
+        without it, from the steady state. The band covers future shocks, the
+        uncertainty about the terminal state and, for observables, measurement
+        error; the parameters are held fixed. Arguments as in
+        :func:`~puremacro.dsge.forecast_model`.
         """
         from .smoother import forecast_model
 
@@ -2693,8 +2734,16 @@ class LinearModel(SolutionQuality):
         *,
         initial_state: np.ndarray | None = None,
         sigma: float | Mapping[str, float] | Sequence[float] | None = None,
+        varobs: Sequence[str] | None = None,
+        shock_cov: np.ndarray | None = None,
+        measurement_error: Mapping[str, float] | None = None,
+        prefilter: bool = False,
+        observation_trends: Mapping[str, float] | None = None,
     ):
-        """Compute grouped historical and forecast shock decomposition."""
+        """Compute grouped historical shock decomposition.
+
+        Arguments as in :func:`~puremacro.dsge.shock_groups_decomposition`.
+        """
         from .shock_groups import shock_groups_decomposition as _sg_decomp
         return _sg_decomp(
             self,
@@ -2702,6 +2751,11 @@ class LinearModel(SolutionQuality):
             groups=groups,
             initial_state=initial_state,
             sigma=sigma,
+            varobs=varobs,
+            shock_cov=shock_cov,
+            measurement_error=measurement_error,
+            prefilter=prefilter,
+            observation_trends=observation_trends,
         )
 
     def bayesian_irf(

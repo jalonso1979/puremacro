@@ -54,10 +54,15 @@ import numpy as np
 import pandas as pd
 import scipy.linalg
 
-from puremacro.dsge._moments import conditional_fevd, roundoff_variance_floor
+from puremacro._warnings import _caller_stacklevel
+from puremacro.dsge._moments import (
+    _ordered_impulses, conditional_fevd, roundoff_variance_floor,
+)
 from puremacro.dsge.build import _mapped_sigmas
-from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
-from puremacro.state_space import StateSpaceModel, _kalman_smoother
+from puremacro.reports import (
+    _df_to_latex, _df_to_markdown, _df_to_typst, latex_escape, typst_escape,
+)
+from puremacro.state_space import StateSpaceModel
 
 from typing import TYPE_CHECKING
 
@@ -81,12 +86,18 @@ class FEVDResult:
         Names of endogenous variables included in the decomposition.
     shock_names : list[str]
         Names of structural innovations.
+    orthogonalization : str or None
+        ``"cholesky"`` when the innovations are correlated and the shares are
+        those of the Cholesky factor in the order of ``shock_names``: each
+        shock is credited with what it adds to the shocks before it, so another
+        order gives other shares. None for uncorrelated innovations.
     """
 
     table: pd.DataFrame
     horizons: list[int | None]
     variable_names: list[str]
     shock_names: list[str]
+    orthogonalization: str | None = None
 
     def __post_init__(self) -> None:
         if self.table is not None and not self.table.empty:
@@ -110,27 +121,40 @@ class FEVDResult:
         """Return the multi-index FEVD table as a DataFrame."""
         return self.table.copy()
 
+    def _ordering_note(self) -> str:
+        return (f"Correlated shocks, Cholesky order: {', '.join(self.shock_names)}. "
+                "Another order gives other shares.")
+
     def summary(self) -> str:
         """Render a Dynare-style text summary of the variance decomposition."""
         lines = [
             "FORECAST ERROR VARIANCE DECOMPOSITION (Dynare Format)",
             "=" * 72,
+            *([self._ordering_note()] if self.orthogonalization else []),
             self.table.round(6).to_string(),
             "=" * 72,
         ]
         return "\n".join(lines)
 
     def to_markdown(self, **kwargs) -> str:
-        """Export FEVD table to Markdown format."""
-        return _df_to_markdown(self.table, **kwargs)
+        """Export FEVD table to Markdown format, with the Cholesky ordering
+        below it when the shocks are correlated."""
+        table = _df_to_markdown(self.table, **kwargs)
+        return f"{table}\n\n{self._ordering_note()}" if self.orthogonalization else table
 
     def to_latex(self, **kwargs) -> str:
-        """Export FEVD table to LaTeX tabular format."""
-        return _df_to_latex(self.table, **kwargs)
+        """Export FEVD table to LaTeX tabular format, with the Cholesky
+        ordering below it when the shocks are correlated."""
+        table = _df_to_latex(self.table, **kwargs)
+        if not self.orthogonalization:
+            return table
+        return f"{table}\n\n\\smallskip\n{latex_escape(self._ordering_note())}"
 
     def to_typst(self, **kwargs) -> str:
-        """Export FEVD table to Typst table format."""
-        return _df_to_typst(self.table, **kwargs)
+        """Export FEVD table to Typst table format, with the Cholesky ordering
+        below it when the shocks are correlated."""
+        table = _df_to_typst(self.table, **kwargs)
+        return f"{table}\n\n{typst_escape(self._ordering_note())}" if self.orthogonalization else table
 
     def plot(
         self,
@@ -606,6 +630,7 @@ def compute_fevd(
     horizons: Sequence[int | None] | None = None,
     *,
     sigma: float | Mapping[str, float] | Sequence[float] | None = None,
+    orthogonalization: str | None = None,
 ) -> FEVDResult:
     """Compute Forecast Error Variance Decomposition (FEVD) matching Dynare parity.
 
@@ -622,6 +647,11 @@ def compute_fevd(
         with the model (``shocks`` block / ``shock_cov=``) or 1.0. A mapping
         replaces the values of the shocks it names; the others keep theirs.
         The shocks are then uncorrelated, whatever the model declares.
+    orthogonalization : {None, "cholesky"}, optional
+        What to do with correlated innovations. None refuses them.
+        ``"cholesky"`` uses the lower Cholesky factor in declaration order, the
+        convention of :meth:`~puremacro.dsge.LinearModel.fevd` and of Dynare;
+        the shares then depend on that order.
 
     Returns
     -------
@@ -634,9 +664,9 @@ def compute_fevd(
     Raises
     ------
     ValueError
-        If the model declares correlated innovations (a variance
-        decomposition per shock is not defined without an orthogonalisation
-        convention), if an asymptotic horizon is requested for a model with a
+        If the model declares correlated innovations and no
+        ``orthogonalization`` is given (a variance decomposition per shock is
+        not defined without such a convention), if an asymptotic horizon is requested for a model with a
         unit or explosive root (the unconditional variance is infinite), or if
         a horizon is not a positive integer.
 
@@ -666,9 +696,17 @@ def compute_fevd(
     else:
         eval_horizons = list(horizons)
 
+    if orthogonalization not in (None, "cholesky"):
+        raise ValueError(
+            f"orthogonalization must be None or 'cholesky', got {orthogonalization!r}"
+        )
+    floor = roundoff_variance_floor(model, variables, sigma_u)
+    correlated = bool(np.any(sigma_u != np.diag(np.diag(sigma_u))))
+    if correlated and orthogonalization == "cholesky":
+        impulses = _ordered_impulses(sigma_u)
+        B, D, sigma_u = B @ impulses, D @ impulses, np.ones(len(shocks))
     df_fevd = conditional_fevd(
-        A, B, C, D, sigma_u, eval_horizons, variables, shocks,
-        floor=roundoff_variance_floor(model, variables, sigma_u),
+        A, B, C, D, sigma_u, eval_horizons, variables, shocks, floor=floor,
     )
 
     return FEVDResult(
@@ -676,185 +714,54 @@ def compute_fevd(
         horizons=[h for h in eval_horizons],
         variable_names=list(variables),
         shock_names=list(shocks),
+        orthogonalization="cholesky" if correlated else None,
     )
 
 
-def compute_shock_decomposition(
-    model: Any,
-    data: pd.DataFrame,
-    initial_state: np.ndarray | None = None,
+def _decompose_path(
+    companion: tuple,
+    observed: pd.DataFrame,
     *,
-    sigma: float | Mapping[str, float] | Sequence[float] | None = None,
+    intercept: np.ndarray,
+    trend: Mapping[str, np.ndarray],
+    x0: np.ndarray,
+    u: np.ndarray,
+    noisy: Sequence[str] = (),
 ) -> ShockDecompResult:
-    """Compute Historical Shock Decomposition using the Kalman smoother.
+    """Split the model path generated by ``x0`` and ``u`` shock by shock.
 
-    Parameters
-    ----------
-    model : LinearModel, DynareDR, or SWResult
-        Solved DSGE model.
-    data : pd.DataFrame
-        Observed time-series data with column names matching model variables.
-    initial_state : np.ndarray, optional
-        Initial state vector x_0 at t=0 (before the t=0 innovation), in the order
-        of the model's states or labelled by variable name. If None,
-        estimated via the Kalman smoother initialized from the unconditional mean.
-    sigma : float | Mapping[str, float] | Sequence[float], optional
-        Shock standard deviations. Defaults to the covariance declared with
-        the model (correlations included). A mapping replaces the values of
-        the shocks it names; the others keep theirs, without correlations.
-
-    Returns
-    -------
-    ShockDecompResult
-        Frozen dataclass with per-variable decomposition components, smoothed
-        shocks, and publication-ready export and plotting tools.
-
-    Notes
-    -----
-    The shocks are the Kalman *smoother*'s estimates ``E[u_t | y_{1:T}]``,
-    which weight each shock direction by its declared variance. There is no
-    "exact projection" shortcut: solving ``D_obs u_t = y_t - ys - C_obs x_t``
-    by least squares picks the minimum-norm solution whenever there are fewer
-    observables than shocks, which is exact by construction (so the shortcut
-    always fires) and splits every movement evenly across shock directions
-    regardless of how large or small their declared standard deviations are.
-
-    The decomposition is stated in the timing the model reports its variables
-    in, so ``data`` must be in the same timing as :meth:`simulate` /
-    :meth:`irf` output (plus the steady state).
-
-    Because the model reconstruction need not reproduce the observations
-    exactly -- more observables than shocks, a mis-specified model, genuine
-    measurement error -- the 'actual' column always holds the caller's data
-    and the leftover goes into an explicit 'residual' column. For an
-    observable whose measurement error the model's ``shocks`` block calibrates
-    that column is the smoothed measurement error. Otherwise a residual that
-    is large relative to the series triggers a ``UserWarning`` naming the
-    variables concerned: it means the shock contributions on their own do not
-    account for the data.
+    ``intercept`` holds the constant of the measurement equation for every
+    model variable, in the model's units; ``trend`` the deterministic trend of
+    the observables that have one. ``noisy`` names the observables with
+    measurement error, whose residual is expected and not warned about.
     """
-    (
-        A,
-        B,
-        C,
-        D,
-        ys,
-        variables,
-        shocks,
-        states,
-        sigma_u,
-    ) = _extract_companion_matrices(model, sigma)
+    A, B, C, D, _, variables, shocks, states, _ = companion
+    n_s, n_t = len(states), len(observed)
 
-    obs_vars = [v for v in variables if v in data.columns]
-    if len(obs_vars) == 0:
-        raise ValueError(
-            f"None of model variables {variables} are found in data columns {list(data.columns)}."
-        )
-
-    obs_idx = [variables.index(v) for v in obs_vars]
-    n_s = len(states)
-    n_u = len(shocks)
-    n_obs = len(obs_vars)
-    T_periods = len(data)
-
-    C_obs = C[obs_idx, :]
-    D_obs = D[obs_idx, :]
-    ys_obs = ys[obs_idx]
-    Y_obs = data[obs_vars].to_numpy(dtype=float)
-
-    # Augmented state-space system where alpha_t = [x_t; u_t]
-    # alpha_{t+1} = [A B; 0 0] alpha_t + [0; I] u_{t+1}
-    # y_t         = ys_obs + [C_obs D_obs] alpha_t
-    Tm = np.block([
-        [A, B],
-        [np.zeros((n_u, n_s)), np.zeros((n_u, n_u))],
-    ])
-    Rm = np.block([
-        [np.zeros((n_s, n_u))],
-        [np.eye(n_u)],
-    ])
-    Zm = np.hstack([C_obs, D_obs])
-    dm = ys_obs
-    # Full innovation covariance: correlations between structural shocks are
-    # part of the model and belong in the smoother's Q.
-    Qm = np.asarray(sigma_u, dtype=float)
-
-    # Set up Kalman smoother initial conditions
-    if initial_state is not None:
-        from ._path_inputs import align_states
-        named = align_states(initial_state, states, variables, "initial_state")
-        s_0 = named if named is not None else np.asarray(initial_state, dtype=float)
-        a0 = np.hstack([s_0, np.zeros(n_u)])
-        P0 = scipy.linalg.block_diag(np.zeros((n_s, n_s)), Qm)
-    else:
-        # Stationary covariance initialization
-        try:
-            Sigma_s = scipy.linalg.solve_discrete_lyapunov(A, B @ Qm @ B.T)
-        except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-            Sigma_s = 10.0 * np.eye(n_s)
-        a0 = np.zeros(n_s + n_u)
-        P0 = scipy.linalg.block_diag(Sigma_s, Qm)
-
-    from .observation import declared_measurement_error
-
-    measured = declared_measurement_error(model, obs_vars)
-    # No nominal ridge: any absolute number is material for data in small enough units.
-    # With more observables than shocks the innovation covariance is singular, which the
-    # smoother handles.
-    error_variance = np.diag([measured.get(v, 0.0) ** 2 for v in obs_vars])
-    Hm = error_variance.copy()
-    ssm = StateSpaceModel(T=Tm, Z=Zm, R=Rm, Q=Qm, H=Hm, d=dm)
-
-    try:
-        out = _kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
-        a_smooth = out["a_smooth"]
-        u_hat = a_smooth[:, n_s:]
-        s_0_hat = s_0 if initial_state is not None else a_smooth[0, :n_s]
-    except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-        # Fallback with slightly higher measurement variance ridge for stability
-        ssm.H = error_variance + 1e-10 * np.eye(n_obs)
-        out = _kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
-        a_smooth = out["a_smooth"]
-        u_hat = a_smooth[:, n_s:]
-        s_0_hat = s_0 if initial_state is not None else a_smooth[0, :n_s]
-
-    # The smoothed shocks are used as they are. An earlier version overrode
-    # them with a per-period least-squares solve of D_obs u_t = y_t - ys -
-    # C_obs x_t, accepted whenever the residual was below 1e-10. With fewer
-    # observables than shocks that system is underdetermined, `lstsq` returns
-    # the minimum-norm solution, its residual is zero by construction, and the
-    # override therefore fired at *every* period -- discarding the smoother,
-    # ignoring the shock covariance entirely, and splitting each observed
-    # movement equally across shock directions. The smoother already
-    # reproduces exactly-identified, noiseless data to ~1e-13.
-    u_effective = u_hat
-
-    # 1. Initial condition decay: C @ A^t @ x_0
-    y_init = np.zeros((T_periods, len(variables)))
-    s_curr_init = s_0_hat.copy()
-    for t in range(T_periods):
-        y_init[t] = C @ s_curr_init
-        s_curr_init = A @ s_curr_init
-
-    # 2. Individual shock paths
-    y_shk: dict[str, np.ndarray] = {s: np.zeros((T_periods, len(variables))) for s in shocks}
+    # C A^t x_0 and, for each shock j, sum_k Psi_k[:, j] u_{t-k,j}.
+    y_init = np.zeros((n_t, len(variables)))
+    x = np.asarray(x0, dtype=float).copy()
+    for t in range(n_t):
+        y_init[t] = C @ x
+        x = A @ x
+    y_shk: dict[str, np.ndarray] = {}
     for j, s in enumerate(shocks):
-        s_curr_shk = np.zeros(n_s)
-        for t in range(T_periods):
-            u_vec = np.zeros(n_u)
-            u_vec[j] = u_effective[t, j]
-            y_shk[s][t] = C @ s_curr_shk + D @ u_vec
-            s_curr_shk = A @ s_curr_shk + B @ u_vec
+        path = np.zeros((n_t, len(variables)))
+        x = np.zeros(n_s)
+        for t in range(n_t):
+            path[t] = C @ x + D[:, j] * u[t, j]
+            x = A @ x + B[:, j] * u[t, j]
+        y_shk[s] = path
 
-    # 3. Assemble decomposition components per variable
     components: dict[str, pd.DataFrame] = {}
     unexplained: list[tuple[str, float, float]] = []
     for i, var in enumerate(variables):
-        df_var = pd.DataFrame(index=data.index)
+        df_var = pd.DataFrame(index=observed.index)
         for s in shocks:
             df_var[s] = y_shk[s][:, i]
         df_var["initial_condition"] = y_init[:, i]
-        df_var["steady_state"] = ys[i]
+        constant = intercept[i] + trend.get(var, np.zeros(n_t))
+        df_var["steady_state"] = constant
 
         recon = (
             df_var["steady_state"]
@@ -862,23 +769,20 @@ def compute_shock_decomposition(
             + df_var[shocks].sum(axis=1)
         ).to_numpy(dtype=float)
 
-        if var in data.columns:
-            # The observed series goes into 'actual' unconditionally: replacing
-            # it with the model's own reconstruction made the adding-up
-            # invariant an algebraic identity that could never fail.
-            actual = np.asarray(data[var], dtype=float)
-        else:
-            actual = recon
-
+        # The observed series goes into 'actual' unconditionally: replacing it
+        # with the model's own reconstruction would make the adding-up
+        # invariant an algebraic identity that could never fail.
+        is_observed = var in observed.columns
+        actual = np.asarray(observed[var], dtype=float) if is_observed else recon
         residual = actual - recon
         df_var["residual"] = residual
         df_var["actual"] = actual
 
-        if var in data.columns and var not in measured:
+        if is_observed and var not in noisy:
             finite = np.isfinite(residual)
             if finite.any():
                 max_resid = float(np.max(np.abs(residual[finite])))
-                scale = float(np.max(np.abs((actual - ys[i])[finite])))
+                scale = float(np.max(np.abs((actual - constant)[finite])))
                 if max_resid > 1e-8 * max(scale, 1e-12):
                     unexplained.append((var, max_resid, scale))
 
@@ -900,18 +804,216 @@ def compute_shock_decomposition(
             "are more observed series than structural shocks, and a sign of "
             "misspecification otherwise.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=_caller_stacklevel(),
         )
-
-    smoothed_shocks_df = pd.DataFrame(
-        np.asarray(u_effective, dtype=float), index=data.index, columns=shocks
-    )
 
     return ShockDecompResult(
         components=components,
         variable_names=list(variables),
         shock_names=list(shocks),
-        smoothed_shocks=smoothed_shocks_df,
+        smoothed_shocks=pd.DataFrame(
+            np.asarray(u, dtype=float), index=observed.index, columns=shocks
+        ),
+    )
+
+
+def _measurement_constants(
+    model: Any, companion: tuple, prefilter: bool,
+) -> np.ndarray:
+    """The measurement intercept of every model variable, in its own units:
+    the steady state, its log for a log-unit variable, 0 under prefilter."""
+    from puremacro.dsge.observation import make_state_space_from_varobs
+
+    ssm = make_state_space_from_varobs(model, companion[5], prefilter=prefilter)
+    assert ssm.d is not None
+    return ssm.d
+
+
+def _decompose_smoother_run(run: Any, *, initial_state=None, sigma=None) -> ShockDecompResult:
+    """Decomposition of a :class:`SmootherResult` with that run's own shocks."""
+    from puremacro.dsge.smoother import _run_smoother
+
+    cfg = run._settings
+    model, observed = run._model, run._data
+    ssm = cfg["ssm"]
+    companion = _extract_companion_matrices(model, sigma)
+    n_s = len(companion[7])
+    x0, u, names = cfg["x0"], cfg["u"], cfg["varobs"]
+    if initial_state is not None or sigma is not None:
+        Q = ssm.Q if sigma is None else np.asarray(companion[8], dtype=float)
+        ssm = StateSpaceModel(T=ssm.T, Z=ssm.Z, Q=Q, H=ssm.H, R=ssm.R, c=ssm.c, d=ssm.d)
+        a0, P0 = cfg["a0"], cfg["P0"]
+        if initial_state is not None:
+            a0, P0 = _known_initial_state(initial_state, companion, Q)
+        y = observed.to_numpy(dtype=float) - cfg["trend"]
+        a_smooth = _run_smoother(y, ssm, a0, P0)["a_smooth"]
+        x0, u = a_smooth[0, :n_s], a_smooth[:, n_s:]
+    return _decompose_path(
+        companion, observed,
+        intercept=_measurement_constants(model, companion, cfg["prefilter"]),
+        trend={v: cfg["trend"][:, i] for i, v in enumerate(names)},
+        x0=x0, u=u,
+        noisy=[v for i, v in enumerate(names) if ssm.H[i, i] > 0.0],
+    )
+
+
+def _known_initial_state(initial_state, companion: tuple, Q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(a0, P0)`` of ``[x_0; u_0]`` when ``x_0`` is given, by position or by name."""
+    from ._path_inputs import align_states
+
+    variables, states = companion[5], companion[7]
+    n_s = len(states)
+    named = align_states(initial_state, states, variables, "initial_state")
+    x0 = named if named is not None else np.asarray(initial_state, dtype=float).ravel()
+    if x0.shape != (n_s,):
+        raise ValueError(
+            f"initial_state must have one entry per model state ({n_s}); got {x0.shape[0]}"
+        )
+    n_u = Q.shape[0]
+    return (
+        np.concatenate([x0, np.zeros(n_u)]),
+        scipy.linalg.block_diag(np.zeros((n_s, n_s)), Q),
+    )
+
+
+def compute_shock_decomposition(
+    model: Any,
+    data: pd.DataFrame,
+    initial_state: np.ndarray | None = None,
+    *,
+    sigma: float | Mapping[str, float] | Sequence[float] | None = None,
+    varobs: Sequence[str] | None = None,
+    shock_cov: np.ndarray | None = None,
+    measurement_error: Mapping[str, float] | None = None,
+    prefilter: bool = False,
+    observation_trends: Mapping[str, float] | None = None,
+) -> ShockDecompResult:
+    """Compute Historical Shock Decomposition using the Kalman smoother.
+
+    To decompose the output of a smoother you have already run, call
+    ``SmootherResult.shock_decomposition()``: it reuses that run's shocks and
+    initial state. This function runs the same smoother itself, with the
+    settings given here.
+
+    Parameters
+    ----------
+    model : LinearModel, DynareDR, or SWResult
+        Solved DSGE model. A DynareDR dates its states at the end of the
+        period, one period earlier than a :func:`~puremacro.dsge.build` model:
+        pass that model itself when ``data`` contains one of its states.
+    data : pd.DataFrame
+        Observed time-series data with column names matching model variables,
+        in the units of the measurement equation: levels for
+        ``units[name] == "level"`` (``load_mod``, ``build_dynare``), logs for
+        ``"log"`` (the default of :func:`~puremacro.dsge.build`).
+    initial_state : np.ndarray, optional
+        Initial state vector x_0 at t=0 (before the t=0 innovation), in
+        deviations from the steady state, in the order of the model's states or
+        labelled by variable name. If None, estimated via the Kalman
+        smoother, which starts from the unconditional distribution, or from
+        the exact diffuse prior along unit roots.
+    sigma : float | Mapping[str, float] | Sequence[float], optional
+        Shock standard deviations. Defaults to the covariance declared with
+        the model (correlations included). A mapping replaces the values of
+        the shocks it names; the others keep theirs, without correlations.
+    varobs : Sequence[str], optional
+        Columns of ``data`` that are observed. Defaults to every column that
+        is a model variable.
+    shock_cov, measurement_error, prefilter, observation_trends
+        The measurement equation, as in
+        :func:`~puremacro.dsge.smooth_model`. ``shock_cov`` and ``sigma`` are
+        two ways to give the same covariance; pass one of them.
+
+    Returns
+    -------
+    ShockDecompResult
+        Frozen dataclass with per-variable decomposition components, smoothed
+        shocks, and publication-ready export and plotting tools.
+
+    Notes
+    -----
+    The shocks are the Kalman *smoother*'s estimates ``E[u_t | y_{1:T}]``,
+    which weight each shock direction by its declared variance. There is no
+    "exact projection" shortcut: solving ``D_obs u_t = y_t - ys - C_obs x_t``
+    by least squares picks the minimum-norm solution whenever there are fewer
+    observables than shocks, which is exact by construction (so the shortcut
+    always fires) and splits every movement evenly across shock directions
+    regardless of how large or small their declared standard deviations are.
+
+    Contributions are attributed to the shocks as declared. When their
+    innovations are correlated, a shock's contribution is that of its own
+    smoothed innovation; it is not orthogonalised, unlike the Cholesky shares
+    :meth:`~puremacro.dsge.LinearModel.fevd` reports for such a model.
+
+    The ``steady_state`` column is the constant of the measurement equation:
+    the steady state (its log for a log-unit variable, 0 under
+    ``prefilter=True``) plus the declared observation trend.
+
+    The decomposition is stated in the timing the model reports its variables
+    in, so ``data`` must be in the same timing as :meth:`simulate` /
+    :meth:`irf` output (plus that constant).
+
+    Because the model reconstruction need not reproduce the observations
+    exactly -- more observables than shocks, a mis-specified model, genuine
+    measurement error -- the 'actual' column always holds the caller's data
+    and the leftover goes into an explicit 'residual' column. A residual that
+    is large relative to the series triggers a ``UserWarning`` naming the
+    variables concerned, except for the series declared in
+    ``measurement_error``, where it is the smoothed measurement error: it
+    means the shock contributions on their own do not account for the data.
+    """
+    from puremacro.dsge.observation import make_state_space_from_varobs
+    from puremacro.dsge.smoother import (
+        _run_smoother, _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned,
+    )
+
+    if sigma is not None and shock_cov is not None:
+        raise ValueError(
+            "compute_shock_decomposition: pass sigma= (standard deviations) or "
+            "shock_cov= (full covariance), not both."
+        )
+    companion = _extract_companion_matrices(model, sigma)
+    variables = companion[5]
+    if varobs is not None:
+        obs_vars = [str(v) for v in varobs]
+        missing = [v for v in obs_vars if v not in data.columns]
+        if missing:
+            raise ValueError(
+                f"data is missing column(s) {missing} for observable(s) {obs_vars}; "
+                f"it has {list(data.columns)}"
+            )
+    else:
+        obs_vars = [v for v in variables if v in data.columns]
+    if len(obs_vars) == 0:
+        raise ValueError(
+            f"None of model variables {variables} are found in data columns {list(data.columns)}."
+        )
+    n_s = len(companion[7])
+
+    ssm = make_state_space_from_varobs(
+        model, obs_vars,
+        shock_cov=companion[8] if shock_cov is None else shock_cov,
+        measurement_error=measurement_error, prefilter=prefilter,
+    )
+    observed = data[obs_vars]
+    trend = _trend_matrix(observation_trends, obs_vars, len(observed))
+    y = observed.to_numpy(dtype=float) - trend
+    _warn_levels_for_logs("compute_shock_decomposition", model, obs_vars, y, prefilter)
+    _warn_not_demeaned(
+        "compute_shock_decomposition", obs_vars, y, prefilter, observation_trends)
+    noisy = [v for i, v in enumerate(obs_vars) if ssm.H[i, i] > 0.0]
+
+    a0 = P0 = None
+    if initial_state is not None:
+        a0, P0 = _known_initial_state(initial_state, companion, ssm.Q)
+    a_smooth = _run_smoother(y, ssm, a0, P0)["a_smooth"]
+
+    return _decompose_path(
+        companion, observed,
+        intercept=_measurement_constants(model, companion, prefilter),
+        trend={v: trend[:, i] for i, v in enumerate(obs_vars)},
+        x0=a_smooth[0, :n_s], u=a_smooth[:, n_s:],
+        noisy=noisy,
     )
 
 

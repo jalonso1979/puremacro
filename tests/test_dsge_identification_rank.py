@@ -221,7 +221,7 @@ def test_identifiable_3shock_new_keynesian_benchmark():
 
 
 def test_unidentifiable_1shock_new_keynesian_benchmark():
-    """Test 5: Recovers Taylor rule null space 0.8480 phi_pi + 0.5300 phi_y = 0 in 1-shock model."""
+    """Test 5: Recovers Taylor rule null direction (0.8480, 0.5300) in (phi_pi, phi_y) of the 1-shock model."""
     m = _build_1shock_nk_model()
     p_names = ["sigma", "kappa", "phi_pi", "phi_y", "rho_u"]
     res = dsge.identification(m, params=p_names, varobs=["y", "pi", "r"], lags=2)

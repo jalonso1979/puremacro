@@ -390,7 +390,7 @@ def test_shock_decomposition_multi_shock(multi_shock_rbc_model):
 
     The data is generated in the timing this Klein-timed model *reports* its
     variables in (the timing ``simulate()`` produces), not in Dynare's
-    end-of-period state timing.
+    end-of-period state timing, and in logs, the units of the model.
     """
     dr = multi_shock_rbc_model.decision_rules()
     states = list(dr.state_variables)
@@ -398,7 +398,10 @@ def test_shock_decomposition_multi_shock(multi_shock_rbc_model):
     shocks = list(dr.shock_names)
 
     A, B, C, D = _reported_companion(multi_shock_rbc_model)
-    ys = dr.ys.loc[variables].to_numpy()
+    # ``build`` approximates in logs: C x_t + D u_t are log deviations, so the
+    # constant of a data series is log(ss), log(v_t) = log(ss) + deviation.
+    assert set(multi_shock_rbc_model.units.values()) == {"log"}
+    ys = np.log(dr.ys.loc[variables].to_numpy())
 
     T = 45
     rng = np.random.default_rng(777)
@@ -662,3 +665,45 @@ def test_shock_decomposition_plot_bars_span_a_quarter_on_a_date_axis(
     fig2 = compute_shock_decomposition(hansen_rbc_model, data=data2).plot("y")
     assert max(p.get_width() for p in fig2.axes[0].patches) == pytest.approx(0.8)
     plt.close(fig2)
+
+
+# ===========================================================================
+# 4. Correlated innovations
+# ===========================================================================
+
+def _two_ar1(order):
+    return load_mod(f"""
+    var y a b; varexo {order};
+    model(linear); a = 0.9*a(-1) + ea; b = 0.5*b(-1) + eb; y = a + 2*b; end;
+    shocks; var ea; stderr 1; var eb; stderr 0.8; var ea, eb = 0.48; end;
+    """)
+
+
+def test_fevd_of_correlated_shocks_records_the_ordering():
+    """corr = 0.6. Ordered first, ea takes eb = 0.48 ea + v with var(v) = 0.4096.
+
+    One step ahead y = ea + 2 eb = 1.96 ea + 2 v, so ea explains
+    1.96^2 / (1.96^2 + 4 * 0.4096). Ordered second, with ea = 0.75 eb + w and
+    var(w) = 0.64, y = 2.75 eb + w and ea explains 0.64 / (2.75^2 * 0.64 + 0.64).
+    """
+    want = {"ea eb": 1.96 ** 2 / (1.96 ** 2 + 4 * 0.4096),
+            "eb ea": 0.64 / (2.75 ** 2 * 0.64 + 0.64)}
+    for order, share in want.items():
+        m = _two_ar1(order)
+        with pytest.raises(ValueError, match="orthogonalization='cholesky'"):
+            m.fevd_result(horizons=[1])
+        res = m.fevd_result(horizons=[1, None], orthogonalization="cholesky")
+        assert res.table.loc[("y", 1), "ea"] == pytest.approx(share, abs=1e-12)
+        assert res.orthogonalization == "cholesky"
+        for text in (res.summary(), res.to_markdown(), res.to_latex(), res.to_typst()):
+            assert f"Cholesky order: {order.replace(' ', ', ')}" in text
+        frame = m.fevd(horizons=[1, None])
+        np.testing.assert_allclose(res.table[["ea", "eb"]] * 100, frame[["ea", "eb"]], atol=1e-10)
+        assert frame.attrs == {"orthogonalization": "cholesky", "shock_order": tuple(order.split())}
+        plt.close(res.plot(["y"]))
+    diagonal = _two_ar1("ea eb").fevd_result(horizons=[1], sigma=1.0, orthogonalization="cholesky")
+    assert diagonal.orthogonalization is None
+    assert diagonal.to_latex().endswith(r"\end{tabular}")
+    assert "Cholesky" not in diagonal.summary() + diagonal.to_markdown() + diagonal.to_typst()
+    with pytest.raises(ValueError, match="must be None or 'cholesky'"):
+        compute_fevd(_two_ar1("ea eb"), orthogonalization="spectral")

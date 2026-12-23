@@ -50,6 +50,8 @@ print(res.summary().round(3))
 
 `priors` y `varobs` toman por defecto los bloques del propio archivo, de modo que nada se declara dos veces. Pásalos explícitamente para sobrescribirlos.
 
+Deja NaN donde falte una observación (un final de muestra irregular, un hueco, la primera tasa de crecimiento). El filtro omite esas entradas, así que la verosimilitud es la de las observaciones disponibles. Hasta la 7.1.1 `estimate` rechazaba esos datos. El filtro de partículas (`method="particle_smc"`) y `estimate_sw07` siguen necesitando datos completos y dan un error.
+
 ## Qué debe declarar el archivo
 
 `varobs` nombra las series observadas, en cualquier orden; el `DataFrame` aporta una columna por nombre. `estimated_params` indica qué se estima y cómo.
@@ -121,14 +123,26 @@ print(f"log-verosimilitud {sm.loglik:.3f}")
 print(sm.summary())
 ```
 
-`sm.states`, `sm.shocks`, `sm.smoothed_obs` y `sm.filtered_states` son `DataFrame` indexados como la entrada. `sm.shock_decomposition()` devuelve la descomposición histórica para el mismo modelo y los mismos datos.
+`sm.smoothed_variables` contiene cada variable del modelo en su propia fecha, sea observable o no (el `oo_.SmoothedVariables` de Dynare), y `sm.updated_variables` su versión unilateral, con la información disponible hasta cada fecha. `sm.shocks` contiene las perturbaciones suavizadas y `sm.smoothed_obs` las observables ajustadas. Todos son `DataFrame` indexados como la entrada.
+
+`sm.states` y `sm.filtered_states` contienen el estado con el que se *entra* en cada periodo. En un modelo `.mod` o de `build_dynare` ese es el estado de la fecha anterior, así que un gráfico de `sm.states["y"]` va un periodo retrasado; usa `sm.smoothed_variables["y"]`. El estado posterior a la última observación es `sm.terminal_state`, el punto de partida (`x0`) de un pronóstico condicional.
+
+`sm.shock_decomposition()` descompone esta misma ejecución del suavizador: usa las perturbaciones y el estado inicial de `sm` y, por tanto, las mismas observables, covarianza de las perturbaciones, error de medida, prefiltrado y tendencias. Las contribuciones suman `sm.smoothed_variables`; el error de medida aparece en la columna `residual`. Hasta la 7.1.1 ejecutaba un segundo suavizador sin error de medida, prefiltrado ni tendencias.
+
+Los datos van en las unidades del modelo: niveles para `load_mod` y `build_dynare`, logaritmos para los modelos log-lineales que `build` devuelve por defecto. Pasar datos en niveles a un modelo log-lineal emite una advertencia.
+
+Un modelo con raíces unitarias no tiene distribución incondicional. El suavizador, el pronóstico y la descomposición inician las direcciones con raíz unitaria con la previa difusa exacta y las demás con la distribución incondicional, como hace Dynare con `diffuse_filter`.
+
+Una serie que es una identidad de otras, como el tipo real junto al nominal y la inflación, no aporta información. Las perturbaciones suavizadas, la descomposición y el pronóstico son los del modelo sin ella, sean cuales sean las unidades de los datos, pero `sm.loglik` carece entonces de sentido: el modelo no asigna densidad a esos datos.
+
+Con `prefilter=True` los datos deben tener media cero. Si además declaras `observation_trends`, réstales la media en torno a la tendencia: `(data - trend) - (data - trend).mean() + trend`. Dynare elimina ambas medias por su cuenta.
 
 ```python
 fc = model.forecast(horizon=12, data=data, ci=0.90)
 print(fc.mean.head(3).round(4))
 ```
 
-La banda recoge únicamente la incertidumbre de las perturbaciones: los parámetros quedan fijos en los valores con los que se resolvió el modelo.
+La banda recoge las perturbaciones futuras, la incertidumbre sobre el estado al final de la muestra y, si la variable es observable, su error de medida. Los parámetros quedan fijos en los valores con los que se resolvió el modelo. El comando `forecast` de Dynare mantiene fijo el estado final, así que su banda es más estrecha en las variables que los datos no determinan; las medias coinciden.
 
 Llevar la innovación dentro del estado hace que la covarianza predicha sea estructuralmente deficiente de rango (el estado ampliado tiene `n_states + n_shocks` dimensiones impulsadas por `n_shocks` innovaciones), por lo que `kalman_smoother` usa la recursión hacia atrás de Durbin–Koopman, que solo invierte la covarianza de las innovaciones `F_t` y nunca la covarianza predicha del estado. Hasta la 4.6.0 usaba la ganancia de Rauch–Tung–Striebel construida con `numpy.linalg.pinv` de esa matriz; en un RBC pequeño su menor valor singular quedaba justo en el umbral por defecto de `pinv`, de modo que el primer periodo suavizado difería hasta en ~3e-06 entre compilaciones de LAPACK. Sin error de medida, las observables ajustadas reproducen ahora los datos en todos los periodos, incluido el primero.
 
@@ -316,7 +330,7 @@ El procedimiento evalúa dos jacobianos fundamentales:
 
 El objeto `IdentificationResult` resultante reporta:
 - **Deficiencia de rango**: determina si $J_1$ y $J_2$ tienen rango completo y la dimensión de sus espacios nulos.
-- **Combinaciones de parámetros en el espacio nulo**: combinaciones lineales exactas que generan el espacio nulo (por ejemplo, `0.7071 * theta1 - 0.7071 * theta2 = 0`), revelando parámetros redundantes o proporcionales.
+- **Direcciones no identificadas**: el espacio nulo escrito como cambios conjuntos de los parámetros. `theta1 +0.7071, theta2 -0.7071` significa que subir `theta1` y bajar `theta2` en esas proporciones no altera, en primer orden, el comportamiento observable del modelo, así que los datos no pueden separarlos. Es una dirección de movimiento, no una ecuación que cumplan los parámetros.
 - **Colinealidad multivariada ($R^2$)**: $R^2$ resultante de la regresión de cada columna del jacobiano sobre las demás; valores cercanos a $1.0$ identifican parámetros colineales.
 - **Fuerza de identificación**: métricas de sensibilidad y fuerza normalizada de Ratto.
 

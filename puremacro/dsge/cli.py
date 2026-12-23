@@ -504,6 +504,10 @@ def run_ordered_cli(args: argparse.Namespace) -> int:
                 sm_res.states.to_csv(
                     out_dir / f"invocation_{inv.index}_calib_smoother.csv", index=True
                 )
+            if getattr(sm_res, "smoothed_variables", None) is not None:
+                # The variables at their own dates; the states above are the
+                # ones that enter each period.
+                sm_res.smoothed_variables.to_csv(out_dir / "smoothed_variables.csv", index=True)
         elif inv.command == "shock_decomposition":
             sd_res = inv.selected_result if inv.selected_result is not None else inv.result
             write_exports(

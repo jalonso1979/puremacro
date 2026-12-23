@@ -451,12 +451,12 @@ def test_identification_result_unidentified_model():
         j1_rank=2,
         j1_n_params=3,
         j1_null_space=np.array([[0.0, 0.7071, -0.7071]]),
-        j1_null_combinations=("0.7071 * beta - 0.7071 * gamma = 0",),
+        j1_null_combinations=("beta +0.7071, gamma -0.7071",),
         j1_collinearity=j1_coll,
         j2_rank=2,
         j2_n_params=3,
         j2_null_space=np.array([[0.0, 0.7071, -0.7071]]),
-        j2_null_combinations=("0.7071 * beta - 0.7071 * gamma = 0",),
+        j2_null_combinations=("beta +0.7071, gamma -0.7071",),
         j2_collinearity=j2_coll,
         strength=st_df,
         param_names=p_names,
@@ -478,8 +478,8 @@ def test_identification_result_unidentified_model():
     # Summary
     s = ident.summary()
     assert "UNIDENTIFIED (RANK DEFICIENT)" in s
-    assert "J1 NULL SPACE PARAMETER COMBINATIONS" in s
-    assert "0.7071 * beta - 0.7071 * gamma = 0" in s
+    assert "J1 UNIDENTIFIED DIRECTIONS (NULL SPACE)" in s
+    assert "beta +0.7071, gamma -0.7071" in s
 
     # Plot
     fig, ax = plt.subplots()

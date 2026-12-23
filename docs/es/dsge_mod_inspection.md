@@ -153,9 +153,11 @@ Las opciones soportadas persisten dentro del estudio, con dos excepciones:
 variables selecciona todas las salidas disponibles de esa invocación**.
 `ar`, `irf`, filtros y ajustes de simulación persisten. `first_obs` y `nobs` son
 compartidos entre suavizado y descomposición; `prefilter` también persiste.
-Como la descomposición nativa no admite prefiltrado, se rechaza su uso después
-de `calib_smoother(prefilter=1)` hasta que un suavizado anterior lo restablezca
-explícitamente a `prefilter=0`. Cada ejecución independiente inicia con opciones
+La ejecución ordenada rechaza una descomposición después de
+`calib_smoother(prefilter=1)` hasta que un suavizado anterior lo restablezca
+explícitamente a `prefilter=0`; en Python,
+`model.smoother(data, prefilter=True).shock_decomposition()` descompone una
+ejecución prefiltrada. Cada ejecución independiente inicia con opciones
 nuevas.
 
 ```text

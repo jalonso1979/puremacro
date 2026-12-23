@@ -653,6 +653,28 @@ def _extract_model_tensors(model: Any) -> dict[str, Any]:
     }
 
 
+def _log_unit_constants(
+    caller: str, model: Any, order_vars: Sequence[str], ss_vec: np.ndarray,
+    obs_names: Sequence[str], y: np.ndarray,
+) -> np.ndarray:
+    """The constant of each variable in the units of the model's rules.
+
+    A log-linear :func:`~puremacro.dsge.build` model moves in log deviations
+    around ``log(ss)``, as in :func:`make_state_space_from_varobs`. Warns when
+    the data look like levels.
+    """
+    from puremacro.dsge.smoother import _warn_levels_for_logs
+
+    units = getattr(model, "units", None) or {}
+    is_log = np.array([units.get(v, "level") == "log" for v in order_vars], dtype=bool)
+    if not is_log.any():
+        return ss_vec
+    _warn_levels_for_logs(caller, model, obs_names, y, False)
+    out = ss_vec.copy()
+    out[is_log] = np.log(np.where(ss_vec[is_log] > 0.0, ss_vec[is_log], np.nan))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Core Vectorized Particle Filtering Engine
 # ---------------------------------------------------------------------------
@@ -718,7 +740,10 @@ def particle_filter(
     model : LinearModel | PrunedDSGESolution | Order3PrunedSolution
         Solved macroeconomic DSGE model.
     data : pd.DataFrame | np.ndarray
-        Observed time series of shape (T, k).
+        Observed time series of shape (T, k), in the units of the measurement
+        equation: logs for a variable with ``units[name] == "log"`` (the
+        default of :func:`~puremacro.dsge.build`), levels otherwise. The
+        filtered values of such a variable are in logs too.
     observed_vars : Sequence[str]
         Names of observable variables corresponding to data columns.
     n_particles : int, default 10_000
@@ -920,6 +945,7 @@ def particle_filter(
             raw_ss = np.asarray(ss, dtype=float).ravel()
             n_copy = min(len(raw_ss), n_vars)
             ss_vec[:n_copy] = raw_ss[:n_copy]
+        ss_vec = _log_unit_constants("particle_filter", model, order_vars, ss_vec, obs_names, y_mat)
 
     # Base shock covariance Q
     raw_Q = m_info["shock_cov"]
@@ -1525,7 +1551,8 @@ def tempered_particle_filter(
     model : LinearModel | PrunedDSGESolution | Order3PrunedSolution
         Solved macroeconomic DSGE model.
     data : pd.DataFrame | np.ndarray
-        Observed time series of shape ``(T, k)``.
+        Observed time series of shape ``(T, k)``, in the units described in
+        :func:`particle_filter`.
     observed_vars : Sequence[str]
         Names of observable variables corresponding to data columns.
     n_particles : int, default 2_000
@@ -1688,6 +1715,8 @@ def tempered_particle_filter(
             raw_ss = np.asarray(ss, dtype=float).ravel()
             n_copy = min(len(raw_ss), n_vars)
             ss_vec[:n_copy] = raw_ss[:n_copy]
+        ss_vec = _log_unit_constants(
+            "tempered_particle_filter", model, order_vars, ss_vec, obs_names, y_mat)
 
     raw_Q = m_info["shock_cov"]
     if raw_Q is not None:

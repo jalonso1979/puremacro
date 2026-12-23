@@ -6,7 +6,7 @@ Evaluates:
   m(theta) = [ys_O(theta); vec(Gamma_0(theta)); ...; vec(Gamma_p(theta))].
 - Fast differentiation for shock standard errors and measurement errors
   skipping Klein QZ rational expectations re-solve.
-- SVD rank deficiency detection, null space linear parameter combinations,
+- SVD rank deficiency detection, unidentified directions (null space),
   multi-way collinearity R^2, and Ratto (2011) identification strength.
 
 Every Jacobian is taken at **one** parameter vector theta_0 (Iskrev 2010:
@@ -353,29 +353,21 @@ def _format_null_combination(
     param_names: Sequence[str],
     tol: float = 1e-4,
 ) -> str:
-    """Format orthonormal null-space vector as human-readable parameter equation."""
+    """Write a null-space vector as a joint change of the parameters.
+
+    A null vector ``v`` of the Jacobian is a *direction*: moving the parameters
+    to ``theta + h v`` leaves the analysed quantities unchanged to first order.
+    ``"alpha +0.7071, beta -0.7071"`` says that raising ``alpha`` and lowering
+    ``beta`` by the same amount cannot be detected (only ``alpha + beta``
+    matters). It is not an equation that the parameters satisfy.
+    """
     # Ensure positive leading non-zero coefficient
     nz_indices = np.where(np.abs(vec) > tol)[0]
     if len(nz_indices) == 0:
-        return "0 = 0"
+        return "none"
 
-    v = vec.copy()
-    if v[nz_indices[0]] < 0:
-        v = -v
-
-    terms: list[str] = []
-    for idx in nz_indices:
-        coef = v[idx]
-        name = param_names[int(idx)]
-        if len(terms) == 0:
-            terms.append(f"{abs(coef):.4f} * {name}")
-        else:
-            if coef >= 0:
-                terms.append(f"+ {coef:.4f} * {name}")
-            else:
-                terms.append(f"- {abs(coef):.4f} * {name}")
-
-    return " ".join(terms) + " = 0"
+    v = -vec if vec[nz_indices[0]] < 0 else vec
+    return ", ".join(f"{param_names[int(idx)]} {v[idx]:+.4f}" for idx in nz_indices)
 
 
 def _cholesky_or_sqrt(Q: np.ndarray) -> np.ndarray:

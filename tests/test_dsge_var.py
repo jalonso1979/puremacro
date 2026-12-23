@@ -562,3 +562,89 @@ def test_nonstationary_model_raises_value_error(
     with pytest.raises(ValueError, match="non-stationary eigenvalues"):
         estimate_dsge_var(m_bad, simulated_data, p=1, lamb=1.0)
 
+
+# ==============================================================================
+# 10. The search interval and the units of the data
+# ==============================================================================
+
+_AR = """
+var y; varexo e; parameters rho; rho = {rho};
+model(linear); y = rho*y(-1) + e; end;
+steady_state_model; y = 0; end;
+shocks; var e; stderr {sd}; end;
+"""
+
+
+def _ar_data(coefs, T=400, seed=3):
+    e = np.random.default_rng(seed).standard_normal(T + 100)
+    y = np.zeros(T + 100)
+    for t in range(2, T + 100):
+        y[t] = coefs[0] * y[t - 1] + coefs[1] * y[t - 2] + e[t]
+    return pd.DataFrame({"y": y[100:]})
+
+
+def test_lambda_at_the_search_bound_is_flagged():
+    """Data from the model itself: the restrictions hold, so the density keeps
+    rising with lambda. A fixed lambda beyond the interval proves that the
+    reported value is not an optimum."""
+    model, data = build_dynare(_AR.format(rho=0.6, sd=1)), _ar_data([0.6, 0.0])
+    with pytest.warns(UserWarning, match="highest at the upper end"):
+        res = estimate_dsge_var(model, data, p=2)
+    assert res.lambda_at_bound == "upper"
+    assert "not an optimum" in res.summary()
+    assert estimate_dsge_var(model, data, p=2, lamb=20.0).log_mdd > res.log_mdd
+
+    # A wider interval is searched when asked for, and holds the optimum.
+    wide = estimate_dsge_var(model, data, p=2, lambda_bounds=(0.5, 40.0))
+    assert wide.lambda_at_bound is None and "not an optimum" not in wide.summary()
+    for other in (res.hat_lambda, 0.8 * wide.hat_lambda, 1.25 * wide.hat_lambda):
+        assert estimate_dsge_var(model, data, p=2, lamb=other).log_mdd < wide.log_mdd
+    for bad in ((5.0, 1.0), (0.2, np.inf), (0.0, 1e-3)):
+        with pytest.raises(ValueError, match="lambda_bounds"):
+            estimate_dsge_var(model, data, p=2, lambda_bounds=bad)
+
+
+def test_interior_and_lower_lambda():
+    """An AR(2) with a small second root wants some weight on an AR(1) model, a
+    badly wrong model wants none."""
+    import warnings
+
+    data = _ar_data([0.5, 0.18])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = estimate_dsge_var(build_dynare(_AR.format(rho=0.6, sd=1)), data, p=2)
+    assert res.lambda_at_bound is None
+    for factor in (0.8, 1.25):
+        near = estimate_dsge_var(
+            build_dynare(_AR.format(rho=0.6, sd=1)), data, p=2, lamb=factor * res.hat_lambda)
+        assert near.log_mdd < res.log_mdd
+    with pytest.warns(UserWarning, match="highest at the lower end"):
+        low = estimate_dsge_var(build_dynare(_AR.format(rho=-0.9, sd=5)), data, p=2)
+    assert low.lambda_at_bound == "lower"
+
+
+def test_log_linear_model_reads_the_data_in_logs():
+    """A log-linear build() model and the same model written in logs in a .mod
+    file imply the same moments, so they give the same DSGE-VAR."""
+    from puremacro.dsge import build
+
+    log_model = build(
+        lambda xp, x, e, p: [xp.z - p.zbar ** (1 - p.rho) * x.z ** p.rho * np.exp(e.e)],
+        variables=["z"], states=["z"], shocks=["e"],
+        params=dict(rho=0.6, zbar=5.0), steady_state=dict(z=5.0),
+    )
+    in_logs = build_dynare("""
+    var z; varexo e; parameters rho; rho = 0.6;
+    model(linear); z = (1 - rho)*log(5) + rho*z(-1) + e; end;
+    steady_state_model; z = log(5); end;
+    shocks; var e; stderr 1; end;
+    """)
+    data = _ar_data([0.6, 0.0]).rename(columns={"y": "z"}) + np.log(5.0)
+    kwargs = dict(p=2, lamb=1.0, identification="cholesky")
+    got = estimate_dsge_var(log_model, data, **kwargs)
+    want = estimate_dsge_var(in_logs, data, **kwargs)
+    assert got.log_mdd == pytest.approx(want.log_mdd, abs=1e-8)
+    np.testing.assert_allclose(got.Phi_star, want.Phi_star, atol=1e-10)
+    with pytest.warns(UserWarning, match=r"log-linear in \['z'\]"):
+        estimate_dsge_var(log_model, 5.0 + 0.01 * _ar_data([0.6, 0.0]).rename(columns={"y": "z"}),
+                          **kwargs)

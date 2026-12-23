@@ -544,8 +544,9 @@ print(fevd_res.summary())
 print(fevd_res.to_latex())
 
 # 2. Historical shock decomposition of a sample (here simulated from the model;
-#    pass your observed data with one column per variable)
-data = m.simulate(periods=80, seed=1)
+#    pass your observed data with one column per variable). A build() model is
+#    log-linear unless linearize="level", so its data are logs.
+data = np.log(m.steady_state) + m.simulate(periods=80, seed=1)
 decomp_res = m.shock_decomposition(data)
 print(decomp_res.summary())
 

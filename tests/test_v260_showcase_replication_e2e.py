@@ -433,11 +433,16 @@ class TestTier2BoundaryAndCornerCases:
     # Feature 2: Corrupted Data Error Handling (>=5 tests)
     # -----------------------------------------------------------------------
 
-    def test_t2_f2_estimate_with_nan_data_raises(self, sw07_model, sw07_data):
-        """T2.2.1: Passing data containing NaNs to estimate raises ValueError."""
+    def test_t2_f2_estimate_with_an_empty_column_raises(self, sw07_model, sw07_data):
+        """T2.2.1: An observable without a single observation raises ValueError.
+
+        Isolated NaNs are missing observations, which the filter skips: that
+        likelihood is checked against the multivariate normal density of the
+        observed entries in tests/test_dsge/test_estimate_missing_data.py.
+        """
         corrupted_data = sw07_data.copy()
-        corrupted_data.loc[10, "dy"] = np.nan
-        with pytest.raises(ValueError, match="data contains NaN in observed_vars"):
+        corrupted_data["dy"] = np.nan
+        with pytest.raises(ValueError, match=r"no observation at all for \['dy'\]"):
             sw07_model.estimate(corrupted_data, mode_compute="none")
 
     def test_t2_f2_smoother_missing_single_observable_raises(self, sw07_model, sw07_data):

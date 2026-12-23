@@ -153,6 +153,8 @@ The hyperparameter $\lambda \in [\lambda_{\min}, \infty)$ governs the weight ass
 - $\lambda \to \infty$: The hybrid model converges continuously to the pure structural DSGE representation.
 - $\hat{\lambda} = \arg\max_\lambda \ln p(Y \mid \lambda, \theta)$: The optimal weight provides a formal test of DSGE misspecification.
 
+`estimate_dsge_var` searches $\hat{\lambda}$ in $[0.2, 5]$; `lambda_bounds=(lower, upper)` changes the interval. When the density is highest at an end, the function warns and `res.lambda_at_bound` names it (`"upper"` or `"lower"`): `hat_lambda` is then where the search stopped, not an estimate of model fit.
+
 ### 2.2 Theoretical Autocovariances & Prior Moments
 
 Let the solved DSGE state-space system have state covariance $\Sigma_s$ satisfying the discrete Lyapunov equation:
@@ -180,7 +182,7 @@ $$\lambda \ge \lambda_{\min} \equiv \frac{k + n}{T}$$
 
 The marginal data density $\ln p(Y \mid \lambda, \theta) = \int p(Y \mid \Phi, \Sigma) p(\Phi, \Sigma \mid \lambda, \theta) d\Phi d\Sigma$ has the exact closed-form expression:
 $$\begin{aligned}
-\ln p(Y \mid \lambda, \theta) = &-\frac{n T}{2} \ln(2\pi) + \ln \left( \frac{\Gamma_n((1 + \lambda)T - k)}{\Gamma_n(\lambda T - k)} \right) \\
+\ln p(Y \mid \lambda, \theta) = &-\frac{n T}{2} \ln \pi + \ln \left( \frac{\Gamma_n\left(\frac{(1 + \lambda)T - k}{2}\right)}{\Gamma_n\left(\frac{\lambda T - k}{2}\right)} \right) \\
 &-\frac{n}{2} \ln \left| \frac{\lambda T \Gamma_{XX}^*(\theta) + X^\top X}{\lambda T \Gamma_{XX}^*(\theta)} \right| \\
 &-\frac{(1 + \lambda)T - k}{2} \ln \left| (1 + \lambda)T \tilde{\Sigma}(\lambda) \right| \\
 &+\frac{\lambda T - k}{2} \ln \left| \lambda T \Sigma^*(\theta) \right|
@@ -353,7 +355,7 @@ fig.savefig("output/dsge_news_shocks.png", bbox_inches="tight")
 | `lq_commitment(model, ...)` | `puremacro.dsge.policy` | `model`, `target_vars`, `weights`, `instruments`, `beta=0.99` (`timeless` is deprecated) | `PolicyResult` | Linear-quadratic optimal commitment via Klein QZ: the timeless-perspective law of motion, with responses and `conditional_loss` from the steady state (section 1.3). |
 | `ramsey_model(model, objective, ...)` | `puremacro.dsge.ramsey` | `model_or_dag`, `objective`, `planner_discount=0.99`, `instruments` (`timeless` is deprecated) | `RamseyResult` | Same commitment solution from an objective string; readable first-order conditions in `focs` (section 1.3). |
 | `osr(model, rule_params, weights, ...)` | `puremacro.dsge.policy` | `rule_params`, `weights`, `bounds`, `optimizer="Nelder-Mead"`, `xatol=1e-8`, `fatol=None`, `options=None` | `OSRResult` | Optimal simple rule by derivative-free minimization of the unconditional loss (section 1.6). |
-| `estimate_dsge_var(model, data, ...)` | `puremacro.dsge.dsge_var` | `model`, `data`, `p=4`, `lamb=None`, `identification="dsge"`, `lambda_grid=None` | `DSGEVARResult` | Del Negro & Schorfheide (2004) DSGE-VAR estimator and hyperparameter optimizer. |
+| `estimate_dsge_var(model, data, ...)` | `puremacro.dsge.dsge_var` | `model`, `data`, `p=4`, `lamb=None`, `identification="dsge"`, `lambda_grid=None`, `lambda_bounds=None` | `DSGEVARResult` | Del Negro & Schorfheide (2004) DSGE-VAR estimator and hyperparameter optimizer. |
 | `news_irf(model, shock, lead, ...)` | `puremacro.dsge.news` | `model`, `shock`, `lead=0`, `horizon=40`, `size=1.0` | `NewsIRFResult` | Companion state-space augmented impulse responses for anticipated news shocks. |
 | `decompose_news(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock=None`, `horizon=40`, `max_lead=8`, `news_std=None` | `NewsDecompositionResult` | Forecast error variance decomposition across surprise and news leads; per unit innovation variance, with a warning, unless `news_std` is given. |
 | `plot_news_vs_surprise(model, shock, ...)` | `puremacro.dsge.news` | `model`, `shock`, `leads=(0, 2, 4, 8)`, `variables=None`, `horizon=40` | `tuple[Figure, Any]` | Multi-lead trajectory comparison visualization helper. |
@@ -363,7 +365,7 @@ fig.savefig("output/dsge_news_shocks.png", bbox_inches="tight")
 | Result Class | Module | Key Attributes | Presentation Methods |
 |:---|:---|:---|:---|
 | `DiscretionaryPolicyResult` | `puremacro.dsge._results` | `F`, `V`, `loss`, `conditional_loss`, `inflation_bias`, `stabilization_bias`, `loss_criterion`, `converged`, `iterations`, `diff`, `commitment_result` | `.summary()`, `.plot(compare_commitment=True)`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()` |
-| `DSGEVARResult` | `puremacro.dsge.dsge_var` | `lamb`, `hat_lambda`, `lambda_min`, `log_mdd`, `log_mdd_grid`, `Phi_star`, `Sigma_star`, `Phi_ols`, `Sigma_ols`, `B0` | `.summary()`, `.plot(kind="irf"\|"mdd"\|"forecast")`, `.irf()`, `.forecast()`, `.fevd()`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()` |
+| `DSGEVARResult` | `puremacro.dsge.dsge_var` | `lamb`, `hat_lambda`, `lambda_at_bound`, `lambda_min`, `log_mdd`, `log_mdd_grid`, `Phi_star`, `Sigma_star`, `Phi_ols`, `Sigma_ols`, `B0` | `.summary()`, `.plot(kind="irf"\|"mdd"\|"forecast")`, `.irf()`, `.forecast()`, `.fevd()`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()` |
 | `NewsIRFResult` | `puremacro.dsge.news` | `irf`, `surprise_irf`, `shock`, `lead`, `horizon`, `size`, `model` | `.summary()`, `.plot(compare_surprise=True)`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()` |
 | `NewsDecompositionResult` | `puremacro.dsge.news` | `variance_shares`, `dynamic_shares`, `shock`, `horizon`, `max_lead`, `model` | `.summary()`, `.plot()`, `.to_frame()`, `.to_markdown()`, `.to_latex()`, `.to_typst()` |
 

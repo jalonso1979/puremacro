@@ -160,9 +160,10 @@ Supported settings persist within one program, with two explicit exceptions:
 output-variable list selects all available outputs for that invocation**.
 `ar`, `irf`, filtering and simulation settings otherwise persist; sample
 settings `first_obs`/`nobs` are shared by smoothing and decomposition.
-`prefilter` persists too. Because the native decomposition method does not
-implement prefiltering, a decomposition following `calib_smoother(prefilter=1)`
-is rejected unless a preceding smoother explicitly resets `prefilter=0`.
+`prefilter` persists too. Ordered execution rejects a decomposition following
+`calib_smoother(prefilter=1)` unless a preceding smoother explicitly resets
+`prefilter=0`; in Python, `model.smoother(data, prefilter=True).shock_decomposition()`
+decomposes a prefiltered run.
 Independent executions start from fresh option defaults.
 
 For example:

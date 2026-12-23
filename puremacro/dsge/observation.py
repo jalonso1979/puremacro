@@ -61,14 +61,14 @@ from puremacro.state_space import StateSpaceModel
 __all__ = ["make_state_space_from_varobs"]
 
 
-def _resolve_observables(model: Any, varobs: Sequence[str]) -> list[str]:
+def _resolve_observables(known: Sequence[str], varobs: Sequence[str]) -> list[str]:
     names = list(varobs)
     if not names:
         raise ValueError(
             "make_state_space_from_varobs: need at least one observable; "
             "the model's `varobs` declaration is empty or was not passed."
         )
-    known = list(model.variables)
+    known = list(known)
     unknown = [v for v in names if v not in known]
     if unknown:
         hints = []
@@ -130,7 +130,8 @@ def make_state_space_from_varobs(
         observed ``y``) are used; pass ``{}`` for none. The ``1e-8`` ridge in ``sw07_observation.py`` is a
         property of that hand-built file, not of this mapping.
     prefilter : bool, default False
-        Set ``d = 0`` and expect demeaned data, as Dynare's ``prefilter``.
+        Set ``d = 0`` and expect demeaned data. Dynare's ``prefilter`` also
+        demeans the data; here that is up to the caller.
     ridge : float, default 0.0
         Add ``ridge * I`` to ``H``. Opt-in conditioning, never a default: a
         singular innovation covariance is a specification error worth hearing
@@ -162,8 +163,8 @@ def make_state_space_from_varobs(
             "release."
         )
 
-    names = _resolve_observables(model, varobs)
     A, B, C, D, ys, variables, shocks, states, sigma_u = _extract_companion_matrices(model)
+    names = _resolve_observables(variables, varobs)
 
     n_s, n_e, n_obs = len(states), len(shocks), len(names)
     if n_e == 0:

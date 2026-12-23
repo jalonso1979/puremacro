@@ -791,6 +791,11 @@ class DynareDR:
         Names of all endogenous variables in model order.
     shock_names : tuple[str, ...]
         Names of structural shocks.
+    units : dict[str, str], optional
+        ``"level"`` or ``"log"`` by variable. The rules of a ``"log"`` variable
+        (the default of :func:`~puremacro.dsge.build`) are in log deviations,
+        although ``ys`` always holds the steady state in levels. None means
+        levels throughout, as in Dynare.
     """
 
     ghx: pd.DataFrame
@@ -799,6 +804,7 @@ class DynareDR:
     state_variables: tuple[str, ...]
     variable_names: tuple[str, ...]
     shock_names: tuple[str, ...]
+    units: dict[str, str] | None = None
 
     def __getitem__(self, key: str):
         """Allow dict-like access matching Dynare MATLAB struct conventions."""
@@ -1348,7 +1354,13 @@ class SmootherResult:
     Attributes
     ----------
     states : pandas.DataFrame
-        Smoothed model states, ``(T, n_states)``, in deviation units.
+        Smoothed state *entering* each date, ``(T, n_states)``, in deviations
+        from the steady state. For models in Dynare timing (``load_mod``,
+        ``build_dynare``) the row of date ``t`` is therefore the state of
+        ``t - 1``, ``E[s_{t-1} | y_{1:T}]``: do not plot it as the series at
+        ``t``, use ``smoothed_variables``. For :func:`~puremacro.dsge.build`
+        models (Klein timing) the state entering ``t`` is the variable dated
+        ``t``. The state after the last observation is ``terminal_state``.
     shocks : pandas.DataFrame
         Smoothed structural innovations ``E[u_t | y_{1:T}]``, ``(T, n_shocks)``.
         These are read straight off the smoothed state: the filter carries
@@ -1359,11 +1371,32 @@ class SmootherResult:
         trend added back. Equal to the data to machine precision when there is
         no measurement error.
     filtered_states : pandas.DataFrame
-        One-sided ``E[x_t | y_{1:t}]``, ``(T, n_states)``.
+        One-sided estimate given ``y_{1:t}`` of the same state, dated as
+        ``states``.
     loglik : float
-        Log-likelihood of the data under the calibrated parameters.
+        Log-likelihood of the data under the calibrated parameters. With
+        unit roots, the diffuse log-likelihood (Durbin and Koopman 2012,
+        section 7.2.2).
     varobs : tuple of str
         Observables, in data-column order.
+    smoothed_variables : pandas.DataFrame
+        ``E[v_t | y_{1:T}]`` for every model variable, each at its own date
+        (Dynare's ``oo_.SmoothedVariables``), in the units of the measurement
+        equation: steady state plus deviation, ``log(steady state)`` plus
+        deviation for a variable with ``units[name] == "log"``, and
+        deviations only under ``prefilter=True``. The columns of the
+        observables equal ``smoothed_obs``.
+    updated_variables : pandas.DataFrame
+        The one-sided counterpart ``E[v_t | y_{1:t}]`` (Dynare's
+        ``oo_.UpdatedVariables``).
+    terminal_state : pandas.Series
+        Smoothed state after the last observation, in deviations from the
+        steady state: the ``x0`` from which
+        :meth:`~puremacro.dsge.LinearModel.conditional_forecast` continues the
+        sample.
+    n_diffuse : int
+        Number of unit-root directions of the state that were started with the
+        exact diffuse prior; 0 for a stationary model.
     """
 
     states: pd.DataFrame
@@ -1374,26 +1407,43 @@ class SmootherResult:
     varobs: Tuple[str, ...]
     _model: Any = None
     _data: Any = None
+    smoothed_variables: pd.DataFrame | None = None
+    updated_variables: pd.DataFrame | None = None
+    terminal_state: pd.Series | None = None
+    n_diffuse: int = 0
+    _settings: Any = None
 
     @property
     def log_likelihood(self) -> float:
         return self.loglik
 
     def shock_decomposition(self, **kwargs):
-        """Historical shock decomposition for the same model and data.
+        """Historical shock decomposition of this smoother run.
 
-        Delegates to :func:`~puremacro.dsge.compute_shock_decomposition`, which
-        runs its own smoother. The two routes are pinned against each other in
-        ``tests/test_dsge/test_smoother.py`` rather than assumed to agree.
+        The shocks and the initial state are the ones in this result, so the
+        contributions belong to the same measurement equation (observables,
+        shock covariance, measurement error, prefilter, observation trends)
+        and add up to ``smoothed_variables``. Measurement error is reported in
+        the ``residual`` column.
+
+        Parameters
+        ----------
+        initial_state, sigma : optional
+            As in :func:`~puremacro.dsge.compute_shock_decomposition`. Passing
+            either one runs the smoother again with that initial state or
+            those shock standard deviations, and everything else as it was in
+            this result.
         """
         if self._model is None or self._data is None:
             raise ValueError(
                 "SmootherResult.shock_decomposition() needs the model and data "
                 "this result was built from; it was constructed without them."
             )
-        from .decomposition import compute_shock_decomposition
+        from .decomposition import _decompose_smoother_run, compute_shock_decomposition
 
-        return compute_shock_decomposition(self._model, self._data, **kwargs)
+        if self._settings is None:
+            return compute_shock_decomposition(self._model, self._data, **kwargs)
+        return _decompose_smoother_run(self, **kwargs)
 
     def to_frame(self) -> pd.DataFrame:
         """Per-shock summary of the smoothed innovations."""
@@ -1415,6 +1465,9 @@ class SmootherResult:
             f"observables : {', '.join(self.varobs)}",
             f"periods     : {len(self.smoothed_obs)}",
             f"log-likelihood: {self.loglik:.6f}",
+            *([f"initial state: exact diffuse on {self.n_diffuse} unit-root "
+               "direction(s), unconditional distribution on the rest"]
+              if self.n_diffuse else []),
             "",
             "SMOOTHED STRUCTURAL SHOCKS",
             "-" * 60,
@@ -1464,7 +1517,10 @@ class DSGEForecastResult:
     mean, lower, upper : pandas.DataFrame
         ``(horizon, n_vars)``, indexed by horizon ``1..horizon``. The band is
         ``mean +/- z_{(1+ci)/2} * sd``, with ``sd`` from the forecast-error
-        covariance ``Z P_h Z' + H`` — parameter uncertainty is **not** in it.
+        covariance ``Z P_h Z' + H``: future shocks, the uncertainty about the
+        state at the forecast origin (when the forecast starts from data) and,
+        for observables, measurement error. Parameter uncertainty is **not**
+        in it. ``summary()`` states what the band covers.
     ci : float
         Nominal coverage of the band.
     horizon : int
@@ -1476,6 +1532,7 @@ class DSGEForecastResult:
     upper: pd.DataFrame
     ci: float
     horizon: int
+    _band_note: str | None = None
 
     def to_frame(self) -> pd.DataFrame:
         out = {}
@@ -1490,8 +1547,10 @@ class DSGEForecastResult:
         lines = [
             f"DSGE FORECAST ({self.horizon} periods, {pct}% band)",
             "=" * 60,
-            "The band reflects shock uncertainty only: parameters are held "
-            "fixed at the values the model was solved with.",
+            self._band_note or (
+                "The band reflects shock uncertainty only: parameters are held "
+                "fixed at the values the model was solved with."
+            ),
             "",
             self.to_frame().round(6).to_string(),
         ]
@@ -1998,7 +2057,10 @@ class IdentificationResult:
     j1_null_space : np.ndarray
         Orthonormal basis of J1 null space, shape (n_null, n_params).
     j1_null_combinations : tuple[str, ...]
-        Human-readable linear parameter combinations spanning J1 null space.
+        The J1 null space as unidentified directions, e.g.
+        ``"alpha +0.7071, beta -0.7071"``: moving the parameters in these
+        proportions leaves J1's quantities unchanged to first order. They are
+        not equations that the parameters satisfy.
     j1_collinearity : pd.DataFrame
         Pairwise and multi-way collinearity R^2 for J1 columns.
     j2_rank : int
@@ -2008,7 +2070,10 @@ class IdentificationResult:
     j2_null_space : np.ndarray
         Orthonormal basis of J2 null space, shape (n_null, n_params).
     j2_null_combinations : tuple[str, ...]
-        Human-readable linear parameter combinations spanning J2 null space.
+        The J2 null space as unidentified directions, e.g.
+        ``"alpha +0.7071, beta -0.7071"``: moving the parameters in these
+        proportions leaves J2's quantities unchanged to first order. They are
+        not equations that the parameters satisfy.
     j2_collinearity : pd.DataFrame
         Pairwise and multi-way collinearity R^2 for J2 columns.
     strength : pd.DataFrame
@@ -2048,7 +2113,10 @@ class IdentificationResult:
     jh_null_space : np.ndarray
         Orthonormal basis of JH null space.
     jh_null_combinations : tuple[str, ...]
-        Human-readable linear parameter combinations spanning JH null space.
+        The JH null space as unidentified directions, e.g.
+        ``"alpha +0.7071, beta -0.7071"``: moving the parameters in these
+        proportions leaves JH's quantities unchanged to first order. They are
+        not equations that the parameters satisfy.
     jh_collinearity : pd.DataFrame
         Pairwise and multi-way collinearity R^2 for JH columns.
     js_rank : int
@@ -2062,7 +2130,10 @@ class IdentificationResult:
     js_null_space : np.ndarray
         Orthonormal basis of JS null space.
     js_null_combinations : tuple[str, ...]
-        Human-readable linear parameter combinations spanning JS null space.
+        The JS null space as unidentified directions, e.g.
+        ``"alpha +0.7071, beta -0.7071"``: moving the parameters in these
+        proportions leaves JS's quantities unchanged to first order. They are
+        not equations that the parameters satisfy.
     js_collinearity : pd.DataFrame
         Pairwise and multi-way collinearity R^2 for JS columns.
     collinear_pairs : tuple[tuple[str, str, float, str], ...]
@@ -2279,10 +2350,10 @@ class IdentificationResult:
 
         has_null = False
         for name, combs in [
-            ("J1 NULL SPACE PARAMETER COMBINATIONS", self.j1_null_combinations),
-            ("J2 NULL SPACE PARAMETER COMBINATIONS", self.j2_null_combinations),
-            ("JH NULL SPACE PARAMETER COMBINATIONS", self.jh_null_combinations),
-            ("JS NULL SPACE PARAMETER COMBINATIONS", self.js_null_combinations),
+            ("J1 UNIDENTIFIED DIRECTIONS (NULL SPACE)", self.j1_null_combinations),
+            ("J2 UNIDENTIFIED DIRECTIONS (NULL SPACE)", self.j2_null_combinations),
+            ("JH UNIDENTIFIED DIRECTIONS (NULL SPACE)", self.jh_null_combinations),
+            ("JS UNIDENTIFIED DIRECTIONS (NULL SPACE)", self.js_null_combinations),
         ]:
             if combs:
                 has_null = True
@@ -2290,7 +2361,13 @@ class IdentificationResult:
                 for comb in combs:
                     lines.append(f"  {comb}")
 
-        if not has_null:
+        if has_null:
+            lines.extend([
+                "",
+                "  Moving the parameters in these proportions leaves the solution or the",
+                "  moments unchanged to first order: the data cannot tell the points apart.",
+            ])
+        else:
             lines.extend([
                 "",
                 "NULL SPACE DIRECTIONS",
@@ -3204,7 +3281,9 @@ class ConditionalForecastResult:
     Attributes
     ----------
     forecast : pd.DataFrame
-        Realized forecast trajectory for all model variables across horizons.
+        Realized forecast trajectory for all model variables across horizons,
+        as values of the variables (also for a log-linear model). Horizon
+        ``h`` is row ``h - 1`` of an impulse response.
     shocks : pd.DataFrame
         Required structural shock paths across horizons.
     conditions : dict
@@ -3214,13 +3293,18 @@ class ConditionalForecastResult:
     baseline : pd.DataFrame, optional
         Unconditional baseline forecast trajectory with zero future shocks.
     bands : dict[str, pd.DataFrame], optional
-        Confidence bands (e.g. "lower", "upper", "lower_68", "upper_68").
+        Confidence bands (e.g. "lower", "upper", "lower_68", "upper_68"). The
+        shocks that are not controlled keep their own distribution and the
+        controlled ones adjust in every draw to keep the conditions.
     variable_names : tuple[str, ...], optional
         Names of all model variables.
     shock_names : tuple[str, ...], optional
         Names of all structural shocks.
     horizon : int, optional
         Forecast horizon length.
+    simulations : np.ndarray, optional
+        ``(n_sims, horizon, n_variables)`` simulated paths of the same
+        experiment as the bands.
     """
 
     forecast: pd.DataFrame

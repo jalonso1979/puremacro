@@ -94,6 +94,10 @@ def _selected_result(result: Any, names: tuple[str, ...], command: str) -> Any:
         states=result.states.loc[:, [v for v in names if v in result.states]].copy(),
         filtered_states=result.filtered_states.loc[:, [v for v in names if v in result.filtered_states]].copy(),
         smoothed_obs=result.smoothed_obs.loc[:, [v for v in names if v in result.smoothed_obs]].copy(),
+        smoothed_variables=(result.smoothed_variables.loc[:, selection].copy()
+                            if result.smoothed_variables is not None else None),
+        updated_variables=(result.updated_variables.loc[:, selection].copy()
+                           if result.updated_variables is not None else None),
         varobs=tuple(v for v in names if v in result.smoothed_obs))
 
 
