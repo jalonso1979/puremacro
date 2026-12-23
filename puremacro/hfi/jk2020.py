@@ -8,8 +8,8 @@ the policy rate and a broad asset price (typically S&P 500).
 
 Two variants are shipped in 0.4.0:
     - :func:`jk_poor_man`        — sign-of-comovement attribution.
-    - :func:`jk_median_target`   — median admissible rotation under
-                                    sign restrictions.
+    - :func:`jk_median_target`   — median rotation of the two surprises that
+                                    satisfies the sign restrictions.
 
 The full Bayesian sign-restriction variant is deferred to 0.5.0+.
 """
@@ -34,7 +34,8 @@ def jk_poor_man(
     - Same-sign (both up or both down) → information shock.
 
     Within each category, the rate surprise carries through; the other category
-    is zero at that announcement.
+    is zero at that announcement. An announcement with a missing rate or asset
+    surprise cannot be classified and is NaN in both series.
 
     Parameters
     ----------
@@ -57,6 +58,8 @@ def jk_poor_man(
     opp_sign = (rate * asset) < 0
     mp = np.where(opp_sign, rate, 0.0)
     info = np.where(same_sign, rate, 0.0)
+    unknown = np.isnan(rate) | np.isnan(asset)
+    mp[unknown] = info[unknown] = np.nan
     return JKResult(
         mp_shock=mp,
         info_shock=info,
@@ -66,9 +69,17 @@ def jk_poor_man(
     )
 
 
-def _2d_rotation(theta: float) -> np.ndarray:
-    c, s = np.cos(theta), np.sin(theta)
-    return np.array([[c, -s], [s, c]])
+def _admissible_arc(r12: float, r22: float) -> tuple[float, float]:
+    """Rotation angles whose impact matrix satisfies the sign restrictions.
+
+    With ``R = [[r11, r12], [0, r22]]`` and columns ``(cos a, -sin a)`` and
+    ``(sin a, cos a)``, both shocks raise the rate for ``0 < a < pi/2``; the
+    first lowers the asset price when ``tan a > r12 / r22`` and the second
+    raises it when ``tan a < -r22 / r12`` or ``r12 >= 0``.
+    """
+    low = float(np.arctan2(max(r12, 0.0), r22))
+    high = 0.5 * np.pi if r12 >= 0.0 else float(np.arctan2(r22, -r12))
+    return low, high
 
 
 def jk_median_target(
@@ -77,16 +88,24 @@ def jk_median_target(
     n_rotations: int = 10_000,
     seed: int | None = None,
 ) -> JKResult:
-    """Jarociński-Karadi (2020) median-target sign-restriction decomposition.
+    """Jarociński-Karadi (2020) median-rotation sign-restriction decomposition.
 
-    Searches the 2x2 orthogonal rotation group for rotations U such that the
-    decomposed shocks satisfy:
+    Splits the interest-rate surprise ``i`` into two components,
 
-    - column 0 (MP shock) : impact on rate > 0, impact on asset < 0
-    - column 1 (info shock): impact on rate > 0, impact on asset > 0
+    .. math::
 
-    The *median* admissible rotation (Fry-Pagan 2011) is selected, and the
-    surprise vector is rotated to produce the two shock series.
+        i_t = u^{MP}_t + u^{CBI}_t, \\qquad
+        s_t = c_{MP}\\,u^{MP}_t + c_{CBI}\\,u^{CBI}_t,
+        \\qquad c_{MP} < 0 < c_{CBI},
+
+    that are orthogonal in the sample (``u_mp @ u_cbi = 0``) and add up to the
+    rate surprise, where ``s`` is the asset-price surprise. A monetary-policy
+    tightening lowers the asset price and a favourable information shock raises
+    it.
+
+    These conditions leave a set of decompositions, one for each rotation of the
+    orthogonal factors of ``[i, s]`` in an arc of angles. The function returns
+    the median one, which for angles drawn uniformly is the middle of the arc.
 
     Parameters
     ----------
@@ -94,22 +113,44 @@ def jk_median_target(
         High-frequency interest-rate surprise.
     asset_surprise : ndarray, shape (T,)
         High-frequency asset-price (e.g., S&P 500) surprise in the same window.
+        Its units do not matter.
     n_rotations : int, default 10_000
-        Number of rotations to draw uniformly on [0, 2π) when searching the
-        admissible set.
+        Number of angles drawn uniformly on [0, 2π) to count ``n_admissible``.
     seed : int or None
-        RNG seed.
+        RNG seed for those draws. Neither argument affects the shocks, which use
+        the exact midpoint of the arc.
 
     Returns
     -------
-    JKResult with ``method="median_target"``, ``rotation`` filled, and
-    ``n_admissible`` reporting how many of ``n_rotations`` satisfied the
-    sign restrictions.
+    JKResult with ``method="median_target"``. ``mp_shock`` and ``info_shock`` are
+    in the units of ``rate_surprise``. ``rotation`` is the orthogonal matrix
+    ``P`` in ``U = Q P D``, where ``[i, s] = Q R`` is the QR factorization with a
+    positive diagonal and ``D`` scales the columns so that they add up to ``i``.
+    ``n_admissible`` counts the drawn angles inside the arc; it is close to zero
+    when the two surprises are nearly collinear, a case in which the data leave
+    almost no freedom and the decomposition is still well defined.
+
+    Raises
+    ------
+    ValueError
+        If the inputs differ in shape, hold missing values, or are identically
+        zero.
 
     Notes
     -----
-    For a 2x2 problem the admissible set, if non-empty, is a contiguous arc
-    in θ. The median rotation is the one at the median θ within that arc.
+    Surprises are not demeaned: orthogonality refers to the raw cross product, as
+    in the shock series published by the authors, which this function reproduces.
+    The decomposition uses the whole sample, so adding announcements changes the
+    shocks already computed.
+
+    References
+    ----------
+    Jarociński, M. and Karadi, P. (2020). Deconstructing monetary policy
+        surprises: the role of information shocks. AEJ: Macroeconomics 12(2),
+        1-43. The authors' updated shock series are at
+        https://github.com/marekjarocinski/jkshocks_update_fed.
+    Fry, R. and Pagan, A. (2011). Sign restrictions in structural vector
+        autoregressions: a critical review. JEL 49(4), 938-960.
     """
     rate = np.asarray(rate_surprise, dtype=float)
     asset = np.asarray(asset_surprise, dtype=float)
@@ -117,31 +158,43 @@ def jk_median_target(
         raise ValueError(
             f"jk_median_target: rate {rate.shape} and asset {asset.shape} must match"
         )
-    rng = np.random.default_rng(seed)
-    thetas = rng.uniform(0.0, 2 * np.pi, size=n_rotations)
-    # The "impact" of the shocks on (rate, asset) under rotation U is just U
-    # itself, since the surprise vector IS the shock pair (no further VAR step
-    # at this stage). The sign restrictions on U:
-    #   col 0 (MP)  : U[0,0] > 0,  U[1,0] < 0
-    #   col 1 (info): U[0,1] > 0,  U[1,1] > 0
-    cos_t = np.cos(thetas)
-    sin_t = np.sin(thetas)
-    # U = [[cos, -sin], [sin, cos]]
-    admissible = (cos_t > 0) & (sin_t < 0) & (-sin_t > 0) & (cos_t > 0)
-    n_adm = int(admissible.sum())
-    if n_adm == 0:
+    if rate.ndim != 1 or rate.size < 2:
         raise ValueError(
-            "jk_median_target: no admissible rotations found. Check sign "
-            "conventions on rate_surprise and asset_surprise."
+            f"jk_median_target: expected two 1-D series with at least 2 announcements; got {rate.shape}"
         )
-    theta_med = float(np.median(thetas[admissible]))
-    U = _2d_rotation(theta_med)
-    # Rotate the (rate, asset) pair into shock space: shocks = (rate, asset) @ U
-    shocks = np.column_stack([rate, asset]) @ U
+    missing = ~(np.isfinite(rate) & np.isfinite(asset))
+    if missing.any():
+        raise ValueError(
+            f"jk_median_target: {int(missing.sum())} announcement(s) have a missing rate or asset "
+            f"surprise (first at position {int(np.flatnonzero(missing)[0])}). Drop them first: the "
+            "rotation is estimated on the whole sample."
+        )
+    # QR factorization of [rate, asset] with positive diagonal, by Gram-Schmidt.
+    r11 = float(np.linalg.norm(rate))
+    if r11 == 0.0 or not asset.any():
+        raise ValueError(
+            "jk_median_target: the rate or the asset surprise is zero at every announcement, so "
+            "the sign restrictions identify nothing."
+        )
+    q1 = rate / r11
+    r12 = float(q1 @ asset)
+    residual = asset - r12 * q1
+    r22 = float(np.linalg.norm(residual))
+    if r22 <= 1e-12 * float(np.linalg.norm(asset)):  # collinear series
+        r22, q2 = 0.0, np.zeros_like(rate)
+    else:
+        q2 = residual / r22
+
+    low, high = _admissible_arc(r12, r22)
+    angle = 0.5 * (low + high)
+    c, s = float(np.cos(angle)), float(np.sin(angle))
+    rotation = np.array([[c, s], [-s, c]])
+
+    draws = np.random.default_rng(seed).uniform(0.0, 2.0 * np.pi, size=n_rotations)
     return JKResult(
-        mp_shock=shocks[:, 0],
-        info_shock=shocks[:, 1],
-        rotation=U,
-        n_admissible=n_adm,
+        mp_shock=r11 * c * (c * q1 - s * q2),
+        info_shock=r11 * s * (s * q1 + c * q2),
+        rotation=rotation,
+        n_admissible=int(np.sum((draws > low) & (draws < high))),
         method="median_target",
     )

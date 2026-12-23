@@ -144,3 +144,87 @@ def test_aggregate_to_period_fills_missing_with_zero():
     assert "2020-02" in out.index.astype(str).tolist() or out.loc["2020-02"] == 0.0
     assert out.loc["2020-02"] == pytest.approx(0.0)
     assert out.loc["2020-03"] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Day count and end-of-month contract, against the contract's own payoff
+# ---------------------------------------------------------------------------
+
+def _contract_rates(day, days, r_old, r_new):
+    """Average daily funds rate of the announcement month and of the next one.
+
+    The target changes on ``day`` and the funds rate follows from the next day
+    (Kuttner 2001; Gurkaynak, Sack and Swanson 2005, eq. B.1). Fed funds futures
+    settle on the average over all calendar days of the month.
+    """
+    month = np.where(np.arange(1, days + 1) <= day, r_old, r_new)
+    return month.mean(), r_new
+
+
+@pytest.mark.parametrize("days", [28, 30, 31])
+def test_gk2015_surprise_inverts_the_futures_payoff(days):
+    """Markets expected no change and the target moved by 25 bp on each day."""
+    day = np.arange(1, days - 6)                      # at least 7 days left
+    post = np.array([_contract_rates(d, days, 1.0, 1.25)[0] for d in day])
+    s = gk2015_surprise(np.ones(len(day)), post, days - day, days)
+    np.testing.assert_allclose(s, 0.25, atol=1e-13)
+
+
+def test_gk2015_surprise_uses_the_next_month_contract_late_in_the_month(recwarn):
+    days = 31
+    day = np.arange(1, days + 1)
+    rates = np.array([_contract_rates(d, days, 1.0, 1.25) for d in day])
+    # Half a basis point of pricing noise in the current-month contract (GSS, fn. 3).
+    noisy = rates[:, 0] + 0.005
+    s = gk2015_surprise(np.ones(days), noisy, days - day, days,
+                        next_month_pre=np.ones(days), next_month_post=rates[:, 1])
+    late = days - day < 7
+    assert late.sum() == 7                            # the 25th to the 31st
+    np.testing.assert_allclose(s[late], 0.25, atol=1e-15)
+    np.testing.assert_allclose(s[~late], 0.25 + 0.005 * days / (days - day[~late]), atol=1e-13)
+    as_prices = gk2015_surprise(99 * np.ones(days), 100 - noisy, days - day, days, quote="price",
+                                next_month_pre=99 * np.ones(days), next_month_post=100 - rates[:, 1])
+    np.testing.assert_allclose(as_prices, s, atol=1e-12)
+    assert len(recwarn) == 0
+
+
+def test_gk2015_surprise_warns_about_late_announcements_without_the_next_contract():
+    with pytest.warns(UserWarning, match=r"1 announcement\(s\).*reaches 30"):
+        s = gk2015_surprise([5.0, 5.0], [5.01, 5.01], [15, 1], 30)
+    np.testing.assert_allclose(s, [0.02, 0.30])       # applied as written
+    with pytest.raises(ValueError, match="next_month_pre"):
+        gk2015_surprise([5.0], [5.01], [0], 30)
+    with pytest.raises(ValueError, match="or neither"):
+        gk2015_surprise([5.0], [5.01], [3], 30, next_month_pre=[5.0])
+
+
+# ---------------------------------------------------------------------------
+# Missing surprises
+# ---------------------------------------------------------------------------
+
+def test_aggregate_missing_surprise_is_not_zero():
+    dates = pd.to_datetime(["2020-01-29", "2020-03-03", "2020-03-15", "2020-05-20"])
+    surprises = np.array([0.10, np.nan, -0.05, 0.02])
+    with pytest.warns(UserWarning, match="2020-03-03"):
+        total = aggregate_to_period(surprises, dates)
+    np.testing.assert_array_equal(total, [0.10, 0.0, np.nan, 0.0, 0.02])
+    with pytest.warns(UserWarning, match="missing"):
+        spread = aggregate_to_period(surprises, dates, method="gk2015")
+    # A surprise on day k of D is split (D - k + 1)/D and (k - 1)/D, so a missing
+    # one in March leaves March and April unknown and the other periods as they were.
+    expected = [0.10 * 3 / 31, 0.10 * 28 / 31, np.nan, np.nan, 0.02 * 12 / 31, 0.02 * 19 / 31]
+    np.testing.assert_allclose(spread, expected, atol=1e-15)
+    # A missing surprise on the first day of a month does not reach the next one.
+    with pytest.warns(UserWarning):
+        first_day = aggregate_to_period([np.nan], pd.to_datetime(["2020-03-01"]), method="gk2015")
+    np.testing.assert_array_equal(first_day, [np.nan, 0.0])
+
+
+def test_aggregate_without_the_missing_announcement_counts_it_as_none(recwarn):
+    dates = pd.to_datetime(["2020-01-29", "2020-03-03"])
+    s = pd.Series([0.10, np.nan], index=dates).dropna()
+    out = aggregate_to_period(s.to_numpy(), s.index)
+    assert list(out) == [0.10]
+    assert len(recwarn) == 0
+    with pytest.raises(ValueError, match="missing values"):
+        aggregate_to_period([0.1], [pd.NaT])

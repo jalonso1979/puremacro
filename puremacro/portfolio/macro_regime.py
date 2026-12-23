@@ -9,17 +9,27 @@ Implements:
 """
 from __future__ import annotations
 
+import warnings
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 from scipy.stats import t as student_t
 
+from puremacro.portfolio._inputs import (
+    check_finite,
+    common_rows,
+    index_of,
+    resolve_periods_per_year,
+    shared_index,
+    warn_if_percent,
+)
 from puremacro.portfolio._results import (
     FactorAttributionResult,
     MacroRegimePortfolioResult,
 )
 from puremacro.portfolio.allocation import (
+    _check_risk_budgets,
     _ensure_psd,
     _extract_returns_and_names,
     _solve_risk_budgeting,
@@ -92,6 +102,10 @@ def classify_macro_quadrants(
     - ``"stagflation"``: growth impulse < 0 and inflation impulse >= 0
     - ``"deflationary_bust"``: growth impulse < 0 and inflation impulse < 0
 
+    Two dated Series (``DatetimeIndex`` or ``PeriodIndex``) are paired by date and
+    only their common dates are classified; inputs without dates are paired in
+    order. Missing values raise ``ValueError``.
+
     Parameters
     ----------
     growth : Sequence[float] | np.ndarray | pd.Series
@@ -106,15 +120,22 @@ def classify_macro_quadrants(
     Returns
     -------
     pd.Series
-        Series of quadrant string labels indexed like ``growth``/``inflation``.
+        Series of quadrant string labels indexed like ``growth``/``inflation``,
+        by date when either is dated.
     """
-    idx = (
-        growth.index
-        if isinstance(growth, pd.Series)
-        else (inflation.index if isinstance(inflation, pd.Series) else None)
+    func = "classify_macro_quadrants"
+    rows = common_rows(
+        [index_of(growth), index_of(inflation)],
+        ["growth", "inflation"], func,
     )
+    if rows is not None:
+        assert isinstance(growth, pd.Series) and isinstance(inflation, pd.Series)
+        growth, inflation = growth.iloc[rows[0]], inflation.iloc[rows[1]]
+    idx = shared_index(growth, inflation)
     g_arr = np.asarray(growth, dtype=float).ravel()
     pi_arr = np.asarray(inflation, dtype=float).ravel()
+    check_finite(g_arr, ("growth",), func, "growth values")
+    check_finite(pi_arr, ("inflation",), func, "inflation values")
     if len(g_arr) != len(pi_arr):
         raise ValueError(
             f"growth length ({len(g_arr)}) and inflation length ({len(pi_arr)}) must match."
@@ -146,7 +167,7 @@ def all_weather_portfolio(
     *,
     quadrant_probs: Mapping[str, float] | None = None,
     classify_method: str = "diff",
-    periods_per_year: int = 12,
+    periods_per_year: int | None = None,
     asset_names: Sequence[str] | None = None,
 ) -> MacroRegimePortfolioResult:
     """Construct a macro-regime All-Weather portfolio balanced across all four quadrants.
@@ -156,34 +177,52 @@ def all_weather_portfolio(
     for each quadrant tilted toward assets with stronger risk-adjusted returns in that
     regime, and combines the four sub-portfolios under equal (or custom) quadrant risk budgets.
 
+    Quadrants are classified on the macro series and then attached to the returns
+    of the same date when the inputs have a ``DatetimeIndex`` or ``PeriodIndex``;
+    undated inputs are paired in order and must have the same length.
+
     Parameters
     ----------
     returns : np.ndarray | pd.DataFrame
-        Periodic asset return matrix of shape ``(T, N)``.
+        Periodic asset return matrix of shape ``(T, N)``, without missing values.
     growth : Sequence[float] | np.ndarray | pd.Series
-        Macroeconomic growth series of length ``T``.
+        Macroeconomic growth series at the frequency of ``returns``.
     inflation : Sequence[float] | np.ndarray | pd.Series
-        Macroeconomic inflation series of length ``T``.
+        Macroeconomic inflation series at the frequency of ``returns``.
     quadrant_probs : Mapping[str, float] | None, optional
         Optional target risk budget / probability weights for the four quadrants
-        (defaults to 0.25 for each quadrant in :data:`QUADRANTS`).
+        (defaults to 0.25 for each quadrant in :data:`QUADRANTS`). Omitted
+        quadrants get zero; unknown names raise ``ValueError``.
     classify_method : str, default ``"diff"``
         Method passed to :func:`classify_macro_quadrants`.
-    periods_per_year : int, default 12
-        Number of observations per year.
+    periods_per_year : int | None, optional
+        Number of observations per year. When ``None`` it is read off the dates of
+        ``returns``, with a warning when that is not 12; undated returns count as
+        monthly (12).
     asset_names : Sequence[str] | None, optional
         Asset names.
 
     Returns
     -------
     MacroRegimePortfolioResult
+        ``metadata["quadrants_without_own_covariance"]`` lists the quadrants with
+        fewer than three observations, which use full-sample moments.
     """
+    func = "all_weather_portfolio"
     ret_arr, names = _extract_returns_and_names(returns, asset_names)
     if ret_arr.ndim != 2:
         raise ValueError(f"returns must be 2D of shape (T, N); got {ret_arr.shape}")
-    T, N = ret_arr.shape
+    check_finite(ret_arr, names, func)
+    warn_if_percent(ret_arr, names, func)
+    time_index = index_of(returns)
+    periods_per_year = resolve_periods_per_year(periods_per_year, time_index, func)
 
     regime_series = classify_macro_quadrants(growth, inflation, method=classify_method)
+    rows = common_rows([time_index, regime_series.index], ["returns", "growth/inflation"], func)
+    if rows is not None:
+        ret_arr = ret_arr[rows[0], :]
+        regime_series = regime_series.iloc[rows[1]]
+    T, N = ret_arr.shape
     if len(regime_series) != T:
         raise ValueError(
             f"returns length ({T}) must match growth/inflation length ({len(regime_series)})."
@@ -201,6 +240,15 @@ def all_weather_portfolio(
     quad_ret_rows: dict[str, np.ndarray] = {}
     quad_vol_rows: dict[str, np.ndarray] = {}
     quadrant_weights: dict[str, np.ndarray] = {}
+
+    thin = [q for q in QUADRANTS if int(np.sum(label_arr == q)) < 3]
+    if thin:
+        warnings.warn(
+            f"{func}: quadrant(s) {thin} have fewer than three observations, so their covariance "
+            "(and their means when they have none) come from the full sample.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     for q in QUADRANTS:
         mask = label_arr == q
@@ -230,11 +278,15 @@ def all_weather_portfolio(
         tilt_budgets = tilt_budgets / float(np.sum(tilt_budgets))
 
         w_q = _solve_risk_budgeting(cov_q, budgets=tilt_budgets)
+        _check_risk_budgets(w_q, cov_q, tilt_budgets, f"{func} ({q})")
         quadrant_weights[q] = w_q
 
     if quadrant_probs is None:
         q_budgets = {q: 0.25 for q in QUADRANTS}
     else:
+        unknown = [str(k) for k in quadrant_probs if k not in QUADRANTS]
+        if unknown:
+            raise ValueError(f"Unknown quadrant(s) {unknown} in quadrant_probs; expected {QUADRANTS}.")
         raw_probs = {q: max(float(quadrant_probs.get(q, 0.0)), 0.0) for q in QUADRANTS}
         total_p = sum(raw_probs.values())
         if total_p <= 0.0:
@@ -273,6 +325,7 @@ def all_weather_portfolio(
             "classify_method": classify_method,
             "quadrant_budgets": q_budgets,
             "periods_per_year": periods_per_year,
+            "quadrants_without_own_covariance": thin,
         },
     )
 
@@ -303,7 +356,7 @@ def factor_attribution(
     rf: float = 0.0,
     hac_lags: int = 4,
     rolling_window: int | None = None,
-    periods_per_year: int = 12,
+    periods_per_year: int | None = None,
     factor_names: Sequence[str] | None = None,
 ) -> FactorAttributionResult:
     """Run multi-factor OLS return attribution with Newey-West HAC standard errors.
@@ -314,12 +367,18 @@ def factor_attribution(
     HAC standard errors, t-statistics, p-values, R-squared, annualized Tracking Error,
     Information Ratio, and additive annualized return contributions.
 
+    When both inputs have a ``DatetimeIndex`` or ``PeriodIndex`` they are paired by
+    date and the regression uses their common dates, with a warning if rows are
+    left out. Otherwise they are paired in order and must have the same length.
+
     Parameters
     ----------
     portfolio_returns : Sequence[float] | np.ndarray | pd.Series
-        1D periodic portfolio returns of length ``T``.
+        1D periodic portfolio returns of length ``T``, in decimals and without
+        missing values.
     factor_returns : np.ndarray | pd.DataFrame
-        2D periodic factor returns of shape ``(T, K)`` (or 1D of length ``T``).
+        2D periodic factor returns of shape ``(T, K)`` (or 1D of length ``T``), in
+        the same units.
     rf : float, default 0.0
         Annualized risk-free rate.
     hac_lags : int, default 4
@@ -327,8 +386,10 @@ def factor_attribution(
     rolling_window : int | None, optional
         If provided, computes rolling OLS alpha and factor betas over windows of
         size ``rolling_window``.
-    periods_per_year : int, default 12
-        Number of return observations per year.
+    periods_per_year : int | None, optional
+        Number of return observations per year. When ``None`` it is read off the
+        dates of the inputs, with a warning when that is not 12; undated input
+        counts as monthly (12).
     factor_names : Sequence[str] | None, optional
         Factor names.
 
@@ -336,7 +397,18 @@ def factor_attribution(
     -------
     FactorAttributionResult
     """
+    func = "factor_attribution"
     y_raw = np.asarray(portfolio_returns, dtype=float).ravel()
+    rows = common_rows(
+        [index_of(portfolio_returns), index_of(factor_returns)],
+        ["portfolio_returns", "factor_returns"], func,
+    )
+    if rows is not None:
+        assert isinstance(factor_returns, (pd.Series, pd.DataFrame))
+        y_raw = y_raw[rows[0]]
+        factor_returns = factor_returns.iloc[rows[1]]
+        portfolio_returns = y_raw
+    time_index = shared_index(factor_returns, portfolio_returns)
     T = len(y_raw)
 
     if isinstance(factor_returns, pd.DataFrame):
@@ -346,7 +418,6 @@ def factor_attribution(
             if factor_names is not None
             else tuple(str(c) for c in factor_returns.columns)
         )
-        time_index = factor_returns.index
     else:
         F_mat = np.asarray(factor_returns, dtype=float)
         if F_mat.ndim == 1:
@@ -357,9 +428,6 @@ def factor_attribution(
             if factor_names is not None
             else tuple(f"factor_{k}" for k in range(K_cols))
         )
-        time_index = (
-            portfolio_returns.index if isinstance(portfolio_returns, pd.Series) else None
-        )
 
     if F_mat.shape[0] != T:
         raise ValueError(
@@ -369,6 +437,11 @@ def factor_attribution(
     if T <= K + 1:
         raise ValueError(f"Need T > K + 1 observations for factor regression; got T={T}, K={K}.")
 
+    check_finite(y_raw, ("portfolio",), func, "portfolio returns")
+    check_finite(F_mat, f_names, func, "factor returns")
+    warn_if_percent(y_raw, ("portfolio",), func, "portfolio returns")
+    warn_if_percent(F_mat, f_names, func, "factor returns")
+    periods_per_year = resolve_periods_per_year(periods_per_year, time_index, func)
     p_yr = float(periods_per_year)
     rf_periodic = float(rf) / p_yr
     y = y_raw - rf_periodic

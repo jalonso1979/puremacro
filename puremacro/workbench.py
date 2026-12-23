@@ -2140,7 +2140,8 @@ def _resolve_moment_freq(est_df: pd.DataFrame, requested_freq: str | None, infer
                 warnings.simplefilter("ignore")
                 inferred = pd.infer_freq(est_df.index)
             if inferred:
-                idx_freq = str(inferred)
+                # A string up to pandas 3, an offset object after that.
+                idx_freq = str(getattr(inferred, "freqstr", inferred))
     if requested_freq is not None and requested_freq.strip():
         req = requested_freq.strip()
         req_up = req.upper()

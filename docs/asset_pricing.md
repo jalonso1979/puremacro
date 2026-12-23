@@ -21,7 +21,8 @@ or inf values and names the offending columns; nothing is dropped
 silently. A return column that looks quoted in percent (median `|r|` above
 0.2, or more than 5% of its values above 1 in absolute value) is refused;
 pass `check_scale=False` for genuine decimal returns of that size. Series with a `DatetimeIndex` are paired by date, and
-mixed frequencies raise an error.
+mixed frequencies raise an error. Any other index is not read as dates: those
+series are paired in order, with a warning when their labels differ.
 
 The examples below run offline on seeded synthetic data.
 

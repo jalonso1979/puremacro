@@ -160,7 +160,11 @@ no valida independientemente toda la economía de la reestructuración.
   `g / 4` bajo la convención por defecto `rate_convention="apr"`, o mediante
   `(1 + r)**(1/4) - 1` y `(1 + g)**(1/4) - 1` bajo
   `rate_convention="effective"`. Las trayectorias anuales (`frequency="annual"`)
-  no cambian.
+  no cambian. El crecimiento, el tipo de interés y el balance primario parten de
+  sus medias `mu`, salvo que `initial_state` indique sus valores actuales.
+  `fit_stochastic_dsa_from_data` parte de la última observación completa de los
+  datos (`initial_state="mean"` parte de las medias muestrales) y avisa cuando
+  tiene que reducir un VAR casi no estacionario.
 
 Vea [ecuaciones y diagnósticos medidos](sovereign_extensions_validation.md)
 para umbrales, evidencia archivada y límites económicos.

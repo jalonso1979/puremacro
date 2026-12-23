@@ -1,6 +1,8 @@
 """Tests for puremacro.asset_pricing.returns and the shared input validation."""
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,7 +14,9 @@ from puremacro.asset_pricing import (
     excess_returns,
     to_returns,
 )
-from puremacro.asset_pricing._validate import _align, _validate_returns
+from puremacro.asset_pricing._validate import _align, _coarse_freq, _validate_returns
+from puremacro.data import _infer_freq_and_step
+from puremacro.workbench import _resolve_moment_freq
 
 
 def test_to_returns_simple_and_log():
@@ -62,6 +66,22 @@ def test_excess_returns_aligns_by_index_and_checks_frequency():
     with pytest.raises(ValueError, match="length"):
         excess_returns(np.zeros(5), np.zeros(4))
     np.testing.assert_allclose(excess_returns(np.full(3, 0.02), 0.01), np.full(3, 0.01))
+
+
+@pytest.mark.parametrize("as_label, advice", [
+    (lambda d: d.strftime("%Y-%m-%d"), "pd.to_datetime, or"),
+    (lambda d: pd.PeriodIndex(d, freq="M"), r"\.to_timestamp\(\)"),
+])
+def test_labels_other_than_a_datetimeindex_that_disagree_are_reported(as_label, advice):
+    labels = as_label(_monthly(25))
+    r = pd.Series(np.linspace(-0.02, 0.03, 25), index=labels)
+    rf = pd.Series(np.linspace(0.001, 0.003, 25), index=labels)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        np.testing.assert_allclose(excess_returns(r, rf), r - rf)
+        excess_returns(r.iloc[1:], rf.iloc[:-1].reset_index(drop=True))
+    with pytest.warns(UserWarning, match="returns and rf are paired by position .*" + advice):
+        excess_returns(r.iloc[1:], rf.iloc[:-1])
 
 
 def test_percent_scaled_input_rejected():
@@ -161,3 +181,52 @@ def test_check_scale_false_bypasses_the_guard():
     excess_returns(pct, pd.Series(0.5, index=idx), check_scale=False)
     f = pd.DataFrame({"m": rng.normal(1.0, 4.0, 300)}, index=idx)
     time_series_test(pct, f, check_scale=False)
+
+
+@pytest.fixture(params=["string", "offset"])
+def infer_freq_flavour(request, monkeypatch):
+    """pandas returns a string from infer_freq up to 3.x and an offset object later."""
+    if request.param == "offset":
+        original = pd.infer_freq
+
+        def as_offset(index):
+            found = original(index)
+            return None if found is None else pd.tseries.frequencies.to_offset(found)
+
+        monkeypatch.setattr(pd, "infer_freq", as_offset)
+    return request.param
+
+
+@pytest.mark.parametrize("freq, code", [
+    ("MS", "M"), ("ME", "M"), ("BME", "M"), ("QS", "Q"), ("QE", "Q"), ("YE", "A"),
+    ("W-FRI", "W"), ("B", "D"), ("D", "D"),
+])
+def test_frequencies_are_read_from_strings_and_offsets(infer_freq_flavour, freq, code):
+    index = pd.date_range("2001-01-31", periods=24, freq=freq)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _coarse_freq(index) == code
+
+
+def test_date_pairing_works_with_offset_frequencies(infer_freq_flavour):
+    r = pd.Series(np.linspace(0.0, 0.05, 24), index=_monthly(24), name="r")
+    rf = pd.Series(0.001, index=_monthly(24, "2000-03-01"))
+    out = excess_returns(r, rf)
+    pd.testing.assert_series_equal(out, r.iloc[2:] - 0.001, check_freq=False)
+    quarterly = pd.Series(0.001, index=pd.date_range("2000-01-01", periods=8, freq="QS"))
+    with pytest.raises(ValueError, match="mixed frequencies"):
+        excess_returns(r, quarterly)
+
+
+@pytest.mark.parametrize("freq, label", [("ME", "M"), ("QS", "Q"), ("YE", "A"), ("W-FRI", "W")])
+def test_panel_diagnostics_read_offset_frequencies(infer_freq_flavour, freq, label):
+    stamps = pd.date_range("2001-01-31", periods=12, freq=freq).as_unit("ns").asi8
+    found, _ = _infer_freq_and_step(stamps, is_datetime=True, requested_freq=None)
+    assert found == label
+
+
+def test_moment_frequency_reads_offset_frequencies(infer_freq_flavour):
+    frame = pd.DataFrame({"y": np.arange(8.0)}, index=pd.DatetimeIndex(
+        list(pd.date_range("2001-03-31", periods=8, freq="QE"))))
+    frame.index.freq = None
+    assert _resolve_moment_freq(frame, "Q", None).startswith("QE")

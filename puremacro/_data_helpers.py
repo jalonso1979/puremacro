@@ -6,10 +6,50 @@ frequency metadata into result objects.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 import numpy as np
 import pandas as pd
+
+from puremacro._warnings import _caller_stacklevel
+
+
+def has_row_labels(index: Any) -> bool:
+    """True when an index says something about its rows beyond their position."""
+    if isinstance(index, pd.RangeIndex):
+        return index.start != 0 or index.step != 1
+    return isinstance(index, pd.Index)
+
+
+def _labels_match(a: pd.Index, b: pd.Index) -> bool:
+    kinds = [isinstance(ix, (pd.DatetimeIndex, pd.PeriodIndex)) for ix in (a, b)]
+    return kinds[0] == kinds[1] and a.equals(b)
+
+
+def warn_if_labels_disagree(
+    indexes: Sequence[Any], names: Sequence[str], date_index: str, prefix: str = ""
+) -> None:
+    """Warn that inputs are paired by position although their row labels differ.
+
+    For callers that pair rows by date only when every input has a
+    ``date_index`` and by position otherwise. Inputs without labels of their own
+    (arrays, default row numbers) give nothing to compare.
+    """
+    if not all(has_row_labels(ix) for ix in indexes):
+        return
+    if all(_labels_match(indexes[0], ix) for ix in indexes[1:]):
+        return
+    convert = "pd.to_datetime"
+    if "PeriodIndex" not in date_index and any(isinstance(ix, pd.PeriodIndex) for ix in indexes):
+        convert += " (or .to_timestamp() for a PeriodIndex)"
+    warnings.warn(
+        f"{prefix}{' and '.join(names)} are paired by position although their row labels differ. "
+        f"Pairing by date needs a {date_index} on each: convert the labels with {convert}, or "
+        "pass arrays if the order is right.",
+        UserWarning,
+        stacklevel=_caller_stacklevel(),
+    )
 
 
 @dataclass(frozen=True)

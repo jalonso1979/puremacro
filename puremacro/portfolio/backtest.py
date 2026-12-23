@@ -9,11 +9,20 @@ Implements:
 """
 from __future__ import annotations
 
+import warnings
 from typing import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
+from puremacro.portfolio._inputs import (
+    check_finite,
+    common_rows,
+    index_of,
+    resolve_periods_per_year,
+    target_weights,
+    warn_if_percent,
+)
 from puremacro.portfolio._results import (
     AllocationResult,
     PortfolioBacktestResult,
@@ -41,15 +50,40 @@ def _max_drawdown_duration(drawdown: np.ndarray) -> int:
     return int(max_dur)
 
 
+def _benchmark_on_dates(
+    benchmark: Sequence[float] | np.ndarray | pd.Series, time_index: pd.Index | None, T: int
+) -> np.ndarray:
+    """Benchmark returns in the row order of the portfolio returns.
+
+    A dated benchmark is matched to dated returns by date; anything else is read
+    in order and must have the same length.
+    """
+    func = "backtest_portfolio"
+    values = np.asarray(benchmark, dtype=float).ravel()
+    rows = common_rows([time_index, index_of(benchmark)], ["returns", "benchmark"], func, report_dropped=False)
+    if rows is not None:
+        if len(rows[0]) < T:
+            raise ValueError(
+                f"{func}: benchmark has no return for {T - len(rows[0])} of the {T} dates of returns."
+            )
+        ordered = np.empty(T, dtype=float)
+        ordered[rows[0]] = values[rows[1]]
+        values = ordered
+    if len(values) != T:
+        raise ValueError(f"benchmark length ({len(values)}) must match returns length ({T}).")
+    check_finite(values, ("benchmark",), func, "benchmark returns")
+    return values
+
+
 def backtest_portfolio(
     returns: np.ndarray | pd.DataFrame,
-    weights: Sequence[float] | np.ndarray | Mapping[str, float],
+    weights: Sequence[float] | np.ndarray | pd.Series | Mapping[str, float],
     *,
     rebalance: str = "quarterly",
     drift_threshold: float = 0.05,
     tc_bps: float = 10.0,
     rf: float = 0.0,
-    periods_per_year: int = 12,
+    periods_per_year: int | None = None,
     benchmark: Sequence[float] | np.ndarray | pd.Series | None = None,
     asset_names: Sequence[str] | None = None,
 ) -> PortfolioBacktestResult:
@@ -58,9 +92,15 @@ def backtest_portfolio(
     Parameters
     ----------
     returns : np.ndarray | pd.DataFrame
-        Periodic asset return matrix of shape ``(T, N)``.
-    weights : Sequence[float] | np.ndarray | Mapping[str, float]
-        Target asset allocation weights of length ``N`` (or mapping ``{asset_name: weight}``).
+        Periodic asset return matrix of shape ``(T, N)`` in decimals. Missing
+        returns and returns below -100% raise ``ValueError``.
+    weights : Sequence[float] | np.ndarray | pd.Series | Mapping[str, float]
+        Target asset allocation weights of length ``N``, or named weights
+        ``{asset_name: weight}``, in which omitted assets get zero and unknown
+        names raise ``ValueError``. When the weights sum to less than one the rest
+        is cash: it earns ``rf``, is topped up at each rebalance and carries no
+        transaction cost. Weights that sum to more than one are rescaled to one.
+        Both cases warn. Divide the weights by their sum to be fully invested.
     rebalance : str, default ``"quarterly"``
         Rebalancing rule:
         - ``"monthly"``: Rebalance every month (every ``max(1, periods_per_year // 12)`` periods).
@@ -74,18 +114,26 @@ def backtest_portfolio(
         Proportional transaction cost in basis points per unit of turnover
         (``10.0`` bps = ``0.0010 * sum_i |w_{i,t}^+ - w_{i,t}^-|``).
     rf : float, default 0.0
-        Annualized risk-free rate.
-    periods_per_year : int, default 12
-        Number of return periods per year.
+        Annualized risk-free rate, also earned by the cash share of ``weights``.
+    periods_per_year : int | None, optional
+        Number of return periods per year, which sets both the annualization and
+        the calendar rebalancing steps. When ``None`` it is read off the dates of
+        ``returns`` (252 for daily data, 52, 12, 4 or 1), with a warning when
+        that is not 12; undated returns count as monthly (12).
     benchmark : Sequence[float] | np.ndarray | pd.Series | None, optional
-        Optional 1D periodic benchmark returns of length ``T``.
+        Optional 1D periodic benchmark returns. A dated Series is matched to dated
+        returns by date (both need a ``DatetimeIndex`` or ``PeriodIndex``) and must
+        cover all of them; otherwise it is read in order and must have length ``T``.
     asset_names : Sequence[str] | None, optional
         Explicit asset names.
 
     Returns
     -------
     PortfolioBacktestResult
+        ``weight_history`` holds the asset weights only; ``metadata`` has the
+        cash share of each period under ``cash_weights``.
     """
+    func = "backtest_portfolio"
     if isinstance(returns, pd.DataFrame):
         is_df = True
         time_index = returns.index
@@ -99,15 +147,17 @@ def backtest_portfolio(
     if T < 1 or N < 1:
         raise ValueError(f"returns must have T >= 1 and N >= 1; got T={T}, N={N}")
 
-    if isinstance(weights, Mapping):
-        w_target = np.array([float(weights.get(name, 0.0)) for name in names], dtype=float)
-    else:
-        w_target = np.asarray(weights, dtype=float).ravel()
-    if len(w_target) != N:
-        raise ValueError(f"weights length ({len(w_target)}) must match number of assets ({N}).")
-    w_sum = float(np.sum(w_target))
-    if abs(w_sum) > 1e-12:
-        w_target = w_target / w_sum
+    check_finite(ret_arr, names, func)
+    if np.any(ret_arr < -1.0):
+        cols = [names[int(j)] for j in np.flatnonzero((ret_arr < -1.0).any(axis=0))]
+        raise ValueError(
+            f"{func}: returns below -100% in column(s) {cols}. Decimal returns are expected "
+            "(0.01 for 1%); divide percentages by 100."
+        )
+    warn_if_percent(ret_arr, names, func)
+    w_target, cash_target = target_weights(weights, names, func)
+    periods_per_year = resolve_periods_per_year(periods_per_year, time_index, func)
+    rf_periodic = float(rf) / float(periods_per_year)
 
     reb = rebalance.lower().strip()
     valid_reb = ("monthly", "quarterly", "annual", "yearly", "buy_and_hold", "none", "drift_band")
@@ -123,6 +173,7 @@ def backtest_portfolio(
     turnover_series = np.zeros(T, dtype=float)
     tc_paid_series = np.zeros(T, dtype=float)
     port_returns = np.zeros(T, dtype=float)
+    cash_weights = np.zeros(T, dtype=float)
 
     w_minus = w_target.copy()
     for t in range(T):
@@ -153,6 +204,9 @@ def backtest_portfolio(
         tc_paid_series[t] = tc_cost
 
         gross_ret = float(np.dot(w_plus, ret_arr[t, :]))
+        if cash_target > 0.0:
+            cash_weights[t] = 1.0 - float(np.sum(w_plus))
+            gross_ret += cash_weights[t] * rf_periodic
         net_ret = (1.0 - tc_cost) * (1.0 + gross_ret) - 1.0
         port_returns[t] = net_ret
 
@@ -179,7 +233,6 @@ def backtest_portfolio(
     )
     sharpe = (ann_ret - float(rf)) / ann_vol if ann_vol > 1e-12 else 0.0
 
-    rf_periodic = float(rf) / p_yr
     excess_periodic = port_returns - rf_periodic
     downside = np.minimum(excess_periodic, 0.0)
     downside_dev = float(np.sqrt(np.mean(downside ** 2))) * np.sqrt(p_yr)
@@ -199,11 +252,7 @@ def backtest_portfolio(
 
     bench_eq_out: pd.Series | np.ndarray | None = None
     if benchmark is not None:
-        b_arr = np.asarray(benchmark, dtype=float).ravel()
-        if len(b_arr) != T:
-            raise ValueError(
-                f"benchmark length ({len(b_arr)}) must match returns length ({T})."
-            )
+        b_arr = _benchmark_on_dates(benchmark, time_index, T)
         b_eq = np.cumprod(1.0 + b_arr)
         bench_eq_out = (
             pd.Series(b_eq, index=time_index, name="benchmark_equity")
@@ -249,6 +298,8 @@ def backtest_portfolio(
             "tc_bps": tc_bps,
             "rf": rf,
             "periods_per_year": periods_per_year,
+            "cash_weight_target": cash_target,
+            "cash_weights": cash_weights,
         },
     )
 
@@ -256,7 +307,7 @@ def backtest_portfolio(
 def simulate_wealth_glidepath(
     returns_or_alloc: np.ndarray | pd.DataFrame | AllocationResult,
     *,
-    weights: Sequence[float] | np.ndarray | None = None,
+    weights: Sequence[float] | np.ndarray | pd.Series | Mapping[str, float] | None = None,
     initial_wealth: float = 100_000.0,
     horizon_years: int = 30,
     annual_contribution: float = 0.0,
@@ -264,9 +315,15 @@ def simulate_wealth_glidepath(
     real_return_adjustment: float = 0.0,
     n_sims: int = 1000,
     seed: int = 42,
-    periods_per_year: int = 12,
+    periods_per_year: int | None = None,
+    rf: float = 0.0,
 ) -> WealthSimulationResult:
     """Simulate Monte Carlo forward wealth paths for accumulation and retirement decumulation.
+
+    Annual returns are drawn independently from a lognormal distribution with the
+    portfolio's annualized mean and volatility. A return history enters only
+    through those two numbers: its rows are not resampled, so serial dependence
+    and fat tails in the data are not reproduced.
 
     Computes fan-chart percentiles ``{5, 10, 25, 50, 75, 90, 95}``, probability of
     ruin, probability of doubling initial wealth, 5% CVaR terminal wealth, and the
@@ -275,10 +332,13 @@ def simulate_wealth_glidepath(
     Parameters
     ----------
     returns_or_alloc : np.ndarray | pd.DataFrame | AllocationResult
-        Either an :class:`AllocationResult`, a 2D ``(T, N)`` matrix of periodic
-        asset returns, or a 1D ``(T,)`` vector of periodic portfolio returns.
-    weights : Sequence[float] | np.ndarray | None, optional
-        Portfolio weights when ``returns_or_alloc`` is a 2D return matrix.
+        Either an :class:`AllocationResult` with annualized statistics, a 2D
+        ``(T, N)`` matrix of periodic asset returns, or a 1D ``(T,)`` vector of
+        periodic portfolio returns.
+    weights : Sequence[float] | np.ndarray | pd.Series | Mapping[str, float] | None, optional
+        Portfolio weights when ``returns_or_alloc`` is a 2D return matrix (equal
+        weights when ``None``), read as in :func:`backtest_portfolio`: the part of
+        a sum below one is cash earning ``rf``.
     initial_wealth : float, default 100_000.0
         Starting wealth at year 0.
     horizon_years : int, default 30
@@ -293,8 +353,11 @@ def simulate_wealth_glidepath(
         Number of Monte Carlo trajectories.
     seed : int, default 42
         Random number generator seed.
-    periods_per_year : int, default 12
-        Number of periods per year when annualizing empirical returns.
+    periods_per_year : int | None, optional
+        Number of periods per year when annualizing empirical returns, inferred as
+        in :func:`backtest_portfolio` when ``None``.
+    rf : float, default 0.0
+        Annual return on the cash share of ``weights``.
 
     Returns
     -------
@@ -307,28 +370,38 @@ def simulate_wealth_glidepath(
     if initial_wealth <= 0.0:
         raise ValueError(f"initial_wealth must be > 0; got {initial_wealth}")
 
-    p_yr = float(periods_per_year)
+    func = "simulate_wealth_glidepath"
     if isinstance(returns_or_alloc, AllocationResult):
+        if returns_or_alloc.metadata.get("time_unit") == "input period":
+            warnings.warn(
+                f"{func}: the {returns_or_alloc.method} result is in the time unit of the "
+                "covariance it was given, but the simulation reads its return and volatility as "
+                "annual. Pass periods_per_year to black_litterman (1 if its inputs are annual).",
+                UserWarning,
+                stacklevel=2,
+            )
         mu_ann = float(returns_or_alloc.expected_return)
         vol_ann = float(returns_or_alloc.volatility)
     else:
-        arr = (
-            returns_or_alloc.to_numpy(dtype=float)
-            if isinstance(returns_or_alloc, (pd.DataFrame, pd.Series))
-            else np.asarray(returns_or_alloc, dtype=float)
-        )
-        if arr.ndim == 2:
-            N = arr.shape[1]
-            if weights is None:
-                w = np.full(N, 1.0 / float(N), dtype=float)
-            else:
-                w = np.asarray(weights, dtype=float).ravel()
-                w = w / float(np.sum(w))
-            port_r = arr @ w
-        elif arr.ndim == 1:
-            port_r = arr
-        else:
+        arr = np.asarray(returns_or_alloc, dtype=float)
+        if arr.ndim not in (1, 2):
             raise ValueError(f"returns_or_alloc must be 1D or 2D; got shape {arr.shape}")
+        periods_per_year = resolve_periods_per_year(
+            periods_per_year, index_of(returns_or_alloc), func
+        )
+        p_yr = float(periods_per_year)
+        if arr.ndim == 2:
+            _, names = _extract_returns_and_names(returns_or_alloc)
+            check_finite(arr, names, func)
+            warn_if_percent(arr, names, func)
+            if weights is None:
+                weights = np.full(arr.shape[1], 1.0 / float(arr.shape[1]), dtype=float)
+            w, cash = target_weights(weights, names, func)
+            port_r = arr @ w + cash * float(rf) / p_yr
+        else:
+            check_finite(arr, ("portfolio",), func)
+            warn_if_percent(arr, ("portfolio",), func)
+            port_r = arr
         mu_ann = float(np.mean(port_r)) * p_yr
         vol_ann = float(np.std(port_r, ddof=1)) * np.sqrt(p_yr) if len(port_r) > 1 else 0.10
 

@@ -39,6 +39,11 @@ def _fmt_val(v: Any, digits: int = 6) -> Any:
 class AllocationResult:
     """Result container for portfolio optimization and allocation routines.
 
+    Returns, volatility and the Sharpe ratio are annualized. The one exception is
+    :func:`~puremacro.portfolio.black_litterman` without ``periods_per_year``,
+    whose result stays in the time unit of the covariance it was given and says
+    so in ``metadata["time_unit"]``.
+
     Attributes
     ----------
     weights : np.ndarray
@@ -54,7 +59,11 @@ class AllocationResult:
     sharpe_ratio : float
         Annualized Sharpe ratio ``(expected_return - rf) / volatility``.
     cvar_95 : float
-        95% Conditional Value-at-Risk (Expected Shortfall, positive loss convention).
+        Conditional Value-at-Risk (Expected Shortfall, positive loss convention)
+        over one return period, not annualized. It is the empirical tail mean when
+        returns were supplied and the normal formula
+        ``-m + s * pdf(z) / alpha`` otherwise, with ``m`` and ``s`` the per-period
+        mean and volatility. The tail is 5% unless ``cvar_alpha`` was changed.
     diversification_ratio : float
         Choueifaty-Coignard diversification ratio ``(w' sigma) / sqrt(w' Sigma w)``.
     effective_n_assets : float
@@ -68,7 +77,8 @@ class AllocationResult:
     frontier_weights : np.ndarray | None
         Optional efficient frontier weights of shape ``(n_points, n_assets)``.
     metadata : dict[str, Any]
-        Additional diagnostic metadata (e.g., risk-free rate, shrinkage, BL posteriors).
+        Additional diagnostic metadata (e.g., risk-free rate, covariance source and
+        units, solver diagnostics, BL posteriors).
     """
 
     weights: np.ndarray

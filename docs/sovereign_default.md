@@ -156,7 +156,11 @@ validation of all restructuring economics.
   paths compound per quarter using `r / 4` and `g / 4` under default
   `rate_convention="apr"` or `(1 + r)**(1/4) - 1` and `(1 + g)**(1/4) - 1`
   under `rate_convention="effective"`. Annual paths (`frequency="annual"`) are
-  unchanged.
+  unchanged. Growth, interest rate and primary balance start at their means
+  `mu` unless `initial_state` gives their current values.
+  `fit_stochastic_dsa_from_data` starts them at the last complete observation of
+  the data (`initial_state="mean"` starts them at the sample means) and warns
+  when it has to scale down a nearly non-stationary VAR.
 
 See [extension equations and measured diagnostics](sovereign_extensions_validation.md)
 for tolerances, frozen evidence and remaining economic limits.

@@ -9,7 +9,8 @@ Demonstrates:
     3. Build the Gertler-Karadi (2015) surprise with
        ``gk2015_surprise(..., quote="price")``. The price falls when the
        implied rate rises, so the function negates the price change and a
-       tightening comes out positive, as in GK eq. (19).
+       tightening comes out positive, as in GK eq. (19). Announcements in the
+       last seven days of a month use the next-month contract.
     4. Aggregate announcement-day surprises to monthly bins.
     5. Run proxy-SVAR identification using the surprise as external
        instrument, normalised so the shock raises the policy rate, and plot
@@ -86,7 +87,7 @@ def run_pipeline(seed: int = 2026, T: int = 360, horizon: int = 24,
     days_in_month = months.days_in_month.to_numpy()
     day = np.array([rng.integers(1, d) for d in days_in_month])   # 1 .. D-1
     dates = months.start_time + pd.to_timedelta(day - 1, unit="D")
-    days_remaining = days_in_month - day + 1    # announcement day included
+    days_remaining = days_in_month - day        # days after the announcement
 
     # The announcement moves the expected target rate by `target` (in pp);
     # the window also picks up unrelated news, so the surprise is a noisy
@@ -100,12 +101,18 @@ def run_pipeline(seed: int = 2026, T: int = 360, horizon: int = 24,
     implied_post = implied_pre + target * days_remaining / days_in_month
     price_pre = 100.0 - implied_pre                      # CME quote convention
     price_post = 100.0 - implied_post
+    # The next-month contract covers a whole month at the new rate, so it moves
+    # by the full surprise. Gurkaynak, Sack and Swanson (2005) use it, unscaled,
+    # for announcements in the last seven days of a month.
+    next_month = {"next_month_pre": price_pre, "next_month_post": price_pre - target}
 
     # ---- 3. GK (2015) surprise from PRICE quotes: positive = tightening ----
     surprise = gk2015_surprise(price_pre, price_post, days_remaining,
-                               days_in_month=days_in_month, quote="price")
+                               days_in_month=days_in_month, quote="price",
+                               **next_month)
     misquoted = gk2015_surprise(price_pre, price_post, days_remaining,
-                                days_in_month=days_in_month)   # quote="rate"
+                                days_in_month=days_in_month,   # quote="rate"
+                                **next_month)
 
     # ---- 4. Monthly instrument (one announcement per month, so "sum" maps
     # each surprise to its own month; method="gk2015" would instead split it

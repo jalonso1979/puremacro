@@ -23,7 +23,8 @@ afectadas; no se descarta nada en silencio. Se rechaza una columna de
 rendimientos que parezca expresada en porcentaje (mediana de `|r|` mayor que
 0,2, o más del 5% de sus valores mayores que 1 en valor absoluto); use
 `check_scale=False` para rendimientos decimales genuinos de ese tamaño. Las series con `DatetimeIndex` se emparejan por fecha, y las
-frecuencias mezcladas producen un error.
+frecuencias mezcladas producen un error. Ningún otro índice se lee como fechas:
+esas series se emparejan en orden, con un aviso si sus etiquetas difieren.
 
 Los ejemplos siguientes se ejecutan sin conexión con datos sintéticos de
 semilla fija.

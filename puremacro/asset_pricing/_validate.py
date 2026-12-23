@@ -6,10 +6,13 @@ supplied series by date rather than by position.
 """
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from puremacro._data_helpers import warn_if_labels_disagree
 
 __all__: list[str] = []
 
@@ -90,12 +93,16 @@ def _coarse_freq(index: pd.DatetimeIndex) -> str | None:
     if len(idx) < 3:
         return None
     try:
-        f = pd.infer_freq(idx)
+        with warnings.catch_warnings():
+            # infer_freq returns a string up to pandas 3 and an offset object after
+            # that; pandas 3.1 warns about the change. Both are read below.
+            warnings.simplefilter("ignore")
+            f = pd.infer_freq(idx)
     except (TypeError, ValueError):
         return None
     if f is None:
         return None
-    code = f.split("-")[0].lstrip("0123456789").upper()
+    code = str(getattr(f, "freqstr", f)).split("-")[0].lstrip("0123456789").upper()
     if code in ("MS", "ME", "M", "BMS", "BME", "BM", "SMS", "SME"):
         return "M"
     if code in ("QS", "QE", "Q", "BQS", "BQE", "BQ"):
@@ -116,7 +123,8 @@ def _align(*frames: pd.DataFrame, names: tuple[str, ...] | None = None
     When every frame has a ``DatetimeIndex`` the rows are inner-joined on the
     index (sorted), and two inputs whose frequencies are both inferable and
     differ raise ``ValueError``. Otherwise the frames must have equal length
-    and are paired by position (on the first frame's index).
+    and are paired by position (on the first frame's index), with a warning when
+    they carry labels that disagree.
     """
     if names is None:
         names = tuple(f"input {i}" for i in range(len(frames)))
@@ -143,5 +151,6 @@ def _align(*frames: pd.DataFrame, names: tuple[str, ...] | None = None
         raise ValueError(
             "inputs without a DatetimeIndex are paired by position and must have "
             f"equal length; got lengths {[len(f) for f in frames]}")
+    warn_if_labels_disagree([f.index for f in frames], names, "DatetimeIndex")
     idx = frames[0].index
     return tuple(f.set_axis(idx, axis=0) for f in frames)

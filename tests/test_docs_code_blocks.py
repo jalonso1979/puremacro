@@ -197,6 +197,9 @@ PAGES = [
     "docs/es/bayesian_lp.md",
     "docs/yield_curve.md",
     "docs/es/yield_curve.md",
+    # Portfolio construction (English and Spanish, identical calls).
+    "docs/portfolio_and_macro_allocation.md",
+    "docs/es/portfolio_and_macro_allocation.md",
 ]
 
 _FENCE = re.compile(r"```python\n(.*?)```", re.S)

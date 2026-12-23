@@ -5,6 +5,7 @@ for sovereign debt trajectories under macroeconomic and fiscal uncertainty.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -155,6 +156,7 @@ def simulate_stochastic_dsa(
     exact_compounding: bool = False,
     rate_convention: str = "apr",
     store_macro_paths: bool = False,
+    initial_state: Sequence[float] | np.ndarray | None = None,
 ) -> StochasticDSAResult:
     """Simulate stochastic sovereign debt trajectories and compute sustainability metrics.
 
@@ -210,6 +212,11 @@ def simulate_stochastic_dsa(
         or ``"effective"`` (geometric ``(1 + r/100)**0.25`` and ``(1 + g/100)**0.25``).
     store_macro_paths : bool
         If True, stores the simulated macro state variables [g, r, pb] in the result.
+    initial_state : Sequence[float] | np.ndarray | None
+        Values of [growth, interest_rate, primary_balance] in the period of ``d0``,
+        from which the VAR and the fiscal reaction function start. ``None`` starts
+        them at ``mu``, so the projection then ignores where the economy is now.
+        ``pb_shift`` applies on top of the primary balance given here.
 
     Returns
     -------
@@ -246,10 +253,22 @@ def simulate_stochastic_dsa(
     if not np.all(np.isfinite(mu_arr)):
         raise ValueError("mu values must be finite numbers")
 
-    # Shift primary balance if discretionary shift is specified
+    if initial_state is None:
+        state0 = mu_arr.copy()
+    else:
+        state0 = np.array(initial_state, dtype=float)
+        if state0.shape != (3,) or not np.all(np.isfinite(state0)):
+            raise ValueError(
+                "initial_state must hold three finite numbers [growth, interest_rate, "
+                f"primary_balance], got {initial_state!r}"
+            )
+
+    # A discretionary shift moves the mean and the starting point together, so it
+    # acts in full from the first period.
     mu_active = mu_arr.copy()
     if pb_shift != 0.0:
         mu_active[2] += float(pb_shift)
+        state0[2] += float(pb_shift)
 
     # Transition matrix A
     if A is None:
@@ -319,12 +338,12 @@ def simulate_stochastic_dsa(
 
     if store_macro_paths:
         macro_paths = np.zeros((n_sims_val, horizon_val + 1, 3), dtype=float)
-        macro_paths[:, 0, :] = mu_active
+        macro_paths[:, 0, :] = state0
     else:
         macro_paths = None
 
-    st = np.tile(mu_active, (n_sims_val, 1))
-    pb_prev = np.full(n_sims_val, mu_active[2], dtype=float)
+    st = np.tile(state0, (n_sims_val, 1))
+    pb_prev = np.full(n_sims_val, state0[2], dtype=float)
 
     for t in range(1, horizon_val + 1):
         shk_t = innovations[:, t - 1, :]
@@ -367,8 +386,8 @@ def simulate_stochastic_dsa(
     # 4. Deterministic Baseline Trajectory
     baseline_path = np.zeros(horizon_val + 1, dtype=float)
     baseline_path[0] = d0_val
-    st_base = mu_active.copy()
-    pb_prev_base = mu_active[2]
+    st_base = state0.copy()
+    pb_prev_base = state0[2]
 
     for t in range(1, horizon_val + 1):
         st_base = mu_active + A_mat @ (st_base - mu_active)
@@ -420,6 +439,7 @@ def simulate_stochastic_dsa(
         "n_sims": n_sims_val,
         "seed": seed,
         "mu": mu_arr.tolist(),
+        "initial_state": None if initial_state is None else [float(v) for v in initial_state],
         "threshold": threshold_val,
         "pb_shift": pb_shift,
         "m": m,
@@ -1074,13 +1094,20 @@ def fit_stochastic_dsa_from_data(
     use_bohn_reaction: bool = True,
     cubic_fatigue: bool = True,
     frequency: str = "quarterly",
+    initial_state: str | Sequence[float] | np.ndarray | pd.Series = "last",
+    stabilize: bool = True,
 ) -> StochasticDSAResult:
     """Estimate a joint macro-fiscal VAR(1) and optional Bohn reaction function from data and run DSA.
+
+    The projection starts from the last observation of ``(g, r, pb)`` and reverts
+    to the sample mean at the speed the VAR estimates.
 
     Parameters
     ----------
     df : pd.DataFrame
-        Historical macro-fiscal DataFrame containing ``(g, r, pb)`` and optionally ``debt``.
+        Historical macro-fiscal DataFrame containing ``(g, r, pb)`` and optionally
+        ``debt``, one row per consecutive period in time order. Incomplete rows are
+        skipped, together with the lag pairs they belong to.
     g_col, r_col, pb_col : str
         Column names for real GDP growth (%), real interest rate (%), and primary balance (% of GDP).
     debt_col : str | None, default "debt"
@@ -1105,41 +1132,93 @@ def fit_stochastic_dsa_from_data(
         Whether to estimate cubic fiscal fatigue when ``use_bohn_reaction=True``.
     frequency : str, default "quarterly"
         Data frequency (``"quarterly"`` or ``"annual"``).
+    initial_state : {"last", "mean"} or sequence of three floats, default "last"
+        Starting values of ``(g, r, pb)``: the last complete row of ``df``, the
+        sample means (which ignores current conditions), or given values. A Series
+        labelled with the three column names is read by name.
+    stabilize : bool, default True
+        An estimated VAR with a spectral radius of 0.98 or more reverts to its mean
+        so slowly that the mean itself is poorly determined. With ``True`` its
+        transition matrix is then scaled down to a radius of 0.95, with a warning.
+        ``False`` uses the estimate as it is, and raises ``ValueError`` when the
+        radius is one or more, because such a VAR has no mean to revert to.
 
     Returns
     -------
     StochasticDSAResult
+        ``metadata`` reports ``initial_state``, the matrix used (``var_A``), the
+        least-squares estimate (``var_A_ols``), its ``var_spectral_radius`` and
+        whether it was scaled (``var_rescaled``).
     """
     for col in (g_col, r_col, pb_col):
         if col not in df.columns:
             raise ValueError(f"Column {col!r} not found in df")
-    sub = df[[g_col, r_col, pb_col]].apply(pd.to_numeric, errors="coerce").dropna()
-    if len(sub) < 8:
+    numeric = df[[g_col, r_col, pb_col]].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    complete = np.isfinite(numeric).all(axis=1)
+    if int(complete.sum()) < 8:
         raise ValueError("fit_stochastic_dsa_from_data requires at least 8 complete (g, r, pb) observations")
+    # A lag pair needs two complete rows in a row; closing the gaps first would
+    # pair observations that are several periods apart.
+    pairs = complete[1:] & complete[:-1]
+    if int(pairs.sum()) < 7:
+        raise ValueError(
+            "fit_stochastic_dsa_from_data requires at least 7 pairs of consecutive complete (g, r, pb) "
+            f"rows to estimate the VAR; got {int(pairs.sum())}"
+        )
 
-    Y_all = sub.to_numpy(dtype=float)
-    mu_hat = np.mean(Y_all, axis=0)
-    Y_dem = Y_all - mu_hat[None, :]
-    Y_curr = Y_dem[1:]
-    Y_lag = Y_dem[:-1]
+    mu_hat = np.mean(numeric[complete], axis=0)
+    Y_dem = numeric - mu_hat[None, :]
+    Y_curr = Y_dem[1:][pairs]
+    Y_lag = Y_dem[:-1][pairs]
     # OLS VAR(1) companion matrix A_hat: Y_curr_t = A_hat @ Y_lag_t + u_t
     A_hat_T, *_ = np.linalg.lstsq(Y_lag, Y_curr, rcond=None)
-    A_hat = A_hat_T.T
-    # Shrink eigenvalues inside unit circle if nearly non-stationary
-    eigvals = np.linalg.eigvals(A_hat)
-    max_eig = float(np.max(np.abs(eigvals)))
-    if max_eig >= 0.98:
-        A_hat = A_hat * (0.95 / max_eig)
+    A_ols = A_hat_T.T
+    A_hat = A_ols
+    max_eig = float(np.max(np.abs(np.linalg.eigvals(A_ols))))
+    rescaled = bool(stabilize) and max_eig >= 0.98
+    if rescaled:
+        A_hat = A_ols * (0.95 / max_eig)
+        warnings.warn(
+            f"fit_stochastic_dsa_from_data: the estimated VAR has spectral radius {max_eig:.4f}, so "
+            "growth, interest rate and primary balance hardly revert to their means. Its transition "
+            "matrix is scaled down to a radius of 0.95, which changes its coefficients by up to "
+            f"{float(np.max(np.abs(A_hat - A_ols))):.3f} and pulls the projection towards the sample "
+            "means. Check the data for trends, or pass stabilize=False to use the estimate as it is.",
+            UserWarning,
+            stacklevel=2,
+        )
     U_hat = Y_curr - Y_lag @ A_hat.T
     Sigma_hat = np.cov(U_hat, rowvar=False, ddof=1)
     Sigma_hat = 0.5 * (Sigma_hat + Sigma_hat.T) + 1e-8 * np.eye(3)
 
+    last_row = int(np.flatnonzero(complete)[-1])
+    from_last = isinstance(initial_state, str) and initial_state == "last"
+    if isinstance(initial_state, str):
+        if initial_state not in ("last", "mean"):
+            raise ValueError(
+                f"initial_state must be 'last', 'mean' or three numbers, got {initial_state!r}"
+            )
+        state0 = numeric[last_row] if from_last else mu_hat
+    elif isinstance(initial_state, pd.Series) and set(initial_state.index) == {g_col, r_col, pb_col}:
+        state0 = initial_state[[g_col, r_col, pb_col]].to_numpy(dtype=float)
+    else:
+        state0 = np.asarray(initial_state, dtype=float)
+
     if d0 is None:
         if debt_col is not None and debt_col in df.columns:
-            valid_d = pd.to_numeric(df[debt_col], errors="coerce").dropna()
-            if len(valid_d) == 0:
+            debt = pd.to_numeric(df[debt_col], errors="coerce").to_numpy(dtype=float)
+            known = np.flatnonzero(np.isfinite(debt))
+            if len(known) == 0:
                 raise ValueError("No valid observations in debt_col; specify d0 explicitly")
-            d0_val = float(valid_d.iloc[-1])
+            d0_val = float(debt[known[-1]])
+            if from_last and int(known[-1]) != last_row:
+                warnings.warn(
+                    f"fit_stochastic_dsa_from_data: debt starts at row {df.index[known[-1]]!s} but the "
+                    f"last complete (g, r, pb) observation is row {df.index[last_row]!s}, so the "
+                    "projection combines two dates. Complete the data, or pass d0 or initial_state.",
+                    UserWarning,
+                    stacklevel=2,
+                )
         else:
             raise ValueError("Provide d0 or a valid debt_col in df")
     else:
@@ -1169,12 +1248,17 @@ def fit_stochastic_dsa_from_data(
         seed=seed,
         frequency=frequency,
         store_macro_paths=True,
+        initial_state=state0,
     )
     meta = dict(dsa_res.metadata)
     meta["var_mu"] = mu_hat
     meta["var_A"] = A_hat
     meta["var_Sigma"] = Sigma_hat
-    meta["n_obs_var"] = len(sub)
+    meta["var_A_ols"] = A_ols
+    meta["var_spectral_radius"] = max_eig
+    meta["var_rescaled"] = rescaled
+    meta["n_obs_var"] = int(complete.sum())
+    meta["n_lag_pairs_var"] = int(pairs.sum())
     if reaction_est is not None:
         meta["fiscal_reaction_estimate"] = reaction_est
     return StochasticDSAResult(

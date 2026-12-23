@@ -4,8 +4,9 @@ For each horizon h and each quantile tau, estimate
 
     Q_tau[ y_{t+h} - y_{t-1} | x_t, controls ] = alpha_h + beta_h x_t + ...
 
-via standard quantile regression (Koenker-Bassett 1978). Bands come
-from a residual block bootstrap by default.
+via standard quantile regression (Koenker-Bassett 1978). Bands are
+percentile bands from a pairs bootstrap: rows of (outcome, regressors) are
+drawn independently with replacement.
 
 Quantile regression is solved as a linear program through
 ``scipy.optimize.linprog`` (HiGHS), so this stays pure-numpy/scipy and
@@ -67,6 +68,14 @@ def lp_quantile(
     Returns
     -------
     LPResult with columns [h, tau, beta, lo, hi].
+
+    Notes
+    -----
+    ``lo`` and ``hi`` are the ``alpha/2`` and ``1 - alpha/2`` percentiles of
+    ``n_boot`` pairs-bootstrap estimates. Independent draws of rows ignore the
+    serial correlation that overlapping horizons put in the errors, and the bands
+    are not corrected for the small-sample bias of projections on a persistent
+    regressor, so in short samples they can cover less than ``1 - alpha``.
     """
     horizons, n_lags, alpha = resolve_lp_kwargs(
         horizons, n_lags, alpha, lags=lags, horizon=horizon, ci=ci, name="lp_quantile")

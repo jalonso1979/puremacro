@@ -12,7 +12,28 @@ def barunik_krehlik(
     fevd_horizon: int = 100,
     freq_bounds: Tuple[float, float] = (np.pi / 4, np.pi),
 ) -> Dict[str, Any]:
-    """Frequency-domain spillover index decomposition (Baruník & Křehlík 2018)."""
+    """Frequency-domain spillover index decomposition (Baruník & Křehlík 2018).
+
+    Parameters
+    ----------
+    returns_panel : np.ndarray
+        Panel of shape ``(T, n)``.
+    var_lags : int, default 4
+        Number of VAR lags.
+    fevd_horizon : int, default 100
+        Has no effect. The spectrum is computed from the infinite moving average of
+        the VAR, so there is no horizon to truncate; the argument is kept so that
+        existing calls keep working.
+    freq_bounds : tuple of float, default (pi / 4, pi)
+        Lower and upper frequency of the band, in radians per period.
+
+    Returns
+    -------
+    dict
+        ``band_matrix`` holds the share of each variable's variance in the band due
+        to each shock, with rows that sum to one; ``total_spillover`` is the average
+        share due to the other variables, in percent.
+    """
     returns_panel = np.asarray(returns_panel, dtype=float)
     A_list, c, Sigma, resid, _ = estimate_var(returns_panel, var_lags)
 

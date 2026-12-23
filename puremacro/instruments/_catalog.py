@@ -339,12 +339,14 @@ def _load_gk2015_ffr_surprise(*, ff_futures_pre, ff_futures_post,
                                days_remaining_in_month, dates,
                                days_in_month=30, freq: str = "M",
                                quote: str = "rate",
-                               aggregation: str = "sum") -> Instrument:
+                               aggregation: str = "sum",
+                               next_month_pre=None,
+                               next_month_post=None) -> Instrument:
     """Loader for the Gertler-Karadi 2015 month-end-adjusted FFR surprise.
 
     The series is the surprise in the futures-implied **rate**, positive for a
     tightening (GK 2015, NBER WP 20224, eq. (19)), scaled by ``T/(T - t)``
-    (footnote 6), in the rate units of the inputs (percentage points when the
+    (Kuttner 2001), in the rate units of the inputs (percentage points when the
     quotes are in percent). See :func:`puremacro.hfi.gk2015_surprise`.
 
     Parameters
@@ -353,8 +355,8 @@ def _load_gk2015_ffr_surprise(*, ff_futures_pre, ff_futures_post,
         Current-month federal-funds-futures quotes just before and after each
         FOMC announcement, in the convention named by ``quote``.
     days_remaining_in_month : array-like
-        ``T - t``: days remaining in the announcement month at each FOMC date,
-        the announcement day included.
+        ``T - t``: days left in the announcement month after each FOMC date,
+        the announcement day excluded.
     dates : array-like of pandas Timestamps
         FOMC announcement dates aligned with the futures arrays.
     days_in_month : int or array-like, default 30
@@ -371,6 +373,9 @@ def _load_gk2015_ffr_surprise(*, ff_futures_pre, ff_futures_post,
         GK (2015) footnote-11 period-average surprise, which splits a surprise
         between its period and the next and matches a VAR in period-average
         rates.
+    next_month_pre, next_month_post : array-like, optional
+        Quotes of the next-month contract, used unscaled for announcements in
+        the last seven days of a month (Gurkaynak, Sack and Swanson 2005).
     """
     import numpy as np
     from ..hfi import gk2015_surprise, aggregate_to_period
@@ -380,6 +385,8 @@ def _load_gk2015_ffr_surprise(*, ff_futures_pre, ff_futures_post,
         np.asarray(days_remaining_in_month, dtype=float),
         days_in_month=days_in_month,
         quote=quote,
+        next_month_pre=next_month_pre,
+        next_month_post=next_month_post,
     )
     series = aggregate_to_period(surprises, dates, freq=freq, method=aggregation)
     return Instrument(

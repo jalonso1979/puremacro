@@ -4,8 +4,9 @@ For a univariate series ``y``, fits
 
     Q_τ[y_{t+h} | y_t, …, y_{t-p+1}, controls_t] = α_τ + Σ_l β_{τ,l} y_{t-l+1} + γ_τ' z_t
 
-at each requested quantile τ and horizon h. Bands by stationary
-bootstrap (default) or by inverting the rank-test statistic.
+at each requested quantile τ and horizon h. Bands are percentile bands
+from a pairs bootstrap: rows of (outcome, regressors) are drawn
+independently with replacement.
 
 Used as the time-series counterpart of :func:`puremacro.lp.lp_quantile`
 when no second variable is at hand and the goal is one-step / multi-step
@@ -66,7 +67,14 @@ def qar(
         One row per ``(h, tau)`` pair with columns ``h``, ``tau``,
         ``beta0`` … ``betaK`` (intercept + lag and control coefficients),
         ``q_pred`` (predicted quantile evaluated at the last in-sample
-        observation), and ``lo`` / ``hi`` bootstrap bands.
+        observation), and ``lo`` / ``hi`` bootstrap bands for ``q_pred``.
+
+    Notes
+    -----
+    The bands measure estimation error in the conditional quantile, not the
+    spread of future outcomes. Independent draws of rows ignore the serial
+    correlation that overlapping horizons (``h > 1``) put in the errors, so the
+    bands can then be too narrow.
     """
     y = np.asarray(y, dtype=float).ravel()
     T = y.shape[0]

@@ -165,16 +165,18 @@ def test_gk2015_surprise_price_and_rate_agree():
 
 
 def test_gk2015_surprise_scaling_is_T_over_T_minus_t():
-    """Footnote 6: factor T/(T - t), t = days elapsed *before* the meeting.
+    """Factor T/(T - t) with t the day of the month of the announcement.
 
-    A meeting on day k of a T-day month has t = k - 1 days elapsed and
-    T - t = T - k + 1 days remaining including the meeting day.
+    Kuttner (2001; NY Fed Staff Report 99, p. 6) scales by m/(m - tau), where the
+    change is made on day tau and "the market Fed funds rate doesn't change until
+    the day following the target change". Gurkaynak, Sack and Swanson (FEDS
+    2004-66, Appendix B) write D1/(D1 - d1), "where d1 denotes the day of the FOMC
+    meeting".
     """
     T = 31
-    for k in (1, 10, 31):
-        rem = T - k + 1
-        s = gk2015_surprise([1.0], [1.1], [rem], T)
-        np.testing.assert_allclose(s, [0.1 * T / (T - (k - 1))])
+    for k in (1, 10, 24):
+        s = gk2015_surprise([1.0], [1.1], [T - k], T)
+        np.testing.assert_allclose(s, [0.1 * T / (T - k)])
 
 
 def test_gk2015_surprise_rejects_bad_quote_and_day_counts():

@@ -1,8 +1,10 @@
 """Realized volatility per country from daily stock-index returns (Yahoo Finance).
 
 Annualized realized vol:
-    RV_t = sqrt(252 * sum_{d in t} r_d^2)
-where r_d = log(P_d) - log(P_{d-1}) and t is the month or quarter.
+    RV_t = sqrt(252 * mean_{d in t} r_d^2)
+where r_d = log(P_d) - log(P_{d-1}) and t is the month or quarter. The mean over
+the trading days of the period, rather than their sum, makes 252 the right
+multiplier at both frequencies: 0.16 is 16% a year in a month and in a quarter.
 """
 
 from __future__ import annotations
@@ -51,7 +53,37 @@ DEAD_TICKERS = {
 }
 
 
+#: Trading days per year used to annualize daily variances.
+_TRADING_DAYS = 252
+
+
+def _annualized_realized_vol(prices: pd.Series, freq: str = "M") -> pd.Series:
+    """Annualized realized volatility of a daily price series by month or quarter.
+
+    ``sqrt(252 * mean(r_d^2))`` over the daily log returns ``r_d`` of each
+    period, as a decimal (0.16 is 16% a year). Missing prices are skipped, the
+    return across them counting as one observation, and periods without returns
+    are left out. The index holds the first day of each period.
+    """
+    if freq not in ("M", "Q"):
+        raise ValueError("freq must be 'M' or 'Q'")
+    returns = np.log(prices.dropna()).diff().dropna()
+    periods = pd.DatetimeIndex(returns.index).to_period(freq)
+    variance = _TRADING_DAYS * (returns ** 2).groupby(periods).mean()
+    out = np.sqrt(variance)
+    out.index = pd.PeriodIndex(out.index).to_timestamp()
+    return out
+
+
 def fetch_realized_vol(codes: Iterable[str] | None = None, *, freq: str = "M", start: str = "1990-01-01") -> pd.DataFrame:
+    """Annualized realized volatility of the main stock index of each country.
+
+    Returns a long frame (``code``, ``date``, ``variable``, ``value``,
+    ``sa_source``, ``source``). ``value`` is ``sqrt(252 * mean(r_d^2))`` over the
+    daily log returns of the month (``rv_m``) or quarter (``rv_q``), a decimal per
+    year: 0.16 is 16% at either frequency. Countries without a ticker in
+    :data:`ISO3_TO_INDEX` or without data are left out.
+    """
     import yfinance as yf  # lazy: keeps `import ...fetch.yahoo` Pyodide-clean (see top of file)
 
     if freq not in ("M", "Q"):
@@ -73,13 +105,8 @@ def fetch_realized_vol(codes: Iterable[str] | None = None, *, freq: str = "M", s
         # yfinance sometimes returns a DataFrame when multiple tickers; coerce to Series.
         if isinstance(px, pd.DataFrame):
             px = px.iloc[:, 0]
-        ret = np.log(px).diff().dropna()
-        sq = ret ** 2
-        rule = "ME" if freq == "M" else "QE"  # pandas 2.2+ prefers M/Q-end rules
-        rv = np.sqrt(252 * sq.resample(rule).sum())
-        # Align to period start for consistency with other monthly/quarterly series.
-        rv.index = rv.index.to_period(freq).to_timestamp()
-        out = rv.reset_index()
+        # Dated at the period start for consistency with other monthly/quarterly series.
+        out = _annualized_realized_vol(px, freq).reset_index()
         out.columns = ["date", "value"]
         out["code"] = code
         out["variable"] = f"rv_{freq.lower()}"

@@ -85,3 +85,6 @@ def test_barunik_krehlik():
     ret = np.random.randn(100, 3)
     res = barunik_krehlik(ret, var_lags=2, fevd_horizon=50)
     assert 0 <= res["total_spillover"] <= 100
+    np.testing.assert_allclose(res["band_matrix"].sum(axis=1), 1.0)
+    # The spectrum uses the infinite moving average, so the horizon is documented as unused.
+    assert barunik_krehlik(ret, var_lags=2, fevd_horizon=1)["total_spillover"] == res["total_spillover"]

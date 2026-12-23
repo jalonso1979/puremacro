@@ -15,6 +15,10 @@ import pandas as pd
 
 _GK2015_QUOTES = ("rate", "price")
 
+#: Announcements with fewer days than this left in the month are "very late" in
+#: Gurkaynak, Sack and Swanson (2005), who switch to the next-month contract.
+_LATE_DAYS = 7
+
 
 def gk2015_surprise(
     ff_futures_pre: np.ndarray,
@@ -23,6 +27,8 @@ def gk2015_surprise(
     days_in_month: int | np.ndarray = 30,
     *,
     quote: str = "rate",
+    next_month_pre: np.ndarray | None = None,
+    next_month_post: np.ndarray | None = None,
 ) -> np.ndarray:
     """Gertler-Karadi (2015) high-frequency monetary surprise.
 
@@ -34,14 +40,21 @@ def gk2015_surprise(
         s = (f^{post} - f^{pre}) \\cdot \\frac{T}{T - t},
 
     where ``f`` is the implied rate of the current-month federal-funds futures
-    contract, ``T = days_in_month`` and ``t`` is the number of days of the
-    month elapsed *before* the meeting, so ``T - t = days_remaining_in_month``
-    counted *including* the meeting day (a meeting on day ``k`` has
-    ``t = k - 1``). This is GK (2015) eq. (19),
-    ``(E_t i_t)^u = f_t - f_{t,-1}``, with the footnote-6 factor ``T/(T - t)``
-    that they take from Kuttner (2001): the contract pays the *average* rate
-    of the month, so only the part of the month after the meeting carries the
-    surprise.
+    contract, ``T = days_in_month`` and ``t`` is the day of the month of the
+    announcement, so that ``T - t = days_remaining_in_month`` counts the days
+    *after* it. This is GK (2015) eq. (19), ``(E_t i_t)^u = f_t - f_{t,-1}``,
+    with the factor ``T/(T - t)`` of Kuttner (2001) and Gurkaynak, Sack and
+    Swanson (2005, eq. B.2): the contract pays the *average* rate of the month,
+    and the funds rate moves from the day following the announcement, so only
+    those days carry the surprise. Counting the announcement day as well gives a
+    factor that is too small: 31/16 instead of 31/15 for 16 December 2008.
+
+    Very late in the month the factor is large and multiplies pricing noise. For
+    announcements in the last seven days Gurkaynak, Sack and Swanson use the
+    unscaled change in the next-month contract, which covers a whole month at
+    the new rate. Pass its quotes in ``next_month_pre`` and ``next_month_post``
+    to apply that rule; without them the factor is applied as written, with a
+    warning.
 
     **Sign convention.** The result is an interest-rate surprise: **positive
     means a tightening** (the market-implied policy rate rose). CME quotes
@@ -61,9 +74,10 @@ def gk2015_surprise(
     ff_futures_post : ndarray, shape (n_announce,)
         Contract quote just after the announcement, same convention.
     days_remaining_in_month : ndarray of int, shape (n_announce,)
-        ``T - t``: calendar days remaining in the announcement month
-        *including* the announcement day. Must satisfy
-        ``0 < days_remaining_in_month <= days_in_month``.
+        ``T - t``: calendar days left in the announcement month *after* the
+        announcement day, e.g. 15 for an announcement on the 15th of a 30-day
+        month. Must be positive, or nonnegative when the next-month contract is
+        supplied, and at most ``days_in_month``.
     days_in_month : int or ndarray, default 30
         ``T``: calendar days in the announcement month. Pass an array if the
         month length varies across announcements.
@@ -74,6 +88,10 @@ def gk2015_surprise(
           percent per annum. The surprise is ``post - pre``, scaled.
         * ``'price'`` -- the exchange price ``100 - implied rate``. The
           surprise is ``-(post - pre)``, scaled.
+    next_month_pre, next_month_post : ndarray, shape (n_announce,), optional
+        Quotes of the next-month contract at the same two instants, in the same
+        convention. They are used, unscaled, for announcements with fewer than 7
+        days left in the month and ignored for the others.
 
     Returns
     -------
@@ -82,24 +100,21 @@ def gk2015_surprise(
         rate units of the inputs: percentage points when the quotes are in
         percent (``0.25`` = 25 bp).
 
-    Notes
-    -----
-    The factor ``T/(T - t)`` grows as the meeting approaches the end of the
-    month (``T`` on the last day), which amplifies measurement noise in the
-    last days of a month. This function applies it as written and does not
-    switch to the next month's contract.
-
     References
     ----------
     Gertler, M. and Karadi, P. (2015). Monetary policy surprises, credit
         costs, and economic activity. AEJ:Macro 7(1), 44-76. Working-paper
         version: NBER WP 20224 (2014), eq. (19) and footnotes 5-6, pp. 13-14.
+    Gurkaynak, R. S., Sack, B. and Swanson, E. T. (2005). Do actions speak
+        louder than words? The response of asset prices to monetary policy
+        actions and statements. IJCB 1(1), 55-93. Appendix B, eqs. (B.1)-(B.2)
+        and footnote 3 of the working paper (FEDS 2004-66).
     Kuttner, K. N. (2001). Monetary policy surprises and interest rates:
         evidence from the Fed funds futures market. JME 47(3), 523-544.
 
     Examples
     --------
-    A 25 bp move in the implied rate with 15 of 30 days left is a 0.5 pp
+    A 25 bp move in the implied rate on the 15th of a 30-day month is a 0.5 pp
     target-rate surprise. The same move quoted as a price (95.00 -> 94.75):
 
     >>> gk2015_surprise([5.00], [5.25], [15], 30)
@@ -117,16 +132,21 @@ def gk2015_surprise(
     post = np.asarray(ff_futures_post, dtype=float)
     rem = np.asarray(days_remaining_in_month, dtype=float)
     M = np.asarray(days_in_month, dtype=float)
-    if np.any(rem <= 0):
+    if (next_month_pre is None) != (next_month_post is None):
         raise ValueError(
-            "gk2015_surprise: days_remaining_in_month must be > 0 "
-            "(announcement on or after the last day of the month is invalid)."
+            "gk2015_surprise: pass both next_month_pre and next_month_post, or neither."
+        )
+    has_next = next_month_pre is not None
+    if np.any(rem < 0) or (not has_next and np.any(rem == 0)):
+        raise ValueError(
+            "gk2015_surprise: days_remaining_in_month must be > 0. An announcement on the last "
+            "day of the month does not move the current-month contract; pass next_month_pre and "
+            "next_month_post to use the next-month one."
         )
     if np.any(rem > M):
         raise ValueError(
             "gk2015_surprise: days_remaining_in_month cannot exceed days_in_month "
-            "(it counts the days from the announcement day to the month end, "
-            "announcement day included)."
+            "(it counts the days left in the month after the announcement day)."
         )
     if quote == "rate" and (np.any(np.abs(pre) > 50.0) or np.any(np.abs(post) > 50.0)):
         warnings.warn(
@@ -137,10 +157,25 @@ def gk2015_surprise(
             UserWarning,
             stacklevel=2,
         )
-    change = post - pre
-    if quote == "price":
-        change = -change
-    return change * (M / rem)
+    sign = -1.0 if quote == "price" else 1.0
+    change = sign * (post - pre)
+    late = rem < _LATE_DAYS
+    if not has_next:
+        if np.any(late):
+            factor = np.max(np.where(late, M / np.where(late, rem, 1.0), 0.0))
+            warnings.warn(
+                f"gk2015_surprise: {int(np.sum(late))} announcement(s) fall in the last "
+                f"{_LATE_DAYS} days of the month, where the scale factor reaches {factor:.3g} and "
+                "multiplies pricing noise. Gurkaynak, Sack and Swanson (2005) use the unscaled "
+                "next-month contract there; pass next_month_pre and next_month_post to do so.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return change * (M / rem)
+    next_change = sign * (
+        np.asarray(next_month_post, dtype=float) - np.asarray(next_month_pre, dtype=float)
+    )
+    return np.where(late, next_change, change * (M / np.where(rem > 0, rem, 1.0)))
 
 
 def ns2018_first_pc(
@@ -217,7 +252,10 @@ def aggregate_to_period(
 
     Periods with no announcement appear with value ``0.0``, not dropped — this
     matches the convention used in macro VARs where a "no announcement" period
-    is informationally equivalent to a zero-surprise period.
+    is informationally equivalent to a zero-surprise period. A *missing*
+    surprise (NaN) is not a zero: every period it belongs to is NaN, with a
+    warning. Drop those announcements from ``surprises`` and ``dates`` before
+    calling to count them as no announcement.
 
     Parameters
     ----------
@@ -239,9 +277,8 @@ def aggregate_to_period(
           late in the month has only a small effect. In closed form, a
           surprise ``s`` announced on day ``k`` of a period with ``D`` days
           contributes ``s * (D - k + 1) / D`` to that period and
-          ``s * (k - 1) / D`` to the next one (the announcement day counts as
-          already affected, consistent with ``days_remaining_in_month`` in
-          :func:`gk2015_surprise`). The weights sum to one, so the total
+          ``s * (k - 1) / D`` to the next one, because the cumulative series
+          includes the surprise from the announcement day on. The weights sum to one, so the total
           surprise is preserved. The output index runs one period past the
           last announcement's period, which holds the carried-over part.
           GK state the recipe two ways -- for each day, sum the FOMC surprises
@@ -255,7 +292,7 @@ def aggregate_to_period(
         Indexed by period (PeriodIndex). With ``method='sum'`` the index runs
         from the first to the last announcement period; with
         ``method='gk2015'`` it extends one period further. Periods without an
-        announcement are zero-filled.
+        announcement are zero-filled; periods with a missing surprise are NaN.
 
     References
     ----------
@@ -270,10 +307,24 @@ def aggregate_to_period(
             "2015 period-average surprise)."
         )
     values = np.asarray(surprises, dtype=float)
-    idx = pd.to_datetime(dates)
+    idx = pd.DatetimeIndex(pd.to_datetime(dates))
+    if idx.hasnans:
+        raise ValueError("aggregate_to_period: dates hold missing values.")
+    missing = np.isnan(values)
     s = pd.Series(values, index=idx)
+    if missing.any():
+        listed = ", ".join(str(d.date()) for d in idx[missing][:3])
+        warnings.warn(
+            f"aggregate_to_period: {int(missing.sum())} surprise(s) are missing ({listed}"
+            f"{', ...' if missing.sum() > 3 else ''}), so the periods they belong to are NaN. Drop "
+            "those announcements first to count them as no announcement.",
+            UserWarning,
+            stacklevel=2,
+        )
     if method == "sum":
-        grouped = s.groupby(s.index.to_period(freq)).sum()
+        periods_of = s.index.to_period(freq)
+        grouped = s.groupby(periods_of).sum()
+        grouped[periods_of[missing].unique()] = np.nan
         full_idx = pd.period_range(grouped.index.min(), grouped.index.max(), freq=freq)
         return grouped.reindex(full_idx, fill_value=0.0)
 
@@ -291,4 +342,7 @@ def aggregate_to_period(
     own = pd.Series(values * w_own, index=periods).groupby(level=0).sum()
     carry = pd.Series(values * (1.0 - w_own), index=periods + 1).groupby(level=0).sum()
     out = out.add(own, fill_value=0.0).add(carry, fill_value=0.0)
-    return out.reindex(full_idx, fill_value=0.0)
+    out = out.reindex(full_idx, fill_value=0.0)
+    out[periods[missing].unique()] = np.nan
+    out[(periods[missing & (w_own < 1.0)] + 1).unique()] = np.nan
+    return out

@@ -777,6 +777,7 @@ def compute_brief(
             exact_compounding=cfg.exact_compounding,
             rate_convention=cfg.rate_convention,
             store_macro_paths=False,
+            initial_state=dsa_fit.metadata["initial_state"],
         )
         # Preserve empirical VAR/Bohn metadata alongside updated compounding/convention/pb_max paths
         merged_meta = dict(dsa_fit.metadata)
@@ -807,14 +808,16 @@ def compute_brief(
     else:
         dsa = dsa_fit
 
-    var_a = np.asarray(dsa.metadata["var_A"], dtype=float)
-    var_max_eig = float(np.max(np.abs(np.linalg.eigvals(var_a))))
-    if var_max_eig >= 0.98:
+    # The matrix used is already scaled down, so the estimate itself is reported.
+    var_max_eig = float(dsa.metadata["var_spectral_radius"])
+    if dsa.metadata["var_rescaled"]:
         warnings_en.append(
-            f"Macro VAR(1) companion matrix spectral radius is near-unit-root ({var_max_eig:.3f})."
+            f"Macro VAR(1) companion matrix spectral radius is near-unit-root ({var_max_eig:.3f}); "
+            "the DSA scales it down to 0.95."
         )
         warnings_es.append(
-            f"El radio espectral del VAR(1) macroeconomico esta cercano a raiz unitaria ({var_max_eig:.3f})."
+            f"El radio espectral del VAR(1) macroeconomico esta cercano a raiz unitaria ({var_max_eig:.3f}); "
+            "el DSA lo reduce a 0.95."
         )
 
     if not fr_res.bohn_solvency_holds:

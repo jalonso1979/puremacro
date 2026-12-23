@@ -15,15 +15,18 @@ class JKResult:
     Attributes
     ----------
     mp_shock : ndarray, shape (T,)
-        Identified monetary-policy shock series. Zero where the info-shock
-        category fired (poor-man variant) or projected onto the MP rotation
-        column (median-target variant).
+        Identified monetary-policy shock series, in the units of the rate
+        surprise. In the poor-man variant it is zero where the info-shock
+        category fired. In both variants the two shocks add up to the rate
+        surprise (for the poor-man one, wherever the asset moved).
     info_shock : ndarray, shape (T,)
         Identified central-bank-information shock series.
     rotation : ndarray of shape (2, 2) or None
-        Rotation matrix used by the median-target variant. None for poor-man.
+        Orthogonal rotation of the QR factors used by the median-target variant;
+        see :func:`~puremacro.hfi.jk2020.jk_median_target`. None for poor-man.
     n_admissible : int or None
-        Number of admissible rotations searched (median-target). None for poor-man.
+        Number of drawn rotations that satisfy the sign restrictions
+        (median-target). None for poor-man.
     method : str
         Either ``"poor_man"`` or ``"median_target"``.
     """

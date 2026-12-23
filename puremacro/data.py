@@ -652,7 +652,9 @@ def _infer_freq_and_step(
         inferred_raw: str | None = None
         if len(unique_sorted) >= 3:
             try:
-                inferred_raw = pd.infer_freq(pd.DatetimeIndex(unique_sorted))
+                inferred = pd.infer_freq(pd.DatetimeIndex(unique_sorted))
+                # A string up to pandas 3, an offset object after that.
+                inferred_raw = getattr(inferred, "freqstr", inferred)
             except Exception:
                 inferred_raw = None
         if inferred_raw is not None:
