@@ -417,7 +417,8 @@ which a result was wrong and the condition under which it stands.
   the regression fits a short series almost exactly. With fewer than 23
   observations the statistic could be of the order of -1e12, with a rejection.
   These tests and `zivot_andrews_test` raise an error when `lags` or `max_lag`
-  uses up all the observations.
+  uses up all the observations. `engle_granger` gives NaN with fewer than 12
+  observations instead of an error about a singular matrix.
 - `bayesian_lp` gives default credible bands of a sensible width: the prior VAR
   uses a pre-sample, the tightness has the published Gamma hyperprior, and the
   posterior variance allows for serial correlation. It warns when prior and

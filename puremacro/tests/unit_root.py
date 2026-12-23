@@ -310,7 +310,9 @@ def zivot_andrews_test(y, regression: str = "c", trim: float = 0.15,
     same critical values are then conservative.
 
     ``p_value`` is interpolated in that table and censored at 0.01 and 0.10;
-    ``p_value_note`` states the bound.
+    ``p_value_note`` states the bound. In short samples the test rejects too often: with
+    a trend and four lags, 15% of random walks with 20 observations and 9% with 30, at
+    the 5% level.
     """
     y = np.asarray(y, dtype=float).ravel()
     _require_finite_series(y, "zivot_andrews_test")

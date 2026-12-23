@@ -86,7 +86,7 @@ def _adf_residual_test(u: np.ndarray, max_lag: int = 4) -> dict:
     """
     u = np.asarray(u, dtype=float).ravel()
     T = len(u)
-    if T < max_lag + 5:
+    if T < 2 * max_lag + 4:  # no residual degrees of freedom
         return {"adf_t": np.nan, "adf_p": np.nan}
     du = np.diff(u)
     u_lag = u[:-1]
@@ -125,7 +125,8 @@ def engle_granger(y, x) -> dict:
     -------
     dict with keys: cointegrating_beta, alpha_const, residuals, adf_t, adf_p.
     ``adf_p`` is the MacKinnon (1994) asymptotic p-value of the null of no
-    cointegration. Missing values raise ``ValueError``.
+    cointegration. ``adf_t`` and ``adf_p`` are NaN with fewer than 12 observations.
+    Missing values raise ``ValueError``.
     """
     y = np.asarray(y, dtype=float).ravel()
     x = np.asarray(x, dtype=float).ravel()

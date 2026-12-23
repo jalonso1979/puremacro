@@ -355,3 +355,11 @@ def test_zivot_andrews_with_too_many_lags_raises():
     with pytest.raises(ValueError, match="zivot_andrews_test: 4 lags leave no residual degrees of freedom"):
         zivot_andrews_test(y)
     assert np.isfinite(zivot_andrews_test(y, max_lag=1)["stat"])
+
+
+@pytest.mark.parametrize("n", [8, 9, 10, 11, 12, 20])
+def test_engle_granger_needs_residual_degrees_of_freedom(n):
+    """Its regression has four lags, a constant and the level: 12 observations leave one."""
+    y, x = np.random.default_rng(3).normal(size=(2, n)).cumsum(axis=1)
+    result = engle_granger(y, x)
+    assert np.isfinite(result["adf_t"]) == np.isfinite(result["adf_p"]) == (n >= 12)
