@@ -199,7 +199,7 @@ def _execute_ordered(model: Any, data: pd.DataFrame | None, sigma: Any) -> Dynar
                 covariance = model._shock_covariance(sigma) if sigma is not None else None
                 result = model.smoother(frame, prefilter=bool(opts["prefilter"]), shock_cov=covariance)
             else:
-                result = model.shock_decomposition(frame, sigma=sigma)
+                result = model.shock_decomposition(frame, sigma=sigma, varobs=model._varobs)
             result = deepcopy(result)
             selected = _selected_result(result, statement.variables, statement.name)
             invocations.append(DynareCommandInvocation(**common, status="success", result=result,

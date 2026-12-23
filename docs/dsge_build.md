@@ -368,6 +368,8 @@ CLI options:
 - `--irf <HORIZON>`: Compute impulse response functions up to specified horizon.
 - `--fevd`: Compute analytical forecast error variance decomposition shares.
 - `--shock-decomp <CSV>`: Perform Kalman-smoothed historical shock decomposition from observable data.
+  The file needs one column for each series in `varobs`. The first column holds the dates, unless its header is a
+  variable of the model: then it is a series. The table has one row for each variable and date.
 - `--format {markdown,latex,typst,all}`: Output export format for tables.
 - `--plot`: Render and display or save matplotlib impulse response plots.
 

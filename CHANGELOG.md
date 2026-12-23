@@ -274,6 +274,23 @@ which a result was wrong and the condition under which it stands.
   for a log-linear variable, or a target the shocks cannot reach, raises. The
   band of an observed variable in `forecast()` always includes its measurement
   error, whichever variables you request.
+- `puremacro-dynare model.mod --shock-decomp data.csv` and `--data` read the first
+  column of the file as a series when its header is a variable of the model. It
+  was always read as the dates, so in a file without a date column the first
+  observed series was left out and the decomposition was wrong, without a
+  message. `--shock-decomp` now stops if the file lacks a series of `varobs`.
+  The tables have a row for each variable and date, with the name of the
+  variable; they used to show the first variable only and did not name it.
+- `--shock-decomp` and the command `shock_decomposition` of a `.mod` file ignore
+  data columns that are not in `varobs`, as Dynare does. They used every column
+  named after a variable of the model as an observed series, so the
+  decomposition could differ from `calib_smoother` in the same file.
+- `puremacro-dynare` returns 1, before it computes anything, when the file given
+  to `--shock-decomp` does not exist or lacks a series, and 3 when the variance
+  or shock decomposition fails, after it saves the other results. Both cases
+  returned 0. With `--order`, `--irf` or `--steady-only`, a steady state that
+  does not converge returns 3 with "Error solving model" instead of 2 with
+  "Error parsing model".
 - `prefilter=True` warns when the data are not demeaned, and says how to demean
   around a trend when `observation_trends` is also given. Grouped decompositions
   stay finite with missing data.
@@ -481,6 +498,9 @@ which a result was wrong and the condition under which it stands.
 **Documentation**
 
 - The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show calls that run: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13` (the tables named a removed argument order and `unit_root`, `sa.stl_sa` and `sa.x11_sa`, which do not exist).
+- The third-order example in `docs/dsge_higher_order.md` runs with the installed
+  package; it read a file that only a source checkout has. `docs/dynamic_models.md`
+  and `docs/model_validation.md` install the latest version instead of 7.1.0.
 - The `vfi.Model` deprecation warning, docstring, `dp` guides and notebook 21 no longer say the class will be removed in 6.0; it is still present and still deprecated in favour of `puremacro.dp`. The warning text changed accordingly.
 
 ### Changed defaults

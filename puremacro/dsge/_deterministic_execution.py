@@ -469,7 +469,8 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                         prefilter=bool(options["prefilter"]), shock_cov=covariance)
                     aliases["smoother"] = deepcopy(current_result)
                 else:
-                    current_result = local.shock_decomposition(frames[statement.index], sigma=sigma)
+                    current_result = local.shock_decomposition(
+                        frames[statement.index], sigma=sigma, varobs=local._varobs)
                     aliases["shock_decomposition"] = deepcopy(current_result)
             current_result = deepcopy(current_result)
             if name in _PF_COMMANDS or name == "steady":

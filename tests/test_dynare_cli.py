@@ -89,7 +89,7 @@ def test_cli_with_shock_decomposition(tmp_path: Path):
     # Generate a small sample dataset matching observables
     np.random.seed(42)
     T_sim = 15
-    data_dict = {v: np.random.randn(T_sim) * 0.01 for v in m.variables[:5]}
+    data_dict = {v: np.random.randn(T_sim) * 0.01 for v in m._varobs}
     data_df = pd.DataFrame(data_dict)
     csv_path = tmp_path / "data.csv"
     data_df.to_csv(csv_path)
@@ -239,3 +239,116 @@ def test_cli_smoother_exports_variables_at_their_own_dates(tmp_path: Path):
     np.testing.assert_allclose(dated["y"], data["y"], atol=1e-12)
     entering = pd.read_csv(out / "smoothed_states.csv", index_col=0)
     np.testing.assert_allclose(entering["y"][1:], data["y"][:-1], atol=1e-12)
+
+
+# -- the observations of --shock-decomp and --data -------------------------------
+
+# y = a + b and z = b are observed, so the shocks can be read off the data: the
+# contribution of ea to y is y - z and that of eb is z. The first observation is
+# zero, which leaves nothing to the initial condition.
+_TWO_SHOCKS = """
+var x y z a b; varexo ea eb; parameters ra rb; ra = 0.8; rb = 0.5;
+model(linear);
+  a = ra*a(-1) + ea; b = rb*b(-1) + eb; y = a + b; z = b; x = 2*a;
+end;
+varobs y z;
+shocks; var ea; stderr 1; var eb; stderr 0.5; end;
+"""
+_OBSERVED = pd.DataFrame({"y": [0.0, 0.745, 0.391, -1.2], "z": [0.0, 0.105, 0.414, 0.3]},
+                         index=pd.Index(["2005Q1", "2005Q2", "2005Q3", "2005Q4"], name="date"))
+
+
+def _decompose(tmp_path: Path, data: pd.DataFrame, *options: str, index: bool = True,
+               text: str = _TWO_SHOCKS) -> int:
+    ordered = "--data" in options
+    (tmp_path / "two.mod").write_text(text + ("shock_decomposition y z;" if ordered else ""), encoding="utf-8")
+    data.to_csv(tmp_path / "data.csv", index=index)
+    route = [str(tmp_path / "two.mod"), *(options or ("--shock-decomp",)), str(tmp_path / "data.csv")]
+    return run_cli([*(["execute"] if ordered else []), *route, "--outdir", str(tmp_path / "out"), "--quiet"])
+
+
+def _table(tmp_path: Path) -> pd.DataFrame:
+    """The Markdown table, one row for each variable and period."""
+    lines = (tmp_path / "out" / "shock_decomposition.md").read_text(encoding="utf-8").splitlines()
+    cells = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines]
+    return pd.DataFrame(cells[2:], columns=cells[0]).set_index("variable")
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+@pytest.mark.parametrize("index", [True, False])
+def test_cli_first_column_is_a_series_when_it_names_a_variable(tmp_path: Path, option: str, index: bool):
+    """Without a date column the first series used to become the row labels."""
+    assert _decompose(tmp_path, _OBSERVED, option, index=index) == 0
+    table = _table(tmp_path)
+    y, z = _OBSERVED["y"].to_numpy(), _OBSERVED["z"].to_numpy()
+    np.testing.assert_allclose(table.loc["y", "ea"].astype(float), y - z, atol=2e-6)
+    np.testing.assert_allclose(table.loc["y", "eb"].astype(float), z, atol=2e-6)
+    np.testing.assert_allclose(table.loc["y", "actual"].astype(float), y, atol=2e-6)
+    np.testing.assert_allclose(table.loc["z", "actual"].astype(float), z, atol=2e-6)
+    if index:
+        assert list(table.loc["y", "date"]) == list(_OBSERVED.index)
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+def test_cli_decomposition_uses_the_series_in_varobs(tmp_path: Path, option: str):
+    """A column for another variable of the model is not an observation, as in Dynare."""
+    data = _OBSERVED.assign(a=[5.0, -3.0, 2.0, 1.0])
+    assert _decompose(tmp_path, data, option) == 0
+    np.testing.assert_allclose(_table(tmp_path).loc["y", "ea"].astype(float),
+                               data["y"] - data["z"], atol=2e-6)
+
+
+@pytest.mark.parametrize("option", ["--shock-decomp", "--data"])
+def test_cli_decomposition_stops_without_an_observed_series(tmp_path: Path, option: str, capsys):
+    assert _decompose(tmp_path, _OBSERVED[["z"]], option) == 1
+    assert "['y']" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_cli_decomposition_of_a_second_order_run_is_the_linear_one(tmp_path: Path):
+    assert _decompose(tmp_path, _OBSERVED, "--order", "2", "--shock-decomp") == 0
+    np.testing.assert_allclose(_table(tmp_path).loc["y", "ea"].astype(float),
+                               _OBSERVED["y"] - _OBSERVED["z"], atol=2e-6)
+
+
+def test_cli_exit_codes_of_the_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    """1 for a missing data file, 3 when a requested computation fails."""
+    model = tmp_path / "two.mod"
+    model.write_text(_TWO_SHOCKS, encoding="utf-8")
+    out = tmp_path / "missing"
+    assert run_cli([str(model), "--shock-decomp", str(tmp_path / "no.csv"), "--outdir", str(out), "--quiet"]) == 1
+    assert "no.csv" in capsys.readouterr().err
+    assert not out.exists()
+
+    no_steady_state = tmp_path / "none.mod"
+    no_steady_state.write_text("var y; varexo e; model; exp(y) = -1 + e; end; initval; y = 0; end;"
+                               "shocks; var e; stderr 1; end;", encoding="utf-8")
+    for options in (["--order", "1"], ["--order", "2"], ["--irf", "4"], ["--steady-only"]):
+        assert run_cli([str(no_steady_state), *options, "--outdir", str(out), "--quiet"]) == 3
+        assert "Error solving model: steady state did not converge" in capsys.readouterr().err
+
+    def fail(*args, **kwargs):
+        raise np.linalg.LinAlgError("singular")
+
+    import puremacro.dsge.decomposition as decomposition
+    for name, option, saved in (("compute_fevd", ["--fevd"], "shock_decomposition.md"),
+                                ("compute_shock_decomposition", ["--fevd"], "fevd.csv")):
+        with monkeypatch.context() as patch:
+            patch.setattr(decomposition, name, fail)
+            assert _decompose(tmp_path, _OBSERVED, *option, "--shock-decomp") == 3
+        assert "singular" in capsys.readouterr().err
+        assert (tmp_path / "out" / "irfs.csv").is_file()
+        assert (tmp_path / "out" / saved).is_file()
+
+
+def test_shock_decomposition_command_uses_the_observables_of_the_smoother():
+    """In one file calib_smoother and shock_decomposition see the same observations."""
+    from puremacro.dsge import load_mod
+
+    data = _OBSERVED.assign(a=[5.0, -3.0, 2.0, 1.0])
+    model = load_mod(_TWO_SHOCKS + "calib_smoother; shock_decomposition;")
+    for ordered in (False, True):
+        results = model.execute_mod_commands(data=data, ordered=ordered)
+        parts = results.shock_decomposition.to_frame("y")
+        np.testing.assert_allclose(parts["ea"], data["y"] - data["z"], atol=1e-12)
+        pd.testing.assert_frame_equal(parts, results.smoother.shock_decomposition().to_frame("y"))

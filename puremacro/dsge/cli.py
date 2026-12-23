@@ -16,6 +16,10 @@ import numpy as np
 import pandas as pd
 
 
+_FIRST_COLUMN = ("The first column holds the dates or other row labels, unless its header is a variable of the model: "
+                 "then it is a series.")
+
+
 class DynareParser(argparse.ArgumentParser):
     """Run model files or dispatch explicit inspection and comparison commands."""
 
@@ -187,7 +191,7 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         metavar="DATA_CSV",
-        help="Compute historical shock decomposition using observed series in DATA_CSV.",
+        help="Compute historical shock decomposition using the varobs series in DATA_CSV. " + _FIRST_COLUMN,
     )
     parser.add_argument(
         "--periods",
@@ -227,7 +231,7 @@ def create_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         metavar="DATA_CSV",
-        help="Optional CSV dataset for ordered calib_smoother or shock_decomposition commands.",
+        help="Optional CSV dataset for ordered calib_smoother or shock_decomposition commands. " + _FIRST_COLUMN,
     )
     parser.add_argument(
         "--macro-limit",
@@ -315,11 +319,29 @@ def _bk_status_line(model) -> str:
     return "Blanchard-Kahn status: not reported by this solution object."
 
 
+def _read_observations(path: Path, variables: Sequence[str]) -> pd.DataFrame:
+    """Read a CSV of observed series.
+
+    The first column labels the rows, unless its header is one of ``variables``:
+    then it is a series, and the rows are numbered from zero.
+    """
+    header = pd.read_csv(path, nrows=0).columns
+    return pd.read_csv(path, index_col=None if header[0] in variables else 0)
+
+
+def _decomposition_table(result: Any) -> pd.DataFrame:
+    """The decompositions of a :class:`ShockDecompResult` in one table that names each variable."""
+    tables = {v: result.to_frame(v) for v in result.variable_names if not v.startswith("AUX_")}
+    table = pd.concat(tables, names=["variable"])
+    return table.rename_axis(["variable", table.index.names[1] or "period"]).reset_index()
+
+
 def run_ordered_cli(args: argparse.Namespace) -> int:
     """Inspect and execute a source-ordered .mod command program without a QZ prerequisite."""
     from ._mod_execution import ModCompatibilityError, ModExecutionError
     from .inspection import inspect_mod
     from .model import read_mod
+    from ..reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
     mod_path = Path(args.model)
     if not mod_path.exists():
@@ -334,7 +356,11 @@ def run_ordered_cli(args: argparse.Namespace) -> int:
             sys.stderr.write(f"Error: Data file '{data_path}' not found.\n")
             return 1
         try:
-            data_df = pd.read_csv(data_path, index_col=0)
+            try:
+                variables = read_mod(mod_path).variables
+            except Exception:                            # The inspection below says what is wrong.
+                variables = ()
+            data_df = _read_observations(data_path, variables)
         except Exception as exc:
             sys.stderr.write(f"Error reading data file '{data_path}': {exc}\n")
             return 2
@@ -509,12 +535,13 @@ def run_ordered_cli(args: argparse.Namespace) -> int:
                 # ones that enter each period.
                 sm_res.smoothed_variables.to_csv(out_dir / "smoothed_variables.csv", index=True)
         elif inv.command == "shock_decomposition":
-            sd_res = inv.selected_result if inv.selected_result is not None else inv.result
+            table = _decomposition_table(
+                inv.selected_result if inv.selected_result is not None else inv.result)
             write_exports(
                 "shock_decomposition",
-                sd_res.to_markdown(),
-                sd_res.to_latex(),
-                sd_res.to_typst(),
+                _df_to_markdown(table),
+                _df_to_latex(table),
+                _df_to_typst(table),
             )
 
     if not args.quiet:
@@ -598,8 +625,14 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"Error: Model file '{mod_path}' not found.\n")
         return 1
 
+    decomp_path = Path(args.shock_decomp) if args.shock_decomp else None
+    if decomp_path is not None and not decomp_path.exists():
+        sys.stderr.write(f"Error: Data file '{decomp_path}' not found.\n")
+        return 1
+
+    from puremacro.dsge.build import SteadyStateError
     from puremacro.dsge.dynare import load_mod
-    from puremacro.dsge.klein import BlanchardKahnError
+    from puremacro.dsge.klein import BlanchardKahnError, KleinResidualError
 
     if not args.quiet:
         sys.stdout.write("=" * 72 + "\n")
@@ -614,6 +647,9 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
             "The Blanchard-Kahn condition fails, so there is no unique stable "
             "rational-expectations solution to report.\n"
         )
+        return 3
+    except (SteadyStateError, KleinResidualError, ArithmeticError, np.linalg.LinAlgError) as exc:
+        sys.stderr.write(f"Error solving model: {exc}\n")
         return 3
     except Exception as exc:
         sys.stderr.write(f"Error parsing model: {exc}\n")
@@ -649,6 +685,24 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
     if args.steady_only:
         return 0
 
+    if decomp_path is not None:
+        from puremacro.dsge.inspection import _data_schema_error
+
+        # The observation equation is linear, so the decomposition is too.
+        linear: Any = model if args.order == 1 else load_mod(mod_path, order=1)
+        try:
+            data_df = _read_observations(decomp_path, linear.variables)
+        except Exception as exc:
+            sys.stderr.write(f"Error reading data file '{decomp_path}': {exc}\n")
+            return 2
+        problem = _data_schema_error(data_df, list(linear.variables), list(linear._varobs or []))
+        if problem:
+            needed = " It needs one numeric column for each series in varobs." if linear._varobs else ""
+            sys.stderr.write(f"Error: '{decomp_path}' cannot be used for the shock decomposition. "
+                             f"{problem}.{needed}\n")
+            return 1
+
+    status = 0
     out_dir = Path(args.outdir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -725,36 +779,39 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
             if not args.quiet:
                 sys.stdout.write("FEVD exported successfully.\n")
         except Exception as exc:
-            sys.stderr.write(f"Warning: Failed to compute FEVD: {exc}\n")
+            sys.stderr.write(f"Error computing the variance decomposition: {exc}\n")
+            status = 3
 
     # 4. Historical shock decomposition if requested
-    if args.shock_decomp:
-        decomp_path = Path(args.shock_decomp)
-        if not decomp_path.exists():
-            sys.stderr.write(f"Warning: Data file for shock decomposition '{decomp_path}' not found.\n")
-        else:
+    if decomp_path is not None:
+        observed = [v for v in linear._varobs or linear.variables if v in data_df.columns]
+        if not args.quiet:
+            sys.stdout.write(f"Computing historical shock decomposition from {decomp_path.name}. "
+                             f"Observed series: {', '.join(observed)}.\n")
+            if args.order != 1:
+                sys.stdout.write("The decomposition uses the first-order solution.\n")
+        try:
+            from puremacro.dsge.decomposition import compute_shock_decomposition
+            from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
+            linear._warn_unit_variance("--shock-decomp")
+            table = _decomposition_table(compute_shock_decomposition(linear, data_df, varobs=observed))
+            write_exports(
+                "shock_decomposition",
+                _df_to_markdown(table),
+                _df_to_latex(table),
+                _df_to_typst(table),
+            )
             if not args.quiet:
-                sys.stdout.write(f"Computing historical shock decomposition from {decomp_path.name}...\n")
-            try:
-                from puremacro.dsge.decomposition import compute_shock_decomposition
-                data_df = pd.read_csv(decomp_path, index_col=0)
-                decomp_res = compute_shock_decomposition(model, data_df)
-                write_exports(
-                    "shock_decomposition",
-                    decomp_res.to_markdown(),
-                    decomp_res.to_latex(),
-                    decomp_res.to_typst(),
-                )
-                if not args.quiet:
-                    sys.stdout.write("Historical shock decomposition exported successfully.\n")
-            except Exception as exc:
-                sys.stderr.write(f"Warning: Failed shock decomposition: {exc}\n")
+                sys.stdout.write("Historical shock decomposition exported successfully.\n")
+        except Exception as exc:
+            sys.stderr.write(f"Error computing the shock decomposition: {exc}\n")
+            status = 3
 
     if not args.quiet:
         sys.stdout.write(f"\nAll results saved to: {out_dir.resolve()}\n")
         sys.stdout.write("=" * 72 + "\n")
 
-    return 0
+    return status
 
 
 def main(argv: Sequence[str] | None = None) -> None:

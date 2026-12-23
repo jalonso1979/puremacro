@@ -309,6 +309,8 @@ puremacro-dynare rbc.mod --irf 20 --format all --plot
 puremacro-dynare rbc.mod --shock-decomp datos_macro.csv --plot
 ```
 
+El archivo de `--shock-decomp` debe tener una columna por cada serie de `varobs`. La primera columna contiene las fechas, salvo que su encabezado sea una variable del modelo: en ese caso es una serie. El cuadro tiene una fila por variable y fecha.
+
 ---
 
 ### 7. OccBin: Restricciones Ocasionalmente Activas (ZLB)
