@@ -152,7 +152,7 @@ Llevar la innovación dentro del estado hace que la covarianza predicha sea estr
 
 ## Comprobar la moda
 
-`estimate_dsge` hacía una única ejecución acotada de L-BFGS-B, y una auditoría en la 2.5.0 la sorprendió devolviendo los valores iniciales mientras informaba convergencia. `mode_compute` selecciona ahora entre `lbfgs` (por defecto), `simplex`, `csminwel`, `cmaes` y `none`.
+`estimate_dsge` hacía una única ejecución acotada de L-BFGS-B, y una auditoría en la 2.5.0 la sorprendió devolviendo los valores iniciales mientras informaba convergencia. `mode_compute` selecciona ahora entre `lbfgs` (por defecto), `simplex`, `csminwel`, `cmaes` y `none`. Cuando agota las iteraciones, la búsqueda por defecto continúa desde el punto alcanzado hasta que gana menos de 0.001 puntos logarítmicos. Si aun así avisa que se detuvo antes de converger, vuelva a empezar desde su resultado con `initial_params=fit.mode`.
 
 La forma más barata de ver que una moda declarada no lo es consiste en mirarla parámetro a parámetro:
 
@@ -559,7 +559,7 @@ Todos los objetos de resultados DSGE (`EigenvalueTable`, `ModelDiagnosticsResult
 - **Los parámetros se vuelven a leer solo donde Dynare los vuelve a leer.** El lector de `.mod` analiza `STEADY_STATE()`, `normcdf` y las variables locales `#` del modelo, definidas sobre parámetros o sobre variables endógenas. Las locales se sustituyen simbólicamente y nunca se congelan en la calibración, de modo que un parámetro estimado que solo entra en el modelo a través de ellas (el `constebeta` de SW07, vía `cbeta`, `cbetabar`, `cr`, `conster`, ...) mueve la verosimilitud en cada extracción; hasta la 4.3.0 inclusive esas locales se reducían a números al cargar el archivo y la verosimilitud de `constebeta` era exactamente plana. Las asignaciones de primer nivel como `cbeta = 1/(1+constebeta/100);`, fuera del bloque del modelo, se evalúan una sola vez al leer el archivo y **no** siguen a las extracciones —igual que en Dynare—, así que escribe una cantidad derivada de parámetros como una local `#`. `EXPECTATION(k)(...)` se analiza sintácticamente, pero su residuo compilado lanza `NameError`.
 - **Primer orden en el filtro de Kalman; los modelos de orden superior usan el filtro de partículas.** `estimate_dsge` y `kalman_loglik` rechazan una solución de segundo o tercer orden en lugar de linealizarla en silencio; pase las soluciones de orden superior (`PrunedDSGESolution`, `Order3PrunedSolution`) a `particle_filter` o `tempered_particle_filter`.
 - **El muestreador adapta un escalar, no una matriz de covarianzas**, y su adaptación solo actúa cada 100 iteraciones, así que un `burn_in` inferior a 100 no adapta nunca y puede dejar la cadena atascada con una tasa de aceptación del 0 %. Dale al menos unos cientos.
-- **`mode_compute` vale `"lbfgs"` por defecto**, y no el mejor `csminwel`, porque cambiarlo cambia todas las posterioris obtenidas hasta ahora.
+- **`mode_compute` vale `"lbfgs"` por defecto.** Pruebe `"csminwel"` o `"cmaes"` como comprobación y quédese con la moda de mayor log posterior (`fit.log_post_mode`). Ningún método es el mejor para todos los modelos.
 - **observation_trends se aplica quitando la tendencia a los datos**, porque el espacio de estados es invariante en el tiempo por construcción.
 - **Las verosimilitudes marginales anteriores a la 2.5.0 no son comparables** ni con estas ni entre sí: la recursión de Kalman partía entonces de un `P0` difuso, lo que en Smets–Wouters vale unos 114 puntos logarítmicos.
 

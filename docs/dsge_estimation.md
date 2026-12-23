@@ -152,7 +152,7 @@ Carrying the innovation in the state makes the predicted covariance structurally
 
 ## Checking the mode
 
-`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`.
+`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`. The default search goes on from the point it reached when it runs out of iterations, until it gains less than 0.001 log points. If it still warns that it stopped before converging, start again from its result with `initial_params=fit.mode`.
 
 The cheapest way to see that a reported mode is not one is to look at it along each parameter:
 
@@ -557,7 +557,7 @@ All DSGE result objects (`EigenvalueTable`, `ModelDiagnosticsResult`, `Identific
 - **Parameters are re-read only where Dynare re-reads them.** The `.mod` reader parses `STEADY_STATE()`, `normcdf` and model-local `#` variables, over parameters or over endogenous variables. Locals are substituted symbolically, never frozen at the calibration, so an estimated parameter that enters the model only through them (SW07's `constebeta`, via `cbeta`, `cbetabar`, `cr`, `conster`, ...) moves the likelihood at every draw; up to and including 4.3.0 such locals were folded to numbers at load time and `constebeta`'s likelihood was exactly flat. Top-level assignments such as `cbeta = 1/(1+constebeta/100);` outside the model block are evaluated once when the file is read and do **not** follow the draws — the same as in Dynare — so write a parameter-derived quantity as a `#` local. `EXPECTATION(k)(...)` is parsed but its compiled residual raises `NameError`.
 - **First order in the Kalman filter; higher-order models use the particle filter.** `estimate_dsge` and `kalman_loglik` refuse a second- or third-order solution rather than silently linearising it; pass higher-order solutions (`PrunedDSGESolution`, `Order3PrunedSolution`) to `particle_filter` or `tempered_particle_filter` instead.
 - **The sampler adapts a scalar, not a covariance** — and its adaptation fires only every 100 iterations, so a `burn_in` below 100 never adapts at all and can leave the chain stuck with a 0% acceptance rate. Give it at least a few hundred.
-- **`mode_compute` defaults to `"lbfgs"`**, not to the better `csminwel`, because changing it changes every posterior previously produced.
+- **`mode_compute` defaults to `"lbfgs"`.** Try `"csminwel"` or `"cmaes"` as a check and keep the mode with the higher log posterior (`fit.log_post_mode`). No method is best for every model.
 - **`observation_trends` is applied by detrending the data**, since the state space is time-invariant by construction.
 - **Marginal likelihoods from before 2.5.0 are not comparable** to these or to each other: the Kalman recursion then started from a diffuse `P0`, worth about 114 log points on Smets–Wouters.
 

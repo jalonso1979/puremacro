@@ -41,6 +41,8 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 import numpy as np
 import pandas as pd
 import scipy.linalg
+from scipy.linalg import LinAlgWarning
+
 from puremacro.dsge.mode import find_mode as _find_mode
 
 from puremacro.dsge._results import DSGEPosteriorResult
@@ -848,6 +850,11 @@ def _log_post_at(
 #: accepted as a mode. It bounds the error of a Laplace value taken there.
 _STATIONARY_GAIN = 0.01
 
+#: The default mode search starts again from where it ran out of iterations, up to this many
+#: rounds in all, until one of them gains no more than ``_MODE_SEARCH_GAIN`` log points.
+_MODE_SEARCH_ROUNDS = 5
+_MODE_SEARCH_GAIN = 1e-3
+
 #: Newton gain above which the curvature at such a point is not used at all: it
 #: describes a slope, not the neighbourhood of a mode.
 _NEAR_MODE_GAIN = 1.0
@@ -1265,12 +1272,28 @@ def estimate_dsge(
         # exactly these options, so the default path is bit-identical to what
         # it was before the menu existed — which is what keeps the frozen SW07
         # parity fixture valid. See puremacro/dsge/mode.py for the menu.
-        opt = _find_mode(
-            neg_log_post_opt, init_vec,
-            method=mode_compute,
-            bounds=param_bounds(priors),
-            options={"maxiter": 100, "maxfun": 500 * len(init_vec)},
-        )
+        # A search that runs out of iterations goes on from where it stopped,
+        # with a new approximation of the curvature, while that is worth it.
+        opt: Any = None
+        settled = False
+        for _ in range(_MODE_SEARCH_ROUNDS if mode_compute == "lbfgs" else 1):
+            with warnings.catch_warnings():
+                # A trial point says nothing about the mode, which is evaluated
+                # with every warning on below.
+                warnings.simplefilter("ignore", LinAlgWarning)
+                warnings.filterwarnings("ignore", message=".*innovation covariance F_t is singular")
+                last = _find_mode(
+                    neg_log_post_opt, init_vec if opt is None else np.asarray(opt.x, dtype=float),
+                    method=mode_compute,
+                    bounds=param_bounds(priors),
+                    options={"maxiter": 100, "maxfun": 500 * len(init_vec)},
+                )
+            gain = f_init - float(last.fun) if opt is None else float(opt.fun) - float(last.fun)
+            settled = bool(last.success) or (opt is not None and 0.0 < gain <= _MODE_SEARCH_GAIN)
+            if opt is None or gain > 0.0:
+                opt = last
+            if settled or not gain > 0.0:
+                break
         opt_x = np.asarray(opt.x, dtype=float)
         opt_f = float(opt.fun)
         moved = float(np.max(np.abs(opt_x - init_vec)))
@@ -1285,15 +1308,15 @@ def estimate_dsge(
             # Smets-Wouters (2007).
             mode_vec = opt_x
             converged_mle = True
-            stopped_early = not opt.success
+            stopped_early = not settled
             if stopped_early:
                 warnings.warn(
                     "estimate_dsge: the mode search stopped before "
                     f"converging ({message!r}) after improving the "
                     f"log-posterior by {improved:.2f}. The best point found "
                     "is returned as `mode`, but it is not a verified "
-                    "stationary point -- re-run from it if you need the "
-                    "actual mode.",
+                    "stationary point. Start again from it "
+                    "(initial_params=result.mode) if you need the actual mode.",
                     UserWarning,
                 )
         elif moved == 0.0:

@@ -137,6 +137,72 @@ def test_a_mode_search_that_stopped_early_says_how_far_off_the_evidence_is(monke
     assert value + gap == pytest.approx(log_py, abs=1e-3)
 
 
+def _many_means(k, spread, n=12):
+    """``k`` means seen through loads whose squared sizes span ``10 ** (2 * spread)``; the
+    exact mode and precision."""
+    rng = np.random.default_rng(0)
+    q, _ = np.linalg.qr(rng.standard_normal((k, k)))
+    load = q @ np.diag(np.logspace(0.0, spread, k)) @ q.T
+    names = [f"mu{i}" for i in range(k)]
+    data = pd.DataFrame(rng.standard_normal((n, k)) + load @ np.ones(k), columns=[f"y{i}" for i in range(k)])
+
+    def observation_eq(params):
+        return StateSpaceModel(T=np.zeros((k, k)), Z=np.eye(k), Q=np.eye(k), H=np.zeros((k, k)),
+                               d=load @ np.array([params[name] for name in names]))
+
+    prec = n * load.T @ load + np.eye(k) / 100.0
+    mean = np.linalg.solve(prec, load.T @ data.to_numpy().sum(axis=0))
+    return data, observation_eq, {name: NormalPrior(0.0, 10.0) for name in names}, mean, prec
+
+
+def _search(data, observation_eq, priors):
+    return estimate_dsge(data, observation_eq=observation_eq, priors=priors, observed_vars=list(data),
+                         initial_params=dict.fromkeys(priors, 0.0), n_draws=5, n_chains=1, burn_in=0, seed=0)
+
+
+def test_the_default_search_goes_on_where_it_ran_out_of_iterations():
+    """One run of 100 iterations stops 0.33 log points short here, and warned."""
+    data, observation_eq, priors, mean, prec = _many_means(15, 2.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=".*accept_rate.*")
+        res = _search(data, observation_eq, priors)
+    off = np.array([res.mode[name] for name in priors]) - mean
+    assert 0.5 * off @ prec @ off < 1e-3
+
+
+def test_a_search_that_spends_its_budget_says_how_to_go_on(monkeypatch):
+    monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
+    data, observation_eq, priors, *_ = _many_means(15, 2.0)
+    with pytest.warns(UserWarning, match=r"stopped before converging.*initial_params=result\.mode"):
+        _search(data, observation_eq, priors)
+
+
+@pytest.mark.parametrize("mode_compute", ["lbfgs", "csminwel"])
+def test_warnings_of_trial_points_are_not_shown_and_those_of_the_mode_are(mode_compute):
+    from scipy.linalg import LinAlgWarning
+
+    data = _data()
+    mean = _exact(data)[0]
+
+    def shown(radius):
+        def observation_eq(params):
+            if np.hypot(params["mu1"] - mean[0], params["mu2"] - mean[1]) >= radius:
+                warnings.warn("ill-conditioned matrix", LinAlgWarning)
+            return _observation_eq(params)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            res = _fit(data, mean + 0.9, observation_eq, mode_compute=mode_compute, n_draws=1, burn_in=0)
+        assert res.mode_hessian_kind == "hessian"
+        return [w for w in caught if issubclass(w.category, LinAlgWarning)]
+
+    # The start is checked with warnings on as well.
+    start = len(shown(1.2))
+    assert start <= 3
+    assert len(shown(0.0)) > start
+
+
 def _ridge(gap):
     """Two means seen through their sum (sd 1) and, poorly, their difference (sd 30): their
     posterior correlation is -0.998. The start is moved along the ridge until it is ``gap``
