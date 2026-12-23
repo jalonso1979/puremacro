@@ -28,7 +28,7 @@
 # **Two-asset budget.** Households hold a liquid asset $m$ (freely adjustable,
 # low return $r_m$) and an illiquid asset $k$ (higher return $r_k>r_m$, but
 # rebalancing costs $\kappa\,|k'-k|$ per unit moved). With AR(1) income $e^{z}$
-# (Tauchen-discretized) and no borrowing, consumption is
+# (discretized as a Markov chain) and no borrowing, consumption is
 # $$ c = (1+r_m)\,m + (1+r_k)\,k + e^{z} - m' - k' - \kappa\,|k'-k|,\qquad m',k'\ge 0. $$
 # The state is the *pair* $(m,k)$ — two continuous endogenous states optimized jointly.
 #
@@ -55,16 +55,16 @@
 #
 # | Parameter | Symbol | Economic Interpretation | Baseline Value | Units |
 # |---|---|---|---|---|
-# | Quarterly discount factor | $\beta$ | Subjective rate of time preference | 0.990 | Dimensionless (quarterly) |
-# | Risk aversion | $\gamma$ | Epstein-Zin coefficient of relative risk aversion | 2.0 - 8.0 | Dimensionless |
-# | Intertemporal substitution | $\psi$ | Elasticity of intertemporal substitution (EIS) | 0.500 | Dimensionless |
-# | Liquid asset return | $r_m$ | Risk-free rate of return on liquid balances | 0.010 | Quarterly rate |
-# | Illiquid asset return | $r_k$ | Return on illiquid capital stock | 0.030 | Quarterly rate |
+# | Discount factor | $\beta$ | Weight on next period's value | 0.96 (0.95 in section 2) | Dimensionless (per period) |
+# | Risk aversion | $\gamma$ | Coefficient of relative risk aversion | 2.0 (2.0 and 8.0 in section 2) | Dimensionless |
+# | Intertemporal substitution | $\psi$ | Elasticity of intertemporal substitution (EIS), section 2 | 1.5 | Dimensionless |
+# | Liquid asset return | $r_m$ | Risk-free rate of return on liquid balances | 0.010 | Rate per period |
+# | Illiquid asset return | $r_k$ | Return on illiquid capital stock | 0.030 | Rate per period |
 # | Portfolio adjustment cost | $\kappa$ | Linear transaction penalty for rebalancing illiquid asset | 0.050 | Fraction of volume |
 # | Income persistence | $\rho_z$ | AR(1) autocorrelation of labor productivity | 0.900 | Dimensionless |
-# | Innovation volatility | $\sigma_z$ | Standard deviation of idiosyncratic innovation | 0.200 | Standard deviation |
-# | Liquid asset grid points | $n_m$ | Number of grid points for liquid assets | 40 | Integer count |
-# | Illiquid asset grid points | $n_k$ | Number of grid points for illiquid assets | 30 | Integer count |
+# | Innovation volatility | $\sigma_z$ | Standard deviation of idiosyncratic innovation | 0.25 (0.20 in sections 2 and 3) | Standard deviation |
+# | Liquid asset grid points | $n_m$ | Number of grid points for liquid assets | 21 | Integer count |
+# | Illiquid asset grid points | $n_k$ | Number of grid points for illiquid assets | 41 | Integer count |
 #
 # **Intuition.** Separating $\gamma$ from $\psi$ matters because risk and time
 # are distinct: $\gamma$ governs how much a household dislikes a *gamble* over
@@ -100,7 +100,7 @@ _nbstyle.apply_style()
 
 from puremacro.vfi import (
     two_asset_profile, EpsteinZinProblem, solve_egm, VFIProblem,
-    tauchen, markov_stationary, stationary_distribution,
+    rouwenhorst, markov_stationary, stationary_distribution,
 )
 
 # %% [markdown]
@@ -110,16 +110,17 @@ from puremacro.vfi import (
 # **multiple-endogenous-state** problem — two continuous assets optimized at once.
 
 # %%
-ta = two_asset_profile(n_m=18, n_k=20, n_z=5, r_illiquid=0.03, k_max=25.0)
+n_m, n_k, m_max, k_max = 21, 41, 10.0, 100.0
+ta = two_asset_profile(n_m=n_m, n_k=n_k, n_z=15, r_illiquid=0.03, m_max=m_max, k_max=k_max)
 print(f"E[liquid]={ta['mean_liquid']:.2f}, E[illiquid]={ta['mean_illiquid']:.2f}, "
       f"illiquid share={ta['illiquid_share']:.2f}, wealth Gini={ta['wealth_gini']:.2f}")
 assert 0.0 < ta["illiquid_share"] < 1.0
 assert 0.0 < ta["wealth_gini"] < 1.0
 
-n_m, n_k = 18, 20
-m_grid = np.linspace(0.0, 15.0, n_m)
-k_grid = np.linspace(0.0, 25.0, n_k)
+m_grid = np.linspace(0.0, m_max, n_m)
+k_grid = np.linspace(0.0, k_max, n_k)
 mk = ta["distribution"].sum(axis=1).reshape(n_m, n_k)     # joint (m,k) mass, marginal over income
+print(f"households with no liquid balance: {mk[0].sum():.0%}")
 
 # %% [markdown]
 # ### Hero figure — the joint portfolio distribution
@@ -133,6 +134,7 @@ im = ax.imshow(mk.T, origin="lower", aspect="auto", cmap=_nbstyle.CMAP_SEQ,
                extent=[m_grid[0], m_grid[-1], k_grid[0], k_grid[-1]])
 ax.scatter([ta["mean_liquid"]], [ta["mean_illiquid"]], color=_nbstyle.TINTA, marker="x", s=70,
            label=f"mean (m={ta['mean_liquid']:.1f}, k={ta['mean_illiquid']:.1f})")
+ax.set_ylim(0.0, 60.0)
 ax.set_xlabel("Liquid m"); ax.set_ylabel("Illiquid k")
 ax.set_title("Two-asset stationary distribution")
 ax.legend(loc="upper right")
@@ -143,10 +145,13 @@ fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="mass")
 # of total wealth) is well above one-half: households park most of their wealth in
 # the higher-return illiquid asset and keep only a thin liquid balance $m$. That
 # liquid sliver is *precautionary* — it lets them smooth income shocks without
-# paying the adjustment cost $\kappa$ to touch $k$. The wealth Gini, strictly
-# between 0 and 1, confirms a genuinely dispersed distribution over the joint
-# $(m,k)$ grid: the cross in the figure marks mean holdings, and the mass leans
-# toward high $k$, low $m$, exactly the corner the return premium rewards.
+# paying the adjustment cost $\kappa$ to touch $k$ — and about a third of the
+# households hold no liquid balance at all. The wealth Gini, strictly between 0
+# and 1, confirms a genuinely dispersed distribution over the joint $(m,k)$ grid:
+# the cross in the figure marks mean holdings, and the mass runs along the low-$m$
+# edge, thickest at small $k$ and thinning out as $k$ grows. The grid for $k$ ends
+# at 100, far above what almost anyone holds, so its upper limit does not shape
+# the distribution; the figure shows $k$ up to 60.
 
 # %% [markdown]
 # ## 2. Epstein–Zin: risk aversion vs. the elasticity of substitution
@@ -155,18 +160,18 @@ fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="mass")
 # motive, so households save more.
 
 # %%
-z_g, Pz = tauchen(n=5, rho=0.9, sigma=0.2)
-a_g = np.linspace(0.01, 30.0, 120)
+z_g, Pz = rouwenhorst(5, 0.9, 0.2)
+a_ez = np.linspace(0.01, 10.0, 200)
 psi = 1.5                                                 # EIS (fixed)
 
 def ez_mean_assets(gamma):
     def felicity(ap, a, z, xp=np):                        # period felicity must be > 0
         c = 1.0 + 0.5 * xp.exp(z) + 1.03 * a - ap
         return xp.where(c > 0.0, c, -np.inf)
-    sol = EpsteinZinProblem(a_grid=a_g, z_grid=z_g, P_z=Pz, return_fn=felicity,
+    sol = EpsteinZinProblem(a_grid=a_ez, z_grid=z_g, P_z=Pz, return_fn=felicity,
                             beta=0.95, gamma=gamma, psi=psi).solve()
     mu = stationary_distribution(sol.policy_aprime, Pz)
-    return float(np.sum(mu * a_g[:, None])), a_g[sol.policy_aprime]
+    return float(np.sum(mu * a_ez[:, None])), a_ez[sol.policy_aprime]
 
 mean_lo, pol_lo = ez_mean_assets(2.0)
 mean_hi, pol_hi = ez_mean_assets(8.0)
@@ -175,9 +180,9 @@ assert mean_hi > mean_lo                                  # more risk aversion �
 
 mid = len(z_g) // 2
 fig, ax = _nbstyle.figura()
-ax.plot(a_g, a_g, color=_nbstyle.SPINE, linewidth=0.8, linestyle=":", label="45°")
-ax.plot(a_g, pol_lo[:, mid], **_nbstyle.S1, label="risk aversion 2")
-ax.plot(a_g, pol_hi[:, mid], **_nbstyle.S2, label="risk aversion 8")
+ax.plot(a_ez, a_ez, color=_nbstyle.SPINE, linewidth=0.8, linestyle=":", label="45°")
+ax.plot(a_ez, pol_lo[:, mid], **_nbstyle.S1, label="risk aversion 2")
+ax.plot(a_ez, pol_hi[:, mid], **_nbstyle.S2, label="risk aversion 8")
 ax.set_xlabel("Assets today"); ax.set_ylabel("Assets tomorrow")
 ax.set_title("Epstein–Zin: precautionary saving (EIS fixed)"); ax.legend(loc="upper left")
 
@@ -185,11 +190,14 @@ ax.set_title("Epstein–Zin: precautionary saving (EIS fixed)"); ax.legend(loc="
 # **Read the output.** With the EIS held at $\psi=1.5$, the only thing that
 # changed between the two solves is risk aversion ($\gamma=2$ vs. $\gamma=8$), yet
 # mean assets rise — a pure precautionary effect that a single CRRA parameter
-# could not isolate, since raising CRRA would have moved the EIS too. In the
-# figure the $\gamma=8$ saving policy sits *above* the $\gamma=2$ policy and
-# further above the 45° line: at every level of assets the more risk-averse
-# household carries more wealth into next period as self-insurance against the
-# AR(1) income shock.
+# could not isolate, since raising CRRA would have moved the EIS too. Both means
+# are small because this household is impatient ($\beta(1+r)<1$) and part of its
+# income is safe: most households end up at the lowest asset level, and risk
+# aversion decides how much of a buffer the others keep. In the figure both saving
+# policies lie below the 45° line at median income, so wealth is run down, and the
+# $\gamma=8$ policy is never below the $\gamma=2$ policy: the more risk-averse
+# household spends its wealth more slowly, as self-insurance against the AR(1)
+# income shock.
 
 # %% [markdown]
 # ## 3. EGM vs. VFI: same answer, different solver
@@ -199,6 +207,7 @@ ax.set_title("Epstein–Zin: precautionary saving (EIS fixed)"); ax.legend(loc="
 
 # %%
 gamma, r, beta = 2.0, 0.03, 0.96
+a_g = np.linspace(0.01, 30.0, 120)
 income = np.exp(z_g)
 egm = solve_egm(a_g, z_g, income, Pz, beta=beta, r=r, gamma=gamma)
 
@@ -225,8 +234,8 @@ ax.set_title("EGM vs. VFI consumption policy"); ax.legend(loc="upper left")
 
 # %% [markdown]
 # **Read the output.** The maximum gap between the EGM and VFI consumption
-# policies (printed above) is a small fraction of consumption — the two solvers
-# agree. The residual is not error in EGM but *discretization* in VFI: EGM's
+# policies (printed above) is a little over half the distance between two asset
+# nodes (0.25) — the two solvers agree. The residual is not error in EGM but *discretization* in VFI: EGM's
 # policy is continuous (it interpolates off the inverted Euler equation), while
 # VFI must pick $a'$ from the 120-node grid, so its consumption is piecewise-flat
 # and the two diverge most where the grid is coarse relative to the policy's
@@ -245,7 +254,7 @@ ax.set_title("EGM vs. VFI consumption policy"); ax.legend(loc="upper left")
 # this stays a cheap one-asset re-solve. Change `gamma_you`.
 #
 # Tip: keep `gamma_you` well above 0 (CRRA needs $\gamma>0$). Very large values
-# (say 20+) flatten the consumption policy as precaution dominates, but EGM and
+# (say 20+) push the consumption policy down as precaution dominates, but EGM and
 # VFI still track each other — the agreement is about the *solvers*, not the
 # parameter.
 
@@ -276,10 +285,10 @@ assert min_slope >= -1e-9                                  # EGM consumption ris
 # %% [markdown]
 # **Prompts.** (1) Set `gamma_you = 1.5` and `gamma_you = 10.0`; the gap stays
 # small both times — confirm EGM and VFI agree regardless of curvature. (2) At
-# high `gamma_you` the EGM consumption policy flattens (precaution dominates):
+# high `gamma_you` the EGM consumption policy shifts down (precaution dominates):
 # compare `egm_you.c[:, mid]` at the bottom vs. top of `a_g` for `gamma=2` and
-# `gamma=10`. (3) *Stretch:* read `egm_you.n_iter` for a few `gamma_you` — it *rises*
-# with curvature (the fixed point stiffens), yet each iteration stays $O(n)$ in the grid
+# `gamma=10` — it is lower at both ends. (3) *Stretch:* read `egm_you.n_iter` for a few
+# `gamma_you` — it *rises* with curvature up to about 5 and then levels off, and each iteration stays $O(n)$ in the grid
 # (no per-state root-finding), which is EGM's real speed advantage.
 #
 # **How comprehensive is this?** `puremacro.vfi` is a full heterogeneous-agent

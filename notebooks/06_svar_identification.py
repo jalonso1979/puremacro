@@ -13,7 +13,7 @@
 # %% [markdown]
 # # Identifying structural shocks: SVAR
 #
-# **How does an unanticipated monetary tightening propagate through output and inflation, and why does the causal conclusion depend on whether policy reacts within the quarter?** A reduced-form VAR captures dynamics but not *causal* structure. We plant a known contractionary monetary shock in a synthetic VAR(2) and recover it two ways — recursive **Cholesky** identification and **sign restrictions** — using `puremacro.var.identify`. Everything runs in the browser on synthetic data.
+# **How does an unanticipated monetary tightening propagate through output and inflation, and why does the causal conclusion depend on whether policy reacts within the quarter?** A reduced-form VAR captures dynamics but not *causal* structure. We plant a known contractionary monetary shock in a synthetic VAR(2) and look for it in two ways — recursive **Cholesky** identification, whose timing assumption this economy violates, and **sign restrictions** — using `puremacro.var.identify`. Everything runs in the browser on synthetic data.
 
 # %% [markdown]
 # ## The method in math: from reduced form to structure
@@ -31,7 +31,8 @@
 #
 # - **Cholesky** sets $B=\operatorname{chol}(\Sigma_u)$, the unique lower-triangular factor.
 #   Its $n(n-1)/2$ zeros above the diagonal *are* the restrictions: a recursive ordering in
-#   which variable 1 reacts to no shock on impact, variable 2 only to shock 1, and so on.
+#   which variable 1 reacts on impact only to its own shock, variable 2 only to shocks 1 and 2,
+#   and so on.
 # - **Sign restrictions** use that for *any* orthogonal $Q$ ($QQ'=I$), $\tilde B = BQ$ also
 #   satisfies $\Sigma_u = \tilde B\tilde B'$. Instead of zeros we keep every rotation whose
 #   impact responses match a sign prior. Many $B$'s qualify, so the shock is
@@ -173,18 +174,22 @@ assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
 # ## Read the output
 #
 # **Read the output.** The printed summary tables and impact vectors reveal how the
-# two identification schemes recover the planted contractionary monetary shock:
+# two identification schemes see the planted contractionary monetary shock:
 #
 # 1. **Recursive Cholesky ordering (`chol.summary()`)**: With the policy rate ordered last,
 # contemporaneous feedback from monetary policy to output and prices is restricted to zero
-# by construction. The policy rate jumps by +0.58 on impact and drives both output and prices
-# down with a smooth, hump-free decay. Because the recursive zeros point-identify the impact
-# matrix $B$, residual bootstrap iterations yield tightly bounded confidence intervals.
+# by construction. The policy rate jumps by +0.58 on impact; output and prices start at zero.
+# Output is lowest one quarter later and then recovers, while prices drift down for five or six
+# quarters before they turn, and both falls are far smaller than the planted ones. The planted
+# shock moves output and prices within the quarter, so the zeros are wrong for this economy: the
+# recursive "monetary shock" is a mixture of the three true shocks. Its bootstrap bands are
+# narrow because the zeros point-identify $B$, not because the shock is the right one.
 # 2. **Sign restrictions (`sgn.summary()`)**: Imposing only qualitative directions
 # (output $\le 0$, prices $\le 0$, rate $\ge 0$ at $h=0$) keeps about 20% of the
 # draws. Because sign restrictions yield set identification rather
-# than point identification, there is no single structural impact vector $B$ but rather a set
-# of admissible models.
+# than point identification, there is no single structural impact vector but rather a set
+# of admissible models. The median impact has the planted signs because the prior imposes them;
+# its sizes are close to the planted $(-0.5, -0.4, +0.4)$, which lies inside the bands.
 # 3. **Hero impulse response bands**: In the hero figure below, normalizing each scheme's
 # policy-rate response to a +1 impact puts both trajectories on the same scale. The median
 # sign-restricted response fades sooner than the Cholesky one, and its 90% posterior band is
@@ -196,9 +201,9 @@ assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
 # %% [markdown]
 # ### Hero figure — one shock, two identifications
 # Normalizing each scheme's policy-rate IRF to a `+1` impact puts the recursive
-# and sign-restricted responses on the same scale. Both trace a hump-free decay,
-# but the sign-restricted band is *wider* — set identification leaves the shape
-# only partially pinned down.
+# and sign-restricted responses on the same scale. Both rate responses fall from the
+# first quarter on, without a hump, but the sign-restricted band is *wider* — set
+# identification leaves the shape only partially pinned down.
 
 # %%
 hgrid = np.arange(H + 1)
@@ -215,13 +220,14 @@ ax.fill_between(hgrid, sL, sU, color=cols[1], alpha=0.18)
 ax.plot(hgrid, sP, color=cols[1], linestyle="--", label="Sign restrictions")
 ax.set_xlabel("Horizon (quarters)")
 ax.set_ylabel("Policy rate response (impact = +1)")
-ax.set_title("Monetary-policy shock: two identifications, one response")
+ax.set_title("Policy-rate response under two identifications")
 ax.legend(loc="upper right")
 
 # %% [markdown]
 # ### Supporting — impact (h=0) sign pattern
-# At impact both schemes reproduce the planted signs: output down, prices down,
-# rate up.
+# Sign restrictions reproduce the planted signs — output down, prices down, rate up —
+# because the prior asks for them. The Cholesky bars for output and prices are zero by
+# assumption, although the planted shock moves both on impact.
 
 # %%
 x, w = np.arange(3), 0.38

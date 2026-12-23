@@ -42,8 +42,13 @@
 # —un desfase de un rezago, una matriz transpuesta, una normalización equivocada—
 # y ninguno se anuncia por sí solo.
 #
-# Las métricas de error numérico entre niveles de tolerancia se formalizan como:
-# $$ \text{RelErr}(\hat{\theta}, \theta_{\text{ref}}) = \frac{\|\hat{\theta} - \theta_{\text{ref}}\|_\infty}{\max\big(1, \|\theta_{\text{ref}}\|_\infty\big)} \le \text{tol}, \qquad \text{Margin} = \ln\left( \frac{\text{RelErr}}{\text{tol}} \right) \le 0 $$
+# Un caso pasa cuando cada número que comprueba está dentro de su tolerancia respecto a la
+# referencia. El *margen* es el mayor exceso sobre lo que permite la tolerancia, así que cero o
+# menos significa que pasa:
+# $$ \text{Margin} = \max_i \Big( \big|\hat{\theta}_i - \theta_{\text{ref},i}\big| - \big(\text{atol} + \text{rtol}\,\big|\theta_{\text{ref},i}\big|\big) \Big) \le 0 $$
+# con una parte relativa $\text{rtol}$ que fija el nivel y una pequeña parte absoluta
+# $\text{atol}$. En un caso `QUALITATIVE` la referencia es una cota inferior y el margen es el
+# mayor déficit, $\max_i(\theta_{\text{ref},i} - \hat{\theta}_i)$.
 #
 # Los puntos de referencia analíticos incluyen el modelo de crecimiento estocástico de Brock y Mirman (1972):
 # $$ u(c) = \ln c, \quad y = e^z k^\alpha, \quad \delta = 1 \implies k'(k, z) = \alpha \beta e^z k^\alpha, \qquad k^* = (\alpha \beta)^{\frac{1}{1-\alpha}} $$
@@ -62,7 +67,7 @@
 # | $\text{tol}_{\text{TIGHT}}$ | Tolerancia de optimización numérica | $10^{-6}$ | Tolerancia relativa |
 # | $\text{tol}_{\text{NUMERIC}}$ | Tolerancia de diferencias finitas / convergencia en malla | $10^{-2}$ ($1\%$) | Tolerancia relativa |
 # | $\alpha, \beta$ | Parámetros de producción y descuento de Brock-Mirman | $\alpha = 0.30, \beta = 0.95$ | Adimensional |
-# | $k^*$ | Stock de capital de estado estacionario | $(\alpha \beta)^{1/(1-\alpha)} \approx 0.185$ | Unidades de capital |
+# | $k^*$ | Stock de capital de estado estacionario | $(\alpha \beta)^{1/(1-\alpha)} \approx 0.166$ | Unidades de capital |
 # | $L$ | Longitud de ventana de segmentos FFT de Welch | $64$ | Puntos temporales |
 # | $f_{\text{cycle}}$ | Frecuencia cíclica plantada | $1/16 = 0.0625$ | Ciclos por período |
 #
@@ -100,6 +105,7 @@
 
 # %%
 import sys
+import warnings
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -121,7 +127,11 @@ from puremacro.validation import run_all, scorecard
 # sí misma.
 
 # %%
-df = scorecard()
+# One case compares two computations on the same coarse Markov chain, so how well that
+# chain approximates an AR(1) does not matter there; its warning is silenced here.
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", message="Tauchen discretization", category=UserWarning)
+    df = scorecard()
 n, n_pass = len(df), int(df["passed"].sum())
 print(f"{n_pass}/{n} validation cases pass across {df['subsystem'].nunique()} subsystems")
 assert df["passed"].all(), "a validation case failed"
@@ -170,15 +180,18 @@ axR.grid(axis="x", visible=False)
 # %% [markdown]
 # **Lectura de los resultados.** La línea impresa es el titular: *todos* los casos pasan, y el
 # `assert df["passed"].all()` es la biblioteca certificándose a sí misma —si algún
-# estimador se hubiera desviado, importar este cuaderno habría lanzado un error.
+# estimador se hubiera desviado, ejecutar este cuaderno habría lanzado un error.
 # La tabla por subsistema muestra que la galería es amplia, no profunda en un solo
-# punto: alrededor de una docena de subsistemas, cada uno con un puñado de casos,
-# y `worst_margin` (el mayor `max_margin` del subsistema) se mantiene en cero o por
-# debajo, así que incluso el caso *más estricto* de cada bloque supera su
-# tolerancia con holgura. La barra izquierda lo lee como cobertura —ningún
-# subsistema queda sin comprobar— mientras que la barra derecha muestra que las
-# referencias están genuinamente mezcladas: contrastes con paquetes en vivo,
-# scipy, forma cerrada, valores publicados e identidades de consistencia interna.
+# punto: cada subsistema de la lista tiene al menos tres casos, y `worst_margin` (el
+# mayor `max_margin` del subsistema) se mantiene en cero o por debajo, así que ningún
+# caso excede su tolerancia. Un margen muy cercano a cero no indica que el caso haya
+# pasado por poco: un caso `exact` que coincide a la perfección muestra igualmente
+# menos su propia tolerancia, que es diminuta. `state_space` muestra exactamente cero
+# por un caso `qualitative`: suavizar no puede reducir la varianza de la *última*
+# observación, así que ahí la varianza suavizada y la filtrada son iguales. La barra
+# izquierda lee la tabla como cobertura, y la derecha muestra la mezcla de
+# referencias: más de la mitad de los casos son identidades internas, seguidas de
+# formas cerradas, contrastes con paquetes, scipy y valores publicados.
 # Un muro de verde construido sobre un único mecanismo sería débil; un muro de
 # verde que abarca cinco tipos independientes de referencia es justamente el
 # punto.
@@ -324,8 +337,7 @@ ax.legend(loc="upper right")
 # una tabla ordenada, así que puedes interrogarlo sin recalcular nada. Elige un
 # subsistema y confirma la afirmación que importa: tiene al menos un caso y
 # *todos* sus casos pasan. Cambia `my_subsystem` abajo por cualquier bloque —los
-# nombres disponibles se imprimen para ti (`var`, `lp`, `garch`, `inference`,
-# `state_space`, `spectral`, `forecast`, `vfi`, `dsge`, `dynpanel`, `narrative`).
+# nombres disponibles se imprimen para ti.
 
 # %%
 print("available subsystems:", sorted(df["subsystem"].unique()))
@@ -340,8 +352,8 @@ assert n_sub >= 1, f"no validation cases for subsystem {my_subsystem!r}"
 assert sub["passed"].all(), f"a {my_subsystem} case failed"   # the subsystem certifies itself
 
 # %% [markdown]
-# **Ejercicios.** (1) Cambia `my_subsystem` por `"narrative"` (el bloque más
-# grande, 7 casos) o `"var"` (el más pequeño, 3) y vuelve a ejecutar —el assert se
+# **Ejercicios.** (1) Cambia `my_subsystem` por `"var"` (el bloque más grande) o
+# `"unit_root"` (uno de los más pequeños) y vuelve a ejecutar —el assert se
 # cumple para todos los subsistemas de la galería. (2) Filtra por *mecanismo* en su
 # lugar: `df[df["mechanism"] == "scipy"]` aísla las comprobaciones de scipy
 # recalculadas en vivo; confirma `.passed.all()` e inspecciona su `tol`. (3)
@@ -351,10 +363,10 @@ assert sub["passed"].all(), f"a {my_subsystem} case failed"   # the subsystem ce
 # contra qué se contrasta.
 
 # %% [markdown]
-# **¿Qué tan exhaustivo es esto?** La galería abarca todos los subsistemas
-# principales de `puremacro` — `var` / `lp` / `garch` / `inference` /
-# `state_space` / `spectral` / `forecast` / `vfi` / `dsge` / `dynpanel` /
-# `narrative` — y crece con solo dejar un módulo `cases_<subsistema>.py` en
+# **¿Qué tan exhaustivo es esto?** La galería cubre estos subsistemas de `puremacro` —
+# `var` / `cointegration` / `unit_root` / `lp` / `did` / `spatial` / `dynpanel` /
+# `garch` / `inference` / `state_space` / `spectral` / `forecast` / `narrative` /
+# `vfi` / `dsge` / `Trade` — y crece con solo dejar un módulo `cases_<subsistema>.py` en
 # `puremacro/validation/`, que `run_all()` descubre automáticamente.
 # `docs/VALIDATION.md` enumera cada caso, su referencia y su cita, y documenta el
 # *alcance honesto*: donde no existe una referencia independiente sólida (p. ej.

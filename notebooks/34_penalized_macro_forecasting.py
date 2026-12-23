@@ -64,6 +64,10 @@ from puremacro.forecast import forecast_penalized
 # normalized by their median. Predictors with small preliminary Ridge coefficients
 # receive larger penalties.
 #
+# The function first puts the target and the predictors in standard-deviation units, so
+# the $\lambda$ it reports refers to standardized data and the fit does not depend on the
+# units of the target. Coefficients and forecasts come back in the original units.
+#
 # **Intuition.** Shrinkage trades some bias for lower estimation variance. Adaptive weights
 # penalize weak preliminary signals more heavily. A good fit or sparse model alone does not
 # establish forecasting skill: the held-out observations below test that separately.

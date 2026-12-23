@@ -160,7 +160,7 @@ axes[2].legend(loc="upper left", fontsize=8.5)
 #
 # 1. **Baseline Volatility Elevation**: In tranquil macro periods (months 1–14), $\sqrt{\tau_t} \approx 1.0$. Daily volatility spikes are short-lived bursts that rapidly decay back to the floor.
 # 2. **Regime Shifts in Volatility**: When the macroeconomic crisis hits (months 15–26), the secular floor $\sqrt{\tau_t}$ expands by over 100%. Even when daily market trading experiences quiet days without news ($g_{i,t} \approx 1$), asset volatility remains fundamentally elevated.
-# 3. **Parsimonious Parameterization**: A standard GARCH(1,1) would require near unit-root persistence ($\alpha + \beta > 0.999$) to fit this profile, making volatility forecasts excessively sensitive to transitory spikes. GARCH-MIDAS achieves rapid daily mean reversion ($\alpha + \beta = 0.93$) while capturing the macro regime through $\theta$.
+# 3. **Parsimonious Parameterization**: A standard GARCH(1,1) fitted to these returns needs near unit-root persistence ($\alpha + \beta \approx 0.99$) to follow this profile, so a transitory spike stays in its volatility forecasts for months. GARCH-MIDAS estimates faster daily mean reversion ($\alpha + \beta = 0.92$, against a planted $0.93$) while capturing the macro regime through $\theta$.
 
 # %% [markdown]
 # ## Your Turn — Beta Polynomial Decay Analysis
