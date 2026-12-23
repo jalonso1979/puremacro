@@ -339,13 +339,17 @@ print(sim_data.describe().round(4))
 # %%
 lambda_grid = [0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00]
 
-res_dvar = estimate_dsge_var(
-    model=m_dsge_var,
-    data=sim_data,
-    p=1,
-    lamb="optimal",
-    lambda_grid=lambda_grid,
-)
+with warnings.catch_warnings():
+    # La búsqueda termina en su cota superior porque los datos provienen del propio modelo a priori;
+    # la llamada lo advierte y el resumen de abajo lo indica.
+    warnings.filterwarnings("ignore", message="estimate_dsge_var: the marginal data density is highest")
+    res_dvar = estimate_dsge_var(
+        model=m_dsge_var,
+        data=sim_data,
+        p=1,
+        lamb="optimal",
+        lambda_grid=lambda_grid,
+    )
 
 print(res_dvar.summary())
 
@@ -454,7 +458,7 @@ axes[1, 1].legend()
 # %% [markdown]
 # ### Descomposición de varianza del error de pronóstico: sorpresa y anticipaciones
 #
-# ¿Qué proporción de la varianza del error de pronóstico de cada variable proviene de la sorpresa y de cada anticipación $k \in \{1, 2, 3, 4\}$? `decompose_news` asigna **varianza unitaria de innovación** tanto a la sorpresa como a cada anticipación. Las participaciones describen la propagación de innovaciones del mismo tamaño, no una estimación de la importancia de las noticias en los datos.
+# ¿Qué proporción de la varianza del error de pronóstico de cada variable proviene de la sorpresa y de cada anticipación $k \in \{1, 2, 3, 4\}$? Con `news_std=1.0`, tanto la sorpresa como cada anticipación tienen **varianza unitaria de innovación**. Las participaciones describen la propagación de innovaciones del mismo tamaño, no una estimación de la importancia de las noticias en los datos. Para estimarla, indique en `news_std` la desviación estándar estimada de cada componente.
 
 # %%
 decomp = decompose_news(m_dsge_var, shock="eps_a", max_lead=4, horizon=16, news_std=1.0)
@@ -543,6 +547,6 @@ assert np.isclose(a_n[lead_yt], 1.0, atol=1e-6) and np.max(np.abs(a_n[:lead_yt])
 # `puremacro.dsge` integra modelos estructurales con expectativas racionales en Python puro:
 # - `optimal_policy`: Resuelve la política discrecional Markov-perfecta (Dennis 2007; Oudiz & Sachs 1985) mediante iteración matricial de Riccati y la compara con compromiso desde el estado estacionario (Clarida, Galí & Gertler 1999), cuantificando sesgos de inflación y estabilización. El cuaderno 66 contrasta estos solvers con las soluciones cerradas de Clarida, Galí & Gertler (1999).
 # - `estimate_dsge_var`: Implementa DSGE-VAR($\lambda$) de Del Negro & Schorfheide (2004), vinculando momentos analíticos entre ecuaciones con distribuciones a priori Wishart invertidas para pruebas de especificación del modelo.
-# - `news_irf` y `decompose_news`: Incorporan estados mediante matrices compañeras nilpotentes para noticias anticipadas (Beaudry & Portier 2006; Schmitt-Grohé & Uribe 2012) y descomponen varianza entre noticias y sorpresas con varianzas de innovación iguales.
+# - `news_irf` y `decompose_news`: Incorporan estados mediante matrices compañeras nilpotentes para noticias anticipadas (Beaudry & Portier 2006; Schmitt-Grohé & Uribe 2012) y descomponen la varianza entre noticias y sorpresas con las desviaciones estándar de innovación indicadas en `news_std`.
 # - `preprocess_macro`: Preprocesador macro de Dynare en Python puro que resuelve `@#define`, `@#for`, `@#if` e interpolaciones antes de compilar el AST.
 # - `identification`: Calcula los criterios de identificación por rango de Iskrev (2010) y Komunjer & Ng (2011) sobre jacobianos dinámicos, momentos de autocovarianza y funciones de transferencia espectral.
