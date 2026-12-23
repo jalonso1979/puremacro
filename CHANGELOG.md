@@ -28,6 +28,9 @@ which a result was wrong and the condition under which it stands.
 - **`log_mdd("laplace")` and `model_comparison`** after `mode_compute="none"`, a
   search that started at the mode or a failed Hessian: the value was built from
   prior variances. Run the estimation again.
+- **Estimates of a model with a unit root and an observed level**, such as log
+  output: the likelihood of a parameter vector depended on the vectors evaluated
+  before it. Estimate again.
 - **`stoch_simul` with `hp_filter` or `bandpass_filter` at order 2 or 3**: the
   moments were not filtered. Use `order=1`, or set `periods` for simulated
   moments.
@@ -87,6 +90,12 @@ which a result was wrong and the condition under which it stands.
   equation, because an Euler equation with tiny terms could pass at the wrong
   capital stock without a message. The solver tries again in the variables' own
   units and raises `SteadyStateError` if it cannot finish.
+- `solve(params=...)`, `steady(params=...)` and every estimation find the steady
+  state at the new parameters to the last digits, in any units and also far from
+  the calibration.
+- The derivatives of a model with `STEADY_STATE()` terms
+  (`compute_decision_rule_derivatives`, `kalman_score`, the gradient of NUTS)
+  include the steady state inside those terms, which they left out.
 - `stoch_simul`, `LinearModel.solve` and `.mod` commands at orders 2 and 3 keep
   a state whose lag enters only through a product or a power, such as `z*w(-1)`;
   its means, variances and responses used to be zero. Expectations of nonlinear
@@ -225,6 +234,10 @@ which a result was wrong and the condition under which it stands.
   such draw no longer stops `smc_sample` or `estimate_dsge_bayesian`. The
   samplers raise if no prior draw has a likelihood, and `smc_sample` if a custom
   schedule stops before the posterior.
+- Estimating a model with a unit root gives every parameter vector the same
+  likelihood whenever it is evaluated. The level that the unit root leaves free
+  keeps its calibrated value, or the one of the `steady_state_model` block; it
+  used to move from draw to draw. The block is now used at every draw.
 - A correlation declared with `corr a, b = c;` stays constant when the standard
   deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
   correlation moved with every draw. A covariance declared with `var a, b = c;`

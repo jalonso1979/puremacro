@@ -92,6 +92,8 @@ print({s.name: s.kind for s in ep.specs})
 
 That `kind` is not cosmetic. Only `"param"` enters the model's equations, so only `"param"` forces a re-solve; a shock standard deviation, a shock correlation and a measurement-error standard deviation are written straight into `Q` and `H`.
 
+The steady state follows every draw. It is the one the `steady_state_model` block gives there; without a block it is searched for from the calibrated steady state. A level that a unit root leaves free, such as that of log output when technology is a random walk, keeps its calibrated value. Up to 7.1.1 that level moved from draw to draw, and the likelihood of a parameter vector depended on the vectors evaluated before it.
+
 ## The measurement equation
 
 A solved model reports `v_t = ys + C x_t + D u_t`, so an observable loads the **contemporaneous** innovation, while a standard state space assumes measurement noise independent of the state shock. There is no exact way to write `D u_t` as measurement noise, so the innovation is carried in the state:

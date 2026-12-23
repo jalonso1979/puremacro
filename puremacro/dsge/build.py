@@ -1251,7 +1251,7 @@ class LinearModel(SolutionQuality):
         Only parameters of kind ``"param"`` cause the model to be re-solved; a
         shock standard deviation, a shock correlation and a measurement-error
         standard deviation are written straight into ``Q`` and ``H``. Each
-        re-solve warm-starts its steady-state search from the previous one.
+        re-solve finds the steady state of its own draw.
         Every draw uses the same predetermined set: the model's states plus
         every variable that enters with a lag (Dynare's ``M_.state_var``), so
         a lag whose coefficient is calibrated to 0 but estimated (SW07's
@@ -1269,13 +1269,11 @@ class LinearModel(SolutionQuality):
         ``measurement_error``, ``prefilter`` or ``ridge``; otherwise it is a
         finite difference of the same log-posterior the mode search uses.
 
-        A ``steady_state_model`` block in the .mod file is used for the
-        *initial* solve only. Re-solving at a new draw goes through the
-        numerical steady-state solver warm-started from the previous draw.
-        When the steady state is locally unique that converges to the root
-        the block would give; a model with several steady states can land
-        on a different one (the block itself is re-evaluated at new
-        parameters by ``load_mod(params=)`` and by the other re-solve paths).
+        The steady state of a draw is the one the ``steady_state_model`` block
+        of the .mod file gives there. Without a block, or where the block does
+        not solve the model, it is searched for from the calibrated steady
+        state (and from the previous draw's when that search fails). A level
+        that a unit root leaves free keeps its calibrated value.
 
         There is no ``diffuse_filter`` argument. The Kalman recursion starts
         from the unconditional distribution and falls back to the diffuse
@@ -2109,10 +2107,10 @@ class LinearModel(SolutionQuality):
         When the model carries a compiled ``steady_state_model; ... end;``
         evaluator (``_steady_state_model_fn``), it is evaluated first in O(1)
         time and checked against the dynamic equations. If the residual exceeds
-        ``tol`` (with a ``UserWarning`` when it is more than rounding), or if no
-        analytic block exists, falls back to nonlinear
-        root-finding (:func:`puremacro.dsge.steady.steady`) with optional
-        homotopy continuation.
+        ``tol`` (with a ``UserWarning`` when it is more than rounding), falls back to
+        nonlinear root-finding (:func:`puremacro.dsge.steady.steady`) with optional
+        homotopy continuation. Without a block, Newton steps from the model's own
+        steady state come first; a level that a unit root leaves free keeps its value.
         """
         variables = list(self.variables)
         shocks = list(self.shocks)
@@ -2133,6 +2131,13 @@ class LinearModel(SolutionQuality):
                 return pd.Series(cand_arr, index=variables, name="steady_state")
 
         curr_arr = np.array([float(self.steady_state[v]) for v in variables], dtype=float)
+        if cand_arr is None and solve_algo == "block" and not homotopy:
+            from .dynare import _follow_steady_state
+
+            followed = _follow_steady_state(self, merged, self.steady_state, tol,
+                                            regular=getattr(self, "_allow_singular", None) is False)
+            if followed is not None:
+                return pd.Series(followed, index=variables, name="steady_state")
         if cand_arr is None and np.max(self._steady_miss(curr_arr, merged, tol), initial=0.0) <= tol:
             return pd.Series(curr_arr, index=variables, name="steady_state")
 
@@ -2910,16 +2915,18 @@ def _resolve_build_model(model, params, *, strict: bool = True,
                          allow_singular: bool | None = None) -> "LinearModel":
     """Re-solve a :func:`build` model (first order) at new parameter values.
 
-    ``params`` override the calibration. The stored steady state (or
-    ``previous_ss``, when given) is reused when it still solves the model at
-    the new parameters (to ``build``'s own tolerance) and is otherwise the
-    guess the steady state is solved for from, so the Jacobians are never
+    ``params`` override the calibration. The steady state is followed from the
+    stored one (or from ``previous_ss``, when given) as in
+    :func:`puremacro.dsge.dynare._follow_steady_state`; when that fails, it is
+    the guess the steady state is solved for from, so the Jacobians are never
     taken at a stale point. The model's own linearisation (``"log"``/
     ``"level"``), differentiation method, QZ criterium, anticipated shocks,
     declared shock covariance (``shock_cov`` replaces it) and
     structural-singularity opt-in (``build(..., allow_singular=)``;
     ``allow_singular`` replaces it) are kept; derivatives are not re-verified.
     """
+    from .dynare import _follow_steady_state, _steady_reference
+
     if getattr(model, "_equations", None) is None:
         raise ModelError("_resolve_build_model needs a model built with build().")
     merged = dict(getattr(model, "_params", None) or {})
@@ -2933,22 +2940,13 @@ def _resolve_build_model(model, params, *, strict: bool = True,
     if lin not in ("log", "level"):
         lin = "log" if any(u == "log" for u in (model.units or {}).values()) else "level"
     tol = 1e-9
-    try:
-        x = _Vec(variables, np.array([ss[v] for v in variables]))
-        par = _Vec(tuple(merged), list(merged.values()), "parameter")
-        with np.errstate(all="ignore"):
-            res = np.asarray(
-                model._equations(x, x, _Vec(shocks, np.zeros(len(shocks)), "shock"), par),
-                dtype=float,
-            )
-        exact = res.shape == (len(variables),) and bool(np.all(np.isfinite(res))) \
-            and float(np.max(np.abs(res), initial=0.0)) <= tol
-    except Exception:
-        exact = False
     qz = qz_criterium
     if qz is None:
         qz = solver_threshold(model)
     singular = getattr(model, "_allow_singular", None) if allow_singular is None else allow_singular
+    found = _follow_steady_state(model, merged, ss, tol, regular=singular is False)
+    exact = found is not None
+    ss = ss if found is None else found
     solved = build(
         model._equations,
         variables=variables,
@@ -2974,6 +2972,7 @@ def _resolve_build_model(model, params, *, strict: bool = True,
         solved = dataclasses.replace(solved, _shock_cov=np.asarray(cov, dtype=float))
         for a, v in extra.items():
             object.__setattr__(solved, a, v)
+    object.__setattr__(solved, "_steady_reference_cache", _steady_reference(model))
     return solved
 
 
@@ -3012,10 +3011,7 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     the solve, added, and the draw re-solved.
     """
     from .observation import declared_measurement_error, make_state_space_from_varobs
-    from .dynare import (
-        _InferredStates, _draw_shock_cov, _follow_steady_state, _live_lag_columns,
-        _require_covariance, _resolve_states,
-    )
+    from .dynare import _draw_shock_cov, _require_covariance, _resolve_dynare_model
 
     if model._dynare_equations is None:
         raise ModelError(
@@ -3049,51 +3045,17 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     )
 
     cache: dict = {}
-    state_set = list(_resolve_states(model))
 
     def observation_eq(params):
         key = tuple(float(params[n]) for n in structural)
         solved = cache.get(key)
         if solved is None:
             cache.clear()
-            from .dynare import build_dynare
-
             merged = dict(base_params)
             merged.update({n: float(params[n]) for n in structural})
-
-            # The previous draw's steady state is a starting point, never exact at a new
-            # parameter vector; a small step from it is followed to rounding.
-            followed = _follow_steady_state(model, merged, observation_eq._last_ss,
-                                            observation_eq._last_solved)
-            level: dict[str, Any] = ({"guess": observation_eq._last_ss} if followed is None
-                                     else {"steady_state": followed})
-
-            def _solve():
-                return build_dynare(
-                    model._dynare_equations,
-                    variables=model.variables,
-                    shocks=model.shocks,
-                    params=merged,
-                    **level,
-                    states=_InferredStates(state_set),
-                    order=1,
-                    method=model.method,
-                    # The equations are the ones this model was already built
-                    # and verified with; re-checking the Jacobians on every draw
-                    # would double the cost to re-learn the same answer.
-                    verify_derivatives=False,
-                    strict=True,
-                    # The model's own structural-singularity opt-in
-                    # (build_dynare / load_mod allow_singular=).
-                    allow_singular=getattr(model, "_allow_singular", None),
-                )
-
-            solved = _solve()
-            missed = _live_lag_columns(solved._A_minus, list(model.variables)) - set(state_set)
-            if missed:
-                grown = set(state_set) | missed
-                state_set[:] = [v for v in model.variables if v in grown]
-                solved = _solve()
+            # The search for the steady state starts at the calibration, so that a draw has the
+            # same one whatever was evaluated before it; the previous draw's is the second try.
+            solved = _resolve_dynare_model(model, merged, fallback_ss=observation_eq._last_ss)
             cache[key] = solved
             observation_eq._last_ss, observation_eq._last_solved = solved.steady_state.to_dict(), solved
             observation_eq.n_solves += 1

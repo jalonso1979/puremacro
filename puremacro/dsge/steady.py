@@ -563,6 +563,11 @@ def _last_digit_noise(
     return noise
 
 
+# A direction in which the Jacobian of the static model, with its coefficients scaled to one,
+# is this small relative to its largest one is a level that the steady state leaves free.
+FREE_LEVEL_TOL = 1e-10
+
+
 def _steady_violation(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x: np.ndarray,
@@ -597,21 +602,126 @@ def _steady_violation(
     return size
 
 
+def _pinning_variables(null: np.ndarray, order: Sequence[int]) -> list[int]:
+    """The first variables of ``order`` whose levels fix every direction in the columns of ``null``."""
+    rest, candidates = null.copy(), np.asarray(order)
+    held: list[int] = []
+    for _ in range(null.shape[1]):
+        size = np.linalg.norm(rest[candidates], axis=1)
+        held.append(int(candidates[np.argmax(size > 0.01 * size.max())]))
+        unit = rest[held[-1]] / np.linalg.norm(rest[held[-1]])
+        rest = rest - np.outer(rest @ unit, unit)
+    return held
+
+
+def _newton_in_own_units(
+    residual_fn: Callable[[np.ndarray], np.ndarray],
+    jacobian_fn: Callable[[np.ndarray], np.ndarray],
+    start: np.ndarray,
+    scales: tuple[np.ndarray, np.ndarray],
+    tol: float,
+    *,
+    levels: tuple[np.ndarray, Sequence[int]] | None = None,
+    regular: bool = False,
+) -> np.ndarray | None:
+    """Steady state by damped Newton steps from ``start``, or ``None``.
+
+    ``scales`` are the row and column factors that bring the coefficients of the Jacobian close
+    to one: whether it is singular, how long a step is and whether the residuals fall is judged
+    in those units, so that writing a variable in millions changes nothing. The steps go on
+    until rounding stops them, and the point is accepted by :func:`_steady_violation`.
+
+    Where the static Jacobian is singular the model leaves a level free (a unit root), and a
+    least-squares step would leave it wherever ``start`` had it. With ``levels = (values,
+    order)``, the first variables of ``order`` that fix such a level keep their ``values``, so
+    the answer does not depend on ``start``. ``regular=True`` gives ``None`` there instead.
+    """
+    rows, cols = scales
+
+    def step_at(x: np.ndarray) -> tuple[float, np.ndarray]:
+        try:
+            with np.errstate(all="ignore"):
+                f = rows * np.asarray(residual_fn(x), dtype=float)
+                u, s, vt = np.linalg.svd(rows[:, None] * jacobian_fn(x) * cols)
+        except Exception:
+            return np.inf, x
+        free = ~(s > FREE_LEVEL_TOL * s[0])
+        if regular and np.any(free):
+            return np.inf, x
+        step = vt[~free].T @ ((u.T[~free] @ f) / s[~free])
+        size = np.max(np.abs(f), initial=0.0)
+        if levels is not None and np.any(free):
+            null, held = vt[free].T, _pinning_variables(vt[free].T, levels[1])
+            off = ((x - levels[0]) / cols)[held]
+            step = step + null @ np.linalg.solve(null[held], off - step[held])
+            size = max(size, np.max(np.abs(off)))
+        return (float(size), cols * step) if np.isfinite(size) else (np.inf, x)
+
+    start = np.asarray(start, dtype=float)
+    x = start
+    size, step = step_at(x)
+    for _ in range(30):
+        if not 0.0 < size < np.inf:
+            break
+        short = np.max(np.abs(step / cols)) <= 1e-7 * np.max(np.abs(x / cols))
+        share = 1.0
+        ahead = step_at(x - step)
+        while not ahead[0] < size and not short and share > 1e-3:
+            share *= 0.5
+            ahead = step_at(x - share * step)
+        if not ahead[0] < size:
+            break
+        done = short and ahead[0] > 0.5 * size
+        x = x - share * step
+        size, step = ahead
+        if done:
+            break
+    if not np.isfinite(size):
+        return None
+    # A level of zero that only rounding moved is zero: a positive one would be read in logs.
+    x = np.where((start == 0.0) & (np.abs(x / cols) < 1e-15 * np.max(np.abs(x / cols), initial=0.0)), 0.0, x)
+    violation = _steady_violation(residual_fn, x, np.asarray(residual_fn(x), dtype=float), tol)
+    return x if np.max(violation, initial=0.0) <= tol else None
+
+
+def _units_at(residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(height, unit)``: the size of each equation's terms and of each variable where a level
+    is large, one elsewhere."""
+    large = np.isfinite(x) & (np.abs(x) > _LARGE_LEVEL)
+    by_variable = _term_sizes(residual_fn, x, len(x))
+    terms = by_variable.sum(axis=1)
+    height = np.where(np.any(by_variable[:, large] > 0.0, axis=1) & (terms > 0.0), terms, 1.0)
+    return height, np.where(large, np.abs(x), 1.0)
+
+
+def _newton_from(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
+    units: tuple[np.ndarray, np.ndarray],
+) -> np.ndarray | None:
+    """:func:`_newton_in_own_units` with derivatives by differences relative to each level."""
+    height, unit = units
+
+    def jacobian(y: np.ndarray) -> np.ndarray:
+        steps = 1e-6 * np.where(y != 0.0, np.abs(y), 1.0)
+        return np.column_stack([
+            (np.asarray(residual_fn(y + e), dtype=float) - np.asarray(residual_fn(y - e), dtype=float))
+            / (2.0 * h) for h, e in zip(steps, np.diag(steps))])
+
+    return _newton_in_own_units(residual_fn, jacobian, x, (1.0 / height, unit), tol)
+
+
 def _solve_in_own_units(
     residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
 ) -> np.ndarray | None:
     """Root of the system from ``x`` with large levels and their equations scaled to one.
 
-    ``None`` when no level is large or the scaled system does not solve either.
+    ``None`` when no level is large or the scaled system does not solve either, by ``hybr``
+    or by damped Newton steps.
     """
     x = np.asarray(x, dtype=float)
-    large = np.isfinite(x) & (np.abs(x) > _LARGE_LEVEL)
-    if not np.any(large) or not np.all(np.isfinite(x)):
+    if not np.any(np.abs(x) > _LARGE_LEVEL) or not np.all(np.isfinite(x)):
         return None
-    by_variable = _term_sizes(residual_fn, x, len(x))
-    terms = by_variable.sum(axis=1)
-    height = np.where(np.any(by_variable[:, large] > 0.0, axis=1), terms, 1.0)
-    unit = np.where(large, np.abs(x), 1.0)
+    height, unit = _units_at(residual_fn, x)
     try:
         with np.errstate(all="ignore"):
             sol = scipy.optimize.root(
@@ -619,11 +729,11 @@ def _solve_in_own_units(
                 x / unit, method="hybr", tol=1e-12)
             found = np.asarray(sol.x, dtype=float) * unit
             residuals = np.asarray(residual_fn(found), dtype=float)
+        if np.all(np.isfinite(found)) and np.max(_steady_violation(residual_fn, found, residuals, tol)) <= tol:
+            return found
     except (ValueError, ArithmeticError, np.linalg.LinAlgError):
-        return None
-    if not np.all(np.isfinite(found)) or np.max(_steady_violation(residual_fn, found, residuals, tol)) > tol:
-        return None
-    return found
+        pass
+    return _newton_from(residual_fn, x, tol, (height, unit))
 
 
 def _params_to_dict(params: Any) -> dict[str, float]:
@@ -1088,6 +1198,8 @@ def _solve_block_system(
 
     if np.max(_steady_violation(residual_fn, x_curr, r_final, tol)) > tol:
         scaled = _solve_in_own_units(residual_fn, x_curr, tol)
+        if scaled is None:
+            scaled = _solve_in_own_units(residual_fn, x_init, tol)
         if scaled is not None:
             x_curr, polished = scaled, True
             r_final = residual_fn(x_curr)
@@ -1097,6 +1209,12 @@ def _solve_block_system(
             f"steady state did not converge from the supplied guess: "
             f"max residual {max_res:.3e} > tol {tol:.3e}."
         )
+    if np.any(np.abs(x_curr) > _LARGE_LEVEL):
+        # The marginal utility of a consumption in billions is below tol at any capital stock.
+        finer = _newton_from(residual_fn, x_curr, tol, _units_at(residual_fn, x_curr))
+        if finer is not None:
+            x_curr = finer
+            max_res = float(np.max(np.abs(residual_fn(x_curr))))
 
     info = {
         "solve_algo": "block",
@@ -1134,6 +1252,8 @@ def _solve_direct_system(
     x_out = np.asarray(sol.x, dtype=float)
     if not np.isfinite(max_res) or np.max(_steady_violation(residual_fn, x_out, sol.fun, tol)) > tol:
         scaled = _solve_in_own_units(residual_fn, x_out, tol)
+        if scaled is None:
+            scaled = _solve_in_own_units(residual_fn, x0, tol)
         if scaled is not None:
             x_out = scaled
             max_res = float(np.max(np.abs(residual_fn(x_out))))

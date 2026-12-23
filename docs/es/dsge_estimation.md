@@ -92,6 +92,8 @@ print({s.name: s.kind for s in ep.specs})
 
 Ese `kind` no es decorativo. Solo `"param"` entra en las ecuaciones del modelo, de modo que solo `"param"` obliga a resolverlo de nuevo; una desviación típica de perturbación, una correlación entre perturbaciones y una desviación típica de error de medida se escriben directamente en `Q` y en `H`.
 
+El estado estacionario sigue a cada extracción. Es el que da ahí el bloque `steady_state_model`; sin bloque, se busca a partir del estado estacionario calibrado. Un nivel que una raíz unitaria deja libre, como el del logaritmo del producto cuando la tecnología es un paseo aleatorio, conserva su valor calibrado. Hasta la 7.1.1 ese nivel se movía de una extracción a otra, y la verosimilitud de un vector de parámetros dependía de los vectores evaluados antes.
+
 ## La ecuación de medida
 
 Un modelo resuelto entrega `v_t = ys + C x_t + D u_t`, de manera que una variable observable carga la innovación **contemporánea**, mientras que un espacio de estados estándar supone ruido de medida independiente de la perturbación del estado. No hay forma exacta de escribir `D u_t` como ruido de medida, así que la innovación se lleva dentro del estado:
