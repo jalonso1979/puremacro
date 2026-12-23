@@ -52,6 +52,58 @@ def warn_if_labels_disagree(
     )
 
 
+def _same_periods(a: pd.Index, b: pd.Index) -> bool:
+    """Equal labels, or dates that fall in the periods of the other index."""
+    # str(dtype) is "period[Q-DEC]"; its inner part is a period name in every pandas version.
+    if isinstance(a, pd.DatetimeIndex) and isinstance(b, pd.PeriodIndex):
+        a = a.to_period(str(b.dtype)[len("period["):-1])
+    elif isinstance(a, pd.PeriodIndex) and isinstance(b, pd.DatetimeIndex):
+        b = b.to_period(str(a.dtype)[len("period["):-1])
+    return _labels_match(a, b)
+
+
+def require_same_rows(func: str, **inputs: Any) -> None:
+    """Refuse pandas inputs whose row labels differ, for callers that pair rows by position.
+
+    Arrays and default row numbers carry no labels, so they are not compared.
+    """
+    labelled = [(name, x.index) for name, x in inputs.items()
+                if isinstance(x, (pd.Series, pd.DataFrame)) and has_row_labels(x.index)]
+    for name, index in labelled[1:]:
+        first, reference = labelled[0]
+        if not _same_periods(reference, index):
+            raise ValueError(
+                f"{func}: {first} and {name} have different row labels, so their rows are not "
+                "the same periods. Put them in one table and drop the incomplete rows, for "
+                f"example pd.concat([{first}, {name}], axis=1).dropna(), or pass arrays if "
+                "the order is right."
+            )
+
+
+def complete_vectors(func: str, **inputs: Any) -> list[np.ndarray]:
+    """Numeric vectors of equal length for a paired comparison.
+
+    Applies :func:`require_same_rows` and refuses missing or infinite values,
+    naming the input, their number and the first row.
+    """
+    require_same_rows(func, **inputs)
+    vectors = [np.asarray(x, dtype=float).ravel() for x in inputs.values()]
+    if len({len(v) for v in vectors}) > 1:
+        sizes = ", ".join(f"{name} has {len(v)}" for name, v in zip(inputs, vectors))
+        raise ValueError(f"{func}: the inputs must have the same number of rows; {sizes}")
+    for (name, x), v in zip(inputs.items(), vectors):
+        bad = np.flatnonzero(~np.isfinite(v))
+        if bad.size:
+            row = x.index[bad[0]] if isinstance(x, (pd.Series, pd.DataFrame)) else bad[0]
+            if isinstance(row, pd.Timestamp):
+                row = row.date()
+            raise ValueError(
+                f"{func}: {name} has {bad.size} missing or infinite value(s), the first in "
+                f"row {row}. Drop those periods from every input."
+            )
+    return vectors
+
+
 @dataclass(frozen=True)
 class _CoercedData:
     """Standardized output of :func:`coerce_array_or_frame`.

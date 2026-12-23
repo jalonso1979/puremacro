@@ -438,6 +438,21 @@ which a result was wrong and the condition under which it stands.
   reject too often. One-step results do not change.
 - `model_confidence_set` and `rank_weight` raise when a loss, forecast or
   realized value is missing, instead of keeping every model or ranking it last.
+- `combine_forecasts`, `nowcast.inverse_mse`, `nowcast.bates_granger` and
+  `forecast.model_confidence_set` give the same weights and the same set in any
+  unit. With variance forecasts of decimal returns, Bates-Granger weights were
+  pulled toward equal weights and models that should be rejected stayed in the
+  set.
+- `diebold_mariano`, `giacomini_white` and `klic_amisano_giacomini` raise when
+  two dated inputs do not cover the same dates, and when a value is missing. The
+  scoring rules, the forecast combinations and `forecast_penalized` check the
+  dates too. Rows were paired by position without a message.
+- `forecast.crps_gaussian` scores a forecast with zero standard deviation with
+  its absolute error; it gave zero, a perfect score. A negative standard
+  deviation raises.
+- `forecast_penalized` lists the selected predictors by their standardized
+  coefficients. The list was empty for growth rates in decimals explained by
+  variables in thousands, although the forecast was right.
 - `bai_perron`, `bai_perron_regression` and `bai_perron_breaks` use the
   published sequential critical values and respect `alpha` (0.10, 0.05, 0.025 or
   0.01), so they find fewer spurious breaks. They warn when the residuals are
@@ -486,12 +501,28 @@ which a result was wrong and the condition under which it stands.
   surprises too small. Missing announcement dates raise.
 - `fetch_realized_vol` returns annual units at both frequencies. Earlier values
   were too large by about 4.6 times (monthly) and 8 times (quarterly).
+- `garch_midas` finds the maximum of the likelihood in any unit of the returns
+  and of the driver: it works on standardized data and starts from positive and
+  negative values of `theta`. Missing or infinite values and a constant driver
+  raise. `bekk_fit` standardizes its series as well; with decimal returns it
+  stopped near its starting values.
+- Tables and summaries of `garch_midas`, `beta_midas` and `u_midas` show small
+  coefficients instead of 0.0000.
 - `fit_stochastic_dsa_from_data` warns when it scales down an estimated VAR and
   no longer treats rows on either side of missing data as consecutive.
   `spillover_index` reports missing rows and failed windows.
 
+**Data loaders and pandas versions**
+
+- `load_macro_quarterly`, the quarterly state and industry fetchers and
+  `consensus_disagreement` work with pandas 2.0 and 2.1, which the package
+  accepts. They used frequency names that exist only from pandas 2.2 on.
+
 **Documentation**
 
+- `load_macro_quarterly` describes its columns: `gdp_growth_annualized` is the
+  growth of real GDP, not inflation as the text said, and the table has no price
+  series. For prices use `load_macro_monthly`.
 - The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show calls that run: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13` (the tables named a removed argument order and `unit_root`, `sa.stl_sa` and `sa.x11_sa`, which do not exist).
 - The `vfi.Model` deprecation warning, docstring, `dp` guides and notebook 21 no longer say the class will be removed in 6.0; it is still present and still deprecated in favour of `puremacro.dp`. The warning text changed accordingly.
 
@@ -510,22 +541,6 @@ appear only under Fixed have no such switch.
 - **`mdd_se` and Laplace values**: the earlier figures are `mdd_se_iid` and
   `laplace_mdd(res.log_post_mode, res.mode_hessian_inv)`.
 - **`.mod` files without shock variances**: the `stoch_simul` command uses zero
-- `garch_midas` finds the maximum of the likelihood in any unit of the returns
-  and of the driver: it works on standardized data and starts from positive and
-**Data loaders and pandas versions**
-
-- `load_macro_quarterly`, the quarterly state and industry fetchers and
-  `consensus_disagreement` work with pandas 2.0 and 2.1, which the package
-  accepts. They used frequency names that exist only from pandas 2.2 on.
-
-  negative values of `theta`. Missing or infinite values and a constant driver
-  raise. `bekk_fit` standardizes its series as well; with decimal returns it
-- `load_macro_quarterly` describes its columns: `gdp_growth_annualized` is the
-  growth of real GDP, not inflation as the text said, and the table has no price
-  series. For prices use `load_macro_monthly`.
-  stopped near its starting values.
-- Tables and summaries of `garch_midas`, `beta_midas` and `u_midas` show small
-  coefficients instead of 0.0000.
   variances with a warning, as Dynare does, and `calib_smoother` and
   `shock_decomposition` stop with an explanation. In Python, first-order
   responses still use a unit innovation, and other uses warn, including
@@ -571,6 +586,13 @@ appear only under Fixed have no such switch.
   for the previous numbers, and `allow_index_gaps=True` to count rows instead of
   periods.
 - **Multi-step forecast tests**: pass `kernel='bartlett'` for the old weights.
+- **Threshold models**: pass `criterion='rss'` to `tvar_fit` or `tvecm_fit` for
+  the earlier rule, and `delay=d + 1` to `tvecm_fit` for the threshold variable
+  that `delay=d` used.
+- **`ridge` in `nowcast.bates_granger`** is a fraction of the mean squared error
+  of the forecasts. For the old meaning divide your value by that mean.
+- **Forecast comparisons with labels**: inputs whose dates differ raise. Pass
+  arrays to pair them by position.
 - **Portfolio units and cash**: `periods_per_year` is read from the dates, with
   a warning when it is not 12 and an error for several observations per day, and
   a covariance passed with returns is per period. Pass `periods_per_year=12`
@@ -595,9 +617,6 @@ appear only under Fixed have no such switch.
 - Smoother results have `smoothed_variables` and `updated_variables`, every
   model variable at its own date, and `terminal_state`, the `x0` of a
   conditional forecast. `states` keeps the state that enters each period.
-- **Threshold models**: pass `criterion='rss'` to `tvar_fit` or `tvecm_fit` for
-  the earlier rule, and `delay=d + 1` to `tvecm_fit` for the threshold variable
-  that `delay=d` used.
 - `policy_eq` takes an equation tag or row number, also in `ramsey_model` and
   `LinearModel.ramsey_policy`. `MSDSGEResult.determinacy` says whether a
   Markov-switching solution is the only stable one in mean square.

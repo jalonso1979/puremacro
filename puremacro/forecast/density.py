@@ -19,6 +19,8 @@ from typing import Callable, Sequence
 import numpy as np
 from scipy.stats import norm, kstest, t as t_dist
 
+from .._combination import inverse_mse_weights, minimum_variance_weights
+from .._data_helpers import complete_vectors, require_same_rows
 from ._lrv import forecast_long_run_variance
 
 
@@ -45,15 +47,22 @@ def crps_gaussian(y: np.ndarray, mu: np.ndarray, sigma: np.ndarray) -> np.ndarra
 
     CRPS_t = sigma_t * [ z (2 Phi(z) - 1) + 2 phi(z) - 1/sqrt(pi) ]
     where z = (y_t - mu_t) / sigma_t. Returns the per-t array; the mean
-    is the usual scalar score.
+    is the usual scalar score. A forecast with sigma_t = 0 is a point, whose
+    score is |y_t - mu_t|. A missing value gives a missing score in its period.
+    Series with different dates raise ``ValueError``.
     """
+    require_same_rows("crps_gaussian", y=y, mu=mu, sigma=sigma)
     y = np.asarray(y, dtype=float).ravel()
     mu = np.asarray(mu, dtype=float).ravel()
     sigma = np.asarray(sigma, dtype=float).ravel()
-    z = (y - mu) / np.maximum(sigma, 1e-12)
-    return sigma * (z * (2 * norm.cdf(z) - 1.0)
-                    + 2 * norm.pdf(z)
-                    - 1.0 / np.sqrt(np.pi))
+    if np.any(sigma < 0.0):
+        raise ValueError("crps_gaussian: sigma must not be negative")
+    point = sigma == 0.0
+    z = (y - mu) / np.where(point, 1.0, sigma)
+    score = sigma * (z * (2 * norm.cdf(z) - 1.0)
+                     + 2 * norm.pdf(z)
+                     - 1.0 / np.sqrt(np.pi))
+    return np.where(point, np.abs(y - mu), score)
 
 
 def crps_ensemble(y: np.ndarray, samples: np.ndarray) -> np.ndarray:
@@ -62,6 +71,7 @@ def crps_ensemble(y: np.ndarray, samples: np.ndarray) -> np.ndarray:
     samples : (T, M) — M draws from the predictive at each t.
     Returns per-t CRPS.
     """
+    require_same_rows("crps_ensemble", y=y, samples=samples)
     y = np.asarray(y, dtype=float).ravel()
     s = np.asarray(samples, dtype=float)
     T, M = s.shape
@@ -86,8 +96,12 @@ def klic_amisano_giacomini(
     d_t = log f_1(y_t) - log f_2(y_t). The long-run variance gives equal weights
     to the first h - 1 autocovariances, as :func:`diebold_mariano` does and with
     the same fallback; ``kernel="bartlett"`` reproduces version 7.1.1 and earlier.
+    Both inputs refer to the same periods; different dates and missing values raise
+    ``ValueError``.
     """
-    d = np.asarray(log_lik_1, dtype=float) - np.asarray(log_lik_2, dtype=float)
+    ll_1, ll_2 = complete_vectors(
+        "klic_amisano_giacomini", log_lik_1=log_lik_1, log_lik_2=log_lik_2)
+    d = ll_1 - ll_2
     T = len(d)
     d_bar = float(np.mean(d))
     S, used = forecast_long_run_variance(
@@ -115,7 +129,8 @@ def combine_forecasts(
         * equal: w_k = 1/K
         * inv_mse: w_k proportional to 1 / MSE_k (computed from `errors`)
         * bates_granger: w = (e' Sigma^{-1} 1) / (1' Sigma^{-1} 1) where
-          Sigma is the sample covariance of the forecast errors.
+          Sigma is the sample covariance of the forecast errors plus
+          1e-10 times the mean of its diagonal, for collinear forecasts.
     errors : (T, K) array of forecast errors, required for inv_mse and
         bates_granger.
     rolling : if int, compute rolling weights: the weights applied to
@@ -132,7 +147,7 @@ def combine_forecasts(
         combined : (T,) — the combined forecast
         method   : echo
     """
-    forecasts = np.asarray(forecasts, dtype=float)
+    forecasts_in, forecasts = forecasts, np.asarray(forecasts, dtype=float)
     if forecasts.ndim != 2:
         raise ValueError("forecasts must be (T, K)")
     T, K = forecasts.shape
@@ -145,24 +160,16 @@ def combine_forecasts(
 
     if errors is None:
         raise ValueError(f"method={method!r} requires `errors`")
+    require_same_rows("combine_forecasts", forecasts=forecasts_in, errors=errors)
     err = np.asarray(errors, dtype=float)
     if err.shape != (T, K):
         raise ValueError(f"errors must have the same shape as forecasts {(T, K)}; got {err.shape}")
 
     def _weights(e: np.ndarray) -> np.ndarray:
         if method == "inv_mse":
-            mse = (e ** 2).mean(axis=0)
-            inv = 1.0 / np.maximum(mse, 1e-12)
-            return inv / inv.sum()
+            return inverse_mse_weights((e ** 2).mean(axis=0))
         if method == "bates_granger":
-            S = (e.T @ e) / e.shape[0]
-            try:
-                S_inv = np.linalg.inv(S + 1e-10 * np.eye(K))
-            except np.linalg.LinAlgError:
-                S_inv = np.linalg.pinv(S)
-            ones = np.ones(K)
-            w = S_inv @ ones
-            return w / (ones @ w)
+            return minimum_variance_weights(e, ridge=1e-10)
         raise ValueError(f"unknown method {method!r}")
 
     if rolling is None:

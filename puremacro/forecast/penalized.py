@@ -18,11 +18,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .._data_helpers import require_same_rows
+
 # For alpha == 0 there is no finite lambda that zeroes every coefficient, so
 # the ridge grid is anchored on the spectrum of the (weighted) design:
 # lambda_max = _RIDGE_LAMBDA_MAX_FACTOR * e_max, e_max the largest eigenvalue
 # of X'X/T, where the effective degrees of freedom are already below P/100.
 _RIDGE_LAMBDA_MAX_FACTOR = 10.0
+
+# A predictor counts as selected when its coefficient on standardized data (target
+# and predictors in standard deviations) exceeds this in absolute value.
+_SELECTED = 1e-5
 
 
 @dataclass(frozen=True)
@@ -34,7 +40,9 @@ class PenalizedForecastResult:
     forecast : float
         Out-of-sample forecast value for y_{T+h}.
     selected_features : list of str
-        Features with non-zero estimated coefficients.
+        Features kept by the penalty: those whose coefficient on standardized
+        data exceeds 1e-5 in absolute value, the count the BIC uses. The list
+        does not depend on the units of the target or of the predictors.
     coefficients : pd.Series
         Estimated coefficients for all candidate predictors.
     intercept : float
@@ -72,20 +80,26 @@ class PenalizedForecastResult:
             "-" * 72,
             "Top Selected Features & Coefficients:",
         ]
-        top = self.coefficients[self.coefficients.abs() > 1e-5].sort_values(key=abs, ascending=False).head(8)
+        top = self._selected_coefficients().sort_values(key=abs, ascending=False).head(8)
         if not top.empty:
             for feat, val in top.items():
-                lines.append(f"  {feat:<30s}: {val:+8.4f}")
+                number = f"{val:+8.4f}" if abs(val) >= 1e-3 else f"{val:+.3e}"
+                lines.append(f"  {feat:<30s}: {number}")
         else:
             lines.append("  (All candidate features penalized to zero)")
         return "\n".join(lines)
+
+    def _selected_coefficients(self) -> pd.Series:
+        """Coefficients, in original units, of the selected features."""
+        keep = np.isin(self.coefficients.index.to_numpy(), np.asarray(self.selected_features, dtype=object))
+        return self.coefficients[keep]
 
     def to_frame(self) -> pd.DataFrame:
         """Coefficient table: every candidate with its (un-standardised)
         coefficient and whether it survived the penalty."""
         return pd.DataFrame(
             {
-                "coef": np.round(self.coefficients.to_numpy(dtype=float), 6),
+                "coef": self.coefficients.to_numpy(dtype=float),
                 "selected": [f in self.selected_features for f in self.coefficients.index],
             },
             index=pd.Index([str(i) for i in self.coefficients.index], name="feature"),
@@ -114,7 +128,7 @@ class PenalizedForecastResult:
             fig, ax = plt.subplots(figsize=(6.5, 3.8))
         else:
             fig = ax.figure
-        sel = self.coefficients[self.coefficients.abs() > 1e-5].sort_values(key=abs)
+        sel = self._selected_coefficients().sort_values(key=abs)
         if not sel.empty:
             ax.barh([str(i) for i in sel.index], sel.to_numpy(dtype=float), color="#1f77b4")
             ax.axvline(0.0, color="grey", lw=0.6)
@@ -241,7 +255,9 @@ def forecast_penalized(
     X_panel : DataFrame or ndarray of shape (T, P)
         High-dimensional matrix of macroeconomic predictors at time t.
     y_target : Series or ndarray of shape (T,)
-        Target variable to forecast (e.g. GDP growth, inflation).
+        Target variable to forecast (e.g. GDP growth, inflation), for the same
+        periods as ``X_panel``. Labelled inputs with different dates raise
+        ``ValueError``.
     horizon : int, default 1
         Direct forecast horizon h. The model aligns y_{t+h} on X_t.
     alpha : float, default 0.5
@@ -275,6 +291,7 @@ def forecast_penalized(
         raise ValueError(f"lambda_min_ratio must be in (0, 1]; got {lambda_min_ratio!r}")
     alpha = float(alpha)
 
+    require_same_rows("forecast_penalized", X_panel=X_panel, y_target=y_target)
     if isinstance(X_panel, pd.DataFrame):
         feat_names = list(X_panel.columns)
         X_mat = X_panel.to_numpy(dtype=float)
@@ -320,13 +337,14 @@ def forecast_penalized(
     # 2. Standardize X_train
     x_mean = X_train.mean(axis=0)
     x_std = X_train.std(axis=0)
-    x_std[x_std == 0.0] = 1.0
+    x_std[x_std <= 1e-12 * np.abs(X_train).max(axis=0)] = 1.0   # constant up to rounding
     X_norm = (X_train - x_mean) / x_std
 
     # 2b. Standardize the target so elastic-net and adaptive weights are
     # scale-equivariant in the units of y_target.
     y_scale = float(np.std(y_train))
-    if not y_scale > 0.0:
+    y_varies = y_scale > 1e-12 * float(np.max(np.abs(y_train)))
+    if not y_varies:
         y_scale = 1.0
     y_scaled = y_train / y_scale
 
@@ -363,16 +381,16 @@ def forecast_penalized(
         fits = []
         for lam in lambda_grid:
             b0, b = _fit_coordinate_descent(X_norm, y_scaled, lam, alpha, weights)
-            fits.append((b0, b, float(np.sum(np.abs(b) > 1e-5))))
+            fits.append((b0, b, float(np.sum(np.abs(b) > _SELECTED))))
     else:
         fits = _ridge_path(X_norm, y_scaled, lambda_grid, weights)
 
     for lam, (b0, b, df_coef) in zip(lambda_grid, fits):
         fitted = b0 + X_norm @ b
-        mse = float(np.mean((y_scaled - fitted) ** 2)) * y_scale ** 2
+        mse = max(1e-12, float(np.mean((y_scaled - fitted) ** 2))) * y_scale ** 2
         df_model = df_coef + 1.0
         # BIC formula: T * log(MSE) + df * log(T)
-        bic = T_eff * np.log(max(1e-12, mse)) + df_model * np.log(T_eff)
+        bic = T_eff * np.log(mse) + df_model * np.log(T_eff)
         bic_dict[float(lam)] = bic
 
         if bic < best_bic:
@@ -392,10 +410,10 @@ def forecast_penalized(
     y_fit = b0_orig + X_train @ beta_orig
     ss_tot = np.sum((y_train - np.mean(y_train)) ** 2)
     ss_res = np.sum((y_train - y_fit) ** 2)
-    r2 = 1.0 - (ss_res / (ss_tot + 1e-12)) if ss_tot > 0 else 0.0
+    r2 = 1.0 - ss_res / ss_tot if y_varies else 0.0
 
     s_coef = pd.Series(beta_orig, index=feat_names)
-    selected = list(s_coef[s_coef.abs() > 1e-5].index)
+    selected = [name for name, b in zip(feat_names, best_b) if abs(b) > _SELECTED]
 
     return PenalizedForecastResult(
         forecast=y_forecast,

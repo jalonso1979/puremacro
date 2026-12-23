@@ -83,14 +83,14 @@ $\lambda$ se elige minimizando el criterio de información bayesiano sobre la mu
 
 $$\text{BIC}(\lambda) = T_{\text{eff}} \log \text{MSE}(\lambda) + \text{df}(\lambda) \log T_{\text{eff}}$$
 
-sobre `n_lambdas` puntos espaciados geométricamente entre $\lambda_{\max}$ y $\lambda_{\max} \cdot$ `lambda_min_ratio`. Para `alpha > 0`, $\lambda_{\max}$ es la forma cerrada habitual — la penalización más pequeña que anula todos los coeficientes, $\max_j |x_j'(y - \bar y)| / (T \alpha w_j)$ — y $\text{df}$ cuenta los coeficientes distintos de cero más uno.
+sobre `n_lambdas` puntos espaciados geométricamente entre $\lambda_{\max}$ y $\lambda_{\max} \cdot$ `lambda_min_ratio`. Para `alpha > 0`, $\lambda_{\max}$ es la forma cerrada habitual — la penalización más pequeña que anula todos los coeficientes, $\max_j |x_j'(y - \bar y)| / (T \alpha w_j)$ con $y$ en desviaciones estándar — y $\text{df}$ cuenta los coeficientes estandarizados mayores que `1e-5` en valor absoluto, más uno. `selected_features` contiene esos mismos predictores, de modo que ni la cuenta ni la lista dependen de las unidades de los datos.
 
-**Ridge (`alpha=0`) sigue una trayectoria distinta.** Ningún $\lambda$ finito anula un coeficiente de Ridge, de modo que la rejilla se ancla en el espectro del diseño ponderado: con $e_{\max}$ el mayor autovalor de $X'X/T$ (para $X W^{-1/2}$), $\lambda_{\max} = 10\, e_{\max}$ — donde toda dirección de $X$ se contrae al menos por un factor 11 — y el `lambda_min_ratio` por defecto sitúa $\lambda_{\min}$ en $0{,}01\, e_{\max}$, donde la dirección principal se contrae un 1 %. La trayectoria se resuelve en forma cerrada a partir de una SVD y los grados de libertad del BIC son la traza de la matriz sombrero, $\sum_j d_j^2 / (d_j^2 + T\lambda)$ más uno. En el panel del ejemplo, `alpha=0.0, adaptive=False` alcanza un $R^2$ de 0,967 frente a 0,968 de MCO (en el extremo inferior de la rejilla, pues con $T = 159 \gg P = 30$ el BIC no tiene motivo para contraer) y `alpha=0.0, adaptive=True` encuentra un óptimo interior en $\lambda^* = 2{,}03$ con $R^2 = 0{,}964$. Ridge nunca selecciona: `selected_features` incluye los $P$ nombres.
+**Ridge (`alpha=0`) sigue una trayectoria distinta.** Ningún $\lambda$ finito anula un coeficiente de Ridge, de modo que la rejilla se ancla en el espectro del diseño ponderado: con $e_{\max}$ el mayor autovalor de $X'X/T$ (para $X W^{-1/2}$), $\lambda_{\max} = 10\, e_{\max}$ — donde toda dirección de $X$ se contrae al menos por un factor 11 — y el `lambda_min_ratio` por defecto sitúa $\lambda_{\min}$ en $0{,}01\, e_{\max}$, donde la dirección principal se contrae un 1 %. La trayectoria se resuelve en forma cerrada a partir de una SVD y los grados de libertad del BIC son la traza de la matriz sombrero, $\sum_j d_j^2 / (d_j^2 + T\lambda)$ más uno. En el panel del ejemplo, `alpha=0.0, adaptive=False` alcanza un $R^2$ de 0,967 frente a 0,968 de MCO (en el extremo inferior de la rejilla, pues con $T = 159 \gg P = 30$ el BIC no tiene motivo para contraer) y `alpha=0.0, adaptive=True` encuentra un óptimo interior en $\lambda^* = 1{,}94$ con $R^2 = 0{,}964$. Ridge nunca selecciona: `selected_features` incluye los $P$ nombres.
 
 **No hay validación cruzada en esta función ni en ningún lugar de `puremacro.forecast`**: ni *k-fold*, ni origen rodante, ni bloques temporales. $\lambda$ se elige para ajustar bien la muestra de estimación, no para pronosticar bien. Dos consecuencias:
 
-- `optimal_lambda` no es comparable entre configuraciones: la rejilla depende de $\alpha$ y de los pesos adaptativos ($\lambda_{\max}$ es 1,57 con `alpha=1.0, adaptive=False` y 73,55 con `adaptive=True` en el ejemplo).
-- Compruebe que el $\lambda$ elegido es interior. Con `alpha=0.02, adaptive=True` la rejilla por defecto se queda en $\lambda_{\min} = 3{,}68$ (11 predictores, $R^2 = 0{,}956$); `lambda_min_ratio=1e-5` desplaza el óptimo al interior en $\lambda^* = 2{,}29$ (13 predictores, $R^2 = 0{,}961$) y `n_lambdas=60` lo refina a $\lambda^* = 1{,}01$ (16 predictores, $R^2 = 0{,}966$).
+- `optimal_lambda` no es comparable entre configuraciones: la rejilla depende de $\alpha$ y de los pesos adaptativos ($\lambda_{\max}$ es 0,62 con `alpha=1.0, adaptive=False` y 27,75 con `adaptive=True` en el ejemplo).
+- Compruebe que el $\lambda$ elegido es interior. Con `alpha=0.02, adaptive=False` la rejilla por defecto se queda en $\lambda_{\min} = 0{,}031$; `lambda_min_ratio=1e-4` desplaza el óptimo al interior, en $\lambda^* = 0{,}026$.
 
 ```python
 edges = (res.bic_path.index[0], res.bic_path.index[-1])
@@ -109,7 +109,7 @@ Con `horizon=h` se estima $y_{t+h} = \beta_0 + x_t'\beta$ sobre las filas $t = 0
 
 ## 5. Estandarización y lectura de los coeficientes
 
-Los predictores se estandarizan con la media y la desviación típica poblacional (`ddof=0`) de las **filas de entrenamiento**; una columna constante recibe coeficiente exactamente `0.0`. La variable objetivo no se estandariza. Los coeficientes devueltos están **des-estandarizados**: `res.coefficients["x"]` es el efecto de una unidad de `x` en sus propias unidades, directamente utilizable en `res.intercept + X_row @ res.coefficients`. Para ordenar por importancia multiplique por la desviación típica de cada predictor.
+Los predictores se estandarizan con la media y la desviación típica poblacional (`ddof=0`) de las **filas de entrenamiento**; una columna constante recibe coeficiente exactamente `0.0`. La variable objetivo se divide entre su propia desviación estándar en esas filas, de modo que sus unidades no cambian ni $\lambda$ ni los predictores seleccionados. Los coeficientes devueltos están **des-estandarizados**: `res.coefficients["x"]` es el efecto de una unidad de `x` en sus propias unidades, directamente utilizable en `res.intercept + X_row @ res.coefficients`. Para ordenar por importancia multiplique por la desviación típica de cada predictor.
 
 ---
 
@@ -124,7 +124,7 @@ No hay errores estándar ni intervalos: la inferencia tras la selección penaliz
 ## 7. Cinco advertencias
 
 - **Los valores ausentes producen un error.** No hay `dropna`, ni máscara, ni filtro de casos completos: un NaN o un infinito en cualquier lugar de `X_panel` o `y_target` lanza `ValueError` con el número de valores problemáticos. Elimine o interpole antes de llamar.
-- **La alineación es posicional; el índice se ignora.** Desplazar el índice de `y_target` no cambia nada. Longitudes distintas lanzan `ValueError: y_target has 155 rows but X_panel has 160; alignment is positional`.
+- **Las filas se emparejan por posición, nunca por unión de índices.** Si las dos entradas tienen etiquetas y sus fechas difieren, la llamada lanza `ValueError`; reúnalas antes en una sola tabla. Los arreglos no tienen fechas: alinéelos usted. Longitudes distintas lanzan `ValueError: y_target has 155 rows but X_panel has 160; alignment is positional`.
 - **`T - horizon` debe ser al menos 10**; por debajo lanza `ValueError`.
 - **`in_sample_r2` es un diagnóstico del ajuste, no del pronóstico.** Con $P > T$ llega a 1,0 por interpolación.
 - **`horizon` no se valida**; `alpha`, `n_lambdas` y `lambda_min_ratio` sí: `alpha=2.0`, que antes se ejecutaba, ahora lanza `ValueError`.

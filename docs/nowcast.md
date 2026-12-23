@@ -416,11 +416,12 @@ model_confidence_set(forecasts, realised, alpha=0.10)   # adds "kept": int
 |---|---|---|
 | `equal_weight` | 1/M | ignores `realised`; the benchmark that is hard to beat |
 | `inverse_mse` | ∝ 1 / MSE_m | |
-| `bates_granger` | min-variance, `ridge=1e-10` | unconstrained — weights can go negative |
+| `bates_granger` | min-variance, `ridge=1e-10` of the mean squared error | unconstrained — weights can go negative |
 | `rank_weight` | ∝ 1 / rank(MSE_m) | Stock-Watson-style trimming, insensitive to MSE magnitude |
 | `model_confidence_set` | equal over `MSE_m ≤ (1+alpha)·min MSE` | a threshold filter, *not* the Hansen-Lunde-Nason test |
 
-`ridge` and `alpha` are keyword-only. On a 200-period, four-forecaster horse
+The weights do not depend on the units of the data. `forecasts` and `realised`
+with different dates raise `ValueError`. `ridge` and `alpha` are keyword-only. On a 200-period, four-forecaster horse
 race with error scales 0.2, 0.5, 0.9 and 2.5, `inverse_mse` returned weights
 (0.813, 0.138, 0.042, 0.007) and `bates_granger` returned
 (0.842, 0.131, 0.027, **−0.001**). The negative weight is the estimator
