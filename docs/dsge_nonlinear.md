@@ -117,6 +117,11 @@ There are three migration details to preserve:
   its existing shock-covariance behavior; use its `shock_cov=` argument when
   changing that covariance explicitly.
 
+Assignments run once and in file order, as in Dynare: after
+`beta=0.99; rho=beta^10; beta=0.5;`, `rho` keeps the value computed from 0.99.
+A parameter used before it has a value, or one whose expression cannot be
+evaluated, raises a `UserWarning` that names it.
+
 Calibrate every parameter and override only declared names. An override does
 not re-run dependent top-level assignments: if the source contains
 `r=0.04; beta=1/(1+r);`, overriding `r` alone leaves the calibrated `beta`
@@ -425,7 +430,7 @@ setup reuses the last successful path.
 | Complementarity tags | Native `mcp` with `'direct'` or `'krylov'`; simple variable/parameter bound expressions |
 | Full Dynare algorithm IDs | Values other than `stack_solve_algo=0` are rejected; no numerical-equivalence claim |
 | `tolx`, `lmmcp`, solver/homotopy option families | Outside the ordered subset; use supported native Python controls |
-| Parameter changes between experiments | Top-level reassignments between commands update the active calibration, or create separate specifications with `params=` |
+| Parameter changes between experiments | Top-level reassignments between commands update the active calibration. Parameters and shock variances computed from the reassigned one are recomputed too, with a `UserWarning` unless the file states them again before the next command, because Dynare would keep their earlier values. Or create separate specifications with `params=` |
 | Historical date calendars | Unindexed, `x(0)`, and `x(-k)` lag boundary assignments mapped to declared/auxiliary lags |
 | `varexo_det`, trend/regime/estimation declarations | May be parsed or reported, but are not executed by this ordered route |
 | Expectation-error, learned-shock and calendar commands | Not implemented by this ordered route |

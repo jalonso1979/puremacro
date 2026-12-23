@@ -615,13 +615,13 @@ class TestPfeiferSW07AdversarialParity:
         assert res.max_dev_ghu <= 1e-12
 
     def test_sw07_second_order_folded_and_scrambled_parity(self, sw07_solutions, tmp_path: Path):
-        """Solve SW07 order 2, fold ghxx from 225 to 120 cols, scramble order_var, assert parity."""
+        """Solve SW07 order 2, fold ghxx from 400 to 210 cols, scramble order_var, assert parity."""
         dr2 = sw07_solutions["dr2"]
-        n_v, n_x = 40, 15
+        n_v, n_x = 40, 20  # Dynare 7.2: "Number of state variables: 20"
 
         # Fold ghxx
         folded_cols = [i * n_x + j for i in range(n_x) for j in range(i, n_x)]
-        assert len(folded_cols) == 120
+        assert len(folded_cols) == 210
         ghxx_folded = dr2.ghxx.to_numpy()[:, folded_cols]
 
         rng = np.random.default_rng(909)

@@ -106,7 +106,7 @@ ssm = make_state_space_from_varobs(model, ["y"])
 print(ssm.T.shape, ssm.R.shape, ssm.Z.shape, ssm.d)
 ```
 
-El error de medida es **cero** por defecto, como en Dynare. Pasa `measurement_error={"y": 0.01}` para una desviación típica, o `ridge=` para puro acondicionamiento numérico. Si las observables no pueden generarse con las perturbaciones que el modelo tiene, eso se comunica como el error de especificación que es, antes de muestrear, y no como un mal punto de partida.
+El error de medida es **cero** por defecto, como en Dynare. Un archivo `.mod` puede calibrarlo: `var y; stderr 0.01;` en el bloque `shocks;`, para una endógena observada `y`, fija su desviación típica, y `smoother()`, `forecast()`, `shock_decomposition()`, `estimate()` e `identification()` la usan. Pasa `measurement_error={"y": 0.01}` para fijarla o sustituirla desde Python, `measurement_error={}` para ignorar los valores del archivo, o `ridge=` para puro acondicionamiento numérico. Si las observables no pueden generarse con las perturbaciones que el modelo tiene, eso se comunica como el error de especificación que es, antes de muestrear, y no como un mal punto de partida.
 
 ## Suavizado y predicción con parámetros calibrados
 

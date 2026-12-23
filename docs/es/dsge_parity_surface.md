@@ -57,6 +57,10 @@ Puremacro divide el intervalo de integración en paneles y aplica a cada uno una
    Filtro ideal de paso de banda que preserva oscilaciones entre periodicidades $p_{high} = 2\pi/\omega_{low}$ y $p_{low} = 2\pi/\omega_{high}$ (por ejemplo, $[6, 32]$ trimestres para ciclos económicos):
    $$|\Phi_{BP}(\omega)|^2 = \begin{cases} 1 & \text{si } \omega_{low} \le \omega \le \omega_{high} \\ 0 & \text{en otro caso} \end{cases}$$
 
+Con un filtro, la fila `Infinity` de la descomposición de varianza reparte la varianza filtrada, igual que en Dynare, y las medias reportadas son cero. Los horizontes finitos siguen siendo la descomposición del error de pronóstico de la variable sin filtrar (la `conditional_variance_decomposition` de Dynare).
+
+Estas integrales solo existen a primer orden. Con `order=2` u `order=3`, `stoch_simul` aplica el filtro a las series simuladas: indique `periods > 0`, y `theoretical_moments` será `None`. Sin `periods` se lanza `NotImplementedError`, en el mismo caso en que Dynare se detiene con «Theoretical filtered moments not implemented above 1st order». Un modelo lineal tiene los mismos momentos a cualquier orden y no se rechaza.
+
 ### 2.2 Filtro HP uniselectivo causal de Kalman
 
 Dado que el filtro HP estándar de dos lados utiliza información futura y no puede aplicarse en tiempo real de forma causal, el **filtro HP uniselectivo** (`one_sided_hp_filter`) resuelve recursivamente el modelo de espacio de estados:

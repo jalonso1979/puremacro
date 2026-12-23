@@ -98,6 +98,7 @@ from __future__ import annotations
 
 from puremacro._quality import SolutionQuality
 
+import copy
 import dataclasses
 import warnings
 from dataclasses import dataclass
@@ -120,7 +121,16 @@ from puremacro.dsge._results import (
     OSRResult,
     DynareCommandResults,
 )
-from puremacro.dsge._moments import _ordered_impulses, conditional_fevd, first_order_moments
+from puremacro.dsge._moments import (
+    _ordered_impulses,
+    check_moment_options,
+    conditional_fevd,
+    filter_label,
+    filtered_variance_contributions,
+    first_order_moments,
+    roundoff_variance_floor,
+    simulated_moments,
+)
 from puremacro.dsge._qz import UNIT_ROOT_TOL, solver_threshold
 
 __all__ = [
@@ -201,6 +211,74 @@ class _Vec:
         return f"<{self._what}s {body}>"
 
 
+def _mapped_sigmas(
+    sigma: Mapping[str, float], shocks: Sequence[str], others: Sequence[float] | np.ndarray,
+) -> np.ndarray:
+    """Standard deviations by shock: ``sigma`` where it names one, else ``others``."""
+    unknown = [str(name) for name in sigma if name not in shocks]
+    if unknown:
+        raise ModelError(f"sigma= names {unknown}, which are not shocks of this model: {list(shocks)}")
+    return np.array([float(sigma.get(s, other)) for s, other in zip(shocks, others)])
+
+
+class _ResolvedSizes(dict):
+    """Sizes of every shock that a public method already resolved from ``sigma``."""
+
+
+def _warn_undeclared_variance(what: str, shocks: Sequence[str], *, stacklevel: int = 3) -> None:
+    warnings.warn(
+        f"{what}: the model declares no variance for its shocks {list(shocks)}, so each "
+        "innovation is given a standard deviation of 1 (100 percent for a shock in logs). "
+        "Second-order terms, means and moments rest on that arbitrary size. Declare it in a "
+        "shocks; block or with shock_cov= (np.eye(n) for unit variances without this "
+        "warning), or pass sigma=.",
+        UserWarning,
+        stacklevel=stacklevel,
+    )
+
+
+# Dynare's default solve_tolf, eps^(1/3): beyond it an analytical steady state
+# is an error there, not rounding in a typed constant.
+_DECLARED_STEADY_TOL = float(np.finfo(float).eps) ** (1.0 / 3.0)
+
+
+def _warn_rejected_steady_state(
+    values: Mapping[str, float],
+    residuals: np.ndarray,
+    equation_names: Sequence[str],
+    unassigned: Sequence[str] = (),
+    *,
+    stacklevel: int = 3,
+) -> dict[str, Any] | None:
+    """Warn that a ``steady_state_model`` block is not a steady state of the model.
+
+    ``residuals`` come from ``_steady_violation``, which discounts rounding in
+    large levels. Returns what was rejected, or ``None`` when they are within
+    Dynare's tolerance.
+    """
+    size = np.where(np.isfinite(residuals), np.abs(residuals), np.inf)
+    if not size.size or float(np.max(size)) <= _DECLARED_STEADY_TOL:
+        return None
+    worst = int(np.argmax(size))
+    shown = ", ".join(f"{k}={float(v):.6g}" for k, v in list(values.items())[:8])
+    warnings.warn(
+        "The steady_state_model block does not solve the model: equation "
+        f"{equation_names[worst]!r} is off by {float(size[worst]):.3g} at its values ({shown}"
+        + (", ..." if len(values) > 8 else "") + "). "
+        + (f"It assigns no value to {list(unassigned)}, taken as 0. " if unassigned else "")
+        + "Dynare stops here. The steady state is found numerically instead, starting from "
+        "those values: check the block, because a model with several steady states can end at "
+        "another one.",
+        UserWarning,
+        stacklevel=stacklevel + 1,
+    )
+    return {
+        "values": {str(k): float(v) for k, v in values.items()},
+        "max_residual": float(size[worst]),
+        "worst_equation": equation_names[worst],
+    }
+
+
 @dataclass(frozen=True)
 class LinearModel(SolutionQuality):
     """A solved first-order approximation of a nonlinear model.
@@ -276,6 +354,10 @@ class LinearModel(SolutionQuality):
     _mod_options: dict | None = None
     _equation_tags: tuple | None = None
     anticipated_shocks: dict | None = None
+    # Calibrated measurement-error standard deviations of the observables
+    # (``var y; stderr s;`` for an observed y), the default wherever
+    # ``measurement_error=`` is accepted.
+    _measurement_error: dict | None = None
 
     def __post_init__(self):
         if self.timing not in ("klein", "dynare"):
@@ -341,7 +423,10 @@ class LinearModel(SolutionQuality):
         block solver, ``structurally_singular``, ``fallback_from_block``,
         ``full_system_polish`` and the singularity diagnosis when there is
         one. ``None`` when the steady state was supplied (``steady_state=`` or
-        a ``steady_state_model`` block) rather than solved for.
+        a ``steady_state_model`` block) rather than solved for. When a
+        ``steady_state_model`` block was tried and does not solve the model,
+        ``rejected_steady_state_model`` keeps its values, its largest residual
+        and the equation concerned.
         """
         return getattr(self, "_steady_state_info", None)
 
@@ -645,20 +730,71 @@ class LinearModel(SolutionQuality):
 
     # -- shock covariance helpers --------------------------------------
 
-    def _shock_sd(self, sigma, *, missing: float = 1.0) -> np.ndarray:
+    def _shock_sd(self, sigma, *, missing: float | None = None) -> np.ndarray:
         """Innovation standard deviations implied by a ``sigma`` argument.
 
         ``None`` means the declared shock covariance (``shocks`` block of a
-        .mod file, or ``shock_cov=``) when there is one, else 1.0 per shock.
+        .mod file, or ``shock_cov=``) when there is one, else 1.0 per shock. A
+        mapping replaces the values it names; the other shocks get ``missing``,
+        by default the value they have without the mapping.
         """
         n_e = len(self.shocks)
-        if sigma is None:
+        if sigma is None or isinstance(sigma, Mapping):
+            declared = np.ones(n_e)
             if self._shock_cov is not None:
-                return np.sqrt(np.clip(np.diag(np.asarray(self._shock_cov, dtype=float)), 0.0, None))
-            return np.ones(n_e)
-        if isinstance(sigma, Mapping):
-            return np.array([float(sigma.get(s, missing)) for s in self.shocks])
+                declared = np.sqrt(np.clip(np.diag(np.asarray(self._shock_cov, dtype=float)), 0.0, None))
+            return declared if sigma is None else _mapped_sigmas(
+                sigma, self.shocks, declared if missing is None else np.full(n_e, missing),
+            )
         return np.full(n_e, float(sigma))
+
+    def _check_params(self, params: Mapping[str, float], where: str) -> None:
+        """Refuse parameter overrides the equations never read."""
+        from puremacro.dsge._parser import _check_parameter_names
+
+        known = set(self._params or {}) | set(getattr(getattr(self, "_dag", None), "parameters", ()))
+        _check_parameter_names(params, known, f"LinearModel.{where}")
+
+    def _warn_unit_variance(self, what: str, sigma: Any = None) -> bool:
+        """Warn when ``what`` rests on shock variances nobody declared.
+
+        Models built with :func:`build` have no place to declare them, so
+        their documented unit default is not remarked on.
+        """
+        undeclared = (
+            sigma is None and self._shock_cov is None and self.timing == "dynare"
+            and bool(self.shocks)
+        )
+        if undeclared:
+            _warn_undeclared_variance(what, self.shocks, stacklevel=4)
+        elif isinstance(sigma, Mapping) and self._shock_cov is None and self.timing == "dynare":
+            unnamed = [s for s in self.shocks if s not in sigma]
+            if unnamed and what != "simulate()":  # There, omitted shocks are 0.
+                _warn_undeclared_variance(what, unnamed, stacklevel=4)
+        self._warn_dropped_correlation(what, sigma, stacklevel=4)
+        return undeclared
+
+    def _warn_dropped_correlation(self, what: str, sigma: Any, *, stacklevel: int = 3) -> None:
+        """Warn when a ``sigma`` mapping replaces a covariance with correlations.
+
+        ``sigma=`` gives standard deviations of uncorrelated shocks.
+        """
+        if not isinstance(sigma, Mapping) or isinstance(sigma, _ResolvedSizes) or self._shock_cov is None:
+            return
+        cov = np.asarray(self._shock_cov, dtype=float)
+        size = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+        pairs = [
+            f"{self.shocks[i]} and {self.shocks[j]} ({cov[i, j] / (size[i] * size[j]):.3g})"
+            for i, j in zip(*np.nonzero(np.triu(cov, 1)))
+        ]
+        if pairs:
+            warnings.warn(
+                f"{what}: sigma= gives the standard deviations of uncorrelated shocks, so it drops "
+                f"the declared correlation of {', '.join(pairs)}. To change a size and keep the "
+                "correlation, give the full covariance with shock_cov= when loading or solving the model.",
+                UserWarning,
+                stacklevel=stacklevel + 1,
+            )
 
     def _shock_covariance(self, sigma) -> np.ndarray:
         """Innovation covariance matrix implied by ``sigma`` (full declared
@@ -773,7 +909,11 @@ class LinearModel(SolutionQuality):
         sigma : float | Mapping[str, float], optional
             Shock standard deviations. Default: the covariance declared in the
             .mod ``shocks`` block (or ``shock_cov=``) when present, else 1.0 for
-            each shock.
+            each shock (with a ``UserWarning`` for a ``build_dynare`` /
+            ``load_mod`` model, whose moments then have an arbitrary scale).
+            A mapping replaces only the values of the shocks it names. With
+            ``sigma`` the shocks are uncorrelated: a mapping that drops a
+            declared correlation says so in a ``UserWarning``.
         lags : int, default 5
             Number of autocorrelation lags to evaluate.
         fevd_horizons : Sequence[int | None], default (1, 4, 8, 16, 32, None)
@@ -782,8 +922,15 @@ class LinearModel(SolutionQuality):
         hp_filter : float, optional
             Hodrick-Prescott filter smoothing parameter lambda (e.g. 1600.0).
             Theoretical moments are evaluated via Gauss-Legendre quadrature.
+            Every moment is then the filtered variable's: the reported means
+            are zero, and the ``Infinity`` row of the variance decomposition
+            splits the filtered variance, as in Dynare. Its finite horizons
+            remain the forecast-error decomposition of the unfiltered variable
+            (Dynare's ``conditional_variance_decomposition``), for which a
+            two-sided filter has no counterpart.
         bandpass_filter : tuple of (float, float), optional
-            Baxter-King bandpass filter periodicities (low, high), e.g. (6, 32).
+            Baxter-King bandpass filter periodicities (low, high), e.g. (6, 32),
+            with the same conventions as ``hp_filter``.
         one_sided_hp_filter : bool or float, optional
             One-sided HP filter. Theoretical moments are incompatible and will raise ValueError.
         contemporaneous_correlation : bool, default True
@@ -822,6 +969,7 @@ class LinearModel(SolutionQuality):
             lags = int(ar)
 
         self._require_solution("theoretical_moments()")
+        self._warn_unit_variance("theoretical_moments()", sigma)
         sigma_u = self._shock_covariance(sigma)
         G, N = self.solution.G, self.solution.N
         M_x, M_u = self._reported_loadings()
@@ -831,10 +979,10 @@ class LinearModel(SolutionQuality):
             _noise_sd,
             _rule_error,
             compute_autocorr_matrices,
-            first_order_moments,
             spectral_moments,
         )
 
+        filtered_contributions = None
         if hp_filter is not None or bandpass_filter is not None:
             filter_type = "hp" if hp_filter is not None else "bandpass"
             hp_lambda = float(hp_filter) if hp_filter is not None else 1600.0
@@ -853,6 +1001,11 @@ class LinearModel(SolutionQuality):
                 filter_type=filter_type,
                 hp_lambda=hp_lambda,
                 bandpass=bp_tuple,
+            )
+            A, B, C, D = self._dynare_companion()
+            filtered_contributions = filtered_variance_contributions(
+                A, B, C, D, self._ordered_impulses(sigma),
+                filter_type=filter_type, hp_lambda=hp_lambda, bandpass=bp_tuple,
             )
         else:
             g_eigs = np.abs(scipy.linalg.eigvals(self.solution.G))
@@ -902,6 +1055,9 @@ class LinearModel(SolutionQuality):
             {"Mean": means, "Std.Dev.": stds, "Variance": variances},
             index=list(self.variables),
         )
+        label = filter_label(hp_filter, bandpass_filter)
+        if label:
+            df_moments.attrs["filter"] = label
 
         # Autocorrelations: diag(Gamma_k) / diag(Gamma_0)
         autocorr_cols = [f"Lag {k}" for k in range(1, lags + 1)]
@@ -911,8 +1067,9 @@ class LinearModel(SolutionQuality):
         for k, mat in enumerate(autocorr_matrices, start=1):
             df_autocorr[f"Lag {k}"] = np.diag(mat.to_numpy())
 
-        # Variance Decomposition
-        df_fevd = self.fevd(horizons=fevd_horizons, sigma=sigma)
+        # Variance decomposition: the asymptotic row decomposes the variance
+        # reported above, filtered or not.
+        df_fevd = self._fevd_table(fevd_horizons, sigma, filtered_contributions)
 
         return TheoreticalMomentsResult(
             moments=df_moments,
@@ -943,7 +1100,10 @@ class LinearModel(SolutionQuality):
             Evaluation horizons. None represents asymptotic infinity.
         sigma : float | Mapping[str, float], optional
             Shock standard deviations (default: declared shock covariance,
-            else 1.0).
+            else 1.0). A mapping replaces the values of the shocks it names and
+            leaves the others at their declared values; the innovations are
+            then taken as uncorrelated, with a ``UserWarning`` when that drops
+            a declared correlation.
 
         Returns
         -------
@@ -952,11 +1112,24 @@ class LinearModel(SolutionQuality):
             each shock. Rows with zero forecast-error variance are NaN.
         """
         self._require_solution("fevd()")
+        if len(self.shocks) > 1:
+            self._warn_unit_variance("fevd()", sigma)
+        return self._fevd_table(horizons, sigma)
+
+    def _fevd_table(
+        self,
+        horizons: Sequence[int | None],
+        sigma: float | Mapping[str, float] | None,
+        asymptotic: np.ndarray | None = None,
+    ) -> pd.DataFrame:
+        """:meth:`fevd`, optionally with given asymptotic contributions."""
         impulses = self._ordered_impulses(sigma)
         A, B, C, D = self._dynare_companion()
         table = conditional_fevd(
             A, B @ impulses, C, D @ impulses, np.ones(len(self.shocks)),
             list(horizons), list(self.variables), list(self.shocks),
+            asymptotic=asymptotic,
+            floor=roundoff_variance_floor(self, self.variables, self._shock_covariance(sigma)),
         )
         return table * 100.0
 
@@ -967,6 +1140,11 @@ class LinearModel(SolutionQuality):
     ):
         """Compute Forecast Error Variance Decomposition as a FEVDResult."""
         from .decomposition import compute_fevd
+        # Correlated shocks have no decomposition here unless sigma= names all
+        # of them: that call asks for the uncorrelated one.
+        complete = isinstance(sigma, Mapping) and set(self.shocks) <= set(sigma)
+        if len(self.shocks) > 1 and not complete:
+            self._warn_unit_variance("fevd_result()", sigma)
         return compute_fevd(self, horizons=horizons, sigma=sigma)
 
     def shock_decomposition(
@@ -977,6 +1155,7 @@ class LinearModel(SolutionQuality):
     ):
         """Compute Historical Shock Decomposition as a ShockDecompResult."""
         from .decomposition import compute_shock_decomposition
+        self._warn_unit_variance("shock_decomposition()", sigma)
         return compute_shock_decomposition(self, data, initial_state=initial_state, sigma=sigma)
 
     # -- estimation ----------------------------------------------------
@@ -1008,6 +1187,11 @@ class LinearModel(SolutionQuality):
             Parameter overrides held fixed during estimation, applied on top
             of the model's calibration. Every name must be a model parameter
             (``ValueError`` otherwise).
+        measurement_error : Mapping[str, float], optional
+            Fixed measurement-error standard deviations by observable. Defaults
+            to those the .mod file's ``shocks`` block calibrates for its
+            observables; pass ``{}`` for none. An estimated ``stderr`` of an
+            observable takes precedence.
         mode_compute : str, default 'lbfgs'
             See :mod:`puremacro.dsge.mode`.
         check_identification : bool | str, default False
@@ -1144,6 +1328,11 @@ class LinearModel(SolutionQuality):
                 f"{sorted(self._params or {})}."
             )
 
+        if measurement_error is None:
+            from .observation import declared_measurement_error
+
+            measurement_error = declared_measurement_error(self, obs)
+
         if check_identification:
             from .identification import identification as _identification
 
@@ -1209,6 +1398,11 @@ class LinearModel(SolutionQuality):
             and not ridge
         )
         template = self if (method != "nuts" or analytic_ok) else None
+        if template is not None and self._measurement_error and not measurement_error:
+            # measurement_error={} drops the error the file calibrates, and the
+            # analytic target reads it from the model.
+            template = copy.copy(self)
+            object.__setattr__(template, "_measurement_error", None)
 
         return estimate_dsge(
             frame,
@@ -1231,12 +1425,15 @@ class LinearModel(SolutionQuality):
         """Kalman-smooth ``data`` at this model's calibrated parameters.
 
         Dynare's ``calib_smoother``. ``varobs`` defaults to the ``varobs``
-        declaration of the .mod file the model came from. Returns a
+        declaration of the .mod file the model came from, and
+        ``measurement_error`` to the standard deviations its ``shocks`` block
+        calibrates for observed variables (pass ``{}`` for none). Returns a
         :class:`~puremacro.dsge._results.SmootherResult` carrying the smoothed
         states, the smoothed structural innovations and the fitted observables.
         """
         from .smoother import smooth_model
 
+        self._warn_unit_variance("smoother()", kwargs.get("shock_cov"))
         return smooth_model(self, data, **kwargs)
 
     def forecast(self, horizon: int = 8, **kwargs):
@@ -1244,10 +1441,12 @@ class LinearModel(SolutionQuality):
 
         With ``data=``, the forecast starts from the terminal filtered state;
         without it, from the steady state. The band reflects shock uncertainty
-        only — the parameters are held fixed.
+        (and, for an observable, its calibrated measurement error, as in
+        :meth:`smoother`) — the parameters are held fixed.
         """
         from .smoother import forecast_model
 
+        self._warn_unit_variance("forecast()", kwargs.get("shock_cov"))
         return forecast_model(self, horizon, **kwargs)
 
     def particle_filter(self, data, observed_vars, **kwargs):
@@ -1257,6 +1456,7 @@ class LinearModel(SolutionQuality):
         """
         from .particle_filter import particle_filter
 
+        self._warn_unit_variance("particle_filter()")
         return particle_filter(self, data, observed_vars, **kwargs)
 
 
@@ -1459,7 +1659,8 @@ class LinearModel(SolutionQuality):
             when none is longer and otherwise up to ``periods + burn``.
         sigma : float | Mapping[str, float], optional
             Innovation standard deviations. A scalar applies to every
-            shock; a mapping sets them by name (missing shocks get 0).
+            shock; a mapping sets them by name (missing shocks get 0). The
+            draws are then uncorrelated across shocks.
             Default: the declared shock covariance (``shocks`` block /
             ``shock_cov=``, correlations included) when there is one,
             else 1.0 for every shock.
@@ -1480,6 +1681,8 @@ class LinearModel(SolutionQuality):
             every variable at date ``t``.
         """
         self._require_solution("simulate()")
+        if shocks is None:
+            self._warn_unit_variance("simulate()", sigma)
         n_e = len(self.shocks)
         if shocks is not None:
             from ._path_inputs import align_shocks, simulated_dates
@@ -1597,8 +1800,13 @@ class LinearModel(SolutionQuality):
             Number of simulation periods. If > 0, generates simulated moments.
         sigma : float | Mapping[str, float], optional
             Shock standard deviations. Default: the covariance declared in the
-            .mod ``shocks`` block (or ``shock_cov=``) when present, else 1.0
-            for each shock — the Dynare convention.
+            .mod ``shocks`` block (or ``shock_cov=``) when present. A model that
+            declares none is given 1.0 for each shock, with a ``UserWarning``
+            for ``build_dynare`` / ``load_mod`` models; Dynare would use zero,
+            and so does :meth:`execute_mod_commands`. A mapping replaces only
+            the values of the shocks it names. With ``sigma`` the shocks are
+            uncorrelated: a mapping that drops a declared correlation says so
+            in a ``UserWarning``.
         seed : int, default 0
             RNG seed for simulation when periods > 0.
         burn : int, default 100
@@ -1606,9 +1814,17 @@ class LinearModel(SolutionQuality):
         lags : int, default 5
             Number of autocorrelation lags.
         hp_filter : float, optional
-            Hodrick-Prescott filter smoothing parameter lambda.
+            Hodrick-Prescott filter smoothing parameter lambda. Applied to the
+            theoretical moments at order 1 and to the simulated ones at every
+            order. Filtered theoretical moments are not defined above first
+            order, so at order 2 or 3 the call needs ``periods > 0`` and
+            returns ``theoretical_moments=None``; without it a
+            ``NotImplementedError`` is raised, as Dynare stops with "Theoretical
+            filtered moments not implemented above 1st order". A linear model is
+            its own first-order approximation and has them at any order.
         bandpass_filter : tuple of (float, float), optional
-            Baxter-King bandpass filter periodicities (low, high).
+            Baxter-King bandpass filter periodicities (low, high), under the
+            same rules as ``hp_filter``.
         one_sided_hp_filter : bool or float, optional
             One-sided HP filter. When periods > 0, applies recursive forward
             Kalman filter to simulated trajectories.
@@ -1635,8 +1851,19 @@ class LinearModel(SolutionQuality):
         StochSimulResult
             Container holding dr, theoretical_moments, simulated_moments, irfs, and export methods.
         """
+        if order not in (1, 2, 3):
+            raise ValueError(f"unsupported perturbation order {order}; must be 1, 2, or 3")
+        filtered = check_moment_options(
+            hp_filter, bandpass_filter, one_sided_hp_filter, periods, simul_replic,
+        )
+        if ar is not None:
+            if ar < 0:
+                raise ValueError(f"ar must be a non-negative integer, got {ar}")
+            lags = int(ar)
+
+        undeclared = self._warn_unit_variance("stoch_simul()", sigma)
+
         if order == 2:
-            eff_pruning = False if pruning is None else bool(pruning)
             sol2 = self.solve_second_order(
                 shock_cov=self._shock_covariance(sigma), qz_criterium=qz_criterium,
             )
@@ -1647,12 +1874,15 @@ class LinearModel(SolutionQuality):
                 sigma=1.0,
                 seed=seed,
                 burn=burn,
-                lags=lags if ar is None else int(ar),
-                pruning=eff_pruning,
+                lags=lags,
+                pruning=False if pruning is None else bool(pruning),
+                hp_filter=hp_filter,
+                bandpass_filter=bandpass_filter,
+                one_sided_hp_filter=one_sided_hp_filter,
+                simul_replic=simul_replic,
             )
-        elif order == 3:
-            eff_pruning = True if pruning is None else bool(pruning)
-            if not eff_pruning:
+        if order == 3:
+            if pruning is not None and not pruning:
                 raise NotImplementedError(
                     "order=3 solutions are simulated with pruning, and Dynare reports no theoretical "
                     "moments at order 3 without it. Use pruning=True (the default at order 3)."
@@ -1667,10 +1897,12 @@ class LinearModel(SolutionQuality):
                 sigma=1.0,
                 seed=seed,
                 burn=burn,
-                lags=lags if ar is None else int(ar),
+                lags=lags,
+                hp_filter=hp_filter,
+                bandpass_filter=bandpass_filter,
+                one_sided_hp_filter=one_sided_hp_filter,
+                simul_replic=simul_replic,
             )
-        elif order != 1:
-            raise ValueError(f"unsupported perturbation order {order}; must be 1, 2, or 3")
 
         if qz_criterium is not None and float(qz_criterium) != solver_threshold(self):
             return self.solve(qz_criterium=qz_criterium).stoch_simul(
@@ -1680,48 +1912,14 @@ class LinearModel(SolutionQuality):
                 contemporaneous_correlation=contemporaneous_correlation, ar=ar,
             )
 
-        if periods == 0 and (one_sided_hp_filter is not None and one_sided_hp_filter is not False):
-            raise ValueError(
-                "disp_th_moments:: theoretical moments incompatible with one-sided HP filter. "
-                "Use simulated moments instead."
-            )
-
-        if simul_replic < 0:
-            raise ValueError(f"simul_replic must be non-negative, got {simul_replic}")
-        if simul_replic > 0 and periods <= 0:
-            raise ValueError(f"simul_replic > 0 requires periods > 0, got periods={periods}")
-
-        n_filters = (
-            (hp_filter is not None)
-            + (bandpass_filter is not None)
-            + bool(one_sided_hp_filter is not None and one_sided_hp_filter is not False)
-        )
-        if n_filters > 1:
-            raise ValueError(
-                "Only one filter can be specified among hp_filter, one_sided_hp_filter, and bandpass_filter."
-            )
-
-        if hp_filter is not None and hp_filter <= 0:
-            raise ValueError(f"hp_filter parameter lambda must be positive, got {hp_filter}")
-
-        if bandpass_filter is not None:
-            bp = tuple(bandpass_filter)
-            if len(bp) != 2 or bp[0] <= 0 or bp[1] <= bp[0]:
-                raise ValueError(f"bandpass_filter requires 0 < low < high, got {bandpass_filter}")
-
-        if ar is not None:
-            if ar < 0:
-                raise ValueError(f"ar must be a non-negative integer, got {ar}")
-            lags = int(ar)
-
         self._require_solution("stoch_simul()")
         sd = self._shock_sd(sigma)
-        sigma_full = sigma if sigma is None else dict(zip(self.shocks, sd))
+        sigma_full = None if sigma is None and not undeclared else _ResolvedSizes(zip(self.shocks, sd))
 
         dr = self.decision_rules()
 
         theo = None
-        if not (periods > 0 and (one_sided_hp_filter is not None and one_sided_hp_filter is not False)):
+        if not filtered or hp_filter is not None or bandpass_filter is not None:
             theo = self.theoretical_moments(
                 sigma=sigma_full,
                 lags=lags,
@@ -1744,115 +1942,18 @@ class LinearModel(SolutionQuality):
         sim_corr = None
         if periods > 0:
             var_names = list(self.variables)
-            ss_level = np.array([float(self.steady_state.get(v, 0.0)) for v in var_names])
-            is_filtered = (
-                (hp_filter is not None)
-                or (bandpass_filter is not None)
-                or bool(one_sided_hp_filter is not None and one_sided_hp_filter is not False)
+            sim_moments, sim_corr = simulated_moments(
+                lambda source: self.simulate(
+                    periods=periods, sigma=sigma_full, seed=source, burn=burn,
+                ),
+                var_names,
+                np.array([float(self.steady_state.get(v, 0.0)) for v in var_names]),
+                seed=seed,
+                simul_replic=simul_replic,
+                hp_filter=hp_filter,
+                bandpass_filter=bandpass_filter,
+                one_sided_hp_filter=one_sided_hp_filter,
             )
-            from puremacro.dsge._moments import one_sided_hp_filter as one_sided_hp_func
-
-            def _filter_dataframe(df: pd.DataFrame) -> pd.DataFrame:
-                if one_sided_hp_filter is not None and one_sided_hp_filter is not False:
-                    lamb = 1600.0 if isinstance(one_sided_hp_filter, bool) else float(one_sided_hp_filter)
-                    c_df, _ = one_sided_hp_func(df, lamb=lamb)
-                    return c_df
-                elif hp_filter is not None:
-                    from puremacro.data import hp_filter as two_sided_hp
-
-                    res_df = df.copy()
-                    for col in res_df.columns:
-                        c_series, _ = two_sided_hp(res_df[col], lamb=float(hp_filter))
-                        res_df[col] = c_series.to_numpy()
-                    return res_df
-                elif bandpass_filter is not None:
-                    from puremacro.cycles import baxter_king_filter
-
-                    low, high = bandpass_filter
-                    res_df = df.copy()
-                    for col in res_df.columns:
-                        res_df[col] = baxter_king_filter(res_df[col], low=float(low), high=float(high)).cycle
-                    return res_df
-                return df
-
-            if simul_replic == 0:
-                sim_df = self.simulate(periods=periods, sigma=sigma_full, seed=seed, burn=burn)
-                sim_df = _filter_dataframe(sim_df)
-                sim_means = sim_df.mean(axis=0, skipna=True)
-                if not is_filtered:
-                    sim_means = sim_means + ss_level
-                sim_moments = pd.DataFrame(
-                    {
-                        "Mean": sim_means,
-                        "Std.Dev.": sim_df.std(axis=0, skipna=True),
-                        "Variance": sim_df.var(axis=0, skipna=True),
-                        "Skewness": sim_df.skew(axis=0, skipna=True),
-                        "Kurtosis": sim_df.kurtosis(axis=0, skipna=True),
-                    },
-                    index=var_names,
-                )
-                sim_corr = sim_df.corr()
-            else:
-                M = int(simul_replic)
-                master_rng = np.random.default_rng(seed)
-                n_vars = len(var_names)
-                rep_means = np.zeros((M, n_vars))
-                rep_stds = np.zeros((M, n_vars))
-                rep_vars = np.zeros((M, n_vars))
-                rep_skews = np.zeros((M, n_vars))
-                rep_kurts = np.zeros((M, n_vars))
-                corr_list = []
-
-                from scipy.stats import kurtosis as sp_kurtosis, skew as sp_skew
-
-                for m in range(M):
-                    rep_df = self.simulate(periods=periods, sigma=sigma_full, seed=master_rng, burn=burn)
-                    rep_df = _filter_dataframe(rep_df)
-                    rep_arr = rep_df.to_numpy()
-
-                    m_mean = np.nanmean(rep_arr, axis=0)
-                    if not is_filtered:
-                        m_mean = m_mean + ss_level
-                    rep_means[m] = m_mean
-
-                    rep_stds[m] = np.nanstd(rep_arr, axis=0, ddof=1)
-                    rep_vars[m] = np.nanvar(rep_arr, axis=0, ddof=1)
-                    rep_skews[m] = sp_skew(rep_arr, axis=0, nan_policy="omit")
-                    rep_kurts[m] = sp_kurtosis(rep_arr, axis=0, nan_policy="omit")
-
-                    c_mat = rep_df.corr().to_numpy()
-                    corr_list.append(c_mat)
-
-                mean_avg = np.mean(rep_means, axis=0)
-                std_avg = np.mean(rep_stds, axis=0)
-                var_avg = np.mean(rep_vars, axis=0)
-                skew_avg = np.mean(rep_skews, axis=0)
-                kurt_avg = np.mean(rep_kurts, axis=0)
-
-                se_mean = np.std(rep_means, axis=0, ddof=1) / np.sqrt(M)
-                se_var = np.std(rep_vars, axis=0, ddof=1) / np.sqrt(M)
-                se_std = np.std(rep_stds, axis=0, ddof=1) / np.sqrt(M)
-
-                sim_moments = pd.DataFrame(
-                    {
-                        "Mean": mean_avg,
-                        "Std.Dev.": std_avg,
-                        "Variance": var_avg,
-                        "Skewness": skew_avg,
-                        "Kurtosis": kurt_avg,
-                        "MC Std.Err.": se_mean,
-                    },
-                    index=var_names,
-                )
-                sim_moments.attrs["simul_replic"] = M
-                sim_moments.attrs["mc_se_mean"] = pd.Series(se_mean, index=var_names)
-                sim_moments.attrs["mc_se_var"] = pd.Series(se_var, index=var_names)
-                sim_moments.attrs["mc_se_std"] = pd.Series(se_std, index=var_names)
-
-                avg_corr = np.nanmean(np.stack(corr_list, axis=0), axis=0)
-                np.fill_diagonal(avg_corr, 1.0)
-                avg_corr = np.clip(avg_corr, -1.0, 1.0)
-                sim_corr = pd.DataFrame(avg_corr, index=var_names, columns=var_names)
 
         return StochSimulResult(
             dr=dr,
@@ -1895,6 +1996,54 @@ class LinearModel(SolutionQuality):
             )
         return "\n".join(lines)
 
+    def _steady_miss(self, levels: np.ndarray, params: Mapping[str, float], tol: float) -> np.ndarray:
+        """How far each equation is from holding at constant ``levels``.
+
+        Infinite where it cannot be evaluated; see ``steady._steady_violation``.
+        """
+        from .steady import _steady_violation
+
+        par_vec = _Vec(list(params.keys()), list(params.values()), what="parameter")
+        e_0 = _Vec(list(self.shocks), np.zeros(len(self.shocks)), what="shock")
+
+        def static(at: np.ndarray) -> np.ndarray:
+            y_v = _Vec(list(self.variables), at, what="variable")
+            if self._dynare_equations is not None:
+                return np.asarray(self._dynare_equations(y_v, y_v, y_v, e_0, par_vec), dtype=float)
+            if self._equations is not None:
+                return np.asarray(self._equations(y_v, y_v, e_0, par_vec), dtype=float)
+            return np.zeros(len(self.variables))
+
+        unknown = np.full(len(self.variables), np.inf)
+        try:
+            residuals = static(levels)
+            return _steady_violation(static, levels, residuals, tol) \
+                if residuals.shape == unknown.shape else unknown
+        except Exception:
+            return unknown
+
+    def _declared_steady_state(
+        self, evaluate: Callable[..., Any], params: Mapping[str, float], tol: float, *, stacklevel: int,
+    ) -> tuple[np.ndarray | None, np.ndarray]:
+        """The file's analytical steady state at ``params`` and its :meth:`_steady_miss`.
+
+        Warns when it is not one; ``None`` when the block cannot be evaluated.
+        """
+        try:
+            levels = np.asarray(evaluate(params), dtype=float)
+        except Exception:
+            return None, np.zeros(0)
+        if levels.shape != (len(self.variables),):
+            return None, np.zeros(0)
+        miss = self._steady_miss(levels, params, tol)
+        if np.max(miss, initial=0.0) > tol:
+            tags = getattr(getattr(self, "_dag", None), "equation_tags", None) or {}
+            _warn_rejected_steady_state(
+                dict(zip(self.variables, levels)), miss,
+                [str(tags.get(i, {}).get("name", f"equation {i + 1}")) for i in range(len(miss))],
+                stacklevel=stacklevel + 1)
+        return levels, miss
+
     def steady(
         self,
         params: Mapping[str, float] | None = None,
@@ -1909,7 +2058,8 @@ class LinearModel(SolutionQuality):
         When the model carries a compiled ``steady_state_model; ... end;``
         evaluator (``_steady_state_model_fn``), it is evaluated first in O(1)
         time and checked against the dynamic equations. If the residual exceeds
-        ``tol``, or if no analytic block exists, falls back to nonlinear
+        ``tol`` (with a ``UserWarning`` when it is more than rounding), or if no
+        analytic block exists, falls back to nonlinear
         root-finding (:func:`puremacro.dsge.steady.steady`) with optional
         homotopy continuation.
         """
@@ -1917,6 +2067,7 @@ class LinearModel(SolutionQuality):
         shocks = list(self.shocks)
         merged = dict(self._params or {})
         if params:
+            self._check_params(params, "steady")
             merged.update({str(k): float(v) for k, v in dict(params).items()})
 
         ss_fn = getattr(self, "_steady_state_model_fn", None)
@@ -1924,40 +2075,14 @@ class LinearModel(SolutionQuality):
             if getattr(self._dag, "steady_state_model", None):
                 ss_fn = getattr(self._dag, "_steady_state_model_fn", None)
 
-        def _eval_resid(y_arr: np.ndarray) -> float:
-            try:
-                par_vec = _Vec(list(merged.keys()), list(merged.values()), what="parameter")
-                y_v = _Vec(variables, y_arr, what="variable")
-                e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
-                if self._dynare_equations is not None:
-                    res = np.asarray(
-                        self._dynare_equations(y_v, y_v, y_v, e_0, par_vec),
-                        dtype=float,
-                    )
-                elif self._equations is not None:
-                    res = np.asarray(
-                        self._equations(y_v, y_v, e_0, par_vec),
-                        dtype=float,
-                    )
-                else:
-                    return 0.0
-                if res.shape != (len(variables),) or not np.all(np.isfinite(res)):
-                    return float("inf")
-                return float(np.max(np.abs(res))) if res.size else 0.0
-            except Exception:
-                return float("inf")
-
         cand_arr: np.ndarray | None = None
         if ss_fn is not None:
-            try:
-                cand_arr = np.asarray(ss_fn(merged), dtype=float)
-                if cand_arr.shape == (len(variables),) and _eval_resid(cand_arr) <= tol:
-                    return pd.Series(cand_arr, index=variables, name="steady_state")
-            except Exception:
-                cand_arr = None
+            cand_arr, miss = self._declared_steady_state(ss_fn, merged, tol, stacklevel=2)
+            if cand_arr is not None and np.max(miss, initial=0.0) <= tol:
+                return pd.Series(cand_arr, index=variables, name="steady_state")
 
         curr_arr = np.array([float(self.steady_state[v]) for v in variables], dtype=float)
-        if cand_arr is None and _eval_resid(curr_arr) <= tol:
+        if cand_arr is None and np.max(self._steady_miss(curr_arr, merged, tol), initial=0.0) <= tol:
             return pd.Series(curr_arr, index=variables, name="steady_state")
 
         guess_arr = (
@@ -2018,6 +2143,15 @@ class LinearModel(SolutionQuality):
                 "simulation is not implemented. Use pruning=True (the default)."
             )
         if params is not None:
+            self._check_params(params, "solve")
+            if shock_cov is None and self._shock_cov is not None:
+                from puremacro.dsge._parser import _warn_kept_shock_scale
+
+                _warn_kept_shock_scale(getattr(self, "_dag", None), params, "LinearModel.solve")
+            analytical = getattr(self, "_steady_state_model_fn", None)
+            if analytical is not None:
+                merged = {**(self._params or {}), **{str(k): float(v) for k, v in params.items()}}
+                self._declared_steady_state(analytical, merged, tol, stacklevel=2)
             if self._dynare_equations is not None:
                 from puremacro.dsge.dynare import _resolve_dynare_model
 
@@ -2052,13 +2186,20 @@ class LinearModel(SolutionQuality):
             if qz_criterium is not None:
                 div = float(qz_criterium)
                 if self.timing == "dynare":
-                    n_s = len(self.states)
-                    sol_full = klein_solve(
-                        self.A, self.B, n_pre=n_s, C=self.C, strict=True, div=div,
-                    )
-                    F_full = np.asarray(sol_full.F, dtype=float)
-                    L_full = np.asarray(sol_full.L, dtype=float)
                     state_idx = [self.variables.index(v) for v in self.states]
+                    a_plus, a_0, a_minus, b_u = self._A_plus, self._A_0, self._A_minus, self._B_u
+                    if a_plus is None or a_0 is None or a_minus is None or b_u is None:
+                        sol_full = klein_solve(
+                            self.A, self.B, n_pre=len(self.states), C=self.C, strict=True, div=div,
+                        )
+                        F_full = np.asarray(sol_full.F, dtype=float)
+                        L_full = np.asarray(sol_full.L, dtype=float)
+                    else:
+                        from puremacro.dsge.dynare import _solve_lead_lag_system
+
+                        _, _, _, sol_full, F_full, L_full = _solve_lead_lag_system(
+                            a_plus, a_0, a_minus, b_u, state_idx, strict=True, qz_criterium=div,
+                        )
                     ctrl_idx = [self.variables.index(v) for v in self.controls]
                     G = F_full[state_idx]
                     N = L_full[state_idx]
@@ -2219,7 +2360,13 @@ class LinearModel(SolutionQuality):
             Observable time-series DataFrame required when the ``.mod`` file
             contains ``calib_smoother`` or ``shock_decomposition`` commands.
         sigma : float or Mapping[str, float], optional
-            Optional shock standard deviation override.
+            Optional shock standard deviation override. A file that declares no
+            shock variance is executed with zero variances, as in Dynare, and
+            a ``UserWarning``. A mapping leaves the shocks it does not name
+            at the file's standard deviations. It reaches ``stoch_simul``,
+            ``calib_smoother`` and ``shock_decomposition``, whose shocks are
+            then uncorrelated (a ``UserWarning`` says when that drops a
+            correlation the file declares).
         ordered : bool, default False
             Execute each supported invocation in source order, preserving its
             options, variable selection and result snapshot. Supported options
@@ -2257,6 +2404,12 @@ class LinearModel(SolutionQuality):
             executed.append("histval")
         if endval_dict is not None:
             executed.append("endval")
+
+        # Dynare's M_.Sigma_e starts at zero: the stochastic commands of a file
+        # that declares no variance do not run with unit innovations.
+        undeclared = sigma is None and self._shock_cov is None and bool(self.shocks)
+        if self._shock_cov is None and isinstance(sigma, Mapping):
+            sigma = {**dict.fromkeys(self.shocks, 0.0), **sigma}
 
         # 1. Ramsey policy
         has_ramsey = (
@@ -2312,25 +2465,32 @@ class LinearModel(SolutionQuality):
             executed.append("osr")
 
         # 3. stoch_simul
+        if undeclared and {"stoch_simul", "calib_smoother", "shock_decomposition"} & set(cmd_names):
+            from ._mod_execution import _command_without_variances
         if "stoch_simul" in cmd_names:
+            if undeclared:
+                _command_without_variances("stoch_simul")
             ss_opts: dict[str, Any] = {}
             for c in cmd_list:
                 if c.get("command") == "stoch_simul":
                     ss_opts.update(c.get("options", {}))
-            order_val = int(ss_opts.get("order", 1))
-            irf_val = int(ss_opts.get("irf", 40))
-            periods_val = int(ss_opts.get("periods", 0))
-            ar_val = int(ss_opts["ar"]) if "ar" in ss_opts else None
-            hp_val = float(ss_opts["hp_filter"]) if "hp_filter" in ss_opts else None
-            pruning_val = bool(ss_opts["pruning"]) if "pruning" in ss_opts else None
+            hp_val = float(ss_opts["hp_filter"]) if ss_opts.get("hp_filter") else None
+            band = ss_opts.get("bandpass_filter")
+            one_sided = ss_opts.get("one_sided_hp_filter")
             stoch_res = self.stoch_simul(
-                order=order_val,
-                irf=irf_val,
-                periods=periods_val,
-                sigma=sigma,
-                ar=ar_val,
+                order=int(ss_opts.get("order", 1)),
+                irf=int(ss_opts.get("irf", 40)),
+                periods=int(ss_opts.get("periods", 0)),
+                burn=int(ss_opts.get("drop", 100)),
+                sigma=0.0 if undeclared else sigma,
+                ar=int(ss_opts["ar"]) if "ar" in ss_opts else None,
                 hp_filter=hp_val,
-                pruning=pruning_val,
+                # A bare `bandpass_filter` is Dynare's default band [6,32].
+                bandpass_filter=(6.0, 32.0) if band is True else (band or None),
+                one_sided_hp_filter=one_sided if one_sided is True else (
+                    float(one_sided) if one_sided else None),
+                simul_replic=int(ss_opts.get("simul_replic", 0)),
+                pruning=bool(ss_opts["pruning"]) if "pruning" in ss_opts else None,
             )
             executed.append("stoch_simul")
 
@@ -2341,7 +2501,11 @@ class LinearModel(SolutionQuality):
                     "calib_smoother command in .mod file requires `data` DataFrame "
                     "passed to `model.execute_mod_commands(data=...)`."
                 )
-            smoother_res = self.smoother(data)
+            if undeclared:
+                _command_without_variances("calib_smoother")
+            self._warn_dropped_correlation("calib_smoother", sigma)
+            smoother_res = self.smoother(
+                data, shock_cov=None if sigma is None else self._shock_covariance(sigma))
             executed.append("calib_smoother")
 
         # 5. shock_decomposition
@@ -2351,6 +2515,8 @@ class LinearModel(SolutionQuality):
                     "shock_decomposition command in .mod file requires `data` DataFrame "
                     "passed to `model.execute_mod_commands(data=...)`."
                 )
+            if undeclared:
+                _command_without_variances("shock_decomposition")
             decomp_res = self.shock_decomposition(data, sigma=sigma)
             executed.append("shock_decomposition")
 
@@ -2491,6 +2657,10 @@ class LinearModel(SolutionQuality):
     ):
         """Compute conditional forecast using Waggoner & Zha (1999) shock inversion."""
         from .conditional import conditional_forecast as _cond_fc
+
+        # One shock is the only way to meet a condition, whatever its size.
+        if len(self.shocks) > 1 or ci is not None or n_sims:
+            self._warn_unit_variance("conditional_forecast()", shock_cov)
         return _cond_fc(
             self,
             conditions=conditions,
@@ -2591,7 +2761,7 @@ class LinearModel(SolutionQuality):
         shock_cov : np.ndarray, optional
             Covariance matrix of innovations Σ_u. Defaults to the covariance
             declared with the model (``shocks`` block / ``shock_cov=``), else
-            the identity matrix.
+            the identity matrix, with a ``UserWarning``.
         qz_criterium : float, optional
             Eigenvalue modulus above which a root counts as explosive. Defaults
             to the threshold this model was solved with.
@@ -2615,7 +2785,7 @@ class LinearModel(SolutionQuality):
         from puremacro.dsge.dynare import solve_dynare_2nd_order
 
         cov = shock_cov if shock_cov is not None else self._shock_cov
-        return solve_dynare_2nd_order(
+        solution = solve_dynare_2nd_order(
             self._dynare_equations,
             variables=self.variables,
             shocks=self.shocks,
@@ -2626,6 +2796,9 @@ class LinearModel(SolutionQuality):
             method=self.method,
             qz_criterium=solver_threshold(self) if qz_criterium is None else float(qz_criterium),
         )
+        if self._measurement_error:
+            object.__setattr__(solution, "_measurement_error", dict(self._measurement_error))
+        return solution
 
     def solve_third_order(
         self,
@@ -2645,7 +2818,7 @@ class LinearModel(SolutionQuality):
         from puremacro.dsge.dynare import solve_dynare_3rd_order
 
         cov = shock_cov if shock_cov is not None else self._shock_cov
-        return solve_dynare_3rd_order(
+        solution = solve_dynare_3rd_order(
             self._dynare_equations,
             variables=self.variables,
             shocks=self.shocks,
@@ -2656,6 +2829,9 @@ class LinearModel(SolutionQuality):
             method=self.method,
             qz_criterium=solver_threshold(self) if qz_criterium is None else float(qz_criterium),
         )
+        if self._measurement_error:
+            object.__setattr__(solution, "_measurement_error", dict(self._measurement_error))
+        return solution
 
 
 def _resolve_build_model(model, params, *, strict: bool = True,
@@ -2766,8 +2942,8 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     whose coefficient is 0 even at a generic parameter point) is caught after
     the solve, added, and the draw re-solved.
     """
-    from .observation import make_state_space_from_varobs
-    from .dynare import _live_lag_columns, _resolve_states
+    from .observation import declared_measurement_error, make_state_space_from_varobs
+    from .dynare import _InferredStates, _live_lag_columns, _resolve_states
 
     if model._dynare_equations is None:
         raise ModelError(
@@ -2795,7 +2971,10 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     n_e = len(shocks)
     base_cov = (np.asarray(model._shock_cov, dtype=float)
                 if model._shock_cov is not None else np.eye(n_e))
-    base_me = dict(measurement_error or {})
+    base_me = (
+        declared_measurement_error(model, varobs) if measurement_error is None
+        else dict(measurement_error)
+    )
 
     cache: dict = {}
     state_set = list(_resolve_states(model))
@@ -2820,7 +2999,7 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
                     # state is a starting point, and handing it over as exact
                     # would fail the residual check at every new parameter vector.
                     guess=observation_eq._last_ss,
-                    states=state_set,
+                    states=_InferredStates(state_set),
                     order=1,
                     method=model.method,
                     # The equations are the ones this model was already built
@@ -2858,7 +3037,7 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
 
         return make_state_space_from_varobs(
             solved, varobs, shock_cov=cov,
-            measurement_error=me or None, prefilter=prefilter, ridge=ridge,
+            measurement_error=me, prefilter=prefilter, ridge=ridge,
         )
 
     observation_eq.n_solves = 0
@@ -3382,11 +3561,18 @@ def build(equations: Callable, *, variables: Sequence[str],
             f"around a point that is not a steady state."
         )
     residual_norm = float(np.max(np.abs(resid0)))
-    if residual_norm > tol:
+    from .steady import _steady_violation
+
+    def static_residual(levels: np.ndarray) -> np.ndarray:
+        at = _Vec(variables, levels)
+        return np.asarray(equations(at, at, _Vec(shocks, zeros_e, "shock"), par), dtype=float)
+
+    violation = _steady_violation(static_residual, ss, resid0, tol)
+    if np.max(violation) > tol:
         raise SteadyStateError(
             f"the supplied steady state does not solve the model: "
-            f"max|f(ss, ss, 0)| = {residual_norm:.3e} > tol = {tol:.3e}. "
-            f"Worst equation: index {int(np.argmax(np.abs(resid0)))}."
+            f"max|f(ss, ss, 0)| = {np.max(violation):.3e} > tol = {tol:.3e}. "
+            f"Worst equation: index {int(np.argmax(violation))}."
         )
 
     # Per-variable substitution: x = ss*exp(xhat) where that is defined,

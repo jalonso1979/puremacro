@@ -5,7 +5,8 @@ from copy import deepcopy
 from dataclasses import replace
 import hashlib
 import json
-from typing import Any
+from typing import Any, Mapping
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,30 @@ def _require_supported(report: ModInspectionReport, *, loading: bool = False) ->
            if not (loading and issue.code == "DATA_REQUIRED")]
     if report.coverage != "complete" or bad:
         raise ModCompatibilityError(report)
+
+
+def _command_without_variances(command: str) -> None:
+    """What a stochastic command does when no shock variance was declared before it.
+
+    Dynare's ``M_.Sigma_e`` starts at zero: moments and responses are zero, and
+    there is nothing to filter.
+    """
+    remedy = (
+        "Declare them in a shocks; block before the command, or pass sigma= to "
+        "execute_mod_commands."
+    )
+    if command in {"calib_smoother", "shock_decomposition"}:
+        raise ValueError(
+            f"{command} needs shock variances, and the file declares none before it "
+            f"(Dynare takes them as zero). {remedy}"
+        )
+    warnings.warn(
+        f"{command}: the file declares no shock variance before this command. Following "
+        f"Dynare every innovation variance is zero, so all moments and impulse responses "
+        f"are zero. {remedy}",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def _selected_result(result: Any, names: tuple[str, ...], command: str) -> Any:
@@ -150,16 +175,23 @@ def _execute_ordered(model: Any, data: pd.DataFrame | None, sigma: Any) -> Dynar
             commands_executed=tuple(i.command for i in invocations if i.status == "success"),
             invocations=tuple(invocations))
 
+    if model._shock_cov is None and isinstance(sigma, Mapping):
+        sigma = {**dict.fromkeys(model.shocks, 0.0), **sigma}
+
     for (statement, opts, frame), fingerprint in zip(planned, fingerprints):
         common: dict[str, Any] = dict(index=len(invocations), command=statement.name, source=statement.location,
             requested_variables=statement.variables, explicit_options=deepcopy(statement.options),
             effective_options=deepcopy(opts), input_fingerprint=fingerprint)
         try:
+            if sigma is None and model._shock_cov is None and model.shocks:
+                _command_without_variances(statement.name)
+                sigma = 0.0
             if statement.name == "stoch_simul":
                 result = model.stoch_simul(order=int(opts["order"]), irf=int(opts["irf"]),
                     periods=int(opts["periods"]), ar=int(opts["ar"]), burn=int(opts["drop"]),
                     hp_filter=opts["hp_filter"], pruning=opts["pruning"], sigma=sigma)
             elif statement.name == "calib_smoother":
+                model._warn_dropped_correlation("calib_smoother", sigma)
                 covariance = model._shock_covariance(sigma) if sigma is not None else None
                 result = model.smoother(frame, prefilter=bool(opts["prefilter"]), shock_cov=covariance)
             else:

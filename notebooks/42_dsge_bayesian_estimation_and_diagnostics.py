@@ -117,8 +117,8 @@ print(f"Observables: {list(m._varobs)} | Sample Periods: {len(data_sw07)}")
 # Headline structural assertions
 assert len(m.variables) == 40
 assert len(m.shocks) == 7
-assert m.n_states == 15
-assert m.n_controls == 25
+assert m.n_states == 20
+assert m.n_controls == 20
 assert len(m._varobs) == 7
 assert len(m._estimated_params.specs) == 36
 assert len(data_sw07) == 156
@@ -192,7 +192,7 @@ assert all(0.05 <= rate <= 0.65 for rate in res_bayes.accept_rates)
 sm = m.smoother(data_sw07)
 sd = sm.shock_decomposition()
 
-assert sm.states.shape == (156, 15)
+assert sm.states.shape == (156, 20)
 assert sm.shocks.shape == (156, 7)
 
 # Verify structural adding-up decomposition identity against actual output growth

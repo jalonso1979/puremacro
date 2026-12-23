@@ -240,6 +240,24 @@ def _compute_loadings(model: LinearModel, mu: complex) -> dict[str, float]:
     return dict(sorted(lds.items(), key=lambda item: item[1], reverse=True))
 
 
+def _static_residual(model: Any, levels: np.ndarray) -> np.ndarray:
+    """The model's equations at constant ``levels`` and zero shocks."""
+    shocks = list(getattr(model, "shocks", ()))
+    par_dict = dict(getattr(model, "_params", None) or {})
+    at = _Vec(list(model.variables), levels, what="variable")
+    e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
+    par_v = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
+    if getattr(model, "_dynare_equations", None) is not None:
+        return np.asarray(model._dynare_equations(at, at, at, e_0, par_v), dtype=float)
+    if getattr(model, "_equations", None) is not None:
+        return np.asarray(model._equations(at, at, e_0, par_v), dtype=float)
+    # Fallback to linear steady-state residual
+    A_plus, A_0, A_minus = (getattr(model, name, None) for name in ("_A_plus", "_A_0", "_A_minus"))
+    if A_plus is not None and A_0 is not None and A_minus is not None:
+        return np.asarray((A_plus + A_0 + A_minus) @ levels, dtype=float)
+    return np.zeros(len(levels))
+
+
 def resid(model: LinearModel) -> pd.Series:
     """Compute deterministic steady-state equation residuals.
 
@@ -261,31 +279,8 @@ def resid(model: LinearModel) -> pd.Series:
     if len(variables) == 0:
         return pd.Series([], index=[], dtype=float, name="residual")
 
-    dynare_eqs = getattr(model, "_dynare_equations", None)
-    equations = getattr(model, "_equations", None)
-    shocks = list(getattr(model, "shocks", ()))
     ss_arr = np.asarray(model.steady_state.loc[variables], dtype=float)
-    par_dict = dict(getattr(model, "_params", None) or {})
-
-    if dynare_eqs is not None:
-        y_v = _Vec(variables, ss_arr, what="variable")
-        e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
-        par_v = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
-        raw_res = np.asarray(dynare_eqs(y_v, y_v, y_v, e_0, par_v), dtype=float)
-    elif equations is not None:
-        ss_v = _Vec(variables, ss_arr, what="variable")
-        e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
-        par_v = _Vec(tuple(par_dict.keys()), list(par_dict.values()), "parameter")
-        raw_res = np.asarray(equations(ss_v, ss_v, e_0, par_v), dtype=float)
-    else:
-        # Fallback to linear steady-state residual
-        A_plus = getattr(model, "_A_plus", None)
-        A_0 = getattr(model, "_A_0", None)
-        A_minus = getattr(model, "_A_minus", None)
-        if A_plus is not None and A_0 is not None and A_minus is not None:
-            raw_res = (A_plus + A_0 + A_minus) @ ss_arr
-        else:
-            raw_res = np.zeros(len(variables), dtype=float)
+    raw_res = _static_residual(model, ss_arr)
 
     eq_tags = getattr(model, "_equation_tags", None)
     if eq_tags is not None and len(eq_tags) == len(raw_res):
@@ -374,9 +369,18 @@ def model_diagnostics(
                 )
             )
         else:
-            max_resid = float(np.max(np.abs(res_series.values)))
+            from puremacro.dsge.steady import _steady_violation
+
+            def static(levels: np.ndarray) -> np.ndarray:
+                return _static_residual(model, levels)
+
+            violation = _steady_violation(static, ss_arr, static(ss_arr), tol)
+            max_resid = float(np.max(violation))
             if max_resid > tol:
-                worst_eq = res_series.index[0]
+                worst = int(np.argmax(violation))
+                tags = getattr(model, "_equation_tags", None)
+                worst_eq = tags[worst] if tags is not None and len(tags) == len(violation) \
+                    else f"eq_{worst + 1}"
                 findings.append(
                     DiagnosticFinding(
                         category="steady_state",
@@ -398,8 +402,15 @@ def model_diagnostics(
     equations = getattr(model, "_equations", None)
     par_dict = dict(getattr(model, "_params", None) or {})
 
+    balanced: tuple[np.ndarray, np.ndarray] | None = None
     if A_plus is not None and A_0 is not None and A_minus is not None:
         J_static = A_plus + A_0 + A_minus
+        # From the separate blocks: a unit root cancels in their sum.
+        from puremacro.dsge.dynare import _equilibration
+
+        rows, cols = _equilibration(A_plus, A_0, A_minus)
+        if rows is not None and cols is not None:
+            balanced = rows, cols
     elif dynare_eqs is not None or equations is not None:
         # Evaluate static Jacobian via central differences
         h = 1e-6
@@ -446,7 +457,12 @@ def model_diagnostics(
             )
         )
     else:
-        U, s, Vh = np.linalg.svd(J_static)
+        # Rank does not depend on the units of variables and equations, but a
+        # threshold on singular values does: measure it in balanced units.
+        J_rank = J_static
+        if balanced is not None and J_static.shape == (len(balanced[0]), len(balanced[1])):
+            J_rank = balanced[0][:, None] * J_static * balanced[1]
+        U, s, Vh = np.linalg.svd(J_rank)
         s_max = s[0] if len(s) > 0 and s[0] > 0 else 1.0
         rank_tol = max(tol, tol * s_max)
         static_rank = int(np.sum(s > rank_tol))
@@ -533,6 +549,9 @@ def model_diagnostics(
                 ym[j] -= h
                 diff = np.abs(_eval_f(yp) - _eval_f(ym)) / (2 * h)
                 incidence_union[:, j] |= (diff > 1e-8)
+        from puremacro.dsge.steady import _large_unit_incidence
+
+        _large_unit_incidence(_eval_f, points[:2], incidence_union)
     else:
         # Fallback to non-zero pattern of static Jacobian and Klein matrices
         incidence_union = (np.abs(J_static) > 1e-8)
@@ -589,6 +608,15 @@ def model_diagnostics(
     is_pencil_regular = True
     p_A = getattr(model, "A", None)
     p_B = getattr(model, "B", None)
+    if balanced is not None and p_A is not None and getattr(model, "_B_u", None) is not None:
+        from puremacro.dsge.dynare import _lead_lag_pencil
+
+        rows, cols = balanced
+        p_A, p_B, _ = _lead_lag_pencil(
+            rows[:, None] * A_plus * cols, rows[:, None] * A_0 * cols,
+            rows[:, None] * A_minus * cols, rows[:, None] * model._B_u,
+            [variables.index(v) for v in model.states],
+        )
     if (
         n_vars > 0
         and p_A is not None
@@ -635,11 +663,12 @@ def model_diagnostics(
     if varobs is not None:
         n_obs = len(varobs)
         n_shocks = len(model.shocks)
-        n_me = 0
+        measured = set(getattr(model, "_measurement_error", None) or {}) & set(varobs)
+        n_me = len(measured)
         est_params = getattr(model, "_estimated_params", None)
         if est_params is not None:
             for p_spec in est_params:
-                if getattr(p_spec, "kind", "") == "stderr_obs":
+                if getattr(p_spec, "kind", "") == "stderr_obs" and p_spec.target[0] not in measured:
                     n_me += 1
         if n_obs > n_shocks + n_me:
             stochastic_singularity = True

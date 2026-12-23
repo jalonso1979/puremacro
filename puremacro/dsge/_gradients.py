@@ -838,7 +838,8 @@ def build_state_space_sensitivities(
     shock_cov : np.ndarray, optional
         Baseline covariance matrix of exogenous shocks.
     measurement_errors : Mapping[str, float], optional
-        Baseline measurement error standard deviations for observables.
+        Baseline measurement error standard deviations for observables. Default:
+        those the model's ``shocks`` block calibrates; pass ``{}`` for none.
 
     Returns
     -------
@@ -854,8 +855,10 @@ def build_state_space_sensitivities(
         and does not match them (``kalman_score`` raises a ``ValueError``
         saying so).
     """
-    from puremacro.dsge.observation import make_state_space_from_varobs
+    from puremacro.dsge.observation import declared_measurement_error, make_state_space_from_varobs
 
+    if measurement_errors is None:
+        measurement_errors = declared_measurement_error(model, varobs)
     if getattr(model, "_dynare_equations", None) is not None:
         # The perturbed solves use the re-solve state set (the model's states
         # plus every variable that enters with a lag); the base state space
@@ -897,7 +900,7 @@ def build_state_space_sensitivities(
         if name.startswith("stderr_") and name[7:] in obs:
             obs_nm = name[7:]
             k = obs.index(obs_nm)
-            sigma_me = float(measurement_errors.get(obs_nm, 0.0)) if measurement_errors else 0.0
+            sigma_me = float(measurement_errors.get(obs_nm, 0.0))
             dH[k, k] = 2.0 * sigma_me
             sens_dict[name] = StateSpaceSensitivity(
                 dT=dT, dZ=dZ, dR=dR, dQ=dQ, dH=dH, dc=dc, dd=dd
@@ -1066,7 +1069,8 @@ def log_posterior_and_gradient(
         Noise-scale and correlation parameters require the observation-equation
         likelihood used by ``model.estimate(..., method="nuts")`` instead.
     model_template : LinearModel or ParsedModelDAG
-        Template model for re-evaluating structural matrices.
+        Template model for re-evaluating structural matrices. The likelihood
+        includes the measurement error its ``shocks`` block calibrates.
     y_data : np.ndarray of shape (T_obs, n_y)
         Observed series data.
     varobs : Sequence[str]

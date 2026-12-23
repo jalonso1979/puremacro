@@ -45,7 +45,9 @@ def test_decision_rule_derivative_restores_zero_calibrated_lag():
         model; x=rho*x(-1)+z; z=.5*z(-1)+e; end;
         steady_state_model; x=0; z=0; end;
     """)
-    assert model.states == ("z",)
+    # As in Dynare 7.2 ("Number of state variables: 2" with rho = 0): x is a
+    # state because x(-1) appears, whatever its coefficient is.
+    assert model.states == ("x", "z")
     dF, dL = compute_decision_rule_derivatives(model, "rho")
     np.testing.assert_allclose(dF, [[1, 0], [0, 0]], atol=1e-10)
     np.testing.assert_allclose(dL, 0, atol=1e-10)

@@ -441,6 +441,54 @@ def _output_moments(ss: dict[str, Any], lags: int) -> tuple[np.ndarray, np.ndarr
     return mean_dev, gamma_0, gammas
 
 
+def _in_own_units(
+    coef: dict[str, np.ndarray], n_x: int, sigma_u: np.ndarray,
+) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
+    """Coefficients with each variable measured in its first-order standard deviation.
+
+    The augmented state holds squares and cubes of the states, so a stock in
+    currency units next to a rate makes the Lyapunov solve lose every digit of
+    the smaller one. Moments are equivariant to units: solve in comparable
+    ones and scale back by the returned vector. ``None`` when the variables
+    are already within a factor of a million of each other.
+    """
+    g, h = _coefficients(coef, n_x)
+    variance = np.diag(g["gu"] @ sigma_u @ g["gu"].T).copy()
+    if n_x:
+        states = _balanced_lyapunov(h["gx"], h["gu"] @ sigma_u @ h["gu"].T)
+        variance += np.diag(g["gx"] @ states @ g["gx"].T)
+    active = np.isfinite(variance) & (variance > 0.0)
+    if not np.any(active) or variance[active].max() <= 1e12 * variance[active].min():
+        return coef, None
+    unit = np.ones(len(variance))
+    unit[active] = np.exp2(np.round(0.5 * np.log2(variance[active])))
+    state = unit[:n_x]
+    columns = {
+        "gx": state, "gxx": np.kron(state, state), "gxxx": np.kron(np.kron(state, state), state),
+        "gxss": state,
+    }
+    n_e = sigma_u.shape[0]
+    columns["gxu"] = np.repeat(state, n_e)
+    columns["gxxu"] = np.repeat(columns["gxx"], n_e)
+    columns["gxuu"] = np.repeat(state, n_e**2)
+    scaled = {}
+    for key, value in coef.items():
+        block = np.asarray(value, dtype=float)
+        block = block / unit if block.ndim == 1 else block / unit[:, None]
+        scaled[key] = block * columns[key] if key in columns else block
+    return scaled, unit
+
+
+def _back_to_units(
+    moments: tuple[np.ndarray, np.ndarray, list[np.ndarray]], unit: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
+    if unit is None:
+        return moments
+    mean, gamma_0, gammas = moments
+    outer = np.outer(unit, unit)
+    return mean * unit, gamma_0 * outer, [gamma * outer for gamma in gammas]
+
+
 def pruned_order2_moments(
     coef: dict[str, np.ndarray],
     n_x: int,
@@ -455,9 +503,10 @@ def pruned_order2_moments(
     variables of ``coef``, with ``mean_dev`` measured from the deterministic
     steady state and ``Gamma_k = cov(y_t, y_{t-k})``.
     """
-    return _output_moments(
+    coef, unit = _in_own_units(coef, n_x, np.asarray(sigma_u, dtype=float))
+    return _back_to_units(_output_moments(
         pruned_state_space_order2(coef, n_x, sigma_u, max_state_dim=max_state_dim), lags
-    )
+    ), unit)
 
 
 def pruned_order3_moments(
@@ -474,6 +523,7 @@ def pruned_order3_moments(
     variables of ``coef``, with ``mean_dev`` measured from the deterministic
     steady state and ``Gamma_k = cov(y_t, y_{t-k})``.
     """
-    return _output_moments(
+    coef, unit = _in_own_units(coef, n_x, np.asarray(sigma_u, dtype=float))
+    return _back_to_units(_output_moments(
         pruned_state_space_order3(coef, n_x, sigma_u, max_state_dim=max_state_dim), lags
-    )
+    ), unit)

@@ -872,25 +872,28 @@ class TheoreticalMomentsResult:
 
     def summary(self) -> str:
         """Render complete Dynare-style theoretical moments report."""
+        applied = self.moments.attrs.get("filter")
+        suffix = f" ({applied})" if applied else ""
         lines = [
-            "THEORETICAL MOMENTS (Dynare stoch_simul)",
+            "THEORETICAL MOMENTS (Dynare stoch_simul)" + suffix,
             "=" * 72,
             self.moments.round(6).to_string(),
         ]
         if self.correlation is not None and not self.correlation.empty:
             lines += [
                 "",
-                "MATRIX OF CORRELATIONS",
+                "MATRIX OF CORRELATIONS" + suffix,
                 "-" * 72,
                 self.correlation.round(4).to_string(),
             ]
         lines += [
             "",
-            "COEFFICIENTS OF AUTOCORRELATION",
+            "COEFFICIENTS OF AUTOCORRELATION" + suffix,
             "-" * 72,
             self.autocorr.round(4).to_string(),
             "",
-            "VARIANCE DECOMPOSITION (in percent)",
+            "VARIANCE DECOMPOSITION (in percent"
+            + (f"; Infinity: {applied}; finite horizons: unfiltered forecast errors)" if applied else ")"),
             "-" * 72,
             self.fevd.round(2).to_string(),
             "=" * 72,
@@ -1010,7 +1013,7 @@ class StochSimulResult:
             f"Endogenous variables : {len(self.variable_names)}",
             f"Exogenous shocks     : {len(self.shock_names)}",
             "-" * 72,
-            self.dr.summary(),
+            self.dr.summary() if hasattr(self.dr, "summary") else self.dr.to_frame().to_string(),
         ]
         if self.theoretical_moments is not None:
             lines += [
@@ -1020,7 +1023,9 @@ class StochSimulResult:
         if self.simulated_moments is not None:
             lines += [
                 "",
-                "MOMENTS OF SIMULATED VARIABLES",
+                "MOMENTS OF SIMULATED VARIABLES"
+                + (f" ({self.simulated_moments.attrs['filter']})"
+                   if self.simulated_moments.attrs.get("filter") else ""),
                 "-" * 72,
                 self.simulated_moments.round(6).to_string(),
                 "=" * 72,

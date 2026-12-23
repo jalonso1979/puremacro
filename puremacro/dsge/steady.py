@@ -421,6 +421,40 @@ def tarjan_scc(n: int, graph: list[list[int]]) -> list[list[int]]:
     return sccs
 
 
+def _large_unit_incidence(
+    residual_fn: Callable[[np.ndarray], np.ndarray],
+    points: Sequence[np.ndarray],
+    incidence: np.ndarray,
+) -> None:
+    """Add, in place, the entries a derivative threshold misses because of units.
+
+    A variable measured in units of 1e7 enters a ratio with a derivative of
+    1e-7, below any fixed tolerance, although a one per cent change in it moves
+    the equation. Such an entry is recognised by how the residual responds to
+    the step: a thousand times larger relative step gives a response some
+    thousand times larger, whereas the rounding left by a term that cancels in
+    the steady state (``z - z(-1)``) does not grow.
+    """
+    for point in points:
+        for j in np.flatnonzero(np.abs(point) > 1e2):
+            responses = []
+            for step in (1e-6, 1e-3):
+                up, down = point.copy(), point.copy()
+                up[j] *= 1.0 + step
+                down[j] *= 1.0 - step
+                try:
+                    with np.errstate(all="ignore"):
+                        responses.append(np.abs(
+                            np.asarray(residual_fn(up), dtype=float)
+                            - np.asarray(residual_fn(down), dtype=float)
+                        ))
+                except Exception:
+                    break
+            if len(responses) == 2 and np.all(np.isfinite(responses)):
+                small, large = responses
+                incidence[:, j] |= (small > 0.0) & (large > 30.0 * small)
+
+
 def numeric_incidence_matrix(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x_base: np.ndarray,
@@ -472,6 +506,8 @@ def numeric_incidence_matrix(
                 continue
             incidence[:, j] |= (diff > tol)
 
+    _large_unit_incidence(residual_fn, points[:2], incidence)
+
     # Fallback for any equation with no detected variables: mark variable with max derivative
     for i in range(n_u):
         if not np.any(incidence[i, :]):
@@ -487,6 +523,107 @@ def numeric_incidence_matrix(
                     pass
 
     return incidence
+
+
+# A level beyond this is taken to be in a unit of its own (currency, persons).
+_LARGE_LEVEL = 1e2
+
+
+def _term_sizes(residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, n_eq: int) -> np.ndarray:
+    """Size of each variable's terms in each equation, ``|x_j df_i/dx_j|``."""
+    terms = np.zeros((n_eq, len(x)))
+    step = 1e-6
+    with np.errstate(all="ignore"):
+        for j in np.flatnonzero(np.isfinite(x) & (x != 0.0)):
+            up, down = x.copy(), x.copy()
+            up[j] *= 1.0 + step
+            down[j] *= 1.0 - step
+            try:
+                moved = np.asarray(residual_fn(up), dtype=float) - np.asarray(residual_fn(down), dtype=float)
+            except Exception:
+                continue
+            terms[:, j] = np.where(np.isfinite(moved), np.abs(moved), 0.0) / (2.0 * step)
+    return terms
+
+
+def _last_digit_noise(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, residuals: np.ndarray,
+) -> np.ndarray:
+    """How much each residual moves when the levels move in their last digits."""
+    rng = np.random.default_rng(0)
+    noise = np.zeros(len(residuals))
+    with np.errstate(all="ignore"):
+        for _ in range(8):
+            nearby = x * (1.0 + np.finfo(float).eps * rng.integers(-8, 9, len(x)))
+            try:
+                moved = np.abs(np.asarray(residual_fn(nearby), dtype=float) - residuals)
+            except Exception:
+                continue
+            noise = np.maximum(noise, np.where(np.isfinite(moved), moved, 0.0))
+    return noise
+
+
+def _steady_violation(
+    residual_fn: Callable[[np.ndarray], np.ndarray],
+    x: np.ndarray,
+    residuals: np.ndarray,
+    tol: float,
+) -> np.ndarray:
+    """How far each equation is from holding at ``x``, to compare with ``tol``.
+
+    The absolute residual, except where large levels make it say something
+    else. An accounting identity in billions cannot hold to 1e-8: a residual
+    below 1e-12 of the terms of its equation, or no larger than what the last
+    digits of the levels do to it, is rounding and counts as zero. And marginal utility of a consumption in billions is 1e-9, so its Euler
+    equation "holds" to 1e-8 at any capital stock: when an equation with a
+    large level has terms smaller than one, a residual above 1e-6 of them is
+    reported relative to them. Residuals that are not finite become infinite.
+    """
+    size = np.abs(np.asarray(residuals, dtype=float))
+    size = np.where(np.isfinite(size), size, np.inf)
+    x = np.asarray(x, dtype=float)
+    above = np.isfinite(size) & (size > tol)
+    large = np.abs(x) > _LARGE_LEVEL
+    if not np.any(above) and not np.any(large):
+        return size
+    by_variable = _term_sizes(residual_fn, x, len(size))
+    terms = by_variable.sum(axis=1)
+    faint = ~above & np.any(by_variable[:, large] > 0.0, axis=1) & (terms < 1.0) & (size > 1e-6 * terms)
+    rounding = above & (size <= 1e-12 * terms)
+    if np.any(above & ~rounding):
+        rounding |= above & (size <= 4.0 * _last_digit_noise(residual_fn, x, np.asarray(residuals, dtype=float)))
+    size[faint] /= terms[faint]
+    size[rounding] = 0.0
+    return size
+
+
+def _solve_in_own_units(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
+) -> np.ndarray | None:
+    """Root of the system from ``x`` with large levels and their equations scaled to one.
+
+    ``None`` when no level is large or the scaled system does not solve either.
+    """
+    x = np.asarray(x, dtype=float)
+    large = np.isfinite(x) & (np.abs(x) > _LARGE_LEVEL)
+    if not np.any(large) or not np.all(np.isfinite(x)):
+        return None
+    by_variable = _term_sizes(residual_fn, x, len(x))
+    terms = by_variable.sum(axis=1)
+    height = np.where(np.any(by_variable[:, large] > 0.0, axis=1), terms, 1.0)
+    unit = np.where(large, np.abs(x), 1.0)
+    try:
+        with np.errstate(all="ignore"):
+            sol = scipy.optimize.root(
+                lambda z: np.asarray(residual_fn(z * unit), dtype=float) / height,
+                x / unit, method="hybr", tol=1e-12)
+            found = np.asarray(sol.x, dtype=float) * unit
+            residuals = np.asarray(residual_fn(found), dtype=float)
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        return None
+    if not np.all(np.isfinite(found)) or np.max(_steady_violation(residual_fn, found, residuals, tol)) > tol:
+        return None
+    return found
 
 
 def _params_to_dict(params: Any) -> dict[str, float]:
@@ -949,7 +1086,13 @@ def _solve_block_system(
             max_res = float(np.max(np.abs(r_final)))
             polished = True
 
-    if max_res > tol:
+    if np.max(_steady_violation(residual_fn, x_curr, r_final, tol)) > tol:
+        scaled = _solve_in_own_units(residual_fn, x_curr, tol)
+        if scaled is not None:
+            x_curr, polished = scaled, True
+            r_final = residual_fn(x_curr)
+            max_res = float(np.max(np.abs(r_final)))
+    if np.max(_steady_violation(residual_fn, x_curr, r_final, tol)) > tol:
         raise SteadyStateError(
             f"steady state did not converge from the supplied guess: "
             f"max residual {max_res:.3e} > tol {tol:.3e}."
@@ -988,7 +1131,13 @@ def _solve_direct_system(
         sol = scipy.optimize.root(residual_fn, x0, method=method, tol=tol)
 
     max_res = float(np.max(np.abs(sol.fun))) if (hasattr(sol, "fun") and np.all(np.isfinite(sol.fun))) else float("inf")
-    if max_res > tol:
+    x_out = np.asarray(sol.x, dtype=float)
+    if not np.isfinite(max_res) or np.max(_steady_violation(residual_fn, x_out, sol.fun, tol)) > tol:
+        scaled = _solve_in_own_units(residual_fn, x_out, tol)
+        if scaled is not None:
+            x_out = scaled
+            max_res = float(np.max(np.abs(residual_fn(x_out))))
+    if not np.isfinite(max_res) or np.max(_steady_violation(residual_fn, x_out, residual_fn(x_out), tol)) > tol:
         raise SteadyStateError(
             f"steady state did not converge from the supplied guess: {getattr(sol, 'message', 'tolerance not reached')}"
         )
@@ -999,7 +1148,7 @@ def _solve_direct_system(
         "max_residual": max_res,
         "iterations": getattr(sol, "nfev", 0),
     }
-    return np.asarray(sol.x, dtype=float), info
+    return x_out, info
 
 
 def steady(

@@ -97,8 +97,8 @@ sim_res = m.stoch_simul(irf=24)
 # Section 1 structural assertions
 assert len(m.variables) == 40
 assert len(m.shocks) == 7
-assert m.n_states == 15
-assert m.n_controls == 25
+assert m.n_states == 20
+assert m.n_controls == 20
 assert len(sim_res.irfs["dy_ea"]) == 25
 assert np.isfinite(sim_res.irfs["dy_ea"].values).all()
 
@@ -137,7 +137,7 @@ decomp_res = sm_res.shock_decomposition()
 df_lab = decomp_res.to_frame("labobs")
 
 # Section 3 structural assertions: state/shock shapes and additive accounting identity
-assert sm_res.states.shape == (156, 15)
+assert sm_res.states.shape == (156, 20)
 assert sm_res.shocks.shape == (156, 7)
 recon_lab = (
     df_lab["steady_state"]
@@ -324,7 +324,7 @@ ax6.grid(True, linestyle=":", color=_nbstyle.REJILLA, alpha=0.8)
 # ## Read the output
 #
 # **Read the output.**
-# 1. **Smets-Wouters (2007) Decision Rules & Determinacy**: Johannes Pfeifer's reference model contains 40 endogenous variables (15 predetermined state variables and 25 forward-looking controls). The generalized Schur (QZ) decomposition verifies the Blanchard-Kahn determinacy condition with exactly 40 generalized eigenvalues strictly outside the unit circle, matching the 40 forward-looking variables. A 1% technology shock ($\varepsilon_a$) generates persistent positive output growth ($dy$), while a contractionary monetary policy shock ($\varepsilon_m$) produces an immediate hike in the federal funds rate ($robs$).
+# 1. **Smets-Wouters (2007) Decision Rules & Determinacy**: Johannes Pfeifer's reference model contains 40 endogenous variables (20 state variables, the count Dynare reports, and 20 that do not enter with a lag). The generalized Schur (QZ) decomposition verifies the Blanchard-Kahn determinacy condition with exactly 40 generalized eigenvalues strictly outside the unit circle, matching the 40 forward-looking variables. A 1% technology shock ($\varepsilon_a$) generates persistent positive output growth ($dy$), while a contractionary monetary policy shock ($\varepsilon_m$) produces an immediate hike in the federal funds rate ($robs$).
 # 2. **Forecast Error Variance Decomposition (FEVD)**: The decomposition satisfies the row stochasticity condition across all horizons: variance shares sum strictly to $1.0$ ($100\%$) within machine precision. In the short run ($h=1$), output growth volatility is dominated by preference shocks ($\varepsilon_b$) and productivity ($\varepsilon_a$). At the infinite horizon ($h=\infty$), investment technology shocks ($\varepsilon_{qs}$) and preference innovations explain the dominant share of real fluctuations.
 # 3. **Kalman Smoothed Historical Shock Decomposition**: Inverting the Kalman smoother across 156 quarters of post-war US data (1966Q1–2004Q4) recovers the unobserved state trajectories and structural innovations. The additive identity balances to machine precision ($< 10^{-6}$), isolating key historical episodes such as the late-1970s productivity slowdown and the 1981–1982 monetary tightening contraction.
 # 4. **OccBin Zero Lower Bound Dynamics**: Under a negative demand shock of $-0.020$, the piecewise-linear engine detects that the ZLB binds for 5 consecutive quarters ($r_t = -1.0\%$). Once endogenously generated recovery lifts the shadow policy rate above the floor, the system transitions smoothly back to the unconstrained Taylor rule.

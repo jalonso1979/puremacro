@@ -466,9 +466,10 @@ def test_sensitivities_carry_their_state_space_and_kalman_score_checks_shapes():
     assert ll == pytest.approx(ll_at(0.0), rel=1e-12)
     assert g[0] == pytest.approx((ll_at(h) - ll_at(-h)) / (2 * h), rel=1e-5, abs=1e-6)
 
-    # A state space built from the calibration's model has 3 states, not 4:
-    # before this fix a bare matmul ValueError (4.3.0 ran but returned d/drho = 0).
-    small = make_state_space_from_varobs(m, ["y"])
+    # A state space built from a model without the y(-1) state has 3 states, not
+    # 4: before this fix a bare matmul ValueError (4.3.0 ran but returned d/drho = 0).
+    # At rho = 0 leaving y out changes nothing, so no warning is due.
+    small = make_state_space_from_varobs(load_mod(TOYLAG, states=["x"]), ["y"])
     assert small.T.shape == (3, 3)
     with pytest.raises(ValueError, match="same solved model"):
         kalman_score(y, small, sens)

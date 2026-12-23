@@ -89,6 +89,16 @@ def _resolve_observables(model: Any, varobs: Sequence[str]) -> list[str]:
     return names
 
 
+def declared_measurement_error(model: Any, varobs: Sequence[str]) -> dict[str, float]:
+    """The measurement error a ``.mod`` file calibrates for ``varobs``.
+
+    ``var y; stderr s;`` in its ``shocks`` block, for an observed ``y``.
+    Standard deviations by name; empty when the model declares none.
+    """
+    declared = getattr(model, "_measurement_error", None) or {}
+    return {v: float(declared[v]) for v in varobs if v in declared}
+
+
 def make_state_space_from_varobs(
     model: Any,
     varobs: Sequence[str],
@@ -115,7 +125,9 @@ def make_state_space_from_varobs(
     measurement_error : Mapping[str, float], optional
         Measurement-error **standard deviations** by observable name. ``H`` is
         their squares on the diagonal, and **zero** for anything omitted —
-        Dynare's default. The ``1e-8`` ridge in ``sw07_observation.py`` is a
+        Dynare's default. When the argument itself is omitted, the values the
+        model's ``shocks`` block calibrates (``var y; stderr s;`` for an
+        observed ``y``) are used; pass ``{}`` for none. The ``1e-8`` ridge in ``sw07_observation.py`` is a
         property of that hand-built file, not of this mapping.
     prefilter : bool, default False
         Set ``d = 0`` and expect demeaned data, as Dynare's ``prefilter``.
@@ -201,7 +213,10 @@ def make_state_space_from_varobs(
             else:
                 d[i] = level
 
-    me = dict(measurement_error or {})
+    me = (
+        declared_measurement_error(model, names) if measurement_error is None
+        else dict(measurement_error)
+    )
     stray = [k for k in me if k not in names]
     if stray:
         raise ValueError(

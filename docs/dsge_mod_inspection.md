@@ -40,6 +40,14 @@ entry point, not as native Dynare syntax. That loader uses its configured
 built-in household unless `household_model` is supplied. Fields retained but
 not consumed by HANKModel receive separate findings.
 
+`load_mod` and `read_mod` do not run the inspection, but they raise a
+`UserWarning` that lists the statements they skip and that could change the
+model: host-language statements such as `set_param_value(...)` or
+`M_.params(3) = ...`, misspelled keywords, unknown `stoch_simul` options, and a
+`markov_switching` or `hetagent_block` block the chosen route does not use.
+Reporting commands (`check;`, `resid;`, `estimation(...)`) are not listed. A
+parameter without a value and an unknown name in `params=` are errors.
+
 Each statement includes its original source location, expanded location,
 excerpt, status, explicit options and requested variables. Equation and
 model-local entries are children of the enclosing model block. Comments are
@@ -87,7 +95,9 @@ state levels and boundary assignments retain their original dates.
 
 If an older PureMacro file used this declaration only to select states while
 writing end-of-period equations, remove the declaration. Use
-`load_mod(..., states=["k", "a"])` for an explicit state order.
+`load_mod(..., states=["k", "a"])` for an explicit state order. That list must
+name every variable that enters with a lag, not only the stocks: a variable left
+out loses its lag, and a `UserWarning` names it.
 
 ## Opt-in ordered execution
 
@@ -133,10 +143,17 @@ the first numerical command.
 | `calib_smoother` | `prefilter`, `first_obs`, `nobs` | Default prefilter off, first observation 1, all remaining observations. |
 | `shock_decomposition` | `first_obs`, `nobs` | Uses the supplied sample and full underlying state system. |
 
+`hp_filter` reaches the theoretical moments at order 1 and the simulated moments
+at every order. Because an omitted order means 2, `stoch_simul(hp_filter=1600);`
+asks for filtered second-order theoretical moments, which are not defined: the
+command fails with that message, as in Dynare. Add `order=1` or `periods`.
+
 Options use literal values in this subset. A symbolic value is unresolved in
 inspection, rather than silently evaluated or substituted. `first_obs` is
 one-based and `nobs` is a count. Shock standard deviations can be overridden
 with `execute_mod_commands(sigma=...)`; the override reaches all three handlers.
+A mapping replaces only the shocks it names. The shocks are then uncorrelated, and
+a warning says so when the file declares a correlation.
 
 Supported settings persist within one program, with two explicit exceptions:
 **omitting `order` on each `stoch_simul` resets it to 2**, and **omitting an

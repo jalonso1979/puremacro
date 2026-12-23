@@ -6,11 +6,12 @@ from dataclasses import dataclass, field, replace
 import hashlib
 import json
 from typing import Any
+import warnings
 
 import numpy as np
 import pandas as pd
 
-from ._parser import Parser, Tokenizer
+from ._parser import Parser, Tokenizer, _declared_measurement_error
 from ._results import DynareCommandInvocation, DynareCommandResults
 from .inspection import _ORDERED_OPTIONS, _PF_COMMANDS, _data_schema_error
 from .model import (
@@ -83,7 +84,7 @@ def _block_parser(text: str, model: NonlinearModel, config: dict[str, Any]) -> P
 
 def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                            report: Any) -> DynareCommandResults:
-    from ._mod_execution import ModExecutionError, _selected_result
+    from ._mod_execution import ModExecutionError, _command_without_variances, _selected_result
     from .perfect_foresight import solve_perfect_foresight
 
     base = model if isinstance(model, NonlinearModel) else read_mod(
@@ -116,11 +117,17 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
     terminal: dict[str, float] | None = None
     history: dict[str, float] = {}
     config: dict[str, Any] = {key: {} for key in ("stderrs", "variances", "covariances", "correlations", "anticipated")}
-    shock_cov = np.eye(len(base.shocks))
+    # Dynare's M_.Sigma_e starts at zero and the shocks blocks fill it in. A
+    # covariance given in Python stands in for a block the file does not have.
+    shock_cov = np.zeros((len(base.shocks), len(base.shocks)))
+    given = model._shock_cov
+    if getattr(base._dag, "shock_cov", None) is None and given is not None:
+        shock_cov = np.array(given, dtype=float, copy=True)
     prepared: PerfectForesightSetup | None = None
     invocations: list[DynareCommandInvocation] = []
     aliases: dict[str, Any] = {}
     phase_started = False
+    steady_checked = False  # The block is reported once per calibration.
     recalibrated_in_phase: set[str] = set()
     active_initval_defs: dict[str, Any] = {}
     active_endval_defs: dict[str, Any] = {}
@@ -128,6 +135,11 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
     active_histval_defs: dict[str, Any] = {}
     active_histval_indexed_zero: set[str] = set()
     active_shock_excerpts: list[str] = []
+
+    def measured(declared: dict[str, Any]) -> dict[str, float]:
+        return _declared_measurement_error(
+            declared, [*base.shocks, *getattr(base._dag, "det_shocks", ())],
+            getattr(base._dag, "varobs", None) or [], base.variables, base.parameter_values)
 
     def results() -> DynareCommandResults:
         return DynareCommandResults(**aliases, histval=deepcopy(history) or None,
@@ -146,8 +158,10 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
         # endval the equations must still be solved and verified at that
         # experiment's permanent exogenous levels.
         guess = dict(values)
+        nonlocal steady_checked
         if base.steady_state is not None:
             guess.update(base.steady_state)
+            steady_checked = True
         return base.steady(exo_values=values, guess=guess, tol=tolerance)
 
     def setup(options: dict[str, Any]) -> PerfectForesightSetup:
@@ -172,7 +186,29 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
             y_end.copy(), np.asarray(shocks, dtype=float), np.tile(y_end, (horizon, 1)),
             dict(base.parameter_values))
 
-    for statement in records:
+    def restated(position: int) -> tuple[set[str], set[Any], bool]:
+        """Parameters and shock moments declared again before the next command.
+
+        The flag is ``True`` when a ``shocks(overwrite)`` block discards the rest.
+        """
+        parameters: set[str] = set()
+        moments: set[Any] = set()
+        for later in records[position + 1:]:
+            if later.name in _ORDERED_OPTIONS or later.name == "steady":
+                break
+            if later.category == "calibration assignment":
+                parameters.add(later.name)
+            elif later.name == "shocks":
+                if "overwrite" in later.excerpt.split(";", 1)[0]:
+                    return parameters, moments, True
+                block = _block_parser(later.excerpt, base, {
+                    key: {} for key in ("stderrs", "variances", "covariances", "correlations")})
+                block._parse_shocks_block()
+                for _, key, _ in block.shock_blocks[-1][2]:
+                    moments.update((key,) if isinstance(key, str) else (key, key[::-1]))
+        return parameters, moments, False
+
+    for position, statement in enumerate(records):
         name = statement.name
         options = dict(statement.effective_options)
         current_result: Any = None
@@ -210,6 +246,26 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                             progress = True
                     if not progress:
                         break
+                moments = {
+                    key for kind in ("stderrs", "variances", "covariances", "correlations")
+                    for key, expression in config.get(kind, {}).items()
+                    if expression.parameters() & changed
+                }
+                recomputed = sorted(updated_deps)
+                if recomputed or moments:
+                    again, moments_again, overwritten = restated(position)
+                    recomputed = [dep for dep in recomputed if dep not in again]
+                    if moments - moments_again and not overwritten:
+                        recomputed.append("the variances of the shocks block")
+                if recomputed:
+                    warnings.warn(
+                        f"Line {statement.location.line}: the new value of {pname} also changes "
+                        f"{', '.join(recomputed)}, recomputed here from their expressions. Dynare "
+                        "runs each statement once and would keep their earlier values. Restate "
+                        f"them after {pname} to fix the values you want.",
+                        UserWarning,
+                        stacklevel=4,
+                    )
                 supplied_ss = base._dag.evaluate_steady_state(new_params) if base._dag is not None else None
                 new_guess = base._dag.evaluate_initval(new_params) if base._dag is not None else None
                 new_dag = (
@@ -223,6 +279,7 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                     if base._dag is not None
                     else None
                 )
+                steady_checked = False
                 base = replace(
                     base,
                     parameter_values=dict(new_params),
@@ -241,9 +298,9 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                         re_config = s_parser.shocks_config
                     config = re_config
                 shock_cov = _evaluate_covariance(
-                    config, base.shocks, base.parameter_values, default=np.eye(len(base.shocks))
+                    config, base.shocks, base.parameter_values, default=np.zeros((len(base.shocks), len(base.shocks)))
                 )
-                base = replace(base, shock_cov=shock_cov.copy())
+                base = replace(base, shock_cov=shock_cov.copy(), _measurement_error=measured(config))
                 # Reset boundary/steady-state seeds to the current calibration's declarations
                 initial = dict.fromkeys(base.variables + base.shocks, 0.0)
                 if active_initval_defs:
@@ -322,9 +379,9 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
             parser._parse_shocks_block()
             config = parser.shocks_config
             shock_cov = _evaluate_covariance(
-                config, base.shocks, base.parameter_values, default=np.eye(len(base.shocks))
+                config, base.shocks, base.parameter_values, default=np.zeros((len(base.shocks), len(base.shocks)))
             )
-            base = replace(base, shock_cov=shock_cov.copy())
+            base = replace(base, shock_cov=shock_cov.copy(), _measurement_error=measured(config))
             continue
         if name not in _ORDERED_OPTIONS and name != "steady":
             continue
@@ -389,16 +446,24 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                 active = initial if terminal is None else terminal
                 if any(active[shock] != 0 for shock in base.shocks):
                     raise ValueError("Stochastic commands require zero exogenous reference values; recenter shocks explicitly")
+                if sigma is None and base.shocks and not np.any(shock_cov) and not active_shock_excerpts:
+                    _command_without_variances(name)
                 reference = {v: active[v] for v in base.variables}
+                # Dynare evaluates steady_state_model for every command that
+                # needs a steady state, with or without a steady; before it.
+                if base.steady_state:
+                    reference.update(base.steady_state)
+                    if not steady_checked:
+                        base._check_declared_steady_state()
+                        steady_checked = True
                 local = replace(base, steady_state=None, guess=reference, shock_cov=shock_cov.copy()).solve(order=1)
-                if base._dag is not None and base._dag.varobs:
-                    object.__setattr__(local, "_varobs", tuple(base._dag.varobs))
                 if name == "stoch_simul":
                     current_result = local.stoch_simul(order=int(options["order"]), irf=int(options["irf"]),
                         periods=int(options["periods"]), ar=int(options["ar"]), burn=int(options["drop"]),
                         hp_filter=options["hp_filter"], pruning=options["pruning"], sigma=sigma)
                     aliases["stoch_simul"] = deepcopy(current_result)
                 elif name == "calib_smoother":
+                    local._warn_dropped_correlation("calib_smoother", sigma)
                     covariance = local._shock_covariance(sigma) if sigma is not None else None
                     current_result = local.smoother(frames[statement.index],
                         prefilter=bool(options["prefilter"]), shock_cov=covariance)

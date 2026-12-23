@@ -42,6 +42,8 @@ from typing import Any, Callable, Sequence
 import numpy as np
 import pandas as pd
 import scipy.linalg
+import scipy.sparse
+import scipy.sparse.csgraph
 
 from ._qz import UNIT_ROOT_TOL
 from ._sylvester import _balance_transition, _equilibrate
@@ -326,6 +328,127 @@ def _spectral_panels(
     return panels
 
 
+def _filter_nodes(
+    roots: np.ndarray,
+    filter_type: str | None,
+    hp_lambda: float,
+    bandpass: tuple[float, float] | None,
+    n_quad: int,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Frequencies and weights that integrate a filtered spectrum over ``[0, pi]``.
+
+    ``roots`` are the eigenvalues of the state transition. Each entry is one panel:
+    its Gauss-Legendre nodes ``omega`` and weights that already carry the squared gain of
+    the filter, the factor 2 from ``omega -> -omega`` and the ``1 / 2 pi`` of the spectrum.
+
+    Raises
+    ------
+    ValueError
+        For invalid filter settings, an explosive root, or a unit root at a frequency
+        that the filter lets through.
+    """
+    modulus = np.abs(roots)
+    if np.any(modulus > 1.0 + UNIT_ROOT_TOL):
+        bad = modulus[modulus > 1.0 + UNIT_ROOT_TOL]
+        raise ValueError(
+            f"State transition matrix G has explosive eigenvalues (|λ| > 1.0: {bad}); "
+            "filtered moments do not exist."
+        )
+
+    # Integration interval [a, b] and the poles of the squared gain.
+    a, b = 0.0, np.pi
+    gain_poles = np.zeros(0, dtype=complex)
+    if filter_type == "bandpass":
+        if bandpass is None:
+            raise ValueError("bandpass parameter required for bandpass filter")
+        low, high = float(bandpass[0]), float(bandpass[1])
+        if low <= 0 or high <= low:
+            raise ValueError(f"bandpass requires 0 < low < high, got low={low}, high={high}")
+        if high <= 2.0:
+            raise ValueError(
+                f"bandpass keeps cycles of {low} to {high} periods, but the shortest cycle in "
+                "data observed once per period lasts 2 periods; high must exceed 2"
+            )
+        a, b = 2.0 * np.pi / high, min(2.0 * np.pi / low, np.pi)
+    else:
+        if not np.isfinite(hp_lambda) or hp_lambda <= 0:
+            raise ValueError(f"hp_lambda must be positive and finite, got {hp_lambda}")
+        gain_poles = np.arccos(1.0 + 0.5j * np.array([1.0, -1.0]) / np.sqrt(float(hp_lambda)))
+
+    # A pole on the unit circle has no finite integral unless the filter removes it: the
+    # squared HP gain has a zero of order eight at frequency zero.
+    removed = (
+        np.abs(roots - 1.0) <= 1e-6 if filter_type == "hp" else np.zeros(roots.shape, dtype=bool)
+    )
+    frequency = np.abs(np.angle(roots))
+    passed = (modulus >= 1.0 - UNIT_ROOT_TOL) & ~removed & (frequency >= a) & (frequency <= b)
+    if np.any(passed):
+        raise ValueError(
+            "State transition matrix G has a unit root at a frequency that the filter lets "
+            f"through (|λ| = {modulus[passed]}, frequency = {frequency[passed]} radians); the "
+            "variance of the filtered variables is infinite."
+        )
+
+    x_nodes, w_weights = np.polynomial.legendre.leggauss(n_quad)
+    centre, width = _spectral_poles(roots[~removed], gain_poles)
+    out = []
+    for left, right in _spectral_panels(a, b, centre, width, n_quad):
+        half = 0.5 * (right - left)
+        omega = left + half * (x_nodes + 1.0)
+        weights = half * w_weights / np.pi
+        if filter_type == "hp":
+            # 4 lambda (1 - cos w)^2, written without cancellation near w = 0. The ratio
+            # below is the HP cycle's real transfer function; the spectrum of the
+            # filtered series carries its square.
+            term = 16.0 * float(hp_lambda) * np.sin(0.5 * omega) ** 4
+            weights = weights * (term / (1.0 + term)) ** 2
+        out.append((omega, weights))
+    return out
+
+
+def filtered_variance_contributions(
+    G: np.ndarray,
+    N: np.ndarray,
+    M_x: np.ndarray,
+    M_u: np.ndarray,
+    impulses: np.ndarray,
+    *,
+    filter_type: str,
+    hp_lambda: float = 1600.0,
+    bandpass: tuple[float, float] | None = None,
+    n_quad: int = 128,
+) -> np.ndarray:
+    """Variance of each filtered variable due to each orthogonal shock.
+
+    Entry ``(i, j)`` is ``2 * int |H(w)|^2 |h_i(w) q_j|^2 / (2 pi) dw`` over
+    ``[0, pi]``, with ``h(w) = M_x (e^{iw} I - G)^{-1} N + M_u`` and ``q_j`` the
+    ``j``-th column of ``impulses`` (standard deviations, or the lower Cholesky
+    factor of a correlated covariance). The row sums are the diagonal of
+    :func:`spectral_moments`' ``Gamma_0``, integrated on the same panels. This is the
+    variance decomposition Dynare reports for filtered theoretical moments.
+    """
+    G = np.asarray(G, dtype=float)
+    loadings = np.asarray(M_u, dtype=float) @ impulses
+    n_x = G.shape[0]
+    roots = scipy.linalg.eigvals(G) if n_x > 0 else np.zeros(0, dtype=complex)
+    nodes = _filter_nodes(roots, filter_type, hp_lambda, bandpass, int(n_quad))
+    if n_x == 0:
+        return float(sum(np.sum(weights) for _, weights in nodes)) * loadings ** 2
+    d = _balance_transition(G)
+    G_b = G * d / d[:, None]
+    driven = np.asarray(N, dtype=float) @ impulses / d[:, None]
+    M_b = np.asarray(M_x, dtype=float) * d
+    identity = np.eye(n_x)
+    out = np.zeros(loadings.shape)
+    for omega, weights in nodes:
+        z = np.exp(1j * omega)
+        X = np.linalg.solve(
+            z[:, None, None] * identity - G_b, np.broadcast_to(driven, (omega.size, *driven.shape)),
+        )
+        out += np.einsum("j,jab->ab", weights, np.abs(M_b @ X + loadings) ** 2)
+    return out
+
+
 def spectral_moments(
     G: np.ndarray,
     N: np.ndarray,
@@ -421,44 +544,7 @@ def spectral_moments(
                 "unconditional stationary moments do not exist."
             )
         return first_order_moments(G, N, M_x, M_u, sigma_u, lags)
-    if np.any(g_eigs > 1.0 + UNIT_ROOT_TOL):
-        bad = g_eigs[g_eigs > 1.0 + UNIT_ROOT_TOL]
-        raise ValueError(
-            f"State transition matrix G has explosive eigenvalues (|λ| > 1.0: {bad}); "
-            "filtered moments do not exist."
-        )
-
-    # Integration interval [a, b] and the poles of the squared gain.
-    a, b = 0.0, np.pi
-    gain_poles = np.zeros(0, dtype=complex)
-    if filter_type == "bandpass":
-        if bandpass is None:
-            raise ValueError("bandpass parameter required for bandpass filter")
-        low, high = float(bandpass[0]), float(bandpass[1])
-        if low <= 0 or high <= low:
-            raise ValueError(f"bandpass requires 0 < low < high, got low={low}, high={high}")
-        if high <= 2.0:
-            raise ValueError(
-                f"bandpass keeps cycles of {low} to {high} periods, but the shortest cycle in "
-                "data observed once per period lasts 2 periods; high must exceed 2"
-            )
-        a, b = 2.0 * np.pi / high, min(2.0 * np.pi / low, np.pi)
-    else:
-        if not np.isfinite(hp_lambda) or hp_lambda <= 0:
-            raise ValueError(f"hp_lambda must be positive and finite, got {hp_lambda}")
-        gain_poles = np.arccos(1.0 + 0.5j * np.array([1.0, -1.0]) / np.sqrt(float(hp_lambda)))
-
-    # A pole on the unit circle has no finite integral unless the filter removes it: the
-    # squared HP gain has a zero of order eight at frequency zero.
-    removed = np.abs(roots - 1.0) <= 1e-6 if filter_type == "hp" else np.zeros(n_x, dtype=bool)
-    frequency = np.abs(np.angle(roots))
-    passed = (g_eigs >= 1.0 - UNIT_ROOT_TOL) & ~removed & (frequency >= a) & (frequency <= b)
-    if np.any(passed):
-        raise ValueError(
-            "State transition matrix G has a unit root at a frequency that the filter lets "
-            f"through (|λ| = {g_eigs[passed]}, frequency = {frequency[passed]} radians); the "
-            "variance of the filtered variables is infinite."
-        )
+    nodes = _filter_nodes(roots, filter_type, hp_lambda, bandpass, n_quad)
 
     d = _balance_transition(G) if n_x > 0 else np.ones(0)
     G_b = G * d / d[:, None]
@@ -468,19 +554,7 @@ def spectral_moments(
     k_vals = np.arange(lags + 1)
     sigma_x = np.zeros((n_x, n_x))
     Gamma = np.zeros((lags + 1, n_v, n_v))
-    x_nodes, w_weights = np.polynomial.legendre.leggauss(n_quad)
-    centre, width = _spectral_poles(roots[~removed], gain_poles)
-    for left, right in _spectral_panels(a, b, centre, width, n_quad):
-        half = 0.5 * (right - left)
-        omega = left + half * (x_nodes + 1.0)
-        # Factor 2 from omega -> -omega, 1 / 2 pi from the definition of the spectrum.
-        weights = half * w_weights / np.pi
-        if filter_type == "hp":
-            # 4 lambda (1 - cos w)^2, written without cancellation near w = 0. The ratio
-            # below is the HP cycle's real transfer function; the spectrum of the
-            # filtered series carries its square.
-            term = 16.0 * float(hp_lambda) * np.sin(0.5 * omega) ** 4
-            weights = weights * (term / (1.0 + term)) ** 2
+    for omega, weights in nodes:
         # Resolvent (e^{i omega} I - G) X = N at every node of the panel.
         z = np.exp(1j * omega)
         X = np.linalg.solve(z[:, None, None] * identity - G_b, np.broadcast_to(N_b, (n_quad, *N_b.shape)))
@@ -589,6 +663,172 @@ def one_sided_hp_filter(
         if orig.ndim == 1:
             return ycycle[:, 0], ytrend[:, 0]
         return ycycle, ytrend
+
+
+def filter_label(
+    hp_filter: float | None = None,
+    bandpass_filter: Sequence[float] | None = None,
+    one_sided_hp_filter: bool | float | None = None,
+) -> str | None:
+    """Dynare's table subtitle for the requested filter, ``None`` without one."""
+    if hp_filter is not None:
+        return f"HP filter, lambda = {float(hp_filter):g}"
+    if bandpass_filter is not None:
+        low, high = bandpass_filter
+        return f"Bandpass filter, ({float(low):g} {float(high):g})"
+    if one_sided_hp_filter is not None and one_sided_hp_filter is not False:
+        lamb = 1600.0 if one_sided_hp_filter is True else float(one_sided_hp_filter)
+        return f"One-sided HP filter, lambda = {lamb:g}"
+    return None
+
+
+def check_moment_options(
+    hp_filter: float | None,
+    bandpass_filter: Sequence[float] | None,
+    one_sided_hp_filter: bool | float | None,
+    periods: int,
+    simul_replic: int,
+) -> bool:
+    """Validate ``stoch_simul``'s filter and replication options.
+
+    Returns True when a filter is requested. The rules are the same at every
+    approximation order.
+    """
+    one_sided = one_sided_hp_filter is not None and one_sided_hp_filter is not False
+    if periods == 0 and one_sided:
+        raise ValueError(
+            "disp_th_moments:: theoretical moments incompatible with one-sided HP filter. "
+            "Use simulated moments instead."
+        )
+    if simul_replic < 0:
+        raise ValueError(f"simul_replic must be non-negative, got {simul_replic}")
+    if simul_replic > 0 and periods <= 0:
+        raise ValueError(f"simul_replic > 0 requires periods > 0, got periods={periods}")
+    if (hp_filter is not None) + (bandpass_filter is not None) + one_sided > 1:
+        raise ValueError(
+            "Only one filter can be specified among hp_filter, one_sided_hp_filter, and bandpass_filter."
+        )
+    if hp_filter is not None and hp_filter <= 0:
+        raise ValueError(f"hp_filter parameter lambda must be positive, got {hp_filter}")
+    if bandpass_filter is not None:
+        bp = tuple(bandpass_filter)
+        if len(bp) != 2 or bp[0] <= 0 or bp[1] <= bp[0]:
+            raise ValueError(f"bandpass_filter requires 0 < low < high, got {bandpass_filter}")
+    return hp_filter is not None or bandpass_filter is not None or one_sided
+
+
+def _filter_sample(
+    df: pd.DataFrame,
+    hp_filter: float | None,
+    bandpass_filter: Sequence[float] | None,
+    one_sided: bool | float | None,
+) -> pd.DataFrame:
+    """Apply the requested trajectory filter to every column of a sample."""
+    if one_sided is not None and one_sided is not False:
+        cycle, _ = one_sided_hp_filter(df, lamb=1600.0 if one_sided is True else float(one_sided))
+        assert isinstance(cycle, pd.DataFrame)
+        return cycle
+    if hp_filter is not None:
+        from puremacro.data import hp_filter as two_sided_hp
+
+        return pd.DataFrame(
+            {col: two_sided_hp(df[col], lamb=float(hp_filter))[0].to_numpy() for col in df.columns},
+            index=df.index,
+        )
+    if bandpass_filter is not None:
+        from puremacro.cycles import baxter_king_filter
+
+        low, high = bandpass_filter
+        return pd.DataFrame(
+            {col: baxter_king_filter(df[col], low=float(low), high=float(high)).cycle for col in df.columns},
+            index=df.index,
+        )
+    return df
+
+
+def simulated_moments(
+    draw: Callable[[Any], pd.DataFrame],
+    names: Sequence[str],
+    levels: np.ndarray,
+    *,
+    seed: int,
+    simul_replic: int = 0,
+    hp_filter: float | None = None,
+    bandpass_filter: Sequence[float] | None = None,
+    one_sided_hp_filter: bool | float | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Sample moments and correlations of simulated deviations, filtered if asked.
+
+    ``draw(seed)`` returns one simulated sample in deviations from the steady
+    state, one column per name. ``levels`` is added to the reported means,
+    unless a filter is applied: the filtered series has mean zero. With
+    ``simul_replic > 0`` the moments are averages over that many independent
+    samples drawn from one generator, with Monte Carlo standard errors.
+    """
+    names = list(names)
+    label = filter_label(hp_filter, bandpass_filter, one_sided_hp_filter)
+    shift = np.zeros(len(names)) if label else np.asarray(levels, dtype=float)
+
+    def sample(source: Any) -> pd.DataFrame:
+        return _filter_sample(draw(source)[names], hp_filter, bandpass_filter, one_sided_hp_filter)
+
+    if simul_replic == 0:
+        sim_df = sample(seed)
+        moments = pd.DataFrame(
+            {
+                "Mean": sim_df.mean(axis=0, skipna=True) + shift,
+                "Std.Dev.": sim_df.std(axis=0, skipna=True),
+                "Variance": sim_df.var(axis=0, skipna=True),
+                "Skewness": sim_df.skew(axis=0, skipna=True),
+                "Kurtosis": sim_df.kurtosis(axis=0, skipna=True),
+            },
+            index=names,
+        )
+        if label:
+            moments.attrs["filter"] = label
+        return moments, sim_df.corr()
+
+    from scipy.stats import kurtosis as sp_kurtosis, skew as sp_skew
+
+    M = int(simul_replic)
+    master_rng = np.random.default_rng(seed)
+    reps: dict[str, list[np.ndarray]] = {
+        k: [] for k in ("mean", "std", "var", "skew", "kurt", "corr")
+    }
+    for _ in range(M):
+        rep_df = sample(master_rng)
+        rep = rep_df.to_numpy()
+        reps["mean"].append(np.nanmean(rep, axis=0) + shift)
+        reps["std"].append(np.nanstd(rep, axis=0, ddof=1))
+        reps["var"].append(np.nanvar(rep, axis=0, ddof=1))
+        reps["skew"].append(np.asarray(sp_skew(rep, axis=0, nan_policy="omit"), dtype=float))
+        reps["kurt"].append(np.asarray(sp_kurtosis(rep, axis=0, nan_policy="omit"), dtype=float))
+        reps["corr"].append(rep_df.corr().to_numpy())
+
+    def stderr(key: str) -> pd.Series:
+        return pd.Series(np.std(np.array(reps[key]), axis=0, ddof=1) / np.sqrt(M), index=names)
+
+    moments = pd.DataFrame(
+        {
+            "Mean": np.mean(reps["mean"], axis=0),
+            "Std.Dev.": np.mean(reps["std"], axis=0),
+            "Variance": np.mean(reps["var"], axis=0),
+            "Skewness": np.mean(reps["skew"], axis=0),
+            "Kurtosis": np.mean(reps["kurt"], axis=0),
+            "MC Std.Err.": stderr("mean").to_numpy(),
+        },
+        index=names,
+    )
+    moments.attrs["simul_replic"] = M
+    moments.attrs["mc_se_mean"] = stderr("mean")
+    moments.attrs["mc_se_var"] = stderr("var")
+    moments.attrs["mc_se_std"] = stderr("std")
+    if label:
+        moments.attrs["filter"] = label
+
+    avg_corr = np.nanmean(np.stack(reps["corr"], axis=0), axis=0)
+    np.fill_diagonal(avg_corr, 1.0)
+    return moments, pd.DataFrame(np.clip(avg_corr, -1.0, 1.0), index=names, columns=names)
 
 
 def compute_autocorr_matrices(
@@ -766,6 +1006,85 @@ def _ordered_impulses(cov: np.ndarray) -> np.ndarray:
     return impulses
 
 
+def _equation_coefficients(model: Any) -> tuple[np.ndarray, np.ndarray] | None:
+    """Largest coefficient of each variable, and of each shock, per equation.
+
+    ``None`` for a solution that does not carry the equations it solves.
+    """
+    dynamic: list[Any] = [getattr(model, name, None) for name in ("_A_plus", "_A_0", "_A_minus")]
+    impact = getattr(model, "_B_u", None)
+    if impact is None or any(block is None for block in dynamic):
+        if getattr(model, "timing", None) != "klein" or getattr(model, "C", None) is None:
+            return None
+        names = [*model.states, *model.controls]
+        columns = [names.index(v) for v in model.variables]
+        dynamic = [np.asarray(block)[:, columns] for block in (model.A, model.B)]
+        impact = model.C
+    return np.max(np.abs(np.asarray(dynamic, dtype=float)), axis=0), np.abs(np.asarray(impact))
+
+
+def roundoff_variance_floor(model: Any, names: Sequence[str], cov: np.ndarray) -> np.ndarray:
+    """Variance per variable below which only roundoff is left.
+
+    A variable that no active shock of ``cov`` can reach through the equations
+    of ``model`` has no variance, but entries of its solved rule that are zero
+    up to rounding give it one of order 1e-32; its floor is infinite. Whether a
+    shock reaches a variable is read from the exact zeros of the equations, so
+    the units of shocks and variables do not matter. A response can also cancel
+    out: the other variables keep a floor of 1e-24 (1e-12 in standard
+    deviations) of the largest variance among those they depend on, each
+    measured in its own unit. The floor is zero when every shock is active,
+    when none is, and when ``model`` does not carry its equations.
+    """
+    variance = np.clip(np.diag(np.asarray(cov, dtype=float)), 0.0, None)
+    active = variance > 0.0
+    coefficients = _equation_coefficients(model)
+    if coefficients is None or not variance.size or np.all(active) or not np.any(active):
+        return np.zeros(len(names))
+    from .dynare import _equilibration
+
+    size, impact = coefficients
+    used = size > 0.0
+    equation_of = scipy.sparse.csgraph.maximum_bipartite_matching(
+        scipy.sparse.csr_matrix(used), perm_type="row")
+    if np.any(equation_of < 0):
+        return np.zeros(len(names))
+    # Variable i depends on every variable in the equation matched to it, and
+    # on what those depend on.
+    depends = used[equation_of]
+    while True:
+        further = (depends.astype(float) @ depends.astype(float)) > 0.0
+        if np.array_equal(further, depends):
+            break
+        depends = further
+    hit = np.any(impact[equation_of][:, active] > 0.0, axis=1)
+    reached = np.any(depends & hit, axis=1)
+
+    _, scale = _equilibration(size)
+    unit = np.ones(size.shape[1]) if scale is None else scale
+    A, B, C, D = model._dynare_companion()
+    state_unit = unit[[list(model.variables).index(s) for s in model.states]]
+    A, B = A / state_unit[:, None] * state_unit, B / state_unit[:, None]
+    C, D = C / unit[:, None] * state_unit, D / unit[:, None]
+    shocks = np.asarray(cov, dtype=float)
+    own = np.einsum("ij,jk,ik->i", D, shocks, D)
+    if A.shape[0]:
+        term = B @ shocks @ B.T
+        if np.max(np.abs(scipy.linalg.eigvals(A))) < 1.0 - 1e-7:
+            state = scipy.linalg.solve_discrete_lyapunov(A, term)
+        else:
+            # No unconditional variance: a few periods already give the scale.
+            state = term.copy()
+            for _ in range(32):
+                term = A @ term @ A.T
+                state = state + term
+        own = own + np.einsum("ij,jk,ik->i", C, state, C)
+    largest = np.max(np.where(depends, np.clip(own, 0.0, None), 0.0), axis=1)
+    floor = np.where(reached, 1e-24 * largest * unit**2, np.inf)
+    order = {v: i for i, v in enumerate(model.variables)}
+    return floor[[order[v] for v in names]]
+
+
 def conditional_fevd(
     A: np.ndarray,
     B: np.ndarray,
@@ -777,6 +1096,8 @@ def conditional_fevd(
     shocks: Sequence[str],
     *,
     warn: bool = True,
+    asymptotic: np.ndarray | None = None,
+    floor: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Dynare-style conditional variance decomposition (shares as fractions).
 
@@ -797,12 +1118,19 @@ def conditional_fevd(
     stationary ``A``: a unit or explosive root raises ``ValueError`` rather
     than returning shares built from a divergent Lyapunov "solution".
 
+    ``asymptotic`` replaces the unconditional contributions of the asymptotic
+    row, ``(n_variables, n_shocks)``, for callers that decompose a filtered
+    variance; the stationarity requirement is then the caller's.
+
     Rows whose forecast-error variance is zero have no defined shares and are
     reported as ``NaN`` (with a :class:`ZeroVarianceWarning`) rather than
     being padded with a uniform ``1/n_shocks``. The zero test is made per row
     against that row's own largest total across the requested horizons, so a
     well-scaled variable is never erased because some *other* variable in the
-    model is large.
+    model is large. A variable driven only by zero-variance shocks has no
+    variance either, but roundoff in ``A`` and ``C`` leaves it one of order
+    1e-32; ``floor`` (:func:`roundoff_variance_floor`, default zero) is the
+    variance per row below which that is what is left.
     """
     A = np.asarray(A, dtype=float)
     B = np.asarray(B, dtype=float)
@@ -832,7 +1160,7 @@ def conditional_fevd(
     finite: list[int] = [int(h) for h in labels if h != "Infinity"]
     max_h: int = max(finite, default=0)
 
-    if "Infinity" in seen and A.shape[0] > 0:
+    if "Infinity" in seen and asymptotic is None and A.shape[0] > 0:
         eigs = np.abs(scipy.linalg.eigvals(A))
         if np.any(eigs >= 1.0 - UNIT_ROOT_TOL):
             bad = eigs[eigs >= 1.0 - UNIT_ROOT_TOL]
@@ -858,7 +1186,9 @@ def conditional_fevd(
     contributions: list[np.ndarray] = []
     for label in labels:
         v_shocks = np.zeros((n_v, n_u))
-        if label == "Infinity":
+        if label == "Infinity" and asymptotic is not None:
+            v_shocks = np.asarray(asymptotic, dtype=float)
+        elif label == "Infinity":
             for j in range(n_u):
                 b_j = B[:, [j]]
                 d_j = D[:, [j]]
@@ -878,12 +1208,13 @@ def conditional_fevd(
     totals = np.column_stack([v.sum(axis=1) for v in contributions]) if contributions \
         else np.zeros((n_v, 0))
     row_ref = np.max(totals, axis=1) if totals.size else np.zeros(n_v)
+    row_defined = row_ref > (0.0 if floor is None else np.asarray(floor, dtype=float))
 
     rows: list[dict] = []
     undefined: list[tuple[str, object]] = []
     for label, v_shocks in zip(labels, contributions):
         tot = v_shocks.sum(axis=1)
-        defined = tot > 1e-14 * row_ref
+        defined = row_defined & (tot > 1e-14 * row_ref)
         shares = np.full((n_v, n_u), np.nan)
         shares[defined] = v_shocks[defined] / tot[defined, None]
         for i, var in enumerate(variables):

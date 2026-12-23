@@ -119,6 +119,11 @@ Hay tres detalles que conviene conservar al migrar:
   `load_mod` conserva su comportamiento previo para la covarianza; use su
   argumento `shock_cov=` para modificarla explícitamente.
 
+Las asignaciones se ejecutan una sola vez y en el orden del archivo, como en
+Dynare: tras `beta=0.99; rho=beta^10; beta=0.5;`, `rho` conserva el valor
+calculado con 0.99. Un parámetro que se usa antes de tener valor, o cuya
+expresión no puede evaluarse, emite un `UserWarning` que lo nombra.
+
 Calibre todos los parámetros y sustituya únicamente nombres declarados. Una
 sustitución no repite las asignaciones dependientes fuera de los bloques: si
 el archivo contiene `r=0.04; beta=1/(1+r);`, sustituir solo `r` deja `beta` en su
@@ -431,7 +436,7 @@ mismo setup reutiliza la última trayectoria convergida.
 | Etiquetas de complementariedad | `mcp` nativo con `'direct'` o `'krylov'`; cotas simples de variable/parámetros |
 | Conjunto completo de algoritmos Dynare | Se rechaza `stack_solve_algo` distinto de 0; no se afirma equivalencia numérica |
 | `tolx`, `lmmcp`, familias de opciones de solver/homotopía | Fuera del subconjunto ordenado; use controles nativos Python admitidos |
-| Cambios de parámetros entre experimentos | Las reasignaciones entre comandos actualizan la calibración activa, o cree especificaciones distintas con `params=` |
+| Cambios de parámetros entre experimentos | Las reasignaciones entre comandos actualizan la calibración activa. También se recalculan los parámetros y las varianzas de choques que dependen del reasignado, con un `UserWarning` salvo que el archivo los vuelva a declarar antes del siguiente comando, porque Dynare conservaría sus valores anteriores. O cree especificaciones distintas con `params=` |
 | Calendarios históricos | Asignaciones sin índice, `x(0)` y `x(-k)` conectadas a rezagos declarados o auxiliares |
 | `varexo_det`, tendencias, regímenes y estimación | Pueden analizarse o registrarse, pero esta ruta ordenada no los ejecuta |
 | Comandos de errores de expectativas, noticias posteriores y calendario | No implementados en esta ruta |

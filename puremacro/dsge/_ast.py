@@ -32,6 +32,22 @@ def _py_attr(namespace: str, name: str) -> str:
     return f"getattr({namespace}, {name!r})"
 
 
+# Functions an expression may call, beyond the names a model declares.
+_EXPRESSION_FUNCTIONS = frozenset({
+    "exp", "log", "ln", "log10", "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan",
+    "sinh", "cosh", "tanh", "erf", "erfc", "gamma", "lgamma", "normpdf", "normcdf", "abs", "sign",
+    "max", "min", "steady_state", "expectation", "diff", "_select_min", "_select_max",
+})
+
+# Builtins visible to code generated from expressions, so that a name in a model
+# file finds nothing of Python's to call. NumPy imports lazily through the
+# calling frame's ``__import__``; expressions have no strings to pass it.
+GENERATED_CODE_BUILTINS: dict[str, Any] = {
+    "getattr": getattr, "float": float, "abs": abs, "max": max, "min": min,
+    "__import__": __import__,
+}
+
+
 def _to_node(x: Node | float | int) -> Node:
     """Convert a numeric scalar to a Const node if not already a Node."""
     if isinstance(x, Node):
@@ -1056,6 +1072,8 @@ class Call(Node):
         if fn == "steady_state":
             return args_py[0]
 
+        if fn not in _EXPRESSION_FUNCTIONS:
+            raise ValueError(f"unknown function {self.func!r} in an expression of the model")
         return f"{self.func}({joined})"
 
     def to_latex(self, symbol_map: Mapping[str, str] | None = None) -> str:

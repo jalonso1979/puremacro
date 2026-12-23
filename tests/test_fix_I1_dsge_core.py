@@ -105,8 +105,13 @@ def _loglik(ssm, data):
 
 def test_resolved_state_set_adds_zero_calibrated_lags():
     m = load_mod(TOYLAG)
-    assert m.states == ("x",)                       # detected at rho = 0
-    assert _resolve_states(m) == ("y", "x")         # Dynare's M_.state_var
+    # Dynare's M_.state_var: y(-1) is in the equations although rho = 0.
+    assert m.states == ("y", "x")
+    assert _resolve_states(m) == ("y", "x")
+    # A shorter list a caller insisted on is completed for re-solves.
+    with pytest.warns(UserWarning, match="leaves out"):
+        short = load_mod(TOYLAG, params={"rho": 0.5}, states=["x"])
+    assert _resolve_states(short) == ("y", "x")
 
 
 def test_resolved_state_set_is_unchanged_without_inert_lags():
@@ -123,12 +128,13 @@ def test_estimation_state_space_equals_a_fresh_load_at_a_nonzero_lag():
     ll_eq = _loglik(eq({"rho": 0.5}), data)
     ll_fresh = _loglik(make_state_space_from_varobs(fresh, ["y"]), data)
     assert ll_eq == pytest.approx(ll_fresh, rel=1e-10)
-    # What the frozen state set gave: the y(-1) term silently dropped.
-    frozen = build_dynare(
-        m._dynare_equations, variables=m.variables, shocks=m.shocks,
-        params={**m._params, "rho": 0.5}, guess=m.steady_state.to_dict(),
-        states=m.states, shock_cov=m._shock_cov, verify_derivatives=False,
-    )
+    # What a state set without y gives: the y(-1) term dropped.
+    with pytest.warns(UserWarning, match=r"leaves out \['y'\]"):
+        frozen = build_dynare(
+            m._dynare_equations, variables=m.variables, shocks=m.shocks,
+            params={**m._params, "rho": 0.5}, guess=m.steady_state.to_dict(),
+            states=["x"], shock_cov=m._shock_cov, verify_derivatives=False,
+        )
     ll_frozen = _loglik(make_state_space_from_varobs(frozen, ["y"]), data)
     assert abs(ll_eq - ll_frozen) > 10.0
 
@@ -154,9 +160,9 @@ def test_estimate_moves_a_parameter_calibrated_to_zero():
 
 def test_sw07_likelihood_at_the_initial_values_uses_every_lag():
     base = load_mod(SW07)
-    assert set(_resolve_states(base)) - set(base.states) == {
-        "ms", "spinf", "sw", "epinfma", "ewma",
-    }
+    # Calibrated to 0 in the file, estimated all the same.
+    assert {"ms", "spinf", "sw", "epinfma", "ewma"} <= set(base.states)
+    assert set(_resolve_states(base)) == set(base.states)
     obs = list(base._varobs)
     specs = base._estimated_params.specs
     th = base._estimated_params.initial_params()
@@ -213,9 +219,9 @@ def test_callable_zero_lag_found_by_the_generic_probe():
 
 
 def test_callable_lag_the_probe_misses_is_caught_after_the_solve():
-    """A coefficient rho**6 is below the detection threshold at the probe point."""
+    """A coefficient that is zero in a whole neighbourhood of the calibration."""
     def eqs(lead, curr, lag, shocks, p):
-        return [curr.y - p.rho ** 6 * lag.y - curr.x - shocks.ey,
+        return [curr.y - max(p.rho - 0.4, 0.0) * lag.y - curr.x - shocks.ey,
                 curr.x - p.c * lag.x - shocks.ex]
 
     kw = dict(variables=["y", "x"], shocks=["ey", "ex"], guess={"y": 0.0, "x": 0.0})

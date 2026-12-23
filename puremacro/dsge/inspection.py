@@ -41,7 +41,8 @@ _ORDERED_OPTIONS: dict[str, dict[str, Any]] = {
     "simul": _PF_DEFAULTS,
 }
 _LEGACY_OPTIONS: dict[str, set[str]] = {
-    "stoch_simul": {"order", "irf", "periods", "ar", "hp_filter", "pruning", "nograph"},
+    "stoch_simul": {"order", "irf", "periods", "ar", "drop", "hp_filter", "bandpass_filter",
+                    "one_sided_hp_filter", "simul_replic", "pruning", "nograph"},
     "calib_smoother": set(), "shock_decomposition": set(),
     "osr": {"optimizer", "maxiter"},
     "ramsey_policy": {"planner_discount", "instruments"},
@@ -349,7 +350,8 @@ def inspect_mod(
         if category == "calibration assignment":
             if name in assigned_names:
                 status, code = "unsupported", "REPEATED_CALIBRATION_ASSIGNMENT"
-                reason = "Repeated assignments are collapsed by the parser rather than evaluated sequentially."
+                reason = ("The ordered subset runs one fixed calibration between commands; loaders evaluate "
+                          "repeated assignments in file order, as Dynare does.")
                 remedy = "Express the final fixed calibration once per parameter, or split the studies."
             assigned_names.add(name)
             if parser and name not in parser.parameters:
@@ -713,7 +715,8 @@ def inspect_mod(
                 for key in ("variances", "stderrs", "covariances", "correlations", "anticipated"):
                     for names in parser.shocks_config.get(key, {}):
                         shock_symbols.update(names if isinstance(names, tuple) else [names])
-                unknown_shocks = shock_symbols - set(parser.shocks + parser.det_shocks)
+                # A moment of an observed variable is its measurement error.
+                unknown_shocks = shock_symbols - set(parser.shocks + parser.det_shocks + parser.varobs)
                 if unknown_shocks:
                     issues.append(ModIssue("UNKNOWN_SHOCK", "unsupported", f"Undeclared shocks: {sorted(unknown_shocks)}.",
                         "Declare each shock with varexo/varexo_det.", loc))

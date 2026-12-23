@@ -33,7 +33,7 @@ from puremacro.dsge._estimated_params import EstimatedParams, EstimatedParamSpec
 from puremacro.dsge._qz import solver_threshold
 from puremacro.dsge._results import IdentificationResult
 from puremacro.dsge.klein import BlanchardKahnError, KleinResidualError
-from puremacro.dsge.observation import make_state_space_from_varobs
+from puremacro.dsge.observation import declared_measurement_error, make_state_space_from_varobs
 
 __all__ = ["identification"]
 
@@ -972,7 +972,7 @@ def _representation(
 ) -> tuple[Any, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], list, list]:
     """State space of a solved model and its four stacked vectors (psi1, psi2, psiH, psiS)."""
     ssm = make_state_space_from_varobs(
-        m, list(obs), shock_cov=shock_cov, measurement_error=dict(me) or None
+        m, list(obs), shock_cov=shock_cov, measurement_error=dict(me)
     )
     psi1 = _compute_state_space_psi(ssm)
     R = np.eye(ssm.T.shape[0]) if ssm.R is None else ssm.R
@@ -1554,6 +1554,8 @@ def identification(
         params = p_dict
 
     obs = _resolve_observables(model, varobs)
+    if measurement_error is None:
+        measurement_error = declared_measurement_error(model, obs)
     resolved = _resolve_params(model, params, obs, measurement_error)
     param_names = tuple(p.name for p in resolved)
     n_params = len(resolved)

@@ -74,16 +74,19 @@ if TYPE_CHECKING:
     from ._results import StochSimulResult
 from ._moments import (
     _balanced_lyapunov,
+    _is_asymptotic,
     _LinearSystem,
     _model_system,
     _natural_size,
     _noise_sd,
-    _rule_error,
-    _is_asymptotic,
     _ordered_impulses,
+    _rule_error,
+    check_moment_options,
     compute_autocorr_matrices,
     conditional_fevd,
     first_order_moments,
+    roundoff_variance_floor,
+    simulated_moments,
 )
 from ._pruned_moments import (
     MAX_PRUNED_STATE_DIM,
@@ -535,6 +538,65 @@ class PrunedSimulationResult:
             "=" * 72,
         ]
         return "\n".join(lines)
+
+
+def _filtered_theoretical_moments(
+    sol: Any,
+    sigma: float,
+    lags: int,
+    periods: int,
+    hp_filter: float | None,
+    bandpass_filter: Sequence[float] | None,
+) -> TheoreticalMomentsResult | None:
+    """Filtered theoretical moments of a higher-order solution, where they exist.
+
+    A linear model is its own first-order approximation, so its filtered
+    moments are the first-order ones at any order (Dynare's
+    ``M_.hessian_eq_zero`` case). Otherwise they are not defined above first
+    order: ``None`` when a simulation carries the filter instead, else an error.
+    """
+    first = getattr(sol, "first_order", None)
+    if (
+        getattr(sol, "_is_linear", False)
+        and first is not None
+        and (hp_filter is not None or bandpass_filter is not None)
+    ):
+        return replace(first, _shock_cov=sol._sigma_u(sigma, None)).theoretical_moments(
+            lags=lags, hp_filter=hp_filter, bandpass_filter=bandpass_filter,
+        )
+    if periods > 0:
+        return None
+    raise NotImplementedError(
+        "Filtered theoretical moments are only defined at first order, and Dynare stops "
+        "on this request too ('Theoretical filtered moments not implemented above 1st "
+        "order'). Use order=1, or set periods > 0 to get the moments of filtered "
+        "simulated series. An omitted order in a .mod stoch_simul command means order=2."
+    )
+
+
+def _solution_simulated_moments(
+    sol: Any, names: Sequence[str], periods: int, sigma: float, seed: int, burn: int,
+    **options: Any,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Sample moments of the pruned simulation, with the means in levels.
+
+    The pruned paths are deviations from the deterministic steady state, but
+    ``theoretical_moments`` reports means in levels (Dynare's convention), so
+    the steady state is added to the simulated mean. Only the mean moves:
+    the other moments are shift-invariant.
+    """
+    names = list(names)
+    levels = (
+        sol.steady_state.reindex(names).astype(float).fillna(0.0).to_numpy()
+        if isinstance(sol.steady_state, pd.Series)
+        else np.zeros(len(names))
+    )
+
+    def draw(source: Any) -> pd.DataFrame:
+        sim = sol.simulate(periods=periods, sigma=sigma, seed=source, burn=burn)
+        return pd.concat([sim.states, sim.controls], axis=1)
+
+    return simulated_moments(draw, names, levels, seed=seed, **options)
 
 
 @dataclass(frozen=True)
@@ -1428,6 +1490,7 @@ class PrunedDSGESolution(SolutionQuality):
         df_fevd = conditional_fevd(
             self.G, self.N @ impulses, C, D @ impulses, np.ones(self.n_shocks),
             list(fevd_horizons), all_names, list(self.shock_names),
+            floor=roundoff_variance_floor(self.first_order, all_names, sigma_e),
         ) * 100.0
 
         return TheoreticalMomentsResult(
@@ -1450,6 +1513,10 @@ class PrunedDSGESolution(SolutionQuality):
         burn: int = 100,
         lags: int = 5,
         pruning: bool = False,
+        hp_filter: float | None = None,
+        bandpass_filter: Sequence[float] | None = None,
+        one_sided_hp_filter: bool | float | None = None,
+        simul_replic: int = 0,
     ):
         """Execute Dynare-compatible 2nd-order stoch_simul routine.
 
@@ -1489,6 +1556,15 @@ class PrunedDSGESolution(SolutionQuality):
         pruning : bool, default False
             Moment convention of the theoretical moments (see above). Simulations
             and impulse responses always use the pruned solution.
+        hp_filter, bandpass_filter, one_sided_hp_filter : optional
+            Filter applied to the simulated series before their moments are
+            taken (see :meth:`LinearModel.stoch_simul`). Filtered theoretical
+            moments are not defined at order 2 unless the model is linear:
+            ``theoretical_moments`` is then ``None``, and without
+            ``periods > 0`` a ``NotImplementedError`` is raised.
+        simul_replic : int, default 0
+            Average the simulated moments over this many replications and
+            report Monte Carlo standard errors.
 
         Returns
         -------
@@ -1507,10 +1583,17 @@ class PrunedDSGESolution(SolutionQuality):
             raise ValueError(f"PrunedDSGESolution only supports order=2, got order={order}")
         if isinstance(sigma, Mapping):
             self._sigma_u(sigma, None)  # raises the explanatory TypeError
+        filtered = check_moment_options(
+            hp_filter, bandpass_filter, one_sided_hp_filter, periods, simul_replic,
+        )
 
         dr = self.decision_rules()
-        theo = self.theoretical_moments(
-            sigma=sigma, lags=lags, pruning=pruning, fevd_horizons=_report_horizons(self),
+        theo = (
+            _filtered_theoretical_moments(self, sigma, lags, periods, hp_filter, bandpass_filter)
+            if filtered
+            else self.theoretical_moments(
+                sigma=sigma, lags=lags, pruning=pruning, fevd_horizons=_report_horizons(self),
+            )
         )
 
         vars_tuple = self.variable_names if self.variable_names is not None else (self.state_names + self.control_names)
@@ -1523,29 +1606,12 @@ class PrunedDSGESolution(SolutionQuality):
                     irfs[f"{v}_{sh}"] = df_irf[v]
 
         sim_moments = None
+        sim_corr = None
         if periods > 0:
-            sim_res = self.simulate(periods=periods, sigma=sigma, seed=seed, burn=burn)
-            sim_df = pd.concat([sim_res.states, sim_res.controls], axis=1)[list(vars_tuple)]
-            # The pruned paths are deviations from the deterministic steady
-            # state, but `theoretical_moments` reports means in levels (Dynare's
-            # convention). Put the simulated mean on the same scale, otherwise
-            # the two Mean columns of the same report contradict each other.
-            # Only the mean moves: Std.Dev./Variance/Skewness/Kurtosis are
-            # shift-invariant, so they are computed on the deviations.
-            ss_level = (
-                self.steady_state.reindex(list(vars_tuple)).astype(float).fillna(0.0)
-                if isinstance(self.steady_state, pd.Series)
-                else pd.Series(0.0, index=list(vars_tuple))
-            )
-            sim_moments = pd.DataFrame(
-                {
-                    "Mean": sim_df.mean(axis=0) + ss_level,
-                    "Std.Dev.": sim_df.std(axis=0),
-                    "Variance": sim_df.var(axis=0),
-                    "Skewness": sim_df.skew(axis=0),
-                    "Kurtosis": sim_df.kurtosis(axis=0),
-                },
-                index=list(vars_tuple),
+            sim_moments, sim_corr = _solution_simulated_moments(
+                self, vars_tuple, periods, sigma, seed, burn,
+                simul_replic=simul_replic, hp_filter=hp_filter,
+                bandpass_filter=bandpass_filter, one_sided_hp_filter=one_sided_hp_filter,
             )
 
         return StochSimulResult(
@@ -1556,6 +1622,7 @@ class PrunedDSGESolution(SolutionQuality):
             order=2,
             variable_names=vars_tuple,
             shock_names=self.shock_names,
+            _sim_corr=sim_corr if theo is None else None,
         )
 
 
@@ -2921,6 +2988,7 @@ class Order3PrunedSolution(SolutionQuality):
         df_fevd = conditional_fevd(
             self.G, self.N @ impulses, C, D @ impulses, np.ones(self.n_shocks),
             list(fevd_horizons), all_names, list(self.shock_names),
+            floor=roundoff_variance_floor(self.first_order, all_names, sigma_e),
         ) * 100.0
 
         return Order3TheoreticalMomentsResult(
@@ -2985,6 +3053,10 @@ class Order3PrunedSolution(SolutionQuality):
         seed: int = 0,
         burn: int = 100,
         lags: int = 5,
+        hp_filter: float | None = None,
+        bandpass_filter: Sequence[float] | None = None,
+        one_sided_hp_filter: bool | float | None = None,
+        simul_replic: int = 0,
     ) -> StochSimulResult:
         """Third-order decision rules, exact moments, impulse responses and a simulation.
 
@@ -2995,14 +3067,25 @@ class Order3PrunedSolution(SolutionQuality):
         and over the innovation at impact, so its third-order responses differ; see
         :meth:`girf`. With a unit root the variables that load on it have NaN moments, as in
         :meth:`theoretical_moments`, and the variance decomposition covers finite horizons only.
+
+        Filters and ``simul_replic`` apply to the simulated moments, under the
+        rules of :meth:`PrunedDSGESolution.stoch_simul`.
         """
         from ._results import StochSimulResult
 
         if order != 3:
             raise ValueError(f"Order3PrunedSolution only supports order=3, got order={order}")
+        filtered = check_moment_options(
+            hp_filter, bandpass_filter, one_sided_hp_filter, periods, simul_replic,
+        )
 
         dr = self.decision_rules()
-        if pruned_state_dim(self.n_states) <= MAX_PRUNED_STATE_DIM:
+        theo: TheoreticalMomentsResult | None
+        if filtered:
+            theo = _filtered_theoretical_moments(
+                self, sigma, lags, periods, hp_filter, bandpass_filter,
+            )
+        elif pruned_state_dim(self.n_states) <= MAX_PRUNED_STATE_DIM:
             theo = self.theoretical_moments(
                 sigma=sigma, lags=lags, fevd_horizons=_report_horizons(self),
             )
@@ -3029,23 +3112,12 @@ class Order3PrunedSolution(SolutionQuality):
                     irfs[f"{v}_{sh}"] = df_irf[v]
 
         sim_moments = None
+        sim_corr = None
         if periods > 0:
-            sim_res = self.simulate(periods=periods, sigma=sigma, seed=seed, burn=burn)
-            sim_df = pd.concat([sim_res.states, sim_res.controls], axis=1)[list(vars_tuple)]
-            ss_level = (
-                self.steady_state.reindex(list(vars_tuple)).astype(float).fillna(0.0)
-                if isinstance(self.steady_state, pd.Series)
-                else pd.Series(0.0, index=list(vars_tuple))
-            )
-            sim_moments = pd.DataFrame(
-                {
-                    "Mean": sim_df.mean(axis=0) + ss_level,
-                    "Std.Dev.": sim_df.std(axis=0),
-                    "Variance": sim_df.var(axis=0),
-                    "Skewness": sim_df.skew(axis=0),
-                    "Kurtosis": sim_df.kurtosis(axis=0),
-                },
-                index=list(vars_tuple),
+            sim_moments, sim_corr = _solution_simulated_moments(
+                self, vars_tuple, periods, sigma, seed, burn,
+                simul_replic=simul_replic, hp_filter=hp_filter,
+                bandpass_filter=bandpass_filter, one_sided_hp_filter=one_sided_hp_filter,
             )
 
         return StochSimulResult(
@@ -3056,6 +3128,7 @@ class Order3PrunedSolution(SolutionQuality):
             order=3,
             variable_names=vars_tuple,
             shock_names=self.shock_names,
+            _sim_corr=sim_corr if theo is None else None,
         )
 
     def summary(self) -> str:

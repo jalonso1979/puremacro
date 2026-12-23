@@ -109,7 +109,11 @@ def smooth_model(
     a0: np.ndarray | None = None,
     P0: np.ndarray | None = None,
 ) -> SmootherResult:
-    """Smooth ``data`` through ``model`` at its calibrated parameters."""
+    """Smooth ``data`` through ``model`` at its calibrated parameters.
+
+    ``measurement_error`` defaults to the standard deviations the model's
+    ``shocks`` block calibrates for its observables; pass ``{}`` for none.
+    """
     names = _resolve_varobs(model, varobs)
     frame = _aligned_data(data, names)
     ssm = make_state_space_from_varobs(
@@ -161,6 +165,9 @@ def forecast_model(
 
     With ``data``, the forecast starts from the terminal filtered state and its
     covariance; without it, from the steady state with no state uncertainty.
+    The band of an observable includes its measurement error, which defaults to
+    the one the model's ``shocks`` block calibrates, whatever other
+    ``variables`` are requested.
     """
     from scipy.stats import norm
 
@@ -178,8 +185,13 @@ def forecast_model(
     # Reporting rows: the observables unless the caller widens the request.
     report = list(names) if variables is None else list(variables)
     ssm_out = ssm if report == list(names) else make_state_space_from_varobs(
-        model, report, shock_cov=shock_cov, prefilter=prefilter,
+        model, report, shock_cov=shock_cov, measurement_error={}, prefilter=prefilter,
     )
+    # An observable is forecast with its measurement error whatever else is
+    # requested next to it.
+    noise = np.array([
+        ssm.H[names.index(v), names.index(v)] if v in names else 0.0 for v in report
+    ])
 
     m = ssm.T.shape[0]
     if data is not None:
@@ -203,7 +215,7 @@ def forecast_model(
         a = ssm.T @ a
         P = ssm.T @ P @ ssm.T.T + RQR
         mean[h] = ssm_out.d + ssm_out.Z @ a
-        var = np.diag(ssm_out.Z @ P @ ssm_out.Z.T + ssm_out.H)
+        var = np.diag(ssm_out.Z @ P @ ssm_out.Z.T) + noise
         sd[h] = np.sqrt(np.maximum(var, 0.0))
 
     if observation_trends:

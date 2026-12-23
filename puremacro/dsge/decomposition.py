@@ -54,7 +54,8 @@ import numpy as np
 import pandas as pd
 import scipy.linalg
 
-from puremacro.dsge._moments import conditional_fevd
+from puremacro.dsge._moments import conditional_fevd, roundoff_variance_floor
+from puremacro.dsge.build import _mapped_sigmas
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 from puremacro.state_space import StateSpaceModel, kalman_smoother
 
@@ -505,7 +506,7 @@ def _extract_companion_matrices(
         if sigma is None:
             sigmas = np.array([SW07_SHOCK_STDS.get(s, 1.0) for s in shocks], dtype=float)
         elif isinstance(sigma, Mapping):
-            sigmas = np.array([float(sigma.get(s, 1.0)) for s in shocks], dtype=float)
+            sigmas = _mapped_sigmas(sigma, shocks, [SW07_SHOCK_STDS.get(s, 1.0) for s in shocks])
         elif isinstance(sigma, (int, float)):
             sigmas = np.full(len(shocks), float(sigma))
         else:
@@ -562,15 +563,6 @@ def _extract_companion_matrices(
     # (``shocks`` block / ``shock_cov=``) is carried through in full, including
     # the correlations that ``np.sqrt(np.diag(...))`` used to discard.
     n_u = len(shocks)
-    if sigma is not None:
-        if isinstance(sigma, Mapping):
-            sigmas = np.array([float(sigma.get(s, 1.0)) for s in shocks], dtype=float)
-        elif isinstance(sigma, (int, float)):
-            sigmas = np.full(n_u, float(sigma))
-        else:
-            sigmas = np.asarray(sigma, dtype=float)
-        return A, B, C, D, ys, variables, shocks, states, np.diag(sigmas ** 2)
-
     declared = None
     for attr in ("_shock_cov", "shock_cov"):
         cov = getattr(model, attr, None)
@@ -579,10 +571,24 @@ def _extract_companion_matrices(
             if cov.shape == (n_u, n_u):
                 declared = 0.5 * (cov + cov.T)
             break
+    if sigma is not None:
+        if isinstance(sigma, Mapping):
+            # A mapping replaces the shocks it names, not the others' sizes.
+            others = np.ones(n_u) if declared is None else np.sqrt(np.clip(np.diag(declared), 0.0, None))
+            sigmas = _mapped_sigmas(sigma, shocks, others)
+        elif isinstance(sigma, (int, float)):
+            sigmas = np.full(n_u, float(sigma))
+        else:
+            sigmas = np.asarray(sigma, dtype=float)
+        return A, B, C, D, ys, variables, shocks, states, np.diag(sigmas ** 2)
     if declared is not None:
         return A, B, C, D, ys, variables, shocks, states, declared
 
-    if hasattr(model, "_params") and isinstance(model._params, dict):
+    if (
+        hasattr(model, "_params")
+        and isinstance(model._params, dict)
+        and getattr(model, "_dag", None) is None
+    ):
         p = model._params
         sig_list: list[float] = []
         for s in shocks:
@@ -613,7 +619,9 @@ def compute_fevd(
         Defaults to (1, 4, 8, 16, 32, None).
     sigma : float | Mapping[str, float] | Sequence[float], optional
         Shock standard deviations. Defaults to the shock covariance declared
-        with the model (``shocks`` block / ``shock_cov=``) or 1.0.
+        with the model (``shocks`` block / ``shock_cov=``) or 1.0. A mapping
+        replaces the values of the shocks it names; the others keep theirs.
+        The shocks are then uncorrelated, whatever the model declares.
 
     Returns
     -------
@@ -658,7 +666,10 @@ def compute_fevd(
     else:
         eval_horizons = list(horizons)
 
-    df_fevd = conditional_fevd(A, B, C, D, sigma_u, eval_horizons, variables, shocks)
+    df_fevd = conditional_fevd(
+        A, B, C, D, sigma_u, eval_horizons, variables, shocks,
+        floor=roundoff_variance_floor(model, variables, sigma_u),
+    )
 
     return FEVDResult(
         table=df_fevd,
@@ -689,7 +700,8 @@ def compute_shock_decomposition(
         estimated via the Kalman smoother initialized from the unconditional mean.
     sigma : float | Mapping[str, float] | Sequence[float], optional
         Shock standard deviations. Defaults to the covariance declared with
-        the model (correlations included).
+        the model (correlations included). A mapping replaces the values of
+        the shocks it names; the others keep theirs, without correlations.
 
     Returns
     -------
@@ -714,7 +726,9 @@ def compute_shock_decomposition(
     Because the model reconstruction need not reproduce the observations
     exactly -- more observables than shocks, a mis-specified model, genuine
     measurement error -- the 'actual' column always holds the caller's data
-    and the leftover goes into an explicit 'residual' column. A residual that
+    and the leftover goes into an explicit 'residual' column. For an
+    observable whose measurement error the model's ``shocks`` block calibrates
+    that column is the smoothed measurement error. Otherwise a residual that
     is large relative to the series triggers a ``UserWarning`` naming the
     variables concerned: it means the shock contributions on their own do not
     account for the data.
@@ -781,7 +795,11 @@ def compute_shock_decomposition(
         a0 = np.zeros(n_s + n_u)
         P0 = scipy.linalg.block_diag(Sigma_s, Qm)
 
-    Hm = 1e-15 * np.eye(n_obs)
+    from .observation import declared_measurement_error
+
+    measured = declared_measurement_error(model, obs_vars)
+    error_variance = np.diag([measured.get(v, 0.0) ** 2 for v in obs_vars])
+    Hm = error_variance + 1e-15 * np.eye(n_obs)
     ssm = StateSpaceModel(T=Tm, Z=Zm, R=Rm, Q=Qm, H=Hm, d=dm)
 
     try:
@@ -791,7 +809,7 @@ def compute_shock_decomposition(
         s_0_hat = s_0 if initial_state is not None else a_smooth[0, :n_s]
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         # Fallback with slightly higher measurement variance ridge for stability
-        ssm.H = 1e-10 * np.eye(n_obs)
+        ssm.H = error_variance + 1e-10 * np.eye(n_obs)
         out = kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
         a_smooth = out["a_smooth"]
         u_hat = a_smooth[:, n_s:]
@@ -853,7 +871,7 @@ def compute_shock_decomposition(
         df_var["residual"] = residual
         df_var["actual"] = actual
 
-        if var in data.columns:
+        if var in data.columns and var not in measured:
             finite = np.isfinite(residual)
             if finite.any():
                 max_resid = float(np.max(np.abs(residual[finite])))

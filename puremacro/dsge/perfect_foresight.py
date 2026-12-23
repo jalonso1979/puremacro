@@ -1139,6 +1139,29 @@ def solve_perfect_foresight(
         raise ValueError("Must provide model or equations_fn to solve_perfect_foresight")
 
     if model is not None:
+        if variable_names is None:
+            from .model import _deterministic_levels, _deterministic_view
+
+            view = _deterministic_view(model)
+            if view is not None:
+                solved_names = list(model.variables)
+
+                def restate(values):
+                    row = np.asarray(values, dtype=float)
+                    if row.shape[-1] != len(solved_names):
+                        return row
+                    rows = [
+                        [_deterministic_levels(dict(zip(solved_names, line)), view._dag)[v]
+                         for v in view.variables]
+                        for line in np.atleast_2d(row)
+                    ]
+                    return np.array(rows).reshape(row.shape[:-1] + (len(view.variables),))
+
+                y_init, y_end, y_ss, initial_path = (
+                    None if value is None else restate(value)
+                    for value in (y_init, y_end, y_ss, initial_path)
+                )
+                model = view
         v_names_list = list(variable_names or model.variables)
         s_names_list = list(model.shocks)
         p_dict = getattr(model, "_params", None) or getattr(model, "parameter_values", {}) or {}

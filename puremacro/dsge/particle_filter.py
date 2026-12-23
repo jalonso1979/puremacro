@@ -19,6 +19,7 @@ Strictly adheres to the Pyodide four-package contract: numpy, scipy, pandas, mat
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
@@ -584,6 +585,32 @@ def _extract_model_tensors(model: Any) -> dict[str, Any]:
 # Core Vectorized Particle Filtering Engine
 # ---------------------------------------------------------------------------
 
+def _calibrated_error(model: Any, observed_vars: Sequence[str]) -> dict[str, float] | None:
+    """Measurement error the model's ``shocks`` block calibrates, or ``None``.
+
+    A particle filter needs a positive error on every observable, so a partial
+    declaration cannot be completed without choosing the rest: it is reported
+    and the data-based default is kept.
+    """
+    from .observation import declared_measurement_error
+
+    names = [str(v) for v in observed_vars]
+    declared = declared_measurement_error(model, names)
+    if not declared:
+        return None
+    missing = [v for v in names if declared.get(v, 0.0) <= 0.0]
+    if missing:
+        warnings.warn(
+            f"particle_filter: the model calibrates the measurement error of {sorted(declared)} "
+            f"but not of {missing}. Every observable needs one here, so the calibration is not "
+            "used. Pass measurement_error= for all observables.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return None
+    return declared
+
+
 def particle_filter(
     model: Any,
     data: pd.DataFrame | np.ndarray,
@@ -667,6 +694,9 @@ def particle_filter(
         raise ValueError(
             f"resampling_threshold must be between 0.0 and 1.0, got {resampling_threshold}"
         )
+
+    if measurement_error is None:
+        measurement_error = _calibrated_error(model, observed_vars)
 
     method = method.lower()
     if method == "tempered":
@@ -1483,6 +1513,9 @@ def tempered_particle_filter(
     resample_fn = resample_fn_map[resampling_method]
 
     rng = np.random.default_rng(seed)
+
+    if measurement_error is None:
+        measurement_error = _calibrated_error(model, observed_vars)
 
     # 1. Parse observed data and index
     obs_names = list(observed_vars)

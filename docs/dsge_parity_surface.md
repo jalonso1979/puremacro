@@ -57,6 +57,10 @@ Puremacro splits the integration interval into panels and applies a 128-node Gau
    Ideal bandpass filter retaining periodicities between periods $p_{high} = 2\pi/\omega_{low}$ and $p_{low} = 2\pi/\omega_{high}$ (e.g. $[6, 32]$ quarters for business cycles):
    $$|\Phi_{BP}(\omega)|^2 = \begin{cases} 1 & \text{if } \omega_{low} \le \omega \le \omega_{high} \\ 0 & \text{otherwise} \end{cases}$$
 
+Under a filter the `Infinity` row of the variance decomposition splits the filtered variance, as Dynare does, and the reported means are zero. The finite horizons remain the forecast-error decomposition of the unfiltered variable (Dynare's `conditional_variance_decomposition`).
+
+These integrals exist at first order only. At `order=2` or `order=3`, `stoch_simul` applies the filter to simulated series: pass `periods > 0`, and `theoretical_moments` is `None`. Without `periods` it raises `NotImplementedError`, where Dynare stops with "Theoretical filtered moments not implemented above 1st order". A linear model has the same moments at every order and is not refused.
+
 ### 2.2 One-Sided Recursive Kalman HP Filter
 
 While the standard two-sided HP filter relies on future data and cannot be applied in real-time causal contexts, the **one-sided HP filter** (`one_sided_hp_filter`) solves the recursive state-space model:

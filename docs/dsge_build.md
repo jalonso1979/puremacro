@@ -174,7 +174,7 @@ $$E_t [ f(y_{t+1}, y_t, y_{t-1}, u_t; \theta) ] = 0$$
 
 Unlike `dsge.build`, `build_dynare`:
 - Uses the standard five-argument signature `eqs(lead, curr, lag, shocks, params)`.
-- **Automatically detects predetermined states**: variables appearing with non-zero Jacobian in `lag` are classified as predetermined states, completely eliminating the manual `states=[...]` requirement.
+- **Automatically detects predetermined states**: every variable the equations use with a lag is a predetermined state (for a `.mod` file, whatever the value of its coefficient, as in Dynare), completely eliminating the manual `states=[...]` requirement.
 
 ```python
 from puremacro import dsge
@@ -192,6 +192,7 @@ m = dsge.build_dynare(
     shocks=["eps"],
     params=dict(alpha=0.3, beta=0.99, delta=0.025, gamma=1.0, rho=0.8),
     guess=dict(k=38.0, a=0.0, c=2.0),
+    shock_cov=np.array([[0.01**2]]),
 )
 # States ('k', 'a') and control ('c',) are automatically classified!
 ```
@@ -225,6 +226,10 @@ initval;
   a = 0.0;
   c = 2.0;
 end;
+
+shocks;
+  var eps; stderr 0.01;
+end;
 """
 
 # Load from string or file path
@@ -232,6 +237,15 @@ m = dsge.load_mod(mod_text)
 print(m.decision_rules().summary())
 print(m.theoretical_moments().summary())
 ```
+
+The size of the shocks matters beyond first order. A model without a `shocks;`
+block (or without `shock_cov=` in `build_dynare`) reports first-order responses to
+a unit innovation, that is, a 100 percent technology shock here. Its moments,
+simulations and second-order terms would rest on that size, so they raise a
+`UserWarning`. The `stoch_simul` command of a file run with `execute_mod_commands()`
+follows Dynare instead: with no declared variance every innovation variance is zero,
+and it warns. `calib_smoother` and `shock_decomposition` stop, because there is
+nothing to filter. `osr` keeps unit variances, with the warning.
 
 Dated `shocks` values may be separated by spaces or commas:
 `values .02 -.01 -.01;` means three shocks. Parentheses delimit one arithmetic
@@ -272,12 +286,13 @@ m = dsge.load_mod(mod_macro)
 - **Immutable Expression DAG**: Equations are converted into an immutable Directed Acyclic Graph (`Const`, `Var`, `Param`, `UnaryOp`, `BinOp`, `Call`), eliminating string manipulation and substring collision bugs.
 - **Model-Local `#` Variables**: Supports declarations like `#MU = c^(-gamma);` and `#cbetabar = cbeta*cgamma^(-csigma);`. As in Dynare (Reference Manual, §4.5), a local is a *symbolic* shorthand: its expression is substituted wherever it is used, shifted in time when it appears as `MU(+1)` or `MU(-1)`, and it is never evaluated to a number at load time. A local built from parameters therefore follows them whenever the model is re-solved — `load_mod(..., params={...})`, `osr`, the widgets, analytic gradients, SMC and `model.estimate()` all see the new value (SW07's `constebeta` enters the model only through locals). `dag.evaluate_locals(params)` returns their numerical values. Up to and including 4.3.0, a local that depended only on parameters was frozen at the file's calibration, so every re-solve kept its load-time value.
 - **Dated Exogenous Shocks (`e(-k)` and `e(+k)`)**: Lagged exogenous shocks `e(-k)` ($k \ge 1$) and anticipated news shocks `e(+k)` ($k \ge 1$) are supported in both `#` model-local variables and dynamic equations via automatic expansion into auxiliary state and lead variables (`AUX_EXO_LAG_*`, `AUX_EXO_LEAD_*`).
-- **Parameter-dependent blocks & analytical `steady_state_model` evaluation**: `load_mod(..., params={...})` re-evaluates `steady_state_model` and `initval` at the merged parameters (Dynare re-runs `steady_state_model` at every parameter vector). `steady_state_model; ... end;` blocks are compiled into an $O(1)$ analytical evaluator (supporting sequential local helper assignments even when a helper shares a name with a `#` model-local expression); `compute_steady_state()` checks the analytical candidate against the dynamic residuals (`||f(y_ss)||_inf < tol`) and automatically falls back to nonlinear root-finding or homotopy continuation (`solve_algo`, `homotopy`) if residuals exceed `tol`. Top-level assignments such as `beta = 1/(1+r);` are evaluated once when the file is read, as in Dynare, and do not follow an override of `r`.
+- **Parameter-dependent blocks & analytical `steady_state_model` evaluation**: `load_mod(..., params={...})` re-evaluates `steady_state_model` and `initval` at the merged parameters (Dynare re-runs `steady_state_model` at every parameter vector). `steady_state_model; ... end;` blocks are compiled into an $O(1)$ analytical evaluator (supporting sequential local helper assignments even when a helper shares a name with a `#` model-local expression); `compute_steady_state()` checks the analytical candidate against the dynamic residuals (`||f(y_ss)||_inf < tol`) and automatically falls back to nonlinear root-finding or homotopy continuation (`solve_algo`, `homotopy`) if residuals exceed `tol`. Large levels are judged by the terms of each equation: rounding in an identity measured in billions is accepted, and an Euler equation whose terms are `1/c` with a very large `c` must hold relative to them. When a residual is more than rounding (Dynare stops there), a `UserWarning` names the equation and the rejected values, which `steady_state_info["rejected_steady_state_model"]` keeps. Top-level assignments such as `beta = 1/(1+r);` are evaluated once when the file is read, as in Dynare, and do not follow an override of `r`.
 - **Native `.mod` Command Execution (`execute_mod_commands`)**: `m.execute_mod_commands(data=...)` executes policy, smoothing, decomposition, and deterministic simulation commands declared in the `.mod` file—`planner_objective;` + `ramsey_policy;` (via `solve_ramsey_lq`), `optim_weights;` + `osr_params;` + `osr_params_bounds;` + `osr;` (via `solve_osr`), `histval;` + `endval;` (via `solve_perfect_foresight`), `calib_smoother;` (via `kalman_smoother`), and `shock_decomposition;` (via `historical_decomposition`)—returning a `DynareCommandResults` object (`.ramsey`, `.osr`, `.smoother`, `.decomposition`, `.perfect_foresight`, `.commands_executed`).
 
     The default legacy runner dispatches commands by category. Repeated
-    `stoch_simul` declarations merge into a single invocation, and unrecognized
-    outer statements can be skipped. Use [`inspect_mod`](dsge_mod_inspection.md)
+    `stoch_simul` declarations merge into a single invocation, and outer
+    statements it does not recognize are skipped, with a `UserWarning` at load
+    time that names them. Use [`inspect_mod`](dsge_mod_inspection.md)
     for a read-only compatibility report. The opt-in
     `load_mod(..., command_mode="ordered")` and
     `m.execute_mod_commands(ordered=True, data=...)` preserve each supported

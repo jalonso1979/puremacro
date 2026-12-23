@@ -662,7 +662,9 @@ def test_sw07_pfeifer_canonical_parity_audit(tmp_path: Path):
     m = load_mod(SW07_PATH, order=1)
     dr1 = m.decision_rules()
 
-    assert dr1.ghx.shape == (40, 15)
+    # Dynare 7.2 on this file: "Number of state variables: 20". Five of them
+    # (ms, spinf, sw, epinfma, ewma) have a lag whose coefficient is 0 here.
+    assert dr1.ghx.shape == (40, 20)
     assert dr1.ghu.shape == (40, 7)
 
     # Save exact golden .mat representation of SW07 order 1 solution
@@ -698,7 +700,7 @@ def test_sw07_pfeifer_second_order_parity(tmp_path: Path):
     m = load_mod(SW07_PATH, order=2)
     dr2 = m.decision_rules()
 
-    assert dr2.ghxx.shape == (40, 225)
+    assert dr2.ghxx.shape == (40, 20**2)
     assert dr2.ghs2.shape == (40,)
 
     # Save golden .mat representation

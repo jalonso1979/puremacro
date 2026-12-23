@@ -14,6 +14,7 @@ parser supporting:
 
 from __future__ import annotations
 
+import difflib
 import math
 import re
 import warnings
@@ -23,7 +24,17 @@ from typing import Any, Callable, Mapping, Sequence, Set, Tuple
 
 import numpy as np
 
-from puremacro.dsge._ast import BinOp, Call, Const, Node, Param, UnaryOp, Var, _py_attr
+from puremacro.dsge._ast import (
+    GENERATED_CODE_BUILTINS,
+    BinOp,
+    Call,
+    Const,
+    Node,
+    Param,
+    UnaryOp,
+    Var,
+    _py_attr,
+)
 from puremacro.dsge.build import ModelError
 from puremacro.dsge._estimated_params import (
     parse_estimated_params,
@@ -85,6 +96,46 @@ def _correlation_covariance(config: Mapping[str, Any], pair: tuple[str, str],
             raise ModelError("A correlation requires finite nonnegative shock scales")
         product *= value**power
     return rho * math.sqrt(product)
+
+
+def _declared_measurement_error(
+    config: Mapping[str, Any], shocks: Sequence[str], varobs: Sequence[str],
+    variables: Sequence[str], params: Mapping[str, float],
+) -> dict[str, float]:
+    """Measurement-error standard deviations a ``shocks;`` block calibrates.
+
+    ``var y; stderr s;`` for an observed endogenous ``y`` is the measurement
+    error of ``y`` (Dynare's ``M_.H``), not the variance of a shock. Any other
+    name is an error, as it is for Dynare's preprocessor, and so are moments
+    this package has no representation for: silently leaving either out would
+    filter the data through a different model.
+    """
+    errors: dict[str, float] = {}
+    for kind, power in (("stderrs", 1.0), ("variances", 0.5)):
+        for name, expression in config.get(kind, {}).items():
+            if name in shocks:
+                continue
+            if name not in varobs:
+                what = "an endogenous variable that is not observed" if name in variables \
+                    else "not a declared variable"
+                raise ModelError(
+                    f"the shocks block sets a {'standard error' if kind == 'stderrs' else 'variance'} "
+                    f"for {name!r}, which is {what}. Declare a structural shock with varexo, or "
+                    "list the variable in varobs to calibrate its measurement error."
+                )
+            value = float(expression.eval({}, params))
+            if not math.isfinite(value) or value < 0.0:
+                raise ModelError(f"The measurement error of {name!r} must be finite and nonnegative")
+            errors[name] = value ** power
+    for kind in ("covariances", "correlations"):
+        for pair in config.get(kind, {}):
+            if not set(pair) <= set(shocks):
+                raise ModelError(
+                    f"the shocks block declares a {kind[:-1]} between {pair[0]!r} and {pair[1]!r}. "
+                    "Only structural shocks can be correlated here: correlated measurement errors "
+                    "and correlations between a shock and a measurement error are not supported."
+                )
+    return errors
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +250,12 @@ KEYWORDS = {
     "simul",
 }
 
+
+
+# Text built with f"{value!r}" from a NumPy scalar: np.float64(0.05) since NumPy 2.
+_NUMPY_SCALAR = re.compile(
+    r"(?:np|numpy)\.(?:float|int|uint|longdouble)\w*\(\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*\)"
+)
 
 
 class Tokenizer:
@@ -338,6 +395,16 @@ class Tokenizer:
                 else:
                     val = int(num_str)
                 tokens.append(Token("NUMBER", val, start_line, start_col))
+                continue
+
+            scalar = _NUMPY_SCALAR.match(self.text, self.pos) if ch == "n" else None
+            if scalar is not None:
+                while self.pos < scalar.end():
+                    self._advance()
+                digits = scalar.group(1)
+                tokens.append(Token(
+                    "NUMBER", int(digits) if digits.lstrip("+-").isdigit() else float(digits),
+                    start_line, start_col))
                 continue
 
             # Identifiers and keywords: [A-Za-z_][A-Za-z0-9_]*
@@ -509,6 +576,44 @@ def _find_local_deps(node: Node, local_names: set[str]) -> set[str]:
     return deps
 
 
+def _run_calibration(
+    statements: Sequence[tuple[str, Node, int]],
+) -> tuple[dict[str, float], list[tuple[str, int, list[str]]], dict[str, str]]:
+    """Evaluate top-level assignments in file order.
+
+    Returns ``(values, forward, unevaluated)``. ``forward`` lists the
+    assignments that use a parameter before it has a value, resolved here from
+    the value assigned later; ``unevaluated`` maps the parameters left without
+    a value to the reason.
+    """
+    values: dict[str, float] = {}
+    waiting: dict[str, tuple[Node, int, list[str], str]] = {}
+    for name, expression, line in statements:
+        try:
+            values[name] = float(expression.eval({}, values))
+            waiting.pop(name, None)
+        except Exception as exc:
+            missing = sorted(expression.parameters() - set(values))
+            reason = f"no value for {', '.join(missing)}" if missing else f"{type(exc).__name__}: {exc}"
+            # The superseded value, if any, is not the parameter's either.
+            values.pop(name, None)
+            waiting[name] = (expression, line, missing, f"{name} (line {line}): {reason}")
+    forward: list[tuple[str, int, list[str]]] = []
+    progress = True
+    while waiting and progress:
+        progress = False
+        for name, (expression, line, missing, _) in list(waiting.items()):
+            if missing and expression.parameters() <= set(values):
+                try:
+                    values[name] = float(expression.eval({}, values))
+                except Exception:
+                    continue
+                forward.append((name, line, missing))
+                del waiting[name]
+                progress = True
+    return values, forward, {name: entry[-1] for name, entry in waiting.items()}
+
+
 def _eval_steady_state_defs(
     defs: Mapping[str, Node],
     param_values: Mapping[str, float],
@@ -544,7 +649,18 @@ def _eval_steady_state_defs(
             raise ValueError(
                 f"could not evaluate '{s_name}' in the steady_state_model block: {exc}"
             ) from exc
-    steady_state = {v: ss_scope.get(v, 0.0) for v in variables}
+    return _auxiliary_levels(
+        {v: ss_scope.get(v, 0.0) for v in variables}, param_values, auxiliary,
+    )
+
+
+def _auxiliary_levels(
+    levels: Mapping[str, float],
+    param_values: Mapping[str, float],
+    auxiliary: Mapping[str, Mapping[str, Any]],
+) -> dict[str, float]:
+    """``levels`` with the constant level of every auxiliary variable filled in."""
+    steady_state = {str(k): float(v) for k, v in levels.items()}
     for aux, info in auxiliary.items():
         if info.get("kind") in ("exo_lag", "exo_lead"):
             steady_state[aux] = 0.0
@@ -803,6 +919,16 @@ class ParsedModelDAG:
     commands: list[dict[str, Any]] = field(default_factory=list)
     source_statements: list[dict[str, Any]] = field(default_factory=list)
     param_assignments: dict[str, Node] = field(default_factory=dict)
+    # Assigned parameters whose expression could not be evaluated, and why.
+    unevaluated_parameters: dict[str, str] = field(default_factory=dict)
+    # Calibrated measurement error of the observables, standard deviations.
+    measurement_error: dict[str, float] = field(default_factory=dict)
+    # Set when the file runs a deterministic command and has a nonlinear
+    # expectation two or more periods ahead: the same model with one lead
+    # auxiliary per variable, the form boundary conditions are stated in.
+    # The equations above forecast the joint payoff and are the ones a
+    # stochastic approximation needs.
+    deterministic_form: ParsedModelDAG | None = field(default=None, repr=False)
 
     @property
     def varexo_det(self) -> list[str]:
@@ -956,7 +1082,9 @@ class ParsedModelDAG:
             code_body += f"        {pe},\n"
         code_body += "    ]\n"
 
-        scope: dict[str, Any] = {"np": np, "math": math}
+        scope: dict[str, Any] = {
+            "np": np, "math": math, "__builtins__": dict(GENERATED_CODE_BUILTINS),
+        }
         try:
             import scipy.special  # type: ignore
 
@@ -988,7 +1116,12 @@ class ParsedModelDAG:
             "histval": dict(self.histval_values) if self.histval_values else None,
             "endval": dict(self.endval_values) if self.endval_values else None,
             "equations": self.compile_equations(),
-            "shock_cov": self.shock_cov,
+            # The identity stands for a missing declaration, as it always has in
+            # this dictionary; the flag tells the two apart.
+            "shock_cov": np.eye(len(self.shocks)) if self.shock_cov is None and self.shocks
+            else self.shock_cov,
+            "shock_cov_declared": self.shock_cov is not None,
+            "measurement_error": dict(self.measurement_error),
             "options": dict(self.options),
             "varobs": list(self.varobs) if self.varobs else None,
             "estimated_params": self.estimated_params,
@@ -1023,11 +1156,9 @@ def _joint_leads(p: Parser) -> dict[str, dict[str, Any]]:
     For example, E_t[x(+2)*y(+2)] requires an auxiliary whose equation
     contains x(+1)*y(+1). Using a separate forecast for each variable would
     discard their conditional covariance at order two. Deterministic paths
-    retain the usual variable-by-variable boundary representation.
+    retain the usual variable-by-variable boundary representation, which
+    :func:`parse_mod_to_dag` builds next to this one.
     """
-    if any(c["command"].startswith("perfect_foresight") or c["command"] == "simul"
-           for c in p.commands):
-        return {}
     auxiliary: dict[str, dict[str, Any]] = {}
     rows: list[Node] = []
     names: dict[Node, str] = {}
@@ -1095,9 +1226,17 @@ class Parser:
         self.predetermined_variables: list[str] = []
         self.varobs: list[str] = []
         self.param_assignments: dict[str, Node] = {}
+        # Top-level assignments in file order, (name, expression, line), and
+        # for each shocks block its position among them, whether it discards
+        # the earlier blocks, and the moments it declares.
+        self.calibration: list[tuple[str, Node, int]] = []
+        self.shock_blocks: list[
+            tuple[int, bool, list[tuple[str, str | tuple[str, str], Node]]]
+        ] = []
         self.param_values: dict[str, float] = {}
         self._seen_numerical_command: bool = False
         self._indexed_zero_targets: set[str] = set()
+        self._separate_leads: bool = False
 
         # Model contents
         self.equations: list[Node] = []
@@ -1632,16 +1771,7 @@ class Parser:
         # executor instead seeds param_values with its calibration snapshot.
         scope = dict(self.param_values)
         if not self.collect_only:
-            for _ in range(len(self.param_assignments) + 1):
-                previous_size = len(scope)
-                for name, assignment in self.param_assignments.items():
-                    if name not in scope:
-                        try:
-                            scope[name] = float(assignment.eval({}, scope))
-                        except (KeyError, ValueError, ArithmeticError):
-                            pass
-                if len(scope) == previous_size:
-                    break
+            scope.update(_run_calibration(self.calibration)[0])
         has_bracket = self._match("LBRACKET")
         while self._curr().type not in ("SEMI", "RBRACKET", "EOF"):
             # Parsing a full additive expression here turns ``.02 -.01 -.01``
@@ -1682,10 +1812,12 @@ class Parser:
     def _parse_shocks_block(self) -> None:
         """Parse shocks; block."""
         self._expect("KEYWORD", "shocks")
+        overwrite = False
         if self._match("LPAREN"):
             if self._curr().type in ("IDENT", "KEYWORD"):
                 option = str(self._advance().value)
                 if option == "overwrite":
+                    overwrite = True
                     self.shocks_config = {"variances": {}, "stderrs": {}, "covariances": {},
                                           "correlations": {}, "anticipated": {}}
                     self.options["anticipated_shocks"] = self.shocks_config["anticipated"]
@@ -1698,6 +1830,7 @@ class Parser:
         # including switching between stderr and variance or reversing a pair.
         # Within a single block each moment has exactly one declaration.
         seen: set[str | tuple[str, str]] = set()
+        moments: list[tuple[str, str | tuple[str, str], Node]] = []
 
         def declare(kind: str, key: str | tuple[str, str], expr: Node) -> None:
             if key in seen:
@@ -1705,19 +1838,8 @@ class Parser:
                 raise _StrictParseError(
                     f"duplicate shock moment for {key!r} in one shocks block", token.line, token.col,
                 )
-            if isinstance(key, str):
-                fields = ("stderrs", "variances")
-                keys: tuple[str | tuple[str, str], ...] = (key,)
-            else:
-                fields = ("covariances", "correlations")
-                keys = (key, (key[1], key[0]))
-                for pair in keys:
-                    self.shocks_config.get("correlation_inputs", {}).pop(pair, None)
-            seen.update(keys)
-            for field_name in fields:
-                for old_key in keys:
-                    self.shocks_config[field_name].pop(old_key, None)
-            self.shocks_config[kind][key] = expr
+            seen.update((key,) if isinstance(key, str) else (key, (key[1], key[0])))
+            moments.append((kind, key, expr))
 
         last_var: str | None = None
 
@@ -1823,12 +1945,26 @@ class Parser:
                     raise DynareParseError("Unhandled token in recognized block", self._curr().line, self._curr().col)
                 self._advance()
 
+        self.shock_blocks.append((len(self.calibration), overwrite, moments))
+        self._declare_shock_moments(moments)
+
+    def _declare_shock_moments(
+        self, moments: Sequence[tuple[str, str | tuple[str, str], Node]],
+    ) -> None:
+        """Apply one ``shocks;`` block to the moments the earlier ones left."""
+        config = self.shocks_config
+        for kind, key, expr in moments:
+            fields = ("stderrs", "variances") if isinstance(key, str) else ("covariances", "correlations")
+            for old_key in (key,) if isinstance(key, str) else (key, (key[1], key[0])):
+                for field_name in fields:
+                    config[field_name].pop(old_key, None)
+                config.get("correlation_inputs", {}).pop(old_key, None)
+            config[kind][key] = expr
         # Dynare assigns all diagonals before converting this block's corr
         # declarations to covariance entries. Later blocks can update a
         # diagonal alone. Retain the original expressions for params overrides.
-        config = self.shocks_config
-        for pair in config["correlations"]:
-            if pair in seen:
+        for kind, pair, _ in moments:
+            if kind == "correlations":
                 config.setdefault("correlation_inputs", {})[pair] = tuple(
                     (config["stderrs"][name], 2) if name in config["stderrs"]
                     else (config["variances"].get(name, Const(0)), 1)
@@ -2248,10 +2384,45 @@ class Parser:
                     config["num_regimes"] = len(first_val)
         self.markov_switching_config = config
 
+    def _bind_shock_calibration(self) -> None:
+        """Fix the values each ``shocks;`` block saw of parameters reassigned after it.
+
+        Dynare computes the variances where the block stands. Expressions stay
+        symbolic otherwise, so ``params=`` overrides keep reaching them. The
+        blocks are applied again in file order because a correlation converts
+        with the variances in force at its own block.
+        """
+        bound, any_changed = [], False
+        for position, overwrite, moments in self.shock_blocks:
+            before = _run_calibration(self.calibration[:position])[0]
+            changed = {
+                name: Const(before[name]) for name, _, _ in self.calibration[position:]
+                if name in before and before[name] != self.param_values.get(name)
+            }
+            any_changed |= bool(changed)
+
+            def value_then(node: Node, changed: Mapping[str, Node] = changed) -> Node | None:
+                return changed.get(node.name) if isinstance(node, Param) else None
+
+            bound.append((overwrite, [
+                (kind, key, _substitute_node(expression, value_then))
+                for kind, key, expression in moments
+            ]))
+        if not any_changed:
+            return
+        fields = ("stderrs", "variances", "covariances", "correlations", "correlation_inputs")
+        self.shocks_config.update({name: {} for name in fields})
+        for overwrite, moments in bound:
+            if overwrite:
+                self.shocks_config.update({name: {} for name in fields})
+            self._declare_shock_moments(moments)
+
     def _skip_unrecognised_statement(self) -> None:
         """Safely skip MATLAB scripting or unhandled commands outside model blocks."""
         self._skipped = True
         t = self._curr()
+        if t.value in _UNUSED_BLOCKS and self._skip_block():
+            return
         # Handle MATLAB loops/conditionals like 'while ... end' or 'if ... end'
         if t.type in ("KEYWORD", "IDENT") and t.value in ("while", "if", "for"):
             self._advance()
@@ -2271,6 +2442,21 @@ class Parser:
         while self._curr().type != "SEMI" and self._curr().type != "EOF":
             self._advance()
         self._match("SEMI")
+
+    def _skip_block(self) -> bool:
+        """Step over ``name(...); ... end;`` as one statement, if it is closed."""
+        start, depth = self.pos, 1
+        while self._curr().type not in ("SEMI", "EOF"):
+            self._advance()
+        while depth and self._curr().type != "EOF":
+            token = self._advance()
+            if token.type in ("KEYWORD", "IDENT"):
+                depth += (token.value in ("if", "for", "while")) - (token.value == "end")
+        if depth:
+            self.pos = start
+            return False
+        self._match("SEMI")
+        return True
 
     # -------------------------------------------------------------------------
     # Main Parsing Entry Point
@@ -2477,12 +2663,27 @@ class Parser:
                 if self._peek_token(1).type == "ASSIGN":
                     pname = str(self._advance().value)
                     self._expect("ASSIGN")
-                    expr = self.parse_expression()
-                    self._expect("SEMI")
-                    stmt_metadata = {"expr": expr}
-                    if not self._seen_numerical_command or pname not in self.param_assignments:
-                        self.param_assignments[pname] = expr
+                    script_value: Node | None
+                    try:
+                        script_value = self.parse_expression()
+                        self._expect("SEMI")
+                    except Exception:
+                        if self.collect_only or pname in self.parameters:
+                            raise
+                        # ``m1 = oo_.mean(1);``: a variable of the host language.
+                        script_value = None
+                        self.pos = start
+                        self._skip_unrecognised_statement()
+                        stmt_metadata = {"script_variable": True}
+                    if script_value is not None:
+                        stmt_metadata = {"expr": script_value}
+                        if not self._seen_numerical_command or pname not in self.param_assignments:
+                            self.param_assignments[pname] = script_value
+                            self.calibration.append((pname, script_value, t.line))
                 else:
+                    # ``results.y = oo_.irfs.y_e;`` fills a structure of the script.
+                    if self._peek_token(1).type == "DOT" and t.value not in ("M_", "options_"):
+                        stmt_metadata = {"script_variable": True}
                     self._skip_unrecognised_statement()
             elif t.type == "SEMI":
                 self._advance()
@@ -2499,6 +2700,16 @@ class Parser:
             elif t.type == "SEMI":
                 category = "empty statement"
             metadata: dict[str, Any] = dict(stmt_metadata)
+            if self._skipped:
+                metadata["symbols"] = sorted({
+                    str(token.value) for token in self.tokens[start:self.pos]
+                    if token.type in ("IDENT", "KEYWORD")
+                })
+                last = self.tokens[max(start, self.pos - 1)]
+                source = self.raw_text.splitlines()
+                if 0 < t.line <= len(source):
+                    end = last.col + len(str(last.value)) if last.line == t.line else None
+                    metadata["text"] = source[t.line - 1][t.col - 1:end].strip()
             if self._pending_command is not None:
                 explicit_options, requested_variables = self._pending_command
                 metadata.update({"command": str(t.value), "options": explicit_options,
@@ -2524,21 +2735,30 @@ class Parser:
         # ---------------------------------------------------------------------
         # Post-Processing: Parameter Evaluation
         # ---------------------------------------------------------------------
-        # Evaluate parameters sequentially, with multi-pass resolution for dependencies
-        eval_scope: dict[str, float] = {}
-        for _ in range(len(self.param_assignments) + 1):
-            progress = False
-            for pname, pexpr in list(self.param_assignments.items()):
-                if pname not in eval_scope:
-                    try:
-                        val = pexpr.eval({}, eval_scope)
-                        eval_scope[pname] = float(val)
-                        progress = True
-                    except (ValueError, ArithmeticError, np.linalg.LinAlgError, KeyError, LookupError, AssertionError, TypeError, RuntimeError, OSError, ConnectionError, Exception):
-                        pass
-            if not progress:
-                break
-        self.param_values = eval_scope
+        # In file order, as Dynare's driver runs them: an assignment uses the
+        # values its inputs have at that point, not the ones they get later.
+        self.param_values, forward, unevaluated = _run_calibration(self.calibration)
+        if forward:
+            shown = "; ".join(f"{name} (line {line}) uses {', '.join(needs)}"
+                              for name, line, needs in forward)
+            warnings.warn(
+                f"Calibration out of order: {shown} before it has a value. Dynare evaluates "
+                "assignments in file order and leaves such a parameter without a value (NaN); "
+                "here it was computed from the value assigned further down. Move the assignment "
+                "below its inputs.",
+                UserWarning,
+                stacklevel=3,
+            )
+        # A script variable (``done = false;``) is not part of the model.
+        unevaluated = {k: v for k, v in unevaluated.items() if k in self.parameters}
+        if unevaluated:
+            warnings.warn(
+                "These parameter assignments could not be evaluated, so the parameters have no "
+                "value: " + "; ".join(unevaluated.values()) + ".",
+                UserWarning,
+                stacklevel=3,
+            )
+        self._bind_shock_calibration()
 
         # Resolve parameter references inside command options (e.g. planner_discount=beta)
         for opt_dict in (
@@ -2685,7 +2905,9 @@ class Parser:
         # Post-Processing: Multi-Period Lead/Lag & Dated Exogenous Shock Expansion
         # ---------------------------------------------------------------------
         auxiliary: dict[str, dict[str, Any]] = {}
-        if any(t >= 2 for eq in self.equations for _, t in eq.variables()):
+        if not self._separate_leads and any(
+            t >= 2 for eq in self.equations for _, t in eq.variables()
+        ):
             auxiliary = _joint_leads(self)
         lag_leads_needed: set[tuple[str, int]] = set()
         exo_lag_leads_needed: set[tuple[str, int]] = set()
@@ -2880,10 +3102,24 @@ class Parser:
                         endval_values[aux_name] = endval_values[root]
 
         # ---------------------------------------------------------------------
-        # Post-Processing: Shock Covariance Matrix
+        # Post-Processing: Shock Covariance Matrix (None without a shocks block:
+        # nothing is declared, and each entry point says what it then uses)
         # ---------------------------------------------------------------------
         shock_cov: np.ndarray | None = None
+        measurement_error: dict[str, float] = {}
         if self.has_shocks_block:
+            measurement_error = _declared_measurement_error(
+                self.shocks_config, self.shocks + self.det_shocks, self.varobs,
+                self.variables, self.param_values,
+            )
+            for kind in ("stderrs", "variances", "covariances", "correlations"):
+                for key, expression in self.shocks_config[kind].items():
+                    no_value = sorted(expression.parameters() - set(self.param_values))
+                    if no_value:
+                        raise ModelError(
+                            f"the shocks block needs a value for {', '.join(no_value)} "
+                            f"to compute the moment of {key if isinstance(key, str) else ', '.join(key)}"
+                        )
             n_e = len(self.shocks)
             shock_cov = np.zeros((n_e, n_e))
             variance_declared: set[str] = set()
@@ -2923,8 +3159,6 @@ class Parser:
                     UserWarning,
                     stacklevel=2,
                 )
-        elif self.shocks:
-            shock_cov = np.eye(len(self.shocks))
 
         # ---------------------------------------------------------------------
         # Post-Processing: Estimated Parameters
@@ -3019,7 +3253,193 @@ class Parser:
             commands=self.commands,
             source_statements=self.source_statements,
             param_assignments=dict(self.param_assignments),
+            measurement_error=measurement_error,
+            unevaluated_parameters=unevaluated,
         )
+
+
+# Commands that report on a model or use it without changing it: a reader that
+# only solves the model loses nothing by not running them.
+_INERT_STATEMENTS = frozenset({
+    "check", "resid", "model_diagnostics", "model_info", "identification", "sensitivity",
+    "dynare_sensitivity", "estimation", "forecast", "conditional_forecast",
+    "conditional_forecast_paths", "plot_conditional_forecast", "method_of_moments",
+    "write_latex_dynamic_model", "write_latex_static_model", "write_latex_original_model",
+    "write_latex_steady_state_model", "write_latex_parameter_table", "write_latex_definitions",
+    "write_latex_prior_table", "collect_latex_files", "rplot", "dynasave", "dynatype",
+    "save_params_and_steady_state", "print_bytecode_dynamic_model", "print_bytecode_static_model",
+    "close", "clc", "clear", "clearvars", "disp", "fprintf", "display", "format", "figure", "plot",
+    "subplot", "title", "xlabel", "ylabel", "legend", "axis", "grid", "hold", "print", "saveas",
+    "save", "tic", "toc", "pause", "warning", "addpath", "rng", "set_dynare_seed",
+    "set_dynare_threads", "irf_calibration", "moment_calibration", "matched_moments",
+    "matched_irfs", "matched_irfs_weights", "generate_irfs", "epilogue", "svar_identification",
+})
+
+# Dynare blocks (reference manual, version 7) that no reader here uses. Their
+# lines are not statements of the file: "var e;" inside one declares nothing.
+_UNUSED_BLOCKS = frozenset({
+    "irf_calibration", "moment_calibration", "matched_moments", "matched_irfs",
+    "matched_irfs_weights", "generate_irfs", "epilogue", "svar_identification",
+    "conditional_forecast_paths", "verbatim", "homotopy_setup", "heteroskedastic_shocks",
+    "mshocks", "occbin_constraints", "ramsey_constraints", "observation_trends",
+    "deterministic_trends", "filter_initial_state", "init2shocks", "estimated_params_remove",
+})
+
+# Dynare 7 reference manual, "stoch_simul", options.
+_STOCH_SIMUL_OPTIONS = frozenset({
+    "ar", "drop", "hp_filter", "one_sided_hp_filter", "bandpass_filter",
+    "filtered_theoretical_moments_grid", "hp_ngrid", "irf", "irf_shocks", "relative_irf",
+    "irf_plot_threshold", "nocorr", "nodecomposition", "nofunctions", "nomoments",
+    "nomodelsummary", "nograph", "graph", "nodisplay", "graph_format", "noprint", "print",
+    "order", "k_order_solver", "periods", "qz_criterium", "qz_zero_threshold", "replic",
+    "simul_replic", "solve_algo", "simul", "simul_seed", "aim_solver",
+    "conditional_variance_decomposition", "pruning", "sylvester", "sylvester_fixed_point_tol",
+    "dr", "dr_cycle_reduction_tol", "dr_logarithmic_reduction_tol",
+    "dr_logarithmic_reduction_maxiter", "dr_display_tol", "loglinear", "tex", "TeX",
+    "contemporaneous_correlation", "spectral_density", "partial_information", "noprint",
+    "linear", "nonstationary",
+})
+# The ones that change what is computed, not how or how much of it is shown.
+_APPROXIMATION_OPTIONS = frozenset({"loglinear", "partial_information"})
+
+
+def _warn_unused_statements(dag: ParsedModelDAG, reader: str, *, stacklevel: int = 3) -> None:
+    """Name what a reader leaves out of the file and could change its results."""
+    problems = []
+    touching = {"M_", "options_", "set_param_value", *dag.parameters}
+    for record in dag.source_statements:
+        if record["category"] == "external/script statement" and record["name"] not in _INERT_STATEMENTS:
+            text = record.get("text") or record["name"]
+            if record.get("script_variable") and "set_param_value" not in record.get("symbols", ()):
+                continue  # It can read the model but not change it.
+            is_script = record["name"] in ("while", "if", "for", "[", "verbatim")
+            if is_script and not touching & set(record.get("symbols", ())):
+                continue  # Host-language code that works on its own variables.
+            problems.append(f"line {record['line']}: {text[:60] + '...' if len(text) > 60 else text}")
+        elif record["name"] == "stoch_simul" and record["category"] == "command":
+            for option in record.get("options", {}):
+                if option not in _STOCH_SIMUL_OPTIONS:
+                    close = difflib.get_close_matches(option, _STOCH_SIMUL_OPTIONS, n=1)
+                    hint = f", did you mean {close[0]}?" if close else ""
+                    problems.append(f"line {record['line']}: unknown stoch_simul option {option!r}{hint}")
+                elif option in _APPROXIMATION_OPTIONS:
+                    problems.append(f"line {record['line']}: stoch_simul option {option!r} is not applied")
+    if problems:
+        shown = "; ".join(problems[:8]) + (f"; and {len(problems) - 8} more" if len(problems) > 8 else "")
+        warnings.warn(
+            f"{reader} does not execute these statements, so nothing they would change is in the "
+            f"result: {shown}. A misspelled keyword ends up here too. Correct or remove them, or "
+            "make the change in Python (params= for a parameter); inspect_mod() lists every "
+            "statement with its status.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+
+
+def _warn_constant_regime(dag: ParsedModelDAG, reader: str, *, stacklevel: int = 3) -> None:
+    """Say that a declared extension of the model is not part of the solution."""
+    if dag.markov_switching_config:
+        warnings.warn(
+            f"{reader}: the file declares a markov_switching block, which this route does not "
+            "use. The solution is the constant-regime model at the baseline parameters. Use "
+            "puremacro.dsge.solve_ms_dsge(...) for the regime-switching solution.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+    if dag.hetagent_block:
+        warnings.warn(
+            f"{reader}: the file declares a hetagent_block, which this route does not use. "
+            "Use puremacro.dsge.load_hank_mod(...) for the heterogeneous-agent model.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+
+
+def _warn_kept_shock_scale(dag: Any, params: Mapping[str, float], where: str, *, stacklevel: int = 3) -> None:
+    """Say that an overridden parameter does not reach the shock covariance."""
+    config = getattr(dag, "shocks_config", None) or {}
+    used = {
+        name for kind in ("stderrs", "variances", "covariances", "correlations")
+        for expression in config.get(kind, {}).values() for name in expression.parameters()
+    }
+    kept = sorted(
+        name for name in used & {str(k) for k in params}
+        if float(params[name]) != dag.parameter_values.get(name)
+    )
+    if kept:
+        warnings.warn(
+            f"{where}: params= changes {kept}, which the shocks block uses, but this route keeps "
+            "the shock covariance of the file's own calibration. Pass shock_cov= to change it, or "
+            "use read_mod(..., params=...).solve(), which recomputes it.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+
+
+def _require_calibrated(dag: ParsedModelDAG, params: Mapping[str, float]) -> None:
+    """Refuse equations that use a name without a value, and say why it has none."""
+    used = set().union(*(eq.parameters() for eq in dag.equations)) if dag.equations else set()
+    missing = sorted(used - (set(params) & set(dag.parameters)))
+    if not missing:
+        return
+    skipped = {
+        name: record for record in dag.source_statements for name in missing
+        if record["category"] == "external/script statement"
+        and re.search(rf"\b{re.escape(name)}\b", record.get("text", ""))
+    }
+    reasons = []
+    for name in missing:
+        if name in dag.unevaluated_parameters:
+            reasons.append(dag.unevaluated_parameters[name])
+        elif name in dag.parameters:
+            reasons.append(f"{name}: declared but never assigned a value")
+        elif name in skipped:
+            record = skipped[name]
+            reasons.append(f"{name}: not declared; line {record['line']} mentions it but "
+                           f"{record['name']!r} is not a known statement")
+        else:
+            reasons.append(f"{name}: not declared")
+    raise ModelError(
+        "The model equations use names that are not parameters with a value. " + "; ".join(reasons)
+        + ". Declare each in a parameters statement and assign it, or pass its value in params=."
+    )
+
+
+def _check_parameter_names(names: Any, known: Any, where: str) -> None:
+    """Refuse overrides that name nothing the model reads."""
+    known = sorted({str(k) for k in known})
+    unknown = [str(n) for n in names if str(n) not in known]
+    if unknown:
+        hints = []
+        for name in unknown:
+            close = difflib.get_close_matches(name, known, n=2, cutoff=0.6)
+            hints.append(f"{name!r}" + (f" (did you mean {' or '.join(map(repr, close))}?)" if close else ""))
+        raise ModelError(f"{where}: Unknown parameters: {', '.join(hints)}. Declared: {known}")
+
+
+def _read_expression(
+    text: str, *, variables: Sequence[str] = (), shocks: Sequence[str] = (),
+    parameters: Sequence[str] = (),
+) -> Node:
+    """Parse one Dynare expression, and nothing else, into its syntax tree.
+
+    The grammar has numbers, declared names, arithmetic and function calls. It
+    has no attribute access, indexing or strings, so text from a model file
+    can only ever compute a number.
+    """
+    parser = Parser(Tokenizer(text.replace("**", "^"), strict=True).tokenize(), raw_text=text)
+    parser.variables, parser.shocks = list(variables), list(shocks)
+    parser.parameters = list(parameters)
+    node = parser.parse_expression()
+    rest = parser._curr()
+    if rest.type != "EOF":
+        raise DynareParseError(f"unexpected {str(rest.value)!r} in {text.strip()!r}", rest.line, rest.col)
+    return node
+
+
+def _evaluate_text(text: str, values: Mapping[str, float]) -> float:
+    """Value of a Dynare expression over named numbers (see :func:`_read_expression`)."""
+    return float(_read_expression(text, parameters=list(values)).eval({}, values))
 
 
 def parse_mod_to_dag(text: str, base_dir: Path | str | None = None) -> ParsedModelDAG:
@@ -3054,5 +3474,14 @@ def parse_mod_to_dag(text: str, base_dir: Path | str | None = None) -> ParsedMod
 
     tokenizer = Tokenizer(text)
     tokens = tokenizer.tokenize()
-    parser = Parser(tokens, raw_text=text)
-    return parser.parse()
+    dag = Parser(tokens, raw_text=text).parse()
+    if any(info.get("kind") == "joint_lead" for info in dag.auxiliary_variables.values()) and any(
+        c["command"].startswith("perfect_foresight") or c["command"] == "simul"
+        for c in dag.commands
+    ):
+        parser = Parser(tokens, raw_text=text)
+        parser._separate_leads = True
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # Already issued by the first pass.
+            dag.deterministic_form = parser.parse()
+    return dag

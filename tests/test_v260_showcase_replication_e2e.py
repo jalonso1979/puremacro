@@ -788,7 +788,8 @@ class TestTier4RealWorldScenarios:
         
         # Smoother
         sm = sw07_model.smoother(sw07_data)
-        assert sm.states.shape == (156, 15)
+        # Dynare 7.2 on sw07_pfeifer.mod: "Number of state variables: 20".
+        assert sm.states.shape == (156, 20)
         assert sm.shocks.shape == (156, 7)
         
         # Shock Decomposition

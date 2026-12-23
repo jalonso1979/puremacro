@@ -6,18 +6,33 @@ import numpy as np
 
 from .build import _jacobian
 from .recursive_mod import _compile
+from .steady import _steady_violation
 
 
 def _rank(spec, levels, shocks, add):
     # Differentiate the static system with STEADY_STATE(...) references held
-    # fixed, as in perturbation. Equilibrate rows to reduce dependence on units.
+    # fixed, as in perturbation. Equilibrate rows, and columns when the
+    # variables are in very different units, to reduce dependence on units.
+    # The column scales come from the separate dates: a unit root cancels in
+    # the static derivative.
+    from .dynare import _equilibration
+
     def equations(x):
         return spec.residuals(x, x, x, shocks, steady_state=levels)
 
     n = len(levels)
+    dated = [
+        _jacobian(lambda x, at=at: spec.residuals(
+            *[x if date == at else levels for date in range(3)], shocks, steady_state=levels,
+        ), levels, n, "central")
+        for at in range(3)
+    ]
     jac = _jacobian(equations, levels, n, "central")
     if not np.isfinite(jac).all():
         raise ValueError("The static Jacobian has nonfinite entries.")
+    _, columns_scale = _equilibration(*dated)
+    if columns_scale is not None:
+        jac = jac * columns_scale
     scales = np.max(np.abs(jac), axis=1)
     jac /= np.where(scales > 0, scales, 1)[:, None]
     u, singular, vh = np.linalg.svd(jac, full_matrices=False)
@@ -105,7 +120,9 @@ def diagnose_dynare(model, add):
         worst = int(np.argmax(residual))
         detail = (f"{'Declared' if declared else 'Computed'} steady state. Maximum absolute residual "
                   f"{residual[worst]:.3g} in {spec.equation_names[worst]}.")
-        if residual[worst] > 1.e-8:
+        violation = _steady_violation(
+            lambda x: spec.residuals(x, x, x, shocks, steady_state=levels), levels, residual, 1e-8)
+        if np.max(violation) > 1.e-8:
             add("steady_state", "fail", detail + " Recheck the calibration and steady-state equations.")
         else:
             steady = candidate

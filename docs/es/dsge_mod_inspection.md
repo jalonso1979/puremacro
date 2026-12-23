@@ -37,6 +37,14 @@ como extensión de puremacro que requiere la ruta HANK. Su cargador usa el hogar
 incorporado configurado salvo que se proporcione `household_model`; los campos
 retenidos pero no utilizados por HANKModel generan hallazgos separados.
 
+`load_mod` y `read_mod` no ejecutan la inspección, pero emiten un `UserWarning`
+con las instrucciones que omiten y que podrían cambiar el modelo: instrucciones
+del lenguaje anfitrión como `set_param_value(...)` o `M_.params(3) = ...`,
+palabras clave mal escritas, opciones desconocidas de `stoch_simul` y los bloques
+`markov_switching` o `hetagent_block` que la ruta elegida no usa. Los comandos de
+informe (`check;`, `resid;`, `estimation(...)`) no se enumeran. Un parámetro sin
+valor y un nombre desconocido en `params=` son errores.
+
 Cada entrada conserva posición original y expandida, fragmento, estado,
 opciones explícitas y selección de variables. Las ecuaciones y variables
 locales son entradas hijas del bloque `model`. También se inventarían los
@@ -82,7 +90,9 @@ las asignaciones de frontera conservan sus fechas.
 
 Si un archivo anterior usaba esta declaración solo para seleccionar estados
 en ecuaciones de fin de período, elimínela. Para fijar el orden de los estados
-use `load_mod(..., states=["k", "a"])`.
+use `load_mod(..., states=["k", "a"])`. Esa lista debe incluir todas las variables
+que entran con rezago, no solo los acervos: la variable omitida pierde su rezago,
+y un `UserWarning` la nombra.
 
 ## Ejecución ordenada opcional
 
@@ -126,10 +136,17 @@ muestrales se validan antes del primer comando numérico.
 | `calib_smoother` | `prefilter`, `first_obs`, `nobs` | Sin prefiltrado; desde observación 1 hasta el final. |
 | `shock_decomposition` | `first_obs`, `nobs` | Muestra solicitada y sistema de estados completo. |
 
+`hp_filter` se aplica a los momentos teóricos con orden 1 y a los simulados con
+cualquier orden. Como omitir el orden equivale a 2, `stoch_simul(hp_filter=1600);`
+pide momentos teóricos filtrados de segundo orden, que no están definidos: el
+comando falla e indica la causa, igual que en Dynare. Añada `order=1` o `periods`.
+
 Las opciones deben ser literales. Los valores simbólicos se reportan como no
 resueltos. `first_obs` comienza en 1; `nobs` es una cantidad.
 `execute_mod_commands(sigma=...)` aplica la sustitución de desviaciones estándar
-a los tres métodos numéricos.
+a los tres métodos numéricos. Un diccionario cambia solo los choques que nombra.
+En ese caso los choques no están correlacionados, y una advertencia lo indica
+cuando el archivo declara una correlación.
 
 Las opciones soportadas persisten dentro del estudio, con dos excepciones:
 **omitir `order` en cada `stoch_simul` lo restablece a 2**, y **omitir la lista de

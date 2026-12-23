@@ -19,7 +19,16 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
-from puremacro.dsge._ast import BinOp, Call, Const, Node, Param, UnaryOp, Var
+from puremacro.dsge._ast import (
+    GENERATED_CODE_BUILTINS,
+    BinOp,
+    Call,
+    Const,
+    Node,
+    Param,
+    UnaryOp,
+    Var,
+)
 from puremacro.dsge._piecewise import prepare_equation, validate_expansion
 
 
@@ -202,7 +211,7 @@ def _node_to_py(
             return f"max({', '.join(args_py)})"
         if fn == "min":
             return f"min({', '.join(args_py)})"
-        return f"{node.func}({', '.join(args_py)})"
+        return node.python_call(args_py)
 
     return str(node)
 
@@ -840,6 +849,7 @@ def compile_derivatives(model_dag: Any) -> CompiledDerivatives:
         "np": np,
         "math": math,
         "SparseDynamicTensor3D": SparseDynamicTensor3D,
+        "__builtins__": dict(GENERATED_CODE_BUILTINS),
     }
     exec(compiled_src, scope)
 

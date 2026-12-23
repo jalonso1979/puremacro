@@ -1228,17 +1228,18 @@ class TestTier1FeatureCoverage:
         _require_v270_integration()
         m = load_mod(SW07_MOD_PATH, order=2)
         dr = m.decision_rules()
-        assert dr.ghx.shape == (40, 15)
+        # Dynare 7.2 on this file: "Number of state variables: 20".
+        assert dr.ghx.shape == (40, 20)
         assert dr.ghu.shape == (40, 7)
-        assert dr.ghxx.shape == (40, 225)
-        assert dr.ghxu.shape == (40, 105)
+        assert dr.ghxx.shape == (40, 400)
+        assert dr.ghxu.shape == (40, 140)
         assert dr.ghuu.shape == (40, 49)
 
     def test_t1_f22_sw07_first_order_numerical_agreement(self):
         """T1.22.5: Analytical Jacobians match numerical derivatives to <= 1e-10."""
         _require_v270_integration()
         m = load_mod(SW07_MOD_PATH, order=1)
-        assert m.solution.G.shape == (15, 15)
+        assert m.solution.G.shape == (20, 20)
 
     # -----------------------------------------------------------------------
     # Feature 23: Pyodide 4-Package Purity & Release Compliance
@@ -2543,7 +2544,8 @@ class TestTier4RealWorldScenarios:
         1. Load canonical sw07_pfeifer.mod (40 variables, 7 shocks, 54 parameters).
         2. Solve at Order 1: verify Blanchard-Kahn saddle-path stability and transition dimensions.
         3. Solve at Order 2: verify analytical derivatives and Schur Sylvester g_xx.
-        4. Check decision rules dimensions: ghx (40, 15), ghu (40, 7), ghxx (40, 225), ghxu (40, 105), ghuu (40, 49).
+        4. Check decision rules dimensions: ghx (40, 20), ghu (40, 7), ghxx (40, 400), ghxu (40, 140), ghuu (40, 49)
+           with Dynare's 20 state variables.
 
         The solve-time gate is the separate benchmark
         ``test_t4_s1_sw07_order1_and_order2_solve_time``.
@@ -2553,7 +2555,7 @@ class TestTier4RealWorldScenarios:
         # Order 1 solve
         m1 = load_mod(SW07_MOD_PATH, order=1)
         assert len(m1.variables) == 40
-        assert len(m1.states) == 15
+        assert len(m1.states) == 20
         assert len(m1.shocks) == 7
         
         # Order 2 solve
@@ -2561,10 +2563,10 @@ class TestTier4RealWorldScenarios:
         m2 = load_mod(SW07_MOD_PATH, order=2)
         
         dr = m2.decision_rules()
-        assert dr.ghx.shape == (40, 15)
+        assert dr.ghx.shape == (40, 20)
         assert dr.ghu.shape == (40, 7)
-        assert dr.ghxx.shape == (40, 225)
-        assert dr.ghxu.shape == (40, 105)
+        assert dr.ghxx.shape == (40, 400)
+        assert dr.ghxu.shape == (40, 140)
         assert dr.ghuu.shape == (40, 49)
         assert dr.ghs2.shape == (40,)
 

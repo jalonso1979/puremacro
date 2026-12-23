@@ -39,13 +39,16 @@ def test_sw07_pfeifer_full_solve():
     # 40 endogenous variables and 7 exogenous innovations
     assert len(m.variables) == 40
     assert len(m.shocks) == 7
-    assert m.n_states == 15
-    assert m.n_controls == 25
+    # Dynare 7.2 prints "Number of state variables: 20" for this file: every
+    # variable the equations contain at t-1, five of them with a coefficient
+    # calibrated to 0 (ms, spinf, sw, epinfma, ewma).
+    assert m.n_states == 20
+    assert m.n_controls == 20
 
     # Decision rules (oo_.dr parity)
     dr = m.decision_rules()
     assert isinstance(dr, DynareDR)
-    assert dr.ghx.shape == (40, 15)
+    assert dr.ghx.shape == (40, 20)
     assert dr.ghu.shape == (40, 7)
 
     # Consolidated stoch_simul routine

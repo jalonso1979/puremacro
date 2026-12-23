@@ -14,7 +14,16 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from ._equations import _steady_state_adapter
-from .build import ModelError, SteadyStateError, _Vec
+from ._parser import (
+    _auxiliary_levels,
+    _check_parameter_names,
+    _declared_measurement_error,
+    _require_calibrated,
+    _warn_constant_regime,
+    _warn_unused_statements,
+)
+from .build import ModelError, SteadyStateError, _Vec, _warn_rejected_steady_state
+from .steady import _solve_in_own_units, _steady_violation
 
 
 def _vector(value: Any, names: Sequence[str], label: str) -> np.ndarray:
@@ -104,6 +113,8 @@ def _evaluate_covariance(config: Mapping[str, Any], names: Sequence[str],
     result = np.zeros((len(names), len(names)))
     for key, power in (("stderrs", 2), ("variances", 1)):
         for name, expression in config.get(key, {}).items():
+            if name not in names:
+                continue  # A measurement error: _declared_measurement_error.
             result[names.index(name), names.index(name)] = float(expression.eval({}, params)) ** power
     for (left, right), expression in config.get("covariances", {}).items():
         i, j = names.index(left), names.index(right)
@@ -122,6 +133,9 @@ class NonlinearModel:
 
     ``steady_state`` is an optional supplied analytical declaration, not a
     computed or certified equilibrium. ``guess`` contains the initial values.
+    ``shock_cov`` is ``None`` when the source declares no shock variance: a
+    first-order :meth:`solve` then reports responses to unit innovations, and
+    executing the source's commands uses zero variances, as Dynare does.
     Call :meth:`steady` to compute and check an equilibrium explicitly.
     ``residuals`` accepts arrays in ``variables``/``shocks`` order, while
     ``compile_equations`` exposes the existing named-vector solver protocol.
@@ -146,6 +160,10 @@ class NonlinearModel:
     _mod_base_dir: Path | None = field(default=None, repr=False)
     _ordered_inspection: Any = field(default=None, repr=False)
     _parameter_overrides: dict[str, float] = field(default_factory=dict, repr=False)
+    _measurement_error: dict[str, float] = field(default_factory=dict, repr=False)
+    # (dag, equations, compiled) of the form stochastic approximations solve,
+    # when it differs from the one above (ParsedModelDAG.deterministic_form).
+    _stochastic_form: Any = field(default=None, repr=False)
 
     @classmethod
     def from_equations(
@@ -235,28 +253,89 @@ class NonlinearModel:
         if not np.isfinite(tol) or tol <= 0:
             raise ValueError("tol must be finite and positive")
         initial = guess if guess is not None else self.steady_state or self.guess
+        self._check_declared_steady_state(exo_values)
         y = find_steady_state(self, exo_values=exo_values, guess=initial, tol=tol)
         if isinstance(exo_values, Mapping):
             e = np.array([exo_values.get(name, 0.0) for name in self.shocks])
         else:
             e = np.zeros(len(self.shocks)) if exo_values is None else np.asarray(exo_values)
-        residual = self.residuals(y, y, y, e)
-        if not np.all(np.isfinite(y)) or not np.all(np.isfinite(residual)) or np.max(np.abs(residual)) > tol:
-            raise SteadyStateError(f"steady: no verified equilibrium; maximum residual {np.max(np.abs(residual))}")
+
+        def static(level: np.ndarray) -> np.ndarray:
+            return self.residuals(level, level, level, e)
+
+        residual = _steady_violation(static, y, static(y), tol)
+        if np.max(residual) > tol:
+            scaled = _solve_in_own_units(static, y, tol)
+            if scaled is not None:
+                y, residual = scaled, _steady_violation(static, scaled, static(scaled), tol)
+        if not np.all(np.isfinite(y)) or np.max(residual) > tol:
+            raise SteadyStateError(f"steady: no verified equilibrium; maximum residual {np.max(residual)}")
         return dict(zip(self.variables, map(float, y)))
+
+    def _check_declared_steady_state(
+        self, exo_values: Mapping[str, float] | Sequence[float] | None = None,
+    ) -> None:
+        """Warn when the file's analytical steady state is not one.
+
+        The block is stated at zero shocks, so it is not checked against a
+        static equilibrium with a permanent one.
+        """
+        if self.steady_state is None or self._dag is None:
+            return
+        if exo_values is not None:
+            levels = ([exo_values.get(s, 0.0) for s in self.shocks]
+                      if isinstance(exo_values, Mapping) else exo_values)
+            if np.any(np.asarray(levels, dtype=float) != 0.0):
+                return
+        y = np.array([self.steady_state.get(v, 0.0) for v in self.variables], dtype=float)
+        zero = np.zeros(len(self.shocks))
+        try:
+            with np.errstate(all="ignore"):
+                residual = _steady_violation(
+                    lambda level: self.residuals(level, level, level, zero), y,
+                    self.residuals(y, y, y, zero), 1e-8)
+        except (ArithmeticError, ValueError, TypeError):
+            return
+        block = getattr(self._dag, "steady_state_model", None) or {}
+        _warn_rejected_steady_state(
+            self.steady_state, residual, self.equation_names,
+            [v for v in self.variables if v not in block and not v.startswith("AUX_")],
+            stacklevel=4,
+        )
 
     def solve(self, *, order: int = 1, **kwargs: Any) -> Any:
         """Solve a local approximation explicitly using the existing engine."""
         from .dynare import build_dynare
+        if self._dag is not None:
+            _warn_constant_regime(self._dag, "NonlinearModel.solve")
         kwargs.setdefault("steady_state", self.steady_state)
         kwargs.setdefault("guess", self.guess)
         kwargs.setdefault("shock_cov", self.shock_cov)
-        solved = build_dynare(self.compile_equations(), variables=self.variables,
+        equations, variables = self.compile_equations(), self.variables
+        carried = {name: getattr(self, name) for name in (
+            "_dag", "_compiled", "_mod_source_text", "_mod_base_dir", "_ordered_inspection")}
+        if self._stochastic_form is not None:
+            # A perturbation needs forecasts of joint payoffs; levels given
+            # for the declared variables fix those of its auxiliaries.
+            dag, equations, compiled = self._stochastic_form
+            dag = replace(dag, parameter_values=dict(self.parameter_values),
+                          steady_state=None, guess=None)
+            variables = tuple(dag.variables)
+            for key in ("steady_state", "guess"):
+                if isinstance(kwargs[key], Mapping):
+                    kwargs[key] = _auxiliary_levels(
+                        kwargs[key], self.parameter_values, dag.auxiliary_variables)
+            carried.update(_dag=dag, _compiled=compiled)
+        solved = build_dynare(equations, variables=variables,
             shocks=self.shocks, params=self.parameter_values, order=order, **kwargs)
-        for name in ("_dag", "_compiled", "_mod_source_text", "_mod_base_dir", "_ordered_inspection"):
-            value = getattr(self, name)
+        for name, value in carried.items():
             if value is not None:
                 object.__setattr__(solved, name, value)
+        observed = getattr(self._dag, "varobs", None)
+        if observed:
+            object.__setattr__(solved, "_varobs", tuple(observed))
+        if self._measurement_error:
+            object.__setattr__(solved, "_measurement_error", dict(self._measurement_error))
         return solved
 
     def solve_perfect_foresight(self, **kwargs: Any) -> Any:
@@ -273,6 +352,41 @@ class NonlinearModel:
         return _execute_ordered(self, data, sigma)
 
 
+def _deterministic_view(model: Any) -> NonlinearModel | None:
+    """The form of a solved ``.mod`` model that deterministic paths use.
+
+    ``None`` when it is the model itself. Otherwise the file has a nonlinear
+    expectation several periods ahead and runs a deterministic command: the
+    solved model forecasts joint payoffs, while boundary conditions are
+    assigned to the leads of individual variables.
+    """
+    if isinstance(model, NonlinearModel):
+        return None
+    stochastic: Any = getattr(model, "_dag", None)
+    dag: Any = getattr(stochastic, "deterministic_form", None)
+    if dag is None or tuple(model.variables) != tuple(stochastic.variables):
+        return None
+    params = dict(getattr(model, "_params", None) or dag.parameter_values)
+    dag = replace(dag, parameter_values=params)
+    return NonlinearModel(
+        tuple(dag.variables), tuple(dag.shocks), params,
+        tuple(f"equation_{i + 1}" for i in range(len(dag.equations))),
+        steady_state=_deterministic_levels(model.steady_state, dag),
+        histval_values=dag.histval_values, endval_values=dag.endval_values,
+        shock_cov=getattr(model, "_shock_cov", None),
+        _equations=dag.compile_equations(), _dag=dag,
+    )
+
+
+def _deterministic_levels(values: Mapping[str, float] | Any, dag: Any) -> dict[str, float]:
+    """Levels of the declared variables, repeated for their leads and lags."""
+    known = {str(k): float(v) for k, v in values.items()}
+    return _auxiliary_levels(
+        {v: known[v] for v in dag.variables if v in known and v not in dag.auxiliary_variables},
+        dag.parameter_values, dag.auxiliary_variables,
+    )
+
+
 def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = None,
              base_dir: str | Path | None = None) -> NonlinearModel:
     """Read and compile a `.mod` specification without solving an equilibrium.
@@ -283,7 +397,8 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
     retained. Unsupported command semantics are checked when executing, not
     treated as a request to run the file while reading it.
     """
-    from .dynare import parse_mod
+    from ._symbolic import compile_derivatives
+    from .dynare import _dag_equations, parse_mod
     from .inspection import _read_source, inspect_mod
     _, _, source_dir = _read_source(path_or_text)
     source_dir = Path(base_dir).resolve() if base_dir is not None else source_dir
@@ -295,13 +410,18 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
     dag = parsed.get("_dag")
     if dag is None:
         raise ModelError("read_mod requires the structured model parser")
+    stochastic, equations, compiled = None, parsed["equations"], parsed["_compiled"]
+    if dag.deterministic_form is not None:
+        stochastic, dag = (dag, equations, compiled), dag.deterministic_form
+        equations, compiled = _dag_equations(dag), compile_derivatives(dag)
+        object.__setattr__(equations, "_compiled", compiled)
     if len(dag.equations) != len(dag.variables):
         raise ModelError(f"Expected one equation per variable, got {len(dag.equations)} equations and {len(dag.variables)} variables")
     overrides = {str(k): float(v) for k, v in (params or {}).items()}
-    unknown = set(overrides) - set(dag.parameters)
-    if unknown:
-        raise ModelError(f"Unknown parameters: {sorted(unknown)}")
+    _check_parameter_names(overrides, dag.parameters, "read_mod")
     merged = {**dag.parameter_values, **overrides}
+    _warn_unused_statements(dag, "read_mod")
+    _require_calibrated(dag, merged)
     if not all(np.isfinite(v) for v in merged.values()):
         raise ModelError("Parameters must have finite calibrated values")
     dag = replace(dag, parameter_values=merged)
@@ -323,8 +443,10 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
         equation_sources=tuple(s.location for s in report.statements if s.category == "equation"),
         histval_values=hist_eval or None,
         endval_values=end_eval or None,
-        shock_cov=_evaluate_covariance(dag.shocks_config, dag.shocks, merged, dag.shock_cov),
-        _equations=parsed["equations"], _dag=dag, _compiled=parsed["_compiled"],
+        shock_cov=(None if dag.shock_cov is None else
+                   _evaluate_covariance(dag.shocks_config, dag.shocks, merged, dag.shock_cov)),
+        _equations=equations, _dag=dag, _compiled=compiled, _stochastic_form=stochastic,
         _mod_source_text=expanded, _mod_base_dir=source_dir, _ordered_inspection=report,
-        _parameter_overrides=overrides)
+        _parameter_overrides=overrides, _measurement_error=_declared_measurement_error(
+            dag.shocks_config, [*dag.shocks, *dag.det_shocks], dag.varobs or [], dag.variables, merged))
     return result

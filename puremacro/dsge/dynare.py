@@ -23,7 +23,6 @@ Schmitt-Grohé, S. and Uribe, M. (2004). Solving dynamic general equilibrium
 from __future__ import annotations
 
 import dataclasses
-import keyword
 import re
 import warnings
 from pathlib import Path
@@ -38,6 +37,7 @@ if TYPE_CHECKING:
 import numpy as np
 import pandas as pd
 import scipy.optimize
+import scipy.special
 
 from puremacro.dsge.build import (
     LinearModel,
@@ -48,7 +48,10 @@ from puremacro.dsge.build import (
     _FDSTEP,
     _jacobian,
     _verify_jacobian,
+    _warn_rejected_steady_state,
+    _warn_undeclared_variance,
 )
+from puremacro.dsge._ast import GENERATED_CODE_BUILTINS, BinOp, Const
 from puremacro.dsge._equations import _steady_state_adapter
 from puremacro.dsge._estimated_params import (
     parse_estimated_params,
@@ -59,7 +62,22 @@ from puremacro.dsge._qz import solver_threshold
 from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
 from puremacro.dsge._macro import preprocess_macro, DynareMacroError
-from puremacro.dsge._parser import parse_mod_to_dag, DynareParseError, ParsedModelDAG
+from puremacro.dsge._parser import (
+    DynareParseError,
+    ParsedModelDAG,
+    Parser,
+    Tokenizer,
+    _INERT_STATEMENTS,
+    _check_parameter_names,
+    _declared_measurement_error,
+    _evaluate_text,
+    _read_expression,
+    _require_calibrated,
+    _warn_constant_regime,
+    _warn_kept_shock_scale,
+    _warn_unused_statements,
+    parse_mod_to_dag,
+)
 from puremacro.dsge._piecewise import prepare_equation, refine_switching_steady
 from puremacro.dsge._symbolic import compile_derivatives, CompiledDerivatives
 from puremacro.dsge._sylvester import (
@@ -89,7 +107,7 @@ from puremacro.dsge.ramsey import (
 def _remove_comments(text: str) -> str:
     """Strip C-style (//, /* */) and MATLAB-style (%) comments."""
     # Block comments /* ... */
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
     # Line comments // and %
     text = re.sub(r"(//|%).*$", "", text, flags=re.MULTILINE)
     return text
@@ -99,12 +117,9 @@ class DynareFeatureError(NotImplementedError):
     """A .mod construct puremacro recognises but does not implement yet.
 
     Deliberately **not** a ``ValueError``: callers wrap parse failures in
-    ``except ValueError`` and this must not be swallowed by them. Other
-    unsupported constructs in the legacy regex reader fail loudly on their own
-    (``STEADY_STATE()`` and ``normcdf`` raise ``NameError`` when the compiled
-    equations run); the macro processor and malformed model-local ``#``
-    definitions did not, and silently solving a different model from the one
-    the file describes is the failure this class exists to prevent.
+    ``except ValueError`` and this must not be swallowed by them. Silently
+    solving a different model from the one the file describes is the failure
+    this class exists to prevent.
     """
 
 
@@ -125,6 +140,41 @@ def _check_no_macro_directives(clean_text: str) -> None:
         f"this .mod file uses an unsupported Dynare macro directive ({found.group(0).strip()!r} "
         f"at character {found.start()})."
     )
+
+
+class _InferredStates(tuple):
+    """State names the solver found itself, rather than ones the caller chose.
+
+    A plain ``tuple`` in every other respect. Solvers that see more of the
+    model than the first-order Jacobian (its curvature, other parameter
+    values) may add to an inferred list; a list the caller passed as
+    ``states=`` is used as given, with a warning when it is incomplete.
+    """
+
+    __slots__ = ()
+
+
+def _symbolic_lags(equations: Any, compiled: Any, variables: Sequence[str]) -> set[str] | None:
+    """Variables a parsed model's equations contain at ``t-1`` (Dynare's ``M_.state_var``).
+
+    ``None`` for a model without a symbolic form.
+    """
+    pattern = getattr(compiled, "sparsity_pattern", None) if compiled is not None else None
+    names = list(variables)
+    if (
+        isinstance(pattern, Mapping)
+        and "A_minus" in pattern
+        and list(getattr(compiled, "variables", ()) or ()) == names
+    ):
+        columns = np.asarray(pattern["A_minus"], dtype=int).reshape(-1, 2)[:, 1]
+        return {names[j] for j in set(columns.tolist())}
+    dag = getattr(equations, "_dag", None)
+    if dag is not None and list(getattr(dag, "variables", ()) or ()) == names:
+        return {
+            name for eq in dag.equations for name, lead in eq.variables()
+            if lead == -1 and name in names
+        }
+    return None
 
 
 def _lead_lag_jacobians(
@@ -222,6 +272,63 @@ def _solve_lead_lag_system(
 
     Returns ``(A_klein, B_klein, C_klein, solution, F_full, L_full)``.
     """
+    return _solve_balanced_lead_lag(
+        A_plus, A_0, A_minus, B_u, state_idx, strict=strict, qz_criterium=qz_criterium,
+    )[:6]
+
+
+def _solve_balanced_lead_lag(
+    A_plus: np.ndarray,
+    A_0: np.ndarray,
+    A_minus: np.ndarray,
+    B_u: np.ndarray,
+    state_idx: Sequence[int],
+    *,
+    strict: bool,
+    qz_criterium: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, KleinSolution, np.ndarray, np.ndarray, float]:
+    """:func:`_solve_lead_lag_system` plus the relative residual of the solved rule.
+
+    The residual is measured in the units the system was solved in. In the
+    model's own units, rounding in the equation of a variable measured in
+    billions would swamp the equations of the rates, or be taken for a failure.
+    """
+    idx = list(state_idx)
+    pencil = _lead_lag_pencil(A_plus, A_0, A_minus, B_u, idx)
+    blocks = (A_plus, A_0, A_minus, B_u)
+    rows, cols = _equilibration(A_plus, A_0, A_minus)
+    if rows is not None and cols is not None:
+        blocks = (
+            rows[:, None] * A_plus * cols, rows[:, None] * A_0 * cols,
+            rows[:, None] * A_minus * cols, rows[:, None] * B_u,
+        )
+    # Each innovation has its own unit too; another power of two.
+    impact = np.max(np.abs(blocks[3]), axis=0, initial=0.0)
+    usable = np.isfinite(impact) & (impact > 0.0)
+    sizes = np.exp2(np.round(np.log2(np.where(usable, impact, 1.0))))
+    blocks = (*blocks[:3], blocks[3] / sizes)
+    solved = _lead_lag_pencil(*blocks, idx)
+    sol_full = klein_solve(
+        solved[0], solved[1], n_pre=len(idx), C=solved[2], strict=strict, div=qz_criterium,
+    )
+    F_full = np.asarray(sol_full.F, dtype=float)
+    L_full = np.asarray(sol_full.L, dtype=float)
+    residual = _check_lead_lag_residual(
+        blocks[0], blocks[1], blocks[2][:, idx], blocks[3],
+        F_full, L_full, F_full[idx], L_full[idx],
+    ) / max(1.0, *(float(np.max(np.abs(b))) for b in blocks if b.size))
+    L_full = L_full * sizes
+    if cols is not None:
+        F_full = cols[:, None] * F_full / cols[idx]
+        L_full = cols[:, None] * L_full
+    return (*pencil, sol_full, F_full, L_full, residual)
+
+
+def _lead_lag_pencil(
+    A_plus: np.ndarray, A_0: np.ndarray, A_minus: np.ndarray, B_u: np.ndarray,
+    state_idx: Sequence[int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(A, B, C)`` of the stacked Klein system (see :func:`_solve_lead_lag_system`)."""
     n = A_0.shape[0]
     n_s = len(state_idx)
     n_u = B_u.shape[1]
@@ -238,11 +345,44 @@ def _solve_lead_lag_system(
     C_klein[:n, :] = -B_u
     A_klein[n:, :n_s] = np.eye(n_s)
     B_klein[n:, n_s:] = P_s
+    return A_klein, B_klein, C_klein
 
-    sol_full = klein_solve(A_klein, B_klein, n_pre=n_s, C=C_klein, strict=strict, div=qz_criterium)
-    F_full = np.asarray(sol_full.F, dtype=float)
-    L_full = np.asarray(sol_full.L, dtype=float)
-    return A_klein, B_klein, C_klein, sol_full, F_full, L_full
+
+# Coefficients of one model rarely differ by more than this when its variables
+# are in comparable units; beyond it the QZ decomposition loses the small ones.
+_BALANCE_RATIO = 1e5
+
+
+def _equilibration(*blocks: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Row and column scales that bring the coefficients of a model close to 1.
+
+    A variable measured in dollars or persons has coefficients many orders of
+    magnitude away from a rate's. The generalised eigenvalues do not depend on
+    units, but the rank and stability tests on the Schur factors do. The scales
+    minimise the squared logarithms of the scaled coefficients (Curtis and Reid
+    1972) and are powers of two, so applying them rounds nothing.
+    ``(None, None)`` when the model is already balanced: its arithmetic is then
+    left alone.
+    """
+    size = np.max([np.abs(b) for b in blocks], axis=0)
+    used = size > 0.0
+    if not np.any(used) or not np.all(np.isfinite(size)):
+        return None, None
+    logs = np.log2(np.where(used, size, 1.0))
+    n_row, n_col = np.maximum(used.sum(axis=1), 1), np.maximum(used.sum(axis=0), 1)
+    row, col = np.zeros(size.shape[0]), np.zeros(size.shape[1])
+    for _ in range(100):
+        row = -((logs + col) * used).sum(axis=1) / n_row
+        update = -((logs + row[:, None]) * used).sum(axis=0) / n_col
+        moved = float(np.max(np.abs(update - col)))
+        col = update
+        if moved < 0.01:
+            break
+    # Equations next to the identities s_t = P_s y_t, whose coefficients are 1.
+    height = np.abs(row + col.mean())
+    if max(np.ptp(col), np.ptp(row), height.max()) <= np.log2(_BALANCE_RATIO):
+        return None, None
+    return np.exp2(np.round(row)), np.exp2(np.round(col))
 
 
 def _check_lead_lag_residual(
@@ -314,13 +454,21 @@ def build_dynare(
         Initial guess for numerical steady-state solver.
     states : Sequence[str], optional
         Predetermined state variables. If None (default), **automatically
-        detected** from the Jacobian columns with respect to ``lag``.
+        detected**: every variable the equations contain with a lag, read from
+        the parsed equations of a ``.mod`` model (as Dynare does, whatever the
+        coefficient's value) or from the Jacobian with respect to ``lag`` of a
+        callable. An explicit list sets the order and is used as given; if it
+        omits a lagged variable that lag is dropped and a ``UserWarning`` says
+        so.
     order : {1, 2, 3}, default 1
         Perturbation order: 1 (linear), 2 (pruned quadratic), 3 (pruned cubic).
     shock_cov : np.ndarray, optional
         Innovation covariance Σ_u. Used as the default for theoretical
         moments, IRF sizes (one standard deviation) and simulations, and
-        for the second-order risk correction.
+        for the second-order risk correction. Without it each innovation has
+        variance 1: ``irf`` reports responses to a unit innovation as usual,
+        while moments, simulations and orders 2 and 3 warn that their scale
+        was not declared.
     tol : float, default 1e-8
         Numerical tolerance for steady-state residual check.
     method : {'complex', 'central'}, default 'complex'
@@ -469,9 +617,12 @@ def build_dynare(
                 f"residual(s) for {n_vars} variables — a square system needs one "
                 f"equation per variable"
             )
-        max_err = float(np.max(np.abs(res_0)))
+        from .steady import _steady_violation
+
+        violation = _steady_violation(ss_res, ss_arr, res_0, tol)
+        max_err = float(np.max(violation))
         if check_steady_state and max_err > tol:
-            worst_eq = int(np.argmax(np.abs(res_0)))
+            worst_eq = int(np.argmax(violation))
             raise SteadyStateError(
                 f"the supplied steady state does not solve the model: "
                 f"max|f(ss, ss, 0)| = {max_err:.3e}. Worst equation: index {worst_eq}."
@@ -531,12 +682,14 @@ def build_dynare(
         )
 
     # 3. Infer states from lagged inputs unless the caller specifies them.
-    #    The parser has already converted beginning-of-period stocks.
+    #    The parser has already converted beginning-of-period stocks. A parsed
+    #    model says which variables it contains at t-1; a callable is asked
+    #    through its Jacobian, where a lag it does not use is exactly zero. No
+    #    threshold: the size of a column depends on the variable's units.
+    live = _live_lag_columns(A_minus, variables)
     if states is None:
-        states_tuple = tuple(
-            v for j, v in enumerate(variables)
-            if float(np.linalg.norm(A_minus[:, j])) > 1e-10
-        )
+        lagged = live | (_symbolic_lags(equations, compiled, variables) or set())
+        states_tuple: tuple[str, ...] = _InferredStates(v for v in variables if v in lagged)
     else:
         states_tuple = tuple(states)
         unknown = [s for s in states_tuple if s not in variables]
@@ -544,6 +697,23 @@ def build_dynare(
             raise ModelError(f"states {unknown} are not in variables {variables}")
         if len(set(states_tuple)) != len(states_tuple):
             raise ModelError(f"duplicate state names in {list(states_tuple)}")
+        omitted = [v for v in variables if v in live and v not in states_tuple]
+        if isinstance(states, _InferredStates):
+            states_tuple = _InferredStates(
+                states if not omitted
+                else (v for v in variables if v in states_tuple or v in omitted)
+            )
+        elif omitted:
+            warnings.warn(
+                f"states={list(states_tuple)} leaves out {omitted}, which the equations use "
+                "with a lag. Their lags are dropped, so the solution returned is that of a "
+                "different model: shocks to these variables lose their persistence and every "
+                "response and moment that depends on it is wrong. List every lagged variable, "
+                "or omit states= to have them found (Dynare's predetermined_variables names "
+                "only stocks; states= is not that list).",
+                UserWarning,
+                stacklevel=2,
+            )
 
     controls_tuple = tuple(v for v in variables if v not in states_tuple)
 
@@ -555,7 +725,7 @@ def build_dynare(
 
     # 4. Klein QZ on the stacked system z_t = [s_{t-1}; y_t]
     state_idx = [variables.index(v) for v in states_tuple]
-    A_klein, B_klein, C_klein, sol_full, F_full, L_full = _solve_lead_lag_system(
+    A_klein, B_klein, C_klein, sol_full, F_full, L_full, resid = _solve_balanced_lead_lag(
         A_plus, A_0, A_minus, B_u, state_idx, strict=strict, qz_criterium=qz_criterium,
     )
 
@@ -566,15 +736,10 @@ def build_dynare(
         N = L_full[state_idx]
         F = F_full[ctrl_idx]
         L = L_full[ctrl_idx]
-        resid = _check_lead_lag_residual(
-            A_plus, A_0, A_minus[:, state_idx], B_u, F_full, L_full, G, N,
-        )
-        scale = max(1.0, float(np.max(np.abs(A_plus))), float(np.max(np.abs(A_0))),
-                    float(np.max(np.abs(A_minus))), float(np.max(np.abs(B_u))) if B_u.size else 1.0)
-        if resid > 1e-6 * scale:
+        if resid > 1e-6:
             raise ModelError(
                 f"the QZ solution does not satisfy the model's own equilibrium "
-                f"conditions (max residual {resid:.2e}); the pencil is probably "
+                f"conditions (relative residual {resid:.2e}); the pencil is probably "
                 "numerically singular. Check the model for redundant or "
                 "inconsistent equations."
             )
@@ -675,22 +840,47 @@ def _lag_curvature_states(
 ) -> list[str]:
     """Variables whose lag enters f only through a second-order term.
 
-    ``build_dynare`` classifies a variable as a state from the column norm of
-    ``df/d(lag)``, which is exactly zero for a variable whose lag appears only
-    inside a quadratic (``y = v(-1)^2``, ``y = a(-1)*b(-1)``).  Such a variable
+    For a callable, ``build_dynare`` classifies a variable as a state from the
+    column of ``df/d(lag)``, which is exactly zero for a variable whose lag appears
+    only inside a quadratic (``y = v(-1)^2``, ``y = a(-1)*b(-1)``).  Such a variable
     is missing from the state vector, so its whole curvature block of ``ghxx``
     is silently zero.  The lag block of the Hessian sees it: if ``f`` does not
     depend on ``lag_j`` at all, row and column ``2N + j`` of ``H_f`` are
     identically zero (the perturbed coordinate never reaches the residual), so
-    a non-negligible entry there is a genuine second-order lag dependence.
+    any other entry there is a genuine second-order lag dependence, whatever its
+    size in the units of the variable.
     """
     lag_block = np.abs(H_f[:, 2 * n_v:3 * n_v, :]).max(axis=(0, 2))
-    scale = max(1.0, float(np.abs(H_f).max()))
     known = set(states_list)
     return [
         v for j, v in enumerate(vars_list)
-        if v not in known and float(lag_block[j]) > 1e-8 * scale
+        if v not in known and float(lag_block[j]) > 0.0
     ]
+
+
+def _warn_missed_curvature(
+    solver: str, missed: list[str], states_list: list[str], cause: Exception | None = None,
+) -> None:
+    """Say which second-order lag terms the higher-order rules leave out."""
+    if cause is None:
+        reason = (
+            f"these names are not in the states={list(states_list)!r} you passed. "
+        )
+        remedy = "Add them to states=."
+    else:
+        reason = (
+            "df/d(lag) does not see it and re-solving with it as a state failed "
+            f"({type(cause).__name__}: {cause}). "
+        )
+        remedy = "Pass an explicit states=[...] to control the state vector."
+    warnings.warn(
+        f"{solver}: the lag of {missed} enters the model through a second-order term but "
+        + reason
+        + "Their curvature contribution to ghxx, ghxu and the risk correction ghs2 is "
+        "dropped, so those coefficients and the ergodic mean are wrong. " + remedy,
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def solve_dynare_2nd_order(
@@ -751,9 +941,11 @@ def solve_dynare_2nd_order(
     shock_cov : np.ndarray, optional
         Covariance matrix of innovations Σ_u used for the risk correction
         ``ghs2`` and as the default shock covariance of the returned
-        solution. Defaults to the identity matrix. (When the model comes from
-        a .mod file, :func:`load_mod` passes the ``shocks;`` block instead,
-        in which a shock the block does not mention has variance 0.)
+        solution. Defaults to the identity matrix, with a ``UserWarning``: the
+        risk correction and every mean then rest on innovations with a standard
+        deviation of 1. (When the model comes from a .mod file,
+        :func:`load_mod` passes the ``shocks;`` block instead, in which a shock
+        the block does not mention has variance 0.)
     tol : float, default 1e-8
         Tolerance for steady-state residual check.
     method : {'complex', 'central'}, default 'complex'
@@ -786,6 +978,8 @@ def solve_dynare_2nd_order(
     """
     if method not in ("complex", "central"):
         raise ValueError(f"unknown method {method!r}; expected 'complex' or 'central'")
+    if shock_cov is None and len(shocks):
+        _warn_undeclared_variance("order=2 solution", list(shocks), stacklevel=4)
 
     # 1. Solve 1st-order model via Klein QZ
     m = build_dynare(
@@ -969,7 +1163,8 @@ def solve_dynare_2nd_order(
     #     can screen it here and re-solve the first-order model with the state
     #     set Dynare would have used (every variable that appears lagged).
     missed_states = _lag_curvature_states(H_f, vars_list, states_list, N)
-    if missed_states and states is None:
+    inferred = states is None or isinstance(states, _InferredStates)
+    if missed_states and inferred:
         enlarged = [v for v in vars_list if v in set(states_list) | set(missed_states)]
         try:
             m = build_dynare(
@@ -979,7 +1174,7 @@ def solve_dynare_2nd_order(
                 params=params,
                 steady_state=steady_state,
                 guess=guess,
-                states=enlarged,
+                states=_InferredStates(enlarged),
                 order=1,
                 tol=tol,
                 method=method,
@@ -995,28 +1190,9 @@ def solve_dynare_2nd_order(
             A_plus = np.asarray(m._A_plus, dtype=float)
             A_0 = np.asarray(m._A_0, dtype=float)
         except Exception as exc:
-            warnings.warn(
-                f"solve_dynare_2nd_order: the lag of {missed_states} enters the "
-                "model only through a second-order term, so df/d(lag) does not "
-                "see it and it is not in the auto-detected state vector "
-                f"{tuple(states_list)}. Re-solving with it as a state failed "
-                f"({type(exc).__name__}: {exc}), so the second-order rules ghxx "
-                "and the risk correction ghs2 DROP that variable's curvature "
-                "and are wrong. Pass an explicit states=[...] to control the "
-                "state vector.",
-                UserWarning,
-                stacklevel=2,
-            )
+            _warn_missed_curvature("solve_dynare_2nd_order", missed_states, states_list, exc)
     elif missed_states:
-        warnings.warn(
-            f"solve_dynare_2nd_order: the lag of {missed_states} enters the "
-            "model through a second-order term but these names are not in the "
-            f"states={list(states_list)!r} you passed. Their curvature contribution "
-            "to ghxx, ghxu and the risk correction ghs2 is dropped, so those "
-            "coefficients and the ergodic mean are wrong. Add them to states=.",
-            UserWarning,
-            stacklevel=2,
-        )
+        _warn_missed_curvature("solve_dynare_2nd_order", missed_states, states_list)
 
     # 3. Second-order systems for g_xx, g_xu, g_uu.  With
     #    y_{t+1} = g(h(x, u), u', σ), y_t = g(x, u), y_{t-1} -> x (states only):
@@ -1193,9 +1369,10 @@ def solve_dynare_3rd_order(
     guess : Mapping[str, float] | Sequence[float], optional
         Initial guess for numerical steady-state solver.
     states : Sequence[str], optional
-        Predetermined states. If None, auto-detected from df/d(lag).
+        Predetermined states, as in :func:`solve_dynare_2nd_order`.
     shock_cov : np.ndarray, optional
-        Covariance matrix of innovations Σ_u. Defaults to identity matrix.
+        Covariance matrix of innovations Σ_u. Defaults to the identity matrix,
+        with a ``UserWarning``.
     tol : float, default 1e-8
         Tolerance for steady-state residual check.
     method : {'complex', 'central'}, default 'complex'
@@ -1226,6 +1403,8 @@ def solve_dynare_3rd_order(
     """
     if method not in ("complex", "central"):
         raise ValueError(f"unknown method {method!r}; expected 'complex' or 'central'")
+    if shock_cov is None and len(shocks):
+        _warn_undeclared_variance("order=3 solution", list(shocks), stacklevel=4)
 
     # 1. Solve 1st-order model via Klein QZ
     m = build_dynare(
@@ -1417,7 +1596,8 @@ def solve_dynare_3rd_order(
         H_f[i] = 0.5 * (H_f[i] + H_f[i].T)
 
     missed_states = _lag_curvature_states(H_f, vars_list, states_list, N)
-    if missed_states and states is None:
+    inferred = states is None or isinstance(states, _InferredStates)
+    if missed_states and inferred:
         enlarged = [v for v in vars_list if v in set(states_list) | set(missed_states)]
         try:
             m = build_dynare(
@@ -1427,7 +1607,7 @@ def solve_dynare_3rd_order(
                 params=params,
                 steady_state=steady_state,
                 guess=guess,
-                states=enlarged,
+                states=_InferredStates(enlarged),
                 order=1,
                 tol=tol,
                 method=method,
@@ -1442,8 +1622,10 @@ def solve_dynare_3rd_order(
              g_x, g_u, P_s, P_c, h_x, h_u) = _first_order_pieces(m, vars_list, shocks_list)
             A_plus = np.asarray(m._A_plus, dtype=float)
             A_0 = np.asarray(m._A_0, dtype=float)
-        except Exception:
-            pass
+        except Exception as exc:
+            _warn_missed_curvature("solve_dynare_3rd_order", missed_states, states_list, exc)
+    elif missed_states:
+        _warn_missed_curvature("solve_dynare_3rd_order", missed_states, states_list)
 
     # 3. Second-order systems
     I_states = np.zeros((N, n_x))
@@ -1759,29 +1941,16 @@ def _extract_ids(raw_str: str) -> list[str]:
 # Helpers of the legacy regex .mod reader (used only when the AST parser fails)
 # ---------------------------------------------------------------------------
 
+# Statements the legacy reader reads elsewhere, or that change nothing it loads.
+_LEGACY_STATEMENTS = _INERT_STATEMENTS | {
+    "var", "varexo", "varexo_det", "parameters", "varobs", "steady", "stoch_simul", "osr", "osr_params",
+    "calib_smoother", "shock_decomposition", "perfect_foresight_setup", "perfect_foresight_solver", "simul",
+}
+
 # An identifier with an optional Dynare time index: ``x``, ``x(+1)``, ``x(-2)``.
 _MOD_IDENT_WITH_LEAD = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*)\b(\s*\(\s*([+-]?)\s*(\d+)\s*\))?"
 )
-_KW_ALIAS_PREFIX = "__puremacro_kw_"
-
-
-def _kw_alias(name: str) -> str:
-    """Name under which ``eval`` sees a Dynare name that is a Python keyword."""
-    return f"{_KW_ALIAS_PREFIX}{name}" if keyword.iskeyword(name) else name
-
-
-def _py_safe_expr(expr: str) -> str:
-    """Rename Python-keyword identifiers (``lambda``) so ``eval`` can read them.
-
-    Dynare names only need to start with a letter; ``lambda`` or ``yield``
-    are legal parameter or variable names there and a ``SyntaxError`` in a
-    Python expression. Each such identifier becomes :func:`_kw_alias` of it,
-    which the evaluation scopes below also define.
-    """
-    return re.sub(
-        r"\b[A-Za-z_][A-Za-z0-9_]*\b", lambda m: _kw_alias(m.group(0)), expr
-    )
 
 
 def _format_mod_lead(name: str, lead: int) -> str:
@@ -1899,19 +2068,20 @@ def _mod_steady_state_at(model: Any, params: Mapping[str, float]) -> dict[str, f
 # Re-solving a build_dynare / load_mod model at other parameter values
 # ---------------------------------------------------------------------------
 
-# A column of A_- (df/dy_{t-1}) above this norm makes its variable a state;
-# the same threshold build_dynare uses for automatic detection.
-_LAG_COLUMN_TOL = 1e-10
-
 
 def _live_lag_columns(a_minus: np.ndarray, variables: Sequence[str]) -> set[str]:
-    """Variables whose column of ``A_-`` is finite and above the state threshold."""
+    """Variables whose column of ``A_-`` (``df/dy_{t-1}``) is finite and not zero.
+
+    A residual that does not use a lag returns the same value whatever that
+    lag is, so its derivative is zero exactly, by complex step and by central
+    differences alike.
+    """
     a_minus = np.asarray(a_minus, dtype=float)
     if a_minus.ndim != 2 or a_minus.shape[1] != len(variables):
         return set()
     with np.errstate(all="ignore"):
         col = np.linalg.norm(a_minus, axis=0)
-    return {v for j, v in enumerate(variables) if np.isfinite(col[j]) and col[j] > _LAG_COLUMN_TOL}
+    return {v for j, v in enumerate(variables) if np.isfinite(col[j]) and col[j] > 0.0}
 
 
 def _generic_lag_incidence(model: Any) -> set[str]:
@@ -1964,17 +2134,14 @@ def _generic_lag_incidence(model: Any) -> set[str]:
 def _resolve_states(model: Any) -> tuple[str, ...]:
     """Predetermined set for re-solving a ``build_dynare`` / ``load_mod`` model.
 
-    ``build_dynare`` detects states numerically, as the variables whose
+    ``build_dynare`` detects the states of a callable as the variables whose
     column of ``A_-`` is non-zero at the parameter vector it is solved at, so
-    ``model.states`` is the set at the model's own calibration. Re-solving at
-    another vector with ``states=model.states`` silently drops every lag whose
-    coefficient is 0 at the calibration: SW07 calibrates ``crhoms``,
-    ``crhopinf``, ``crhow``, ``cmap`` and ``cmaw`` to 0 and estimates all
-    five, so ``ms(-1)``, ``spinf(-1)``, ``sw(-1)``, ``epinfma(-1)`` and
-    ``ewma(-1)`` were missing from every estimation draw. Detecting the states
-    afresh at each vector would be correct for that vector but would change
-    the dimension of the state vector from one solve to the next, which the
-    finite-difference and Kalman consumers cannot absorb.
+    ``model.states`` is the set at the model's own calibration, and a list the
+    caller passed may be shorter still. Re-solving at another vector with it
+    drops every lag whose coefficient is 0 at the calibration. Detecting the
+    states afresh at each vector would be correct for that vector but would
+    change the dimension of the state vector from one solve to the next, which
+    the finite-difference and Kalman consumers cannot absorb.
 
     The set returned is fixed for the model: ``model.states`` together with
     every variable that enters some equation with a lag,
@@ -1994,26 +2161,23 @@ def _resolve_states(model: Any) -> tuple[str, ...]:
     """
     cached = getattr(model, "_resolve_states_cache", None)
     if cached is not None:
-        return tuple(cached)
+        return _InferredStates(cached)
     base = tuple(getattr(model, "states", ()) or ())
     variables = list(model.variables)
     active = set(base)
     eqs = getattr(model, "_dynare_equations", None)
     compiled = getattr(model, "_compiled", None) or getattr(eqs, "_compiled", None)
-    pattern = getattr(compiled, "sparsity_pattern", None) if compiled is not None else None
-    if (
-        isinstance(pattern, Mapping)
-        and "A_minus" in pattern
-        and list(getattr(compiled, "variables", ()) or ()) == variables
-    ):
-        cols = np.asarray(pattern["A_minus"], dtype=int).reshape(-1, 2)[:, 1]
-        active.update(variables[j] for j in sorted(set(cols.tolist())))
+    symbolic = _symbolic_lags(eqs, compiled, variables)
+    if symbolic is not None:
+        active.update(symbolic)
     else:
         a_minus = getattr(model, "_A_minus", None)
         if a_minus is not None:
             active.update(_live_lag_columns(a_minus, variables))
         active.update(_generic_lag_incidence(model))
-    result = base if active == set(base) else tuple(v for v in variables if v in active)
+    result = _InferredStates(
+        base if active == set(base) else (v for v in variables if v in active)
+    )
     try:
         object.__setattr__(model, "_resolve_states_cache", result)
     except Exception:
@@ -2141,7 +2305,7 @@ def _resolve_dynare_model(
             variables=list(model.variables),
             shocks=list(model.shocks),
             params=merged,
-            states=list(state_set),
+            states=state_set,
             order=1,
             shock_cov=cov,
             tol=tol,
@@ -2160,7 +2324,7 @@ def _resolve_dynare_model(
         missed = _live_lag_columns(a_minus, list(model.variables)) - set(st)
         if missed:
             grown = set(st) | missed
-            st = tuple(v for v in model.variables if v in grown)
+            st = _InferredStates(v for v in model.variables if v in grown)
             if states is None:
                 try:
                     object.__setattr__(model, "_resolve_states_cache", st)
@@ -2168,9 +2332,13 @@ def _resolve_dynare_model(
                     pass
             solved = _solve(st)
     try:
-        object.__setattr__(solved, "_resolve_states_cache", tuple(st))
+        object.__setattr__(solved, "_resolve_states_cache", _InferredStates(st))
     except Exception:
         pass
+    if getattr(model, "_measurement_error", None):
+        object.__setattr__(solved, "_measurement_error", dict(model._measurement_error))
+    if getattr(model, "_varobs", None):
+        object.__setattr__(solved, "_varobs", tuple(model._varobs))
     for attr in (
         "_steady_state_model_fn",
         "_dag",
@@ -2492,13 +2660,18 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         Parsed dictionary with keys:
         - ``variables``: list of endogenous variable names
         - ``shocks``: list of exogenous innovation names
-        - ``params``: dict of parameter name -> float value
+        - ``params``: dict of parameter name -> float value, from the top-level
+          assignments evaluated in file order
         - ``predetermined_variables``: source beginning-of-period stocks, if declared.
           The compiled equations already use end-of-period timing.
         - ``guess``: dict of variable name -> initial steady-state guess
         - ``steady_state``: dict of variable name -> exact steady-state value (if declared)
         - ``equations``: compiled callable ``eqs(lead, curr, lag, shocks, params)``
-        - ``shock_cov``: covariance matrix of structural innovations if declared
+        - ``shock_cov``: covariance matrix of structural innovations, the
+          identity when the file has no ``shocks;`` block
+        - ``shock_cov_declared``: whether the file has one
+        - ``measurement_error``: calibrated measurement-error standard
+          deviations of observed variables
         - ``options``: dict of parsed stoch_simul options (e.g. order, pruning, irf)
         - ``varobs``: list of observable variables (if declared)
         - ``estimated_params``: :class:`~puremacro.dsge._estimated_params.EstimatedParams`
@@ -2562,7 +2735,9 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
             raise ModelError(
                 f"predetermined_variables requires the structured model parser: {exc}"
             ) from exc
-        # Fall back to the legacy regex parser for other files.
+        # Fall back to the legacy regex parser for other files, and say so
+        # below: what that reader does not recognise it leaves out.
+        parser_error = f"{type(exc).__name__}: {exc}"
 
     # Remove known blocks to isolate top-level declarations and parameters
     block_pattern = r"\b(model|initval|steady_state_model|shocks|estimated_params|histval|endval|shock_groups)\b(?:\([^)]*\))?\s*;.*?\bend\s*;"
@@ -2588,34 +2763,42 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
 
 
     # 5. Parse parameters and sequential definitions outside blocks
-    params: dict[str, float] = {}
     param_decl_matches = re.findall(r"\bparameters\b\s+([^;]+);", non_block_text)
     declared_params = set()
     for decl in param_decl_matches:
         declared_params.update(_extract_ids(decl))
 
-    eval_scope = {
-        "exp": np.exp,
-        "log": np.log,
-        "sqrt": np.sqrt,
-        "np": np,
-        "__builtins__": None,
-    }
+    # Top-level statements this reader has no meaning for, or cannot evaluate.
+    ignored: list[str] = []
+    var_declarations = re.findall(r"\bvar\b\s+[^;]+;", non_block_text)
+    ignored += [" ".join(d.split()) for d in var_declarations[1:]]
 
-    for line in non_block_text.split(";"):
-        line = line.strip()
-        if "=" in line:
-            parts = line.split("=", 1)
-            pname = parts[0].strip()
-            if pname in declared_params:
-                rhs_expr = parts[1].strip().replace("^", "**")
-                try:
-                    val = float(eval(_py_safe_expr(rhs_expr), eval_scope, params))
-                    params[pname] = val
-                    eval_scope[pname] = val
-                    eval_scope[_kw_alias(pname)] = val
-                except Exception:
-                    pass
+    def _run_assignments(source: str, skipped: list[str]) -> dict[str, float]:
+        """Parameter values after the top-level statements of ``source``."""
+        values: dict[str, float] = {}
+        for stmt in source.split(";"):
+            stmt = " ".join(stmt.split())
+            head = re.match(r"[A-Za-z_][A-Za-z0-9_]*", stmt)
+            if not stmt or (head and head.group(0) in _LEGACY_STATEMENTS):
+                continue
+            assigned = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)(.*)$", stmt)
+            if assigned is None or assigned.group(1) not in declared_params:
+                skipped.append(f"{stmt};")
+                continue
+            # In file order, as in Dynare. A failed update leaves no value.
+            pname = assigned.group(1)
+            try:
+                values[pname] = _evaluate_text(assigned.group(2), values)
+            except Exception as exc:
+                values.pop(pname, None)
+                skipped.append(f"{stmt}; ({type(exc).__name__}: {exc})")
+        return values
+
+    params = _run_assignments(non_block_text, ignored)
+
+    # Numbers the assignment blocks may use: the parameters, and the steady
+    # state once its block is read.
+    known: dict[str, float] = dict(params)
 
     # 6. Parse model block and local parameters (#name = expr;)
     model_match = re.search(r"\bmodel\s*(?:\([^)]*\))?\s*;\s*(.*?)\bend\s*;", clean_text, re.DOTALL)
@@ -2660,7 +2843,7 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         body: str,
         block_name: str,
         overrides: Mapping[str, float] | None = None,
-        globals_scope: dict[str, Any] | None = None,
+        base: Mapping[str, float] | None = None,
     ) -> dict[str, float]:
         """Evaluate ``name = expr;`` lines in order, keeping temporaries in scope.
 
@@ -2671,40 +2854,24 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         ``overrides`` replaces parameter values (re-evaluation at new
         parameters, as Dynare does for ``steady_state_model``).
         """
-        param_values = dict(params)
+        scope = {**(known if base is None else base), **params}
         if overrides:
-            param_values.update({k: float(v) for k, v in overrides.items()})
-        # Evaluated under keyword-safe aliases (a parameter called `lambda`),
-        # returned under the real names.
-        local_scope: dict[str, float] = {
-            _kw_alias(k): v for k, v in param_values.items()
-        }
+            scope.update({k: float(v) for k, v in overrides.items()})
         for raw in body.split(";"):
             stmt = raw.strip()
             if not stmt or "=" not in stmt:
                 continue
-            name, expr = stmt.split("=", 1)
-            name = name.strip()
-            expr = expr.strip().replace("^", "**")
+            name, expr = (part.strip() for part in stmt.split("=", 1))
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name):
                 continue
             try:
-                local_scope[_kw_alias(name)] = float(
-                    eval(
-                        _py_safe_expr(expr),
-                        eval_scope if globals_scope is None else globals_scope,
-                        local_scope,
-                    )
-                )
+                scope[name] = _evaluate_text(expr, scope)
             except Exception as exc:
                 raise ValueError(
                     f"could not evaluate '{name} = {expr};' in the {block_name} block: "
                     f"{type(exc).__name__}: {exc}"
                 ) from None
-        return {
-            (k[len(_KW_ALIAS_PREFIX):] if k.startswith(_KW_ALIAS_PREFIX) else k): v
-            for k, v in local_scope.items()
-        }
+        return scope
 
     # 7. Parse initval block
     guess_init: dict[str, float] = {}
@@ -2718,13 +2885,13 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
     ss_match = re.search(r"\bsteady_state_model\s*;\s*(.*?)\bend\s*;", clean_text, re.DOTALL)
     # The scope the block is evaluated in, kept for re-evaluation at new
     # parameter values (below, `_steady_state_at`).
-    ss_globals = dict(eval_scope)
+    ss_base = dict(known)
     if ss_match:
         ss_scope = _eval_assignment_block(ss_match.group(1), "steady_state_model")
         steady_state = {v: ss_scope.get(v, 0.0) for v in variables}
         for v in variables:
             if v in ss_scope:
-                eval_scope[v] = ss_scope[v]
+                known[v] = ss_scope[v]
 
     # 8b. Parse histval block (if present)
     histval: dict[str, float] = {}
@@ -2740,104 +2907,47 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         end_scope = _eval_assignment_block(endval_match.group(1), "endval")
         endval = {v: end_scope[v] for v in end_scope}
 
-    # 9. Parse shocks block.
+    # 9. Parse the shocks blocks.
+    #
+    #    Dynare initialises M_.Sigma_e to zeros: an exogenous variable that no
+    #    shocks; block mentions has variance 0 and is inert. Only when the file
+    #    has no shocks; block at all is nothing declared. Each block is read by
+    #    the structured parser at the parameter values of its own position.
+    from .model import _evaluate_covariance
 
-    #    Dynare initialises M_.Sigma_e to zeros: an exogenous variable that the
-    #    shocks; block never mentions has variance 0 and is inert.  Only when
-    #    the .mod file has no shocks; block at all do we fall back to the unit
-    #    covariance (and then `shock_cov` is not returned anyway).
-    shock_cov = np.eye(len(shocks))
-    shocks_match = re.search(r"\bshocks\s*;\s*(.*?)\bend\s*;", clean_text, re.DOTALL)
-    has_shocks_block = False
-    variance_declared: set[str] = set()
-    if shocks_match:
-        has_shocks_block = True
+    shock_cov: np.ndarray | None = None
+    measurement_error: dict[str, float] = {}
+    moments = Parser([])
+    for block in re.finditer(r"\bshocks\b\s*(?:\(([^)]*)\))?\s*;.*?\bend\s*;", clean_text, re.DOTALL):
+        option = (block.group(1) or "").strip()
+        if option not in ("", "overwrite"):
+            ignored.append(f"shocks({option}); ... end;")
+            continue
+        here = _run_assignments(re.sub(block_pattern, "", clean_text[:block.start()], flags=re.DOTALL), [])
+        reader = Parser(Tokenizer(block.group(0)).tokenize(), raw_text=block.group(0))
+        reader.variables, reader.shocks, reader.parameters = variables, shocks, sorted(here)
+        reader.param_values = here
+        if option != "overwrite":
+            reader.shocks_config["anticipated"] = dict(moments.shocks_config["anticipated"])
+        try:
+            reader._parse_shocks_block()
+            declared = [
+                (kind, key, Const(float(expression.eval({}, here))))
+                for kind, key, expression in reader.shock_blocks[-1][2]
+            ]
+        except Exception as exc:
+            raise ModelError(f"could not read the shocks block of the file: {exc}") from exc
+        if option == "overwrite":
+            moments = Parser([])
+        moments.shocks_config["anticipated"] = reader.shocks_config["anticipated"]
+        moments._declare_shock_moments(declared)
         shock_cov = np.zeros((len(shocks), len(shocks)))
-        current_shock = None
-        for stmt in shocks_match.group(1).split(";"):
-            stmt = stmt.strip()
-            if not stmt:
-                continue
-            # Case 1: corr s1, s2 = val;
-            corr_m = re.search(r"\bcorr\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*=\s*(.*)", stmt)
-            if corr_m:
-                s1, s2, val_str = corr_m.group(1), corr_m.group(2), corr_m.group(3).replace("^", "**")
-                try:
-                    c_val = float(eval(_py_safe_expr(val_str), eval_scope, params))
-                    i1, i2 = shocks.index(s1), shocks.index(s2)
-                    std1 = np.sqrt(max(0.0, shock_cov[i1, i1]))
-                    std2 = np.sqrt(max(0.0, shock_cov[i2, i2]))
-                    cov_val = c_val * std1 * std2
-                    shock_cov[i1, i2] = cov_val
-                    shock_cov[i2, i1] = cov_val
-                except Exception:
-                    pass
-                continue
-
-            # Case 2: var s1, s2 = val; (covariance)
-            cov_m = re.search(r"\bvar\s+([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*=\s*(.*)", stmt)
-            if cov_m:
-                s1, s2, val_str = cov_m.group(1), cov_m.group(2), cov_m.group(3).replace("^", "**")
-                try:
-                    c_val = float(eval(_py_safe_expr(val_str), eval_scope, params))
-                    i1, i2 = shocks.index(s1), shocks.index(s2)
-                    shock_cov[i1, i2] = c_val
-                    shock_cov[i2, i1] = c_val
-                except Exception:
-                    pass
-                continue
-
-            # Case 3: var s = val;
-            var_single = re.search(r"\bvar\s+([A-Za-z0-9_]+)\s*=\s*(.*)", stmt)
-            if var_single:
-                sname, val_str = var_single.group(1), var_single.group(2).replace("^", "**")
-                if sname in shocks:
-                    try:
-                        s_val = float(eval(_py_safe_expr(val_str), eval_scope, params))
-                        s_idx = shocks.index(sname)
-                        shock_cov[s_idx, s_idx] = s_val
-                        variance_declared.add(sname)
-                    except Exception:
-                        pass
-                continue
-
-            # Case 4: var s, stderr val; or var s; stderr val;
-            stderr_inline = re.search(r"\bvar\s+([A-Za-z0-9_]+)\s*(?:;|,)?\s*stderr\s+(.*)", stmt)
-            if stderr_inline:
-                sname = stderr_inline.group(1).strip()
-                val_str = stderr_inline.group(2).strip().replace("^", "**")
-                if sname in shocks:
-                    try:
-                        s_val = float(eval(_py_safe_expr(val_str), eval_scope, params))
-                        s_idx = shocks.index(sname)
-                        shock_cov[s_idx, s_idx] = s_val**2
-                        variance_declared.add(sname)
-                    except Exception:
-                        pass
-                continue
-
-            # Case 5: var s; (sets current shock for subsequent stderr statement)
-            var_stmt = re.search(r"\bvar\s+([A-Za-z0-9_]+)$", stmt)
-            if var_stmt:
-                current_shock = var_stmt.group(1)
-                continue
-
-            # Case 6: stderr val; (following previous var s;)
-            stderr_stmt = re.search(r"\bstderr\s+(.*)", stmt)
-            if stderr_stmt and current_shock:
-                val_str = stderr_stmt.group(1).replace("^", "**")
-                if current_shock in shocks:
-                    try:
-                        s_val = float(eval(_py_safe_expr(val_str), eval_scope, params))
-                        s_idx = shocks.index(current_shock)
-                        shock_cov[s_idx, s_idx] = s_val**2
-                        variance_declared.add(current_shock)
-                    except Exception:
-                        pass
-                current_shock = None
-                continue
-
-        undeclared = [sh for sh in shocks if sh not in variance_declared]
+    if shock_cov is not None:
+        config = moments.shocks_config
+        measurement_error = _declared_measurement_error(
+            config, shocks + varexo_det, varobs, variables, {})
+        shock_cov = _evaluate_covariance(config, shocks, {}, default=shock_cov)
+        undeclared = [sh for sh in shocks if sh not in config["stderrs"] and sh not in config["variances"]]
         if undeclared:
             warnings.warn(
                 f"parse_mod: the shocks; block declares no variance for "
@@ -2868,6 +2978,8 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         per_m = re.search(r"\bperiods\s*=\s*(\d+)", opts_str)
         if per_m:
             options["periods"] = int(per_m.group(1))
+    if moments.shocks_config["anticipated"]:
+        options["anticipated_shocks"] = moments.shocks_config["anticipated"]
 
     # 10b. Parse estimated_params / _init / _bounds.
     #
@@ -2905,7 +3017,7 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         if not ss_match:
             return None
         scope = _eval_assignment_block(
-            ss_match.group(1), "steady_state_model", new_params, dict(ss_globals)
+            ss_match.group(1), "steady_state_model", new_params, ss_base
         )
         ss_new = {v: scope.get(v, 0.0) for v in base_variables}
         return _expand_multiperiod_leads_lags(base_eqs, base_variables, steady_state=ss_new, shocks=shocks)[2]
@@ -2914,65 +3026,42 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         if not initval_match:
             return None
         scope = _eval_assignment_block(
-            initval_match.group(1), "initval", new_params, dict(ss_globals)
+            initval_match.group(1), "initval", new_params, ss_base
         )
         g_new = {v: scope[v] for v in base_variables if v in scope}
         if not g_new:
             return None
         return _expand_multiperiod_leads_lags(base_eqs, base_variables, guess=g_new, shocks=shocks)[3]
 
-    # 12. Compile equations to Python callable
-    kw_names = [n for n in (*variables, *shocks, *params) if keyword.iskeyword(n)]
-
-    def transform_expr(expr: str) -> str:
-        s = expr.replace("^", "**")
-        s = re.sub(r"\blog\(", "np.log(", s)
-        s = re.sub(r"\bexp\(", "np.exp(", s)
-        s = re.sub(r"\bsqrt\(", "np.sqrt(", s)
-        s = re.sub(r"\bmax\(", "np.maximum(", s)
-        s = re.sub(r"\bmin\(", "np.minimum(", s)
-
-        # Sort variables by decreasing length to avoid partial substring collisions
-        sorted_vars = sorted(variables, key=len, reverse=True)
-        for v in sorted_vars:
-            s = re.sub(rf"\b{v}\s*\(\s*\+?\s*1\s*\)", f"lead.{v}", s)
-            s = re.sub(rf"\b{v}\s*\(\s*-1\s*\)", f"lag.{v}", s)
-        for v in sorted_vars:
-            s = re.sub(rf"(?<!lead\.)(?<!lag\.)\b{v}\b", f"curr.{v}", s)
-
-        for sh in shocks:
-            s = re.sub(rf"\b{sh}\b", f"shocks.{sh}", s)
-        for p in params:
-            s = re.sub(rf"\b{p}\b", f"params.{p}", s)
-        # Python-keyword names (a parameter `lambda`) cannot be attributes in
-        # source code: read them with getattr instead.
-        for name in kw_names:
-            s = re.sub(
-                rf"\b(lead|lag|curr|shocks|params)\.{name}\b",
-                rf"getattr(\1, '{name}')",
-                s,
-            )
-        return s
-
-    py_exprs = []
+    # 12. Compile equations to Python callable, through the syntax tree: the
+    # generated code contains only what an expression can express.
+    symbols = dict(variables=variables, shocks=shocks, parameters=list(params))
+    nodes = []
     for eq in clean_eqs:
-        if "=" in eq:
-            lhs, rhs = eq.split("=", 1)
-            t_lhs = transform_expr(lhs.strip())
-            t_rhs = transform_expr(rhs.strip())
-            py_exprs.append(f"({t_lhs}) - ({t_rhs})")
-        else:
-            py_exprs.append(transform_expr(eq.strip()))
-
-    code_body = "def _generated_equations(lead, curr, lag, shocks, params):\n    return [\n"
-    for pe in py_exprs:
-        code_body += f"        {pe},\n"
+        lhs, _, rhs = eq.partition("=")
+        node = _read_expression(lhs, **symbols)
+        nodes.append(BinOp("-", node, _read_expression(rhs, **symbols)) if rhs else node)
+    code_body = "def _generated_equations(lead, curr, lag, shocks, params, steady_state=None):\n"
+    code_body += "    if steady_state is None:\n        steady_state = curr\n    return [\n"
+    for node in nodes:
+        code_body += f"        {node.to_python(shock_names=set(shocks))},\n"
     code_body += "    ]\n"
 
-    scope = {"np": np}
+    scope: dict[str, Any] = {
+        "np": np, "scipy": scipy, "__builtins__": dict(GENERATED_CODE_BUILTINS),
+    }
     exec(code_body, scope)
     eq_callable = scope["_generated_equations"]
     setattr(eq_callable, "_steady_state_at", _steady_state_at)
+
+    warnings.warn(
+        f"parse_mod: the structured .mod parser could not read this file ({parser_error}). It "
+        "was read by the simpler legacy reader, which skips what it does not recognise"
+        + (": " + "; ".join(ignored[:8]) if ignored else "")
+        + ". Correct the file: inspect_mod() shows where the structured parser stopped.",
+        UserWarning,
+        stacklevel=2,
+    )
 
     return {
         "variables": variables,
@@ -2982,7 +3071,9 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         "guess": guess if guess else None,
         "steady_state": steady_state if steady_state else None,
         "equations": eq_callable,
-        "shock_cov": shock_cov if has_shocks_block else None,
+        "shock_cov": shock_cov,
+        "shock_cov_declared": shock_cov is not None,
+        "measurement_error": measurement_error,
         "options": options,
         "varobs": varobs if varobs else None,
         "estimated_params": estimated_params,
@@ -2994,6 +3085,8 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
         "endval": endval,
         "_steady_state_at": _steady_state_at,
         "_guess_at": _guess_at,
+        "_declared_params": sorted(declared_params),
+        "_used_params": sorted(set().union(*(node.parameters() for node in nodes))),
     }
 
 
@@ -3033,19 +3126,24 @@ def load_mod(
         model-local ``#`` variables built from them (substituted
         symbolically, never frozen at the file's calibration), and the
         ``steady_state_model`` and ``initval`` blocks, which are re-evaluated
-        at the merged values. Top-level parameter assignments that depend on
-        other parameters (``beta = 1/(1+r);``) are not re-run, as in Dynare,
-        so override the dependent parameter explicitly or use a ``#`` local.
+        at the merged values. A name the file does not declare raises
+        :class:`ModelError`. Top-level parameter assignments run once, in file
+        order, as in Dynare: those that depend on other parameters
+        (``beta = 1/(1+r);``) are not re-run after an override, so override the
+        dependent parameter explicitly or use a ``#`` local.
         The ``shocks;`` block keeps the values it had at the file's
-        calibration; pass ``shock_cov=`` to change it.
+        calibration (a ``UserWarning`` says so when an override concerns one
+        of its parameters); pass ``shock_cov=`` to change it.
     steady_state : Mapping[str, float] | Sequence[float], optional
         Optional exact steady state override.
     guess : Mapping[str, float] | Sequence[float], optional
         Optional initial guess override.
     states : Sequence[str], optional
-        Explicit state ordering and selection in end-of-period coordinates.
-        The default infers states from lagged inputs after the timing change
-        requested by ``predetermined_variables``.
+        Explicit state ordering in end-of-period coordinates. List every
+        variable that enters with a lag: one left out loses its lag, with a
+        ``UserWarning``. The default infers the complete list from the parsed
+        equations after the timing change requested by
+        ``predetermined_variables``.
     order : {1, 2, 3}, optional
         Approximation order:
         - 1: First-order linear approximation (returns LinearModel).
@@ -3056,7 +3154,10 @@ def load_mod(
         If None, uses order specified in stoch_simul block if present, else 1.
     shock_cov : np.ndarray, optional
         Covariance matrix of innovations. Defaults to the ``shocks;`` block
-        when the file has one, and to the identity matrix when it has none.
+        when the file has one. A file without one gives first-order responses
+        to unit innovations; moments, simulations and orders 2 and 3 then use
+        an identity covariance and warn, and ``execute_mod_commands`` uses zero
+        variances as Dynare does.
         Inside a ``shocks;`` block the Dynare convention applies: a ``varexo``
         the block never gives a ``stderr``/``var`` gets variance **0**, not 1,
         and :func:`parse_mod` warns naming it.
@@ -3100,10 +3201,24 @@ def load_mod(
         is kept as ``LinearModel.steady_state_info`` (on ``.first_order`` of a
         pruned solution).
 
+    Warns
+    -----
+    UserWarning
+        The file contains statements this loader does not execute and that
+        could change the model (host-language statements, misspelled keywords,
+        unknown ``stoch_simul`` options), a block it does not use
+        (``markov_switching``, ``hetagent_block``), assignments it cannot
+        evaluate, or a ``steady_state_model`` block that does not solve the
+        model. :func:`inspect_mod` reports the same before loading.
+
     Raises
     ------
     FileNotFoundError
         ``path_or_text`` looks like a path but no such file exists.
+    ModelError
+        The equations use a name with no value, ``params`` names a parameter
+        the file does not declare, or the ``shocks`` block sets a moment of a
+        variable that is neither a shock nor an observable.
     BlanchardKahnError
         No unique stable solution (when ``strict``).
     """
@@ -3146,8 +3261,27 @@ def load_mod(
 
     # Merge parameters
     merged_params = dict(parsed["params"])
+    read_dag = parsed.get("_dag")
     if params:
+        known = set(merged_params) | set(parsed.get("_declared_params", ()))
+        _check_parameter_names(
+            params, known | set(read_dag.parameters if read_dag is not None else ()), "load_mod",
+        )
         merged_params.update(params)
+        if shock_cov is None and read_dag is not None:
+            _warn_kept_shock_scale(read_dag, params, "load_mod")
+    if read_dag is not None:
+        _warn_unused_statements(read_dag, "load_mod")
+        _warn_constant_regime(read_dag, "load_mod")
+        _require_calibrated(read_dag, merged_params)
+    else:
+        no_value = sorted(set(parsed.get("_used_params", ())) - set(merged_params))
+        if no_value:
+            raise ModelError(
+                f"The model equations use {', '.join(no_value)}, which the file does not declare "
+                "as parameters with a value it can evaluate. Assign each in the file or pass it "
+                "in params=."
+            )
 
     # The file's steady_state_model / initval blocks are functions of the
     # parameters. With overrides they are re-run at the merged values, as
@@ -3175,42 +3309,51 @@ def load_mod(
 
     final_ss = steady_state if steady_state is not None else file_ss
     final_guess = guess or file_guess
+    rejected_ss: dict[str, Any] | None = None
     if (
         steady_state is None
         and file_ss is not None
         and (dag is None or len(dag.equations) == len(parsed["variables"]))
     ):
+        from .steady import _steady_violation
+
+        variables_list = list(parsed["variables"])
+        shocks_list = list(parsed["shocks"])
+        e_zero = _Vec(shocks_list, np.zeros(len(shocks_list)), what="shock")
+        par_vec = _Vec(
+            list(merged_params.keys()), [float(v) for v in merged_params.values()], what="parameter",
+        )
+
+        def static_residual(values: np.ndarray) -> np.ndarray:
+            y_cand = _Vec(variables_list, values, what="variable")
+            return np.asarray(
+                parsed["equations"](y_cand, y_cand, y_cand, e_zero, par_vec), dtype=float)
+
+        res_cand: np.ndarray | None = None
         try:
-            variables_list = list(parsed["variables"])
-            shocks_list = list(parsed["shocks"])
-            y_cand = _Vec(
-                variables_list,
-                np.array([float(file_ss.get(v, 0.0)) for v in variables_list]),
-                what="variable",
-            )
-            e_zero = _Vec(shocks_list, np.zeros(len(shocks_list)), what="shock")
-            par_vec = _Vec(
-                list(merged_params.keys()),
-                [float(v) for v in merged_params.values()],
-                what="parameter",
-            )
+            level = np.array([float(file_ss.get(v, 0.0)) for v in variables_list])
             with np.errstate(all="ignore"):
-                res_cand = np.asarray(
-                    parsed["equations"](y_cand, y_cand, y_cand, e_zero, par_vec),
-                    dtype=float,
-                )
-            if (
-                res_cand.shape != (len(variables_list),)
-                or not np.all(np.isfinite(res_cand))
-                or float(np.max(np.abs(res_cand), initial=0.0)) > tol
-            ):
-                final_ss = None
-                if not guess:
-                    final_guess = dict(file_ss)
+                res_cand = static_residual(level)
+            if res_cand.shape == (len(variables_list),):
+                res_cand = _steady_violation(static_residual, level, res_cand, tol)
         except Exception:
+            res_cand = None
+        if (
+            res_cand is None
+            or res_cand.shape != (len(variables_list),)
+            or float(np.max(res_cand, initial=0.0)) > tol
+        ):
             final_ss = None
             if not guess:
                 final_guess = dict(file_ss)
+            if res_cand is not None and res_cand.shape == (len(variables_list),):
+                tags = dag.equation_tags if dag is not None else {}
+                block = (dag.steady_state_model or {}) if dag is not None else file_ss
+                rejected_ss = _warn_rejected_steady_state(
+                    file_ss, res_cand,
+                    [str(tags.get(i, {}).get("name", f"equation {i + 1}")) for i in range(len(res_cand))],
+                    [v for v in variables_list if v not in block and not v.startswith("AUX_")],
+                )
 
     if final_ss is None and final_guess is None:
         final_guess = {v: 0.0 for v in parsed["variables"]}
@@ -3221,8 +3364,10 @@ def load_mod(
     else:
         eff_order = int(order)
 
-    # Determine effective shock_cov
-    eff_shock_cov = shock_cov if shock_cov is not None else parsed.get("shock_cov")
+    # Determine effective shock_cov: None when the file declares nothing.
+    eff_shock_cov = shock_cov
+    if shock_cov is None and parsed.get("shock_cov_declared"):
+        eff_shock_cov = parsed.get("shock_cov")
 
     # If the .mod file declares a Ramsey problem with fewer equations than
     # endogenous variables (omitting the policy rule), solve via ramsey_model.
@@ -3283,12 +3428,17 @@ def load_mod(
             _varobs=tuple(parsed["varobs"]) if parsed["varobs"] else None,
             _estimated_params=parsed["estimated_params"],
             _mod_options=dict(parsed["options"]) if parsed["options"] else None,
+            _measurement_error=parsed.get("measurement_error") or None,
         )
         # `replace` builds a new instance from the dataclass fields only; the
         # attributes build_dynare attached are carried over by hand.
         for attr in ("_qz_criterium", "_steady_state_info", "_allow_singular"):
             if hasattr(solved, attr):
                 object.__setattr__(model, attr, getattr(solved, attr))
+        if rejected_ss is not None:
+            info = dict(getattr(model, "_steady_state_info", None) or {})
+            object.__setattr__(
+                model, "_steady_state_info", {**info, "rejected_steady_state_model": rejected_ss})
         if dag is not None:
             object.__setattr__(model, "_dag", dag)
         if compiled is not None:
@@ -3315,6 +3465,8 @@ def load_mod(
             object.__setattr__(model, "_dag", dag)
         if compiled is not None:
             object.__setattr__(model, "_compiled", compiled)
+        if parsed.get("measurement_error"):
+            object.__setattr__(model, "_measurement_error", dict(parsed["measurement_error"]))
         if ss_fn is not None:
             object.__setattr__(model, "_steady_state_model_fn", ss_fn)
             if getattr(model, "first_order", None) is not None:

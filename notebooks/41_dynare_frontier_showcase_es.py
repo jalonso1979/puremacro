@@ -97,8 +97,8 @@ sim_res = m.stoch_simul(irf=24)
 # Section 1 structural assertions
 assert len(m.variables) == 40
 assert len(m.shocks) == 7
-assert m.n_states == 15
-assert m.n_controls == 25
+assert m.n_states == 20
+assert m.n_controls == 20
 assert len(sim_res.irfs["dy_ea"]) == 25
 assert np.isfinite(sim_res.irfs["dy_ea"].values).all()
 
@@ -137,7 +137,7 @@ decomp_res = sm_res.shock_decomposition()
 df_lab = decomp_res.to_frame("labobs")
 
 # Section 3 structural assertions: state/shock shapes and additive accounting identity
-assert sm_res.states.shape == (156, 15)
+assert sm_res.states.shape == (156, 20)
 assert sm_res.shocks.shape == (156, 7)
 recon_lab = (
     df_lab["steady_state"]
@@ -324,7 +324,7 @@ ax6.grid(True, linestyle=":", color=_nbstyle.REJILLA, alpha=0.8)
 # ## Lectura de los resultados
 #
 # **Lectura de los resultados.**
-# 1. **Reglas de decisión y determinismo de Smets-Wouters (2007)**: El modelo de Johannes Pfeifer contiene 40 variables endógenas (15 estados predeterminados y 25 controles de salto). La descomposición generalizada de Schur (QZ) confirma la condición de Blanchard-Kahn con exactamente 40 autovalores generalizados estrictamente fuera del círculo unitario, coincidiendo con las 40 variables prospectivas. Una perturbación tecnológica del 1% ($\varepsilon_a$) genera un crecimiento positivo y persistente del producto ($dy$), mientras que un choque contractivo de política monetaria ($\varepsilon_m$) induce una subida inmediata de la tasa de interés de los fondos federales ($robs$).
+# 1. **Reglas de decisión y determinismo de Smets-Wouters (2007)**: El modelo de Johannes Pfeifer contiene 40 variables endógenas (20 variables de estado, las mismas que reporta Dynare, y 20 que no aparecen rezagadas). La descomposición generalizada de Schur (QZ) confirma la condición de Blanchard-Kahn con exactamente 40 autovalores generalizados estrictamente fuera del círculo unitario, coincidiendo con las 40 variables prospectivas. Una perturbación tecnológica del 1% ($\varepsilon_a$) genera un crecimiento positivo y persistente del producto ($dy$), mientras que un choque contractivo de política monetaria ($\varepsilon_m$) induce una subida inmediata de la tasa de interés de los fondos federales ($robs$).
 # 2. **Descomposición de varianza del error de pronóstico (FEVD)**: La descomposición verifica numéricamente la estocasticidad por filas en todos los horizontes: las participaciones suman estrictamente $1.0$ ($100\%$) con precisión de máquina. En el corto plazo ($h=1$), la volatilidad del producto está dominada por choques de preferencias ($\varepsilon_b$) y productividad ($\varepsilon_a$). Al horizonte infinito ($h=\infty$), las perturbaciones en la tecnología de inversión ($\varepsilon_{qs}$) y las preferencias explican la mayor parte de las fluctuaciones reales.
 # 3. **Descomposición histórica de choques mediante suavizado de Kalman**: La inversión del suavizador de Kalman sobre 156 trimestres de la economía estadounidense (1966Q1–2004Q4) recupera las trayectorias latentes de los estados y las perturbaciones estructurales. La identidad contable aditiva se verifica con precisión superior a $10^{-6}$, identificando con claridad la contracción monetaria de 1981–1982 impulsada por el endurecimiento de la Reserva Federal presidida por Volcker.
 # 4. **Dinámica del límite inferior cero con OccBin**: Tras un choque negativo de demanda de $-0.020$, el motor lineal a trozos detecta que el límite inferior cero permanece activo durante 5 trimestres consecutivos ($r_t = -1.0\%$). Cuando la recuperación endógena eleva la tasa de interés sombra por encima del umbral, el sistema regresa suavemente a la regla unificada de Taylor.

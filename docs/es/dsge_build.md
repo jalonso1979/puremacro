@@ -135,6 +135,7 @@ m = dsge.build_dynare(
     shocks=["eps"],
     params=dict(alpha=0.3, beta=0.99, delta=0.025, gamma=1.0, rho=0.8),
     guess=dict(k=38.0, a=0.0, c=2.0),
+    shock_cov=np.array([[0.01**2]]),
 )
 # ¡Las variables de estado ('k', 'a') y control ('c') se clasifican automáticamente!
 ```
@@ -170,6 +171,10 @@ initval;
   a = 0.0;
   c = 2.0;
 end;
+
+shocks;
+  var eps; stderr 0.01;
+end;
 """
 
 # Cargar desde texto o desde una ruta de archivo
@@ -177,6 +182,16 @@ m = dsge.load_mod(mod_text)
 print(m.decision_rules().summary())
 print(m.theoretical_moments().summary())
 ```
+
+El tamaño de los choques importa más allá del primer orden. Un modelo sin bloque
+`shocks;` (o sin `shock_cov=` en `build_dynare`) reporta las respuestas de primer
+orden a una innovación unitaria, es decir, un choque tecnológico del 100 por
+ciento en este ejemplo. Sus momentos, simulaciones y términos de segundo orden
+dependerían de ese tamaño, por lo que emiten un `UserWarning`. En cambio, el
+comando `stoch_simul` de un archivo ejecutado con `execute_mod_commands()` sigue a
+Dynare: si no se declara ninguna varianza, la de cada innovación es cero, y así lo
+advierte. `calib_smoother` y `shock_decomposition` se detienen, porque no hay nada
+que filtrar. `osr` conserva varianzas unitarias, con la misma advertencia.
 
 Los valores fechados de `shocks` pueden separarse por espacios o comas:
 `values .02 -.01 -.01;` indica tres choques. Los paréntesis delimitan una
@@ -217,12 +232,13 @@ m = dsge.load_mod(mod_macro)
 - **Grafo Acíclico Dirigido Inmutable (DAG)**: Las ecuaciones se transforman en un grafo inmutable de expresiones (`Const`, `Var`, `Param`, `UnaryOp`, `BinOp`, `Call`), eliminando manipulaciones frágiles de texto y errores por colisiones de subcadenas.
 - **Variables Locales `#`**: Admite declaraciones como `#MU = c^(-gamma);` y `#cbetabar = cbeta*cgamma^(-csigma);`. Como en Dynare (Manual de Referencia, §4.5), una variable local es una abreviatura *simbólica*: su expresión se sustituye allí donde se usa, se desplaza en el tiempo cuando aparece como `MU(+1)` o `MU(-1)`, y nunca se evalúa a un número al cargar el archivo. Por eso una local construida a partir de parámetros los sigue cada vez que el modelo se vuelve a resolver: `load_mod(..., params={...})`, `osr`, los widgets, los gradientes analíticos, SMC y `model.estimate()` ven todos el valor nuevo (el `constebeta` de SW07 entra en el modelo solo a través de variables locales). `dag.evaluate_locals(params)` devuelve sus valores numéricos. Hasta la 4.3.0 inclusive, una local que dependía solo de parámetros quedaba congelada en la calibración del archivo, de modo que cada nueva resolución conservaba su valor de carga.
 - **Choques Exógenos Fechados (`e(-k)` y `e(+k)`)**: Se admiten rezagos de choques exógenos `e(-k)` ($k \ge 1$) y choques de noticias anticipados `e(+k)` ($k \ge 1$) tanto en variables locales `#` como en ecuaciones dinámicas mediante la expansión automática en variables auxiliares de estado y adelanto (`AUX_EXO_LAG_*`, `AUX_EXO_LEAD_*`).
-- **Bloques dependientes de parámetros y evaluación analítica de `steady_state_model`**: `load_mod(..., params={...})` vuelve a evaluar `steady_state_model` e `initval` con los parámetros combinados (Dynare vuelve a ejecutar `steady_state_model` en cada vector de parámetros). Los bloques `steady_state_model; ... end;` se compilan en un evaluador analítico $O(1)$ (admitiendo asignaciones locales secuenciales incluso cuando una variable auxiliar comparte nombre con una expresión local `#`); `compute_steady_state()` verifica el candidato analítico frente a los residuos dinámicos (`||f(y_ss)||_inf < tol`) y recurre automáticamente a la búsqueda de raíces no lineal o continuación por homotopía (`solve_algo`, `homotopy`) si los residuos superan `tol`. Las asignaciones de primer nivel como `beta = 1/(1+r);` se evalúan una sola vez al leer el archivo, como en Dynare, y no cambian si se sobrescribe `r`.
+- **Bloques dependientes de parámetros y evaluación analítica de `steady_state_model`**: `load_mod(..., params={...})` vuelve a evaluar `steady_state_model` e `initval` con los parámetros combinados (Dynare vuelve a ejecutar `steady_state_model` en cada vector de parámetros). Los bloques `steady_state_model; ... end;` se compilan en un evaluador analítico $O(1)$ (admitiendo asignaciones locales secuenciales incluso cuando una variable auxiliar comparte nombre con una expresión local `#`); `compute_steady_state()` verifica el candidato analítico frente a los residuos dinámicos (`||f(y_ss)||_inf < tol`) y recurre automáticamente a la búsqueda de raíces no lineal o continuación por homotopía (`solve_algo`, `homotopy`) si los residuos superan `tol`. Los niveles grandes se juzgan según los términos de cada ecuación: se acepta el redondeo en una identidad medida en miles de millones, y una ecuación de Euler cuyos términos son `1/c` con un `c` muy grande debe cumplirse en proporción a ellos. Cuando superan el redondeo (Dynare se detiene en ese caso), un `UserWarning` indica la ecuación y los valores rechazados, que quedan en `steady_state_info["rejected_steady_state_model"]`. Las asignaciones de primer nivel como `beta = 1/(1+r);` se evalúan una sola vez al leer el archivo, como en Dynare, y no cambian si se sobrescribe `r`.
 - **Ejecución Nativa de Comandos `.mod` (`execute_mod_commands`)**: `m.execute_mod_commands(data=...)` ejecuta los comandos de política óptima, suavizado, descomposición y simulación determinista declarados en el archivo `.mod`—`planner_objective;` + `ramsey_policy;` (vía `solve_ramsey_lq`), `optim_weights;` + `osr_params;` + `osr_params_bounds;` + `osr;` (vía `solve_osr`), `histval;` + `endval;` (vía `solve_perfect_foresight`), `calib_smoother;` (vía `kalman_smoother`) y `shock_decomposition;` (vía `historical_decomposition`)—devolviendo un objeto `DynareCommandResults` (`.ramsey`, `.osr`, `.smoother`, `.decomposition`, `.perfect_foresight`, `.commands_executed`).
 
     El ejecutor heredado, que sigue siendo el predeterminado, procesa comandos
     por categoría. Las declaraciones repetidas de `stoch_simul` se combinan en
-    una invocación y algunas instrucciones externas pueden omitirse. Use
+    una invocación y las instrucciones externas que no reconoce se omiten, con un
+    `UserWarning` al cargar que las nombra. Use
     [`inspect_mod`](dsge_mod_inspection.md) para un informe de compatibilidad sin
     resolver el modelo. Las opciones explícitas
     `load_mod(..., command_mode="ordered")` y

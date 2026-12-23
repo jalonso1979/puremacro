@@ -15,7 +15,7 @@ import numpy as np
 import scipy
 import scipy.sparse as sp
 
-from ._ast import Const
+from ._ast import GENERATED_CODE_BUILTINS, Const
 from .build import _Vec
 
 _COMPILED_DAG_CACHE: dict[tuple[Any, ...], tuple[list[tuple[np.ndarray, np.ndarray]], list[slice], Callable]] = {}
@@ -55,7 +55,9 @@ def _compile_dag_derivatives(dag: Any):
         slices.append(slice(start, len(expressions)))
     body = "def evaluate(lead, curr, lag, shocks, params, steady_state):\n"
     body += "    return np.asarray([" + ",\n        ".join(expressions) + "], dtype=float)\n"
-    scope: dict[str, Any] = {"np": np, "math": math, "scipy": scipy}
+    scope: dict[str, Any] = {
+        "np": np, "math": math, "scipy": scipy, "__builtins__": dict(GENERATED_CODE_BUILTINS),
+    }
     exec(compile(body, "<puremacro trajectory derivatives>", "exec"), scope)
     evaluate_fn = scope["evaluate"]
     if len(_COMPILED_DAG_CACHE) > 64:
