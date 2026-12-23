@@ -202,22 +202,21 @@ plt.show()
 # %% [markdown] slideshow={"slide_type": "subslide"}
 # ### Lo que hay que leer
 # La densidad de crisis (línea discontinua) no es solo la densidad calma *corrida a la
-# izquierda*: es **más ancha** ($\sigma=7.79$ frente a $2.56$) y **se vuelca hacia la
-# izquierda** ($\alpha=-5.68$ frente a $+1.55$ en calma). El GaR al 5% pasa de $+0.35\%$ en
-# calma a $-12.03\%$ en la crisis, y el *expected shortfall* al 5% llega a $-14.95\%$.
+# izquierda*: es **más ancha** ($\sigma=7.24$ frente a $2.56$) y **se vuelca hacia la
+# izquierda** ($\alpha=-4.53$ frente a $+1.54$ en calma). El GaR al 5% pasa de $+0.35\%$ en
+# calma a $-12.15\%$ en la crisis, y el *expected shortfall* al 5% llega a $-15.60\%$.
 #
 # El mensaje de *Vulnerable Growth* se lee mejor en la columna $\gamma_\tau$ que imprimimos
 # arriba: el NFCI mueve el cuantil 5% en $-2.34$ pp por punto de índice y el cuantil 95% en
 # apenas $+0.20$ pp. **Las condiciones financieras deciden qué tan malo puede ser el
 # escenario malo y casi no tocan el bueno.** Comparando los dos estados completos (rezagos
 # incluidos) la asimetría es la misma: al pasar de 2005Q2 a 2008Q4 el cuantil 95% baja
-# ~3.2 pp mientras el 5% se desploma ~12.4 pp, cuatro veces más.
+# ~3.2 pp mientras el 5% se desploma ~12.5 pp, cuatro veces más.
 #
-# > Nota técnica: el ajuste skew-t hace *matching* de cuantiles por Nelder–Mead; su bandera
-# > `success` puede quedar en `False` sin que la densidad deje de ser útil (los cuantiles
-# > objetivo se reproducen bien). Los grados de libertad $\nu$ se acotan por abajo a
-# > $\ge 2.5$ para que la varianza sea finita, pero **no** por arriba: cuando el
-# > *matching* se resuelve bien con colas normales, $\nu$ se dispara y la skew-t degenera
+# > Nota técnica: el ajuste skew-t elige los parámetros que mejor reproducen los cuantiles
+# > objetivo, por mínimos cuadrados. Los grados de libertad $\nu$ se acotan por abajo a
+# > $\ge 2.5$ para que la varianza sea finita, y por arriba solo a 1000: cuando
+# > las colas son casi normales, $\nu$ se dispara y la skew-t degenera
 # > en una *skew-normal*. Por eso aquí la asimetría se lee en $\alpha$, no en $\nu$.
 
 # %% [markdown] slideshow={"slide_type": "slide"}
@@ -262,7 +261,7 @@ print(f"sigma media 1947Q3–1983Q4 = {vol_early:5.2f}   |   "
 print(f"pico de sigma: {sig.max():5.2f} en {sig.idxmax()}  "
       f"(el rebote del PIB fue {g['gdp'].max():.1f}% en {g['gdp'].idxmax()}, "
       f"tras {g['gdp'].min():.1f}% en {g['gdp'].idxmin()})")
-assert vol_gm < vol_early                            # la volatilidad cae ~a la mitad
+assert vol_gm < vol_early                            # la volatilidad cae cerca de un tercio
 
 # %% slideshow={"slide_type": "slide"}
 fig, ax = plt.subplots(figsize=(7.4, 3.8))
@@ -285,18 +284,19 @@ plt.show()
 # %% [markdown] slideshow={"slide_type": "subslide"}
 # ### Lo que hay que leer
 # Tres regímenes saltan a la vista: (i) los años 70–principios de los 80, volátiles
-# ($\bar\sigma_t = 4.69$ en 1947Q3–1983Q4); (ii) la **Gran Moderación** (1984–2007), con
-# $\bar\sigma_t = 2.54$, es decir **el 54% del nivel previo**, más o menos la mitad;
-# (iii) el **pico de COVID**, $\sigma_t = 25.4$ en **2020Q4**, un atípico enorme
+# ($\bar\sigma_t = 4.59$ en 1947Q3–1983Q4); (ii) la **Gran Moderación** (1984–2007), con
+# $\bar\sigma_t = 2.97$, es decir **el 65% del nivel previo**, unos dos tercios;
+# (iii) el **pico de COVID**, $\sigma_t = 29.6$ en **2020Q4**, un atípico enorme
 # (el PIB anualizado cayó −28.0% en 2020Q2 y rebotó +34.9% en 2020Q3).
 #
 # Fíjate en la fecha del pico: llega en 2020**Q4**, un trimestre *después* del rebote. No es
 # un error, es la mecánica del GARCH — $\sigma_t^2$ depende de $\varepsilon_{t-1}^2$, así que
-# la volatilidad condicional siempre va un paso por detrás del choque. Ese atípico empuja la
-# persistencia a $\alpha+\beta=0.999$ (casi IGARCH) y deja `converged=False`: la
-# verosimilitud se aplana cuando un solo dato domina. Es un buen recordatorio de que los
-# eventos extremos deforman las estimaciones de volatilidad — la misma razón por la que
-# recortamos la muestra de la QAR en 2019Q4.
+# la volatilidad condicional siempre va un paso por detrás del choque. Ese atípico cambia
+# las estimaciones: con datos hasta 2019Q4 la persistencia es $\alpha+\beta=0.99$ (casi
+# IGARCH) y $\alpha=0.18$; con COVID dentro, $\alpha$ se triplica a $0.54$ y la persistencia
+# baja a $0.89$. Es un buen recordatorio de que los eventos extremos deforman las
+# estimaciones de volatilidad — la misma razón por la que recortamos la muestra de la QAR
+# en 2019Q4.
 
 # %% [markdown] slideshow={"slide_type": "slide"}
 # ## 4. Tauchen: la volatilidad como *estado*
@@ -392,8 +392,8 @@ assert np.allclose(momentos_cadena(*rouwenhorst(7, 0.99, SIG)),
 # 3. En la tabla, al subir $\rho$ de 0.95 a 0.99 el sesgo de Tauchen sobre $\sigma_x$ pasa de
 #    $+24\%$ a $+32\%$ y su $\hat\rho$ implícita se va a 0.9999, mientras Rouwenhorst clava
 #    ambos momentos. ¿Por qué se degrada Tauchen justo donde más lo necesitamos? Relaciónalo
-#    con la persistencia $\alpha+\beta\approx 1$ que estimó el GARCH: si la volatilidad
-#    macro es casi IGARCH, ¿qué discretizador usarías?
+#    con la persistencia que estima el GARCH con datos hasta 2019Q4, $\alpha+\beta=0.99$: si
+#    la volatilidad macro es casi IGARCH, ¿qué discretizador usarías?
 # 4. Reestima el GaR con la muestra **completa** (`FIN_GAR = "2026Q1"`). El `assert` sobre
 #    $\gamma_{0.95}$ falla. ¿Qué le hicieron dos trimestres de 2020 a la cola derecha, y qué
 #    dice eso sobre publicar cuantiles extremos sin declarar la muestra?

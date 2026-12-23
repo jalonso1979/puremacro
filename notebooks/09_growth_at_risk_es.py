@@ -68,9 +68,9 @@
 # | $\text{FCI}_t$ | Índice de Condiciones Financieras | 1er componente principal de 5 series | Desviaciones estándar (puntuación z) |
 # | $\tau$ | Nivel de cuantil evaluado | $\{0.05, 0.50, 0.95\}$ | Percentil de probabilidad |
 # | $\beta_3(\tau)$ | Impacto marginal del FCI sobre el cuantil $\tau$ | Verdadero: negativo en $\tau=0.05$, cero en $\tau=0.50$ | Puntos porcentuales por $\sigma_{\text{FCI}}$ |
-# | $\mu$ | Parámetro de localización skew-t | Estimado vía Nelder-Mead | Porcentaje ($\%$) |
-# | $\sigma$ | Parámetro de escala skew-t | Estimado vía Nelder-Mead | Porcentaje ($\%$) |
-# | $\alpha$ | Parámetro de forma/asimetría skew-t | Laxo: $\approx 0.0$; Restrictivo: $< -1.5$ | Asimetría adimensional |
+# | $\mu$ | Parámetro de localización skew-t | Estimado por mínimos cuadrados | Porcentaje ($\%$) |
+# | $\sigma$ | Parámetro de escala skew-t | Estimado por mínimos cuadrados | Porcentaje ($\%$) |
+# | $\alpha$ | Parámetro de forma/asimetría skew-t | Laxo: algo negativo; Restrictivo: $< -1.5$ | Asimetría adimensional |
 # | $\nu$ | Grosor de colas skew-t (grados de libertad) | Estimado ($> 2.0$) | Grados de libertad |
 
 # %% [markdown]
@@ -272,10 +272,7 @@ ax.legend(loc="upper left", fontsize=8)
 # y su mediana. Cambia `fci_pct` y vuelve a ejecutar. Los `assert` posteriores verifican tres
 # hechos *robustos* que se cumplen en cualquier punto del FCI: los cuantiles predichos son
 # monótonos en $\tau$, el GaR del 5% nunca supera la mediana, y la skew-t ajustada coloca
-# ≈5% de su masa por debajo de su propio cuantil del 5%. (Deliberadamente **no** verificamos
-# el indicador `success` del ajuste — el emparejamiento de cuantiles por Nelder-Mead suele
-# reportar `False` aun cuando los cuantiles ajustados coinciden con tres decimales, de modo
-# que no es una señal de convergencia fiable.)
+# ≈5% de su masa por debajo de su propio cuantil del 5%.
 
 # %%
 # ← change this: the FCI percentile to evaluate the distribution at

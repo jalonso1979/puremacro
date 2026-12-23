@@ -208,10 +208,10 @@ for lab, F in (("2005Q2 tranquilo", F_calm), ("2008Q4 crisis", F_tight)):
 
 # %% [markdown] slideshow={"slide_type": "slide"}
 # ### Figura 1 — La densidad condicional del crecimiento
-# La misma economía, dos estados. La densidad "tranquila" es **angosta y casi simétrica**
-# ($\hat\alpha\approx-0.1$, $\hat\sigma\approx1.9$); la de **2008Q4** se **ensancha y se
-# tuerce a la izquierda** ($\hat\alpha\approx-1.9$, $\hat\sigma\approx7.0$). La mediana cae
-# unos **6 puntos**, pero el **5 % GaR cae el doble**: de ≈ +0.2 % a ≈ −11.9 %. Eso es lo que
+# La misma economía, dos estados. La densidad "tranquila" es **angosta y se inclina a la
+# derecha** ($\hat\alpha\approx+1.6$, $\hat\sigma\approx2.6$); la de **2008Q4** se **ensancha y se
+# tuerce a la izquierda** ($\hat\alpha\approx-4.5$, $\hat\sigma\approx7.2$). La mediana cae
+# unos **5 puntos**, pero el **5 % GaR cae más del doble**: de ≈ +0.3 % a ≈ −12.1 %. Eso es lo que
 # la **media** —el punto— no ve.
 
 # %% slideshow={"slide_type": "slide"}
@@ -346,7 +346,7 @@ for lab, g_t in (("con el dato revisado  (-8.5)", actual_08),
     F = fit_skewt_to_quantiles(cond_quantiles(x))
     print(f"{lab:>34}:  GaR 5% = {F.ppf(0.05):+6.1f}%   mediana = {F.ppf(0.50):+5.1f}%")
 print("\nCon el dato disponible en el momento, el riesgo se veía ~1 punto menos negro y la\n"
-      "mediana ~1.5 puntos mejor. La revisión del PIB no solo corrige la historia: corrige,\n"
+      "mediana ~1 punto mejor. La revisión del PIB no solo corrige la historia: corrige,\n"
       "hacia atrás, el riesgo que creíamos estar corriendo.")
 
 # %% [markdown] slideshow={"slide_type": "slide"}
@@ -377,7 +377,7 @@ plt.show()
 #   puntual (la **media**) lo resume todo. No hay lugar para riesgo a la baja *asimétrico*.
 # - Los datos dicen otra cosa: al apretar las condiciones financieras, la **cola izquierda**
 #   del crecimiento se **engorda** (Figs. 1–2). Entre 2005Q2 y 2008Q4 el **5 % GaR** cae de
-#   ≈ +0.2 % a ≈ −11.9 %, mientras la mediana cae la mitad (de +3.3 % a −2.6 %); aislando el
+#   ≈ +0.3 % a ≈ −12.1 %, mientras la mediana cae menos de la mitad (de +3.2 % a −2.0 %); aislando el
 #   canal financiero (Fig. 2) la brecha es aún más nítida: −9.7 pp contra −2.5 pp.
 #   **La media pierde el riesgo.**
 # - Y encima, ese riesgo se evalúa **en tiempo real con el dato equivocado** (Fig. 3):
@@ -415,7 +415,7 @@ print(tutor("En una frase, ¿por qué la cola izquierda del crecimiento del PIB 
 # **Resumen.** Estimamos **Growth-at-Risk** con `puremacro.gar` —autorregresión cuantílica
 # (`qar`) del PIB de EE. UU. con condiciones financieras, **1971Q1–2019Q4**, y una **skew-t**
 # ajustada a los cuantiles (`fit_skewt_to_quantiles`, `skewt_pdf`)— y vimos que la **cola
-# izquierda engorda** al apretar las condiciones (5 % GaR de +0.2 % a −11.9 % entre 2005Q2 y
+# izquierda engorda** al apretar las condiciones (5 % GaR de +0.3 % a −12.1 % entre 2005Q2 y
 # 2008Q4; Adrian, Boyarchenko y Giannone, 2019): el hecho que el agente
 # representativo gaussiano, centrado en la **media**, no explica. Y añadimos la **humildad del
 # dato en tiempo real** (Orphanides, 2001): el PIB de 2008Q4 se vio −3.8 % y hoy es −8.5 %.

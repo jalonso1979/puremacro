@@ -190,8 +190,8 @@ ax4.set_ylabel("Net Spillover (%)")
 # %% [markdown]
 # **Read the output.** The empirical estimates illustrate three central tenets of macroprudential risk surveillance:
 # 1. **Asymmetric Quantile Sensitivity:** In the QAR estimates, the financial conditions slope $\hat{\beta}(\tau=0.05) \approx -1.55$ is sharply negative, while the median slope $\hat{\beta}(\tau=0.50) \approx +0.14$ is near zero and the upper tail $\hat{\beta}(\tau=0.95) \approx +0.71$ is positive. Tighter financial conditions drag down the worst-case macroeconomic outcomes without dampening upper-tail growth.
-# 2. **Skew-t Tail Deterioration:** The fitted Azzalini skew-t densities reveal that when conditions shift from normal ($\text{FCI} = -0.5$) to severe stress ($\text{FCI} = +2.5$), the distribution does not simply shift horizontally; its skewness parameter $\alpha$ plunges into negative territory ($\alpha \approx -0.68$), fattening the left tail. Consequently, the 5% Growth-at-Risk collapses from $-1.5\%$ to $-5.5\%$, tripling the severity of downside GDP contractions.
-# 3. **Systemic Spillovers & Capital Buffers:** The Diebold-Yilmaz index demonstrates that systemic connectedness across banks averages over 70%, spiking during market distress as shocks propagate across institutions. Under the stress scenario, this severe growth contraction generates a net CET1 capital depletion of approximately $3.5$ percentage points, directly justifying an ex-ante Countercyclical Capital Buffer requirement of at least 2.5% to 3.5% during financial expansions.
+# 2. **Skew-t Tail Deterioration:** The fitted Azzalini skew-t densities reveal that when conditions shift from normal ($\text{FCI} = -0.5$) to severe stress ($\text{FCI} = +2.5$), the distribution does not simply shift horizontally; its skewness parameter $\alpha$ plunges into negative territory ($\alpha \approx -4.3$), fattening the left tail. Consequently, the 5% Growth-at-Risk collapses from $-1.6\%$ to $-6.6\%$, four times the severity of downside GDP contractions.
+# 3. **Systemic Spillovers & Capital Buffers:** The Diebold-Yilmaz index demonstrates that systemic connectedness across banks averages over 70%, spiking during market distress as shocks propagate across institutions. Under the stress scenario, this severe growth contraction generates a net CET1 capital depletion of approximately $4.0$ percentage points, more than a Countercyclical Capital Buffer of 2.5% would absorb.
 
 # %% [markdown]
 # ## Your turn — stress test custom financial tightening scenarios
@@ -223,7 +223,7 @@ assert loss_custom >= 0.0, "Capital depletion cannot be negative"
 
 # %% [markdown]
 # **Prompts.**
-# 1. *Basic:* Set `fci_stress_custom = 1.0` (mild tightening) and re-run. Observe how the 5% GaR declines moderately to around $-3.0\%$ and CET1 capital depletion drops below $2.0$ pp, confirming that mild tightening warrants lower buffer drawdowns.
+# 1. *Basic:* Set `fci_stress_custom = 1.0` (mild tightening) and re-run. Observe how the 5% GaR declines moderately to around $-3.9\%$ and CET1 capital depletion drops to about $2.7$ pp, confirming that mild tightening warrants lower buffer drawdowns.
 # 2. *Intermediate:* Compute the *Growth-at-Risk spread* ($\text{GaR}_{0.05}(\text{FCI}_{90}) - \text{GaR}_{0.05}(\text{FCI}_{10})$) across historical percentiles of the FCI. Verify that this spread expands during historical recessions (such as 2008 and 2020), quantifying the pricing of tail vulnerability.
 # 3. *Stretch:* Adjust the bank spillover panel to introduce an asymmetric shock to an individual bank (e.g. Bank C), recompute `spillover_index(df_banks, identification="gfevd")`, and determine whether Bank C shifts from a net receiver to a dominant systemic transmitter of risk.
 #

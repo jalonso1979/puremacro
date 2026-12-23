@@ -63,9 +63,9 @@
 # | $\text{FCI}_t$ | Financial Conditions Index | 1st PC of 5 financial series | Standard deviations (z-score) |
 # | $\tau$ | Evaluated quantile level | $\{0.05, 0.50, 0.95\}$ | Probability percentile |
 # | $\beta_3(\tau)$ | Marginal impact of FCI on quantile $\tau$ | True: negative at $\tau=0.05$, zero at $\tau=0.50$ | Percentage points per $\sigma_{\text{FCI}}$ |
-# | $\mu$ | Skew-t location parameter | Estimated via Nelder-Mead | Percentage ($\%$) |
-# | $\sigma$ | Skew-t scale parameter | Estimated via Nelder-Mead | Percentage ($\%$) |
-# | $\alpha$ | Skew-t shape/asymmetry parameter | Loose: $\approx 0.0$; Tight: $< -1.5$ | Dimensionless skewness |
+# | $\mu$ | Skew-t location parameter | Estimated by least squares | Percentage ($\%$) |
+# | $\sigma$ | Skew-t scale parameter | Estimated by least squares | Percentage ($\%$) |
+# | $\alpha$ | Skew-t shape/asymmetry parameter | Loose: slightly negative; Tight: $< -1.5$ | Dimensionless skewness |
 # | $\nu$ | Skew-t tail-thickness (degrees of freedom) | Estimated ($> 2.0$) | Degrees of freedom |
 #
 # %% [markdown]
@@ -261,9 +261,7 @@ ax.legend(loc="upper left", fontsize=8)
 # `fci_pct` and re-run. The downstream `assert`s check three *robust* facts that hold
 # anywhere on the FCI: the predicted quantiles are monotone in $\tau$, the 5% GaR never
 # exceeds the median, and the fitted skew-t puts ≈5% of its mass below its own 5%
-# quantile. (We deliberately do **not** assert on the fit's `success` flag — the
-# Nelder-Mead quantile-match often reports `False` even when the fitted quantiles match
-# to three decimals, so it is not a reliable convergence signal.)
+# quantile.
 
 # %%
 # ← change this: the FCI percentile to evaluate the distribution at
