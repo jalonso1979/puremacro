@@ -48,6 +48,7 @@
 # %%
 from pathlib import Path
 import sys
+import warnings
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -60,6 +61,10 @@ import _nbstyle
 _nbstyle.apply_style()
 from puremacro.vfi import (VFIProblem, continuous_stationary_distribution, markov_stationary,
                            rouwenhorst, solve_aiyagari_continuous, solve_egm, tauchen)
+
+# tauchen() warns when a chain misses the dispersion or persistence of its process. Aiyagari's seven-state chain
+# does, and sections 1 and 3 measure by how much, so the message is not repeated in every cell.
+warnings.filterwarnings("ignore", message="Tauchen discretization")
 
 # Aiyagari (1994), Table I: (sigma, rho) -> coefficient of variation and serial correlation of the chain.
 AIYAGARI_TABLE_I = {(0.2, 0.0): (0.21, 0.0), (0.2, 0.3): (0.21, 0.3), (0.2, 0.6): (0.21, 0.59),
@@ -197,7 +202,7 @@ assert ratio_saving <= 1.0 and ratio_huggett <= 1.0
 # %% [markdown]
 # ### 1. La cadena de Markov de Aiyagari (Tabla I)
 #
-# Aiyagari sigue a Deaton (1991) y a Tauchen (1986), y su documento de trabajo describe la cadena con exactitud (WP 502, nota 33): los estados del logaritmo del ingreso son $\{-3\sigma,\dots,3\sigma\}$, y las probabilidades de transición integran la densidad normal sobre intervalos con fronteras en $\pm\sigma/2$, $\pm3\sigma/2$ y $\pm5\sigma/2$. Es una cadena de Tauchen de tres desviaciones estándar incondicionales de ancho. La Tabla I reporta el coeficiente de variación y la correlación serial de la propia cadena. Son estadísticos del *nivel* del ingreso, por eso la correlación serial difiere entre los paneles $\sigma=0.2$ y $\sigma=0.4$. Reproducir cada entrada confirma, por tanto, la transcripción y nuestra implementación de la cadena documentada; los anchos 2.0, 2.5 y 3.5 se muestran solo para ver con qué precisión la Tabla I fija el ancho. Las últimas columnas comparan la cadena con el proceso que aproxima, cuyo c.v. en niveles, $\sqrt{e^{\sigma^2}-1}$, no depende de $\rho$.
+# Aiyagari sigue a Deaton (1991) y a Tauchen (1986), y su documento de trabajo describe la cadena con exactitud (WP 502, nota 33): los estados del logaritmo del ingreso son $\{-3\sigma,\dots,3\sigma\}$, y las probabilidades de transición integran la densidad normal sobre intervalos con fronteras en $\pm\sigma/2$, $\pm3\sigma/2$ y $\pm5\sigma/2$. Es una cadena de Tauchen de tres desviaciones estándar incondicionales de ancho. La Tabla I reporta el coeficiente de variación y la correlación serial de la propia cadena. Son estadísticos del *nivel* del ingreso, por eso la correlación serial difiere entre los paneles $\sigma=0.2$ y $\sigma=0.4$. Reproducir cada entrada confirma, por tanto, la transcripción y nuestra implementación de la cadena documentada; los anchos 2.0, 2.5 y 3.5 se muestran solo para ver con qué precisión la Tabla I fija el ancho. Las últimas columnas comparan la cadena con el proceso que aproxima, cuyo c.v. en niveles, $\sqrt{e^{\sigma^2}-1}$, no depende de $\rho$. `tauchen` avisa cuando una cadena se aparta tanto de su proceso; el cuaderno silencia el mensaje porque la cadena del propio artículo es el objetivo.
 
 # %%
 rows = []
@@ -372,7 +377,7 @@ ax2.legend([handles[i] for i in order], [labels[i] for i in order], loc="upper r
 # %% [markdown]
 # ### 4. Las Tablas 1 y 2 de Huggett
 #
-# La economía de Huggett tiene seis períodos por año, $\beta=0.99322$, dotaciones de $1.0$ y $0.1$ y límites de crédito de $-2$ a $-8$ en unidades del bono (la dotación media de un año es de aproximadamente $5.3$). El precio $q$ es por período del modelo; las tasas anuales son $q^{-6}-1$. Las tablas se indexan por la aversión al riesgo $\mu$, el $\sigma$ de Huggett. Huggett detenía su búsqueda de precios cuando "excess demand for credit balances is within 0.0025 units of zero" (el exceso de demanda de saldos de crédito queda a menos de 0.0025 unidades de cero), y añade que "with this criterion, interest rates that are approximately market clearing vary by less than a tenth of one percent" (con este criterio, las tasas que vacían aproximadamente el mercado varían menos de una décima de uno por ciento) (p. 962). Su malla del hogar tenía "between 150 and 350 evenly spaced gridpoints" (entre 150 y 350 puntos equiespaciados), separados entre 0.03 y 0.1 unidades (p. 961). El código evalúa nuestro exceso de demanda en cada precio impreso y pone nuestros precios junto a los de Kirkby. Para la celda con la mayor brecha, `VFIProblem` resuelve la misma economía por iteración de la función de valor discreta en una malla uniforme casi tan fina como la más fina de Huggett: una comprobación interna con otro método.
+# La economía de Huggett tiene seis períodos por año, $\beta=0.99322$, dotaciones de $1.0$ y $0.1$ y límites de crédito de $-2$ a $-8$ en unidades del bono (la dotación media de un año es de aproximadamente $5.3$). El precio $q$ es por período del modelo; las tasas anuales son $q^{-6}-1$. Las tablas se indexan por la aversión al riesgo $\mu$, el $\sigma$ de Huggett. Huggett detenía su búsqueda de precios cuando "excess demand for credit balances is within 0.0025 units of zero" (el exceso de demanda de saldos de crédito queda a menos de 0.0025 unidades de cero), y añade que "with this criterion, interest rates that are approximately market clearing vary by less than a tenth of one percent" (con este criterio, las tasas que vacían aproximadamente el mercado varían menos de una décima de uno por ciento) (p. 962). Su malla del hogar tenía "between 150 and 350 evenly spaced gridpoints" (entre 150 y 350 puntos equiespaciados), separados entre 0.03 y 0.1 unidades (p. 961). El código evalúa nuestro exceso de demanda en cada precio impreso y pone nuestros precios junto a los de Kirkby, y resuelve de nuevo las dos economías con límite $-8$ con la malla de activos cortada donde termina la de Kirkby. Para la celda con la mayor brecha, `VFIProblem` resuelve la misma economía por iteración de la función de valor discreta en una malla uniforme casi tan fina como la más fina de Huggett: una comprobación interna con otro método.
 
 # %%
 huggett = []
@@ -380,7 +385,8 @@ for (mu, limit), (r_pub, _, q_pub) in HUGGETT_TABLES.items():
     q = huggett_price(mu, limit)
     huggett.append({"mu": mu, "credit limit": limit, "q published": q_pub, "q replicated": q,
                     "q Kirkby": KIRKBY_HUGGETT_Q[(mu, limit)], "r published": r_pub, "r replicated": annual_rate(q),
-                    "balance at published q": huggett_balance(q_pub, mu, limit)})
+                    # at the printed -8 prices some savers hold more than 24, so this grid is longer (and finer)
+                    "balance at published q": huggett_balance(q_pub, mu, limit, n_a=500, n_hist=2400, x_max=48.0)})
 huggett = pd.DataFrame(huggett).set_index(["mu", "credit limit"])
 huggett["balance / 0.0025"] = huggett["balance at published q"].abs() / 0.0025
 print(huggett.round(5).to_string())
@@ -418,11 +424,13 @@ print(f"Largest gap at mu = {worst[0]}, limit = {worst[1]}: EGM q = {q_egm:.5f},
 kirkby_q_gap = (huggett["q replicated"] - huggett["q Kirkby"]).abs()
 kirkby_inner = kirkby_q_gap.drop(index=-8, level="credit limit").max()
 kirkby_outer = kirkby_q_gap.xs(-8, level="credit limit").max()
-truncated = {mu: huggett_price(mu, -8, x_max=KIRKBY_A_TOP * huggett.loc[(mu, -8), "q replicated"]) -
-             huggett.loc[(mu, -8), "q replicated"] for mu in (1.5, 3.0)}
+q_cut = {mu: huggett_price(mu, -8, x_max=KIRKBY_A_TOP * huggett.loc[(mu, -8), "q replicated"]) for mu in (1.5, 3.0)}
+truncated = {mu: q - huggett.loc[(mu, -8), "q replicated"] for mu, q in q_cut.items()}
+kirkby_cut = max(abs(q - KIRKBY_HUGGETT_Q[(mu, -8)]) for mu, q in q_cut.items())
 print(f"Our prices minus Kirkby's: at most {kirkby_inner:.1e} for limits -2 to -6 (his grid step plus rounding "
       f"{KIRKBY_Q_STEP + 5e-5:.1e}), {kirkby_outer:.1e} at -8; cutting our grid at a = {KIRKBY_A_TOP:.0f}, where "
-      f"his stops, moves the -8 prices by {', '.join(f'{v:+.1e}' for v in truncated.values())}")
+      f"his stops, moves the -8 prices by {', '.join(f'{v:+.1e}' for v in truncated.values())}, to within "
+      f"{kirkby_cut:.1e} of his")
 
 r_rep = huggett["r replicated"].unstack("credit limit")
 r_pub = huggett["r published"].unstack("credit limit")
@@ -439,8 +447,10 @@ record("Kirkby (VFI Toolkit): |q - his q|, limits -2 to -6, 6 cells", kirkby_inn
        "accuracy", "Kirkby")
 record("Kirkby (VFI Toolkit): |q - his q| at limit -8, 2 cells", kirkby_outer, "reported", "his grid stops at a = 4",
        "Kirkby")
+record("Kirkby (VFI Toolkit): the same with our grid cut at a = 4, 2 cells", kirkby_cut, KIRKBY_Q_STEP + 5e-5,
+       "accuracy", "Kirkby")
 record("Discrete VFI minus EGM price, worst cell", vfi_gap, 1e-4, "accuracy", "internal")
-assert huggett_violations == 0 and vfi_gap < 1e-4 and kirkby_inner <= KIRKBY_Q_STEP + 5e-5
+assert huggett_violations == 0 and vfi_gap < 1e-4 and max(kirkby_inner, kirkby_cut) <= KIRKBY_Q_STEP + 5e-5
 assert huggett["balance / 0.0025"].min() > 1.0 and rate_gaps.min() > 0.1 and n_huggett_beyond == 8
 
 # %%
@@ -490,7 +500,7 @@ print(f"How far below the rate of time preference? Aiyagari, on his chain: {wedg
 #
 # **La figura principal hace visible la segunda lección.** Con $\rho=0.9$, sustituir la cadena de Tauchen de siete estados por la de Rouwenhorst, que iguala exactamente la media, la varianza y la autocorrelación del logaritmo del ingreso, mueve la tasa de equilibrio hasta 0.81 pp, más de tres veces la mayor brecha entre la replicación y el artículo. Siete estados de Rouwenhorst quedan a 0.0612 pp de la cadena de Tauchen de 27 estados: bastan para ver el efecto de la cadena, no para fijar los decimales de la esquina. Con la cadena de 27 estados, nuestras tasas coinciden con las soluciones independientes de Kirkby con una diferencia de 0.019 pp. Su estudio de replicación dice que la esquina inferior derecha de la Tabla II de Aiyagari "contained numerical error" (contenía error numérico; Kirkby 2023, nota 3), y obtiene ahí 0.6806% frente al $-0.3456\%$ impreso. La mayor parte de esa diferencia es la cadena, en línea con su conclusión de que la discretización de los choques tiene "a large and unappreciated influence on results" (una influencia grande y poco reconocida en los resultados): con la cadena de siete estados de Aiyagari nuestra esquina es $-0.0897\%$, y con la de 27 estados es 0.6612%. Así, la esquina de alta persistencia de la Tabla II describe la cadena discretizada al menos tanto como el proceso AR(1). La conclusión cualitativa, que el riesgo no asegurable reduce la tasa de interés y eleva el ahorro, sobrevive a cada uno de estos cambios.
 #
-# **Las brechas de Huggett quedan sin explicar.** Su tolerancia no las explica: en los precios impresos, nuestro exceso de demanda de saldos de crédito es de 10 a 1990 veces su criterio de 0.0025, y las tasas anuales difieren entre 0.25 y 1.75 pp, cuando él dice que el criterio las mantiene dentro de una décima de punto. Tampoco vienen de nuestro método ni de nuestra malla. La solución independiente de Kirkby cae sobre nuestros precios, con diferencias de hasta 8.6e-05 para los límites $-2$ a $-6$, y la iteración de la función de valor discreta en una malla con separación de 0.027, cercana a la más fina de Huggett, reproduce el precio de nuestra peor celda con una diferencia de 1.02e-05. Con el límite $-8$, los precios de Kirkby quedan hasta 3.5e-04 por debajo de los nuestros. Su malla de activos termina en $a=4$, y cortar la nuestra ahí acerca nuestros precios a los suyos en 8.6e-05 y 1.1e-04, menos de un tercio de la diferencia. Aun así, la figura de Huggett muestra el mecanismo del límite de endeudamiento: límites de crédito más estrictos reducen la tasa libre de riesgo, y una mayor aversión al riesgo la reduce aún más. Como las tasas anuales capitalizan seis períodos del modelo, diferencias pequeñas en el precio por período se vuelven diferencias visibles en la tasa anual.
+# **Las brechas de Huggett quedan sin explicar.** Su tolerancia no las explica: en los precios impresos, nuestro exceso de demanda de saldos de crédito es de 10 a 1986 veces su criterio de 0.0025, y las tasas anuales difieren entre 0.25 y 1.75 pp, cuando él dice que el criterio las mantiene dentro de una décima de punto. Tampoco vienen de nuestro método ni de nuestra malla. La solución independiente de Kirkby cae sobre nuestros precios, con diferencias de hasta 8.6e-05 para los límites $-2$ a $-6$, y la iteración de la función de valor discreta en una malla con separación de 0.027, cercana a la más fina de Huggett, reproduce el precio de nuestra peor celda con una diferencia de 1.02e-05. Con el límite $-8$, los precios de Kirkby quedan hasta 3.5e-04 por debajo de los nuestros, y la razón es su malla de activos, que termina en $a=4$: cortar la nuestra ahí baja nuestros precios en 3.8e-04 y 3.9e-04 y los deja a 6.8e-05 o menos de los suyos, dentro de la resolución de su malla de precios. Una malla corta limita el ahorro de los hogares más ricos, así que el mercado se vacía con un precio más bajo. Aun así, la figura de Huggett muestra el mecanismo del límite de endeudamiento: límites de crédito más estrictos reducen la tasa libre de riesgo, y una mayor aversión al riesgo la reduce aún más. Como las tasas anuales capitalizan seis períodos del modelo, diferencias pequeñas en el precio por período se vuelven diferencias visibles en la tasa anual.
 
 # %% [markdown]
 # ## Tu turno
@@ -499,7 +509,7 @@ print(f"How far below the rate of time preference? Aiyagari, on his chain: {wedg
 #
 # 1. **Básico: la cadena frente al proceso.** Predice primero: ¿una cadena de siete estados exagera o subestima el c.v. en niveles del proceso? Ejecuta la celda por defecto, luego fija `chain = "rouwenhorst"` y prueba `n_states` = 3, 7 y 25. La desviación estándar y la autocorrelación del logaritmo son exactas con cualquier $N$; ¿por qué el c.v. en niveles sigue moviéndose con $N$, y desde qué lado se acerca a la fórmula cerrada? ¿Cuánto exagera el proceso la cadena de Tauchen de siete estados detrás del 0.49 de la Tabla I, y qué implica eso para la fila $\rho=0.9$ de la Tabla II? ¿Por qué Tauchen con un ancho fijo dejaría de converger cuando $N$ crece mucho?
 # 2. **Intermedio: persistencia frente a dispersión.** Fija `chain = "tauchen"`, `n_states = 3` y `grid_width = 3.5`, e imprime `np.diag(P)`. El c.v. de la cadena es mayor que el de la celda por defecto; ¿por qué su tasa es mucho más alta? En una celda nueva, compara dos diseños con `rouwenhorst(7, rho, sigma_eps)` y `aiyagari_rate(..., 3)`: mantén la desviación estándar incondicional en 0.4 para $\rho\in\{0.6, 0.9, 0.99\}$, y luego mantén la desviación estándar de la innovación en $0.4\sqrt{1-0.81}$ para $\rho\in\{0.6, 0.9, 0.97\}$. ¿Qué diseño siguen las columnas $\rho$ de la Tabla II, y a cuál se parece la cadena de tres estados? Tus respuestas deben cumplir: con la cadena de tres estados, `cv > 0.4885`, `ac > 0.999` y `r_custom > 3.5`; en el primer diseño la tasa con 0.9 queda por debajo de las otras dos; en el segundo la tasa cae con $\rho$ y es negativa con 0.97.
-# 3. **Intermedio: ¿cuánto crédito hace falta para una tasa libre de riesgo positiva?** Resuelve la economía de Huggett con `huggett_price` y `annual_rate` para los límites de crédito $-2, -3, -4, -6, -8, -10$ con $\mu=1.5$ y $3.0$ (12 soluciones, de menos de medio segundo cada una). Comprueba que los cuatro límites publicados caen sobre las curvas de la sección 4, y encuentra para cada $\mu$ el límite en el que la tasa anual cruza cero. ¿Por qué un crédito más holgado sube la tasa hacia `annual_rate(BETA_H)` sin llegar nunca a ella, y por qué el hogar más prudente necesita más margen de endeudamiento antes de que la tasa sea positiva? Tus respuestas deben cumplir: para cada $\mu$ la tasa sube al relajarse el límite y queda por debajo de `annual_rate(BETA_H)`; el cero está entre $-3$ y $-4$ con $\mu=1.5$ y entre $-4$ y $-6$ con $\mu=3$; la tasa con $\mu=3$ es menor que con $\mu=1.5$ en todos los límites.
+# 3. **Intermedio: ¿cuánto crédito hace falta para una tasa libre de riesgo positiva?** Resuelve la economía de Huggett con `huggett_price` y `annual_rate` para los límites de crédito $-2, -3, -4, -6, -8, -10$ con $\mu=1.5$ y $3.0$ (12 soluciones, de alrededor de medio segundo cada una). Comprueba que los cuatro límites publicados caen sobre las curvas de la sección 4, y encuentra para cada $\mu$ el límite en el que la tasa anual cruza cero. ¿Por qué un crédito más holgado sube la tasa hacia `annual_rate(BETA_H)` sin llegar nunca a ella, y por qué el hogar más prudente necesita más margen de endeudamiento antes de que la tasa sea positiva? Tus respuestas deben cumplir: para cada $\mu$ la tasa sube al relajarse el límite y queda por debajo de `annual_rate(BETA_H)`; el cero está entre $-3$ y $-4$ con $\mu=1.5$ y entre $-4$ y $-6$ con $\mu=3$; la tasa con $\mu=3$ es menor que con $\mu=1.5$ en todos los límites.
 # 4. **Avanzado: un presupuesto de errores para la brecha de la esquina.** Aiyagari simula la cadena una sola vez con 10,000 extracciones, las pasa por la demanda de activos y toma la media muestral como $Ea$ (WP 502, pp. 27-28; su nota 39 reporta cambios muy pequeños con 20,000 extracciones). Pruébalo en la esquina $\sigma=0.4$, $\rho=0.9$, $\mu=5$. (a) Recorre `grid_width` de 2.90 a 3.10 en pasos de 0.005, quédate con los anchos cuya cadena de siete estados reproduce las ocho celdas de la Tabla I, y resuelve de nuevo la esquina en ambos extremos. (b) En nuestra tasa de equilibrio, reconstruye la política con `solve_egm` sobre las mallas de `aiyagari_market`, simula 400 hogares independientes durante 10,000 y durante 20,000 períodos, y convierte el error de cada promedio temporal en un error de tasa con la pendiente de la oferta neta de capital (una diferencia centrada de `aiyagari_market` con $h=2\times10^{-4}$). Compara la desviación estándar con la brecha, con la dispersión de la cadena y con nuestro error de malla. ¿Por qué cae como $1/\sqrt{T}$, y por qué unos activos persistentes hacen que 10,000 extracciones valgan muchas menos observaciones independientes? (c) ¿Podrían errores de muestreo independientes y de media cero producir brechas negativas en las celdas más tranquilas y positivas y crecientes hacia la esquina? Tus respuestas deben cumplir: los anchos identificados rodean 3.0 en una banda de menos de 0.1; la dispersión de la esquina entre ellos es menor que 0.1 pp y que un tercio de la brecha; la desviación estándar con 20,000 extracciones está entre 0.6 y 0.85 veces la de 10,000; la brecha queda dentro de dos desviaciones estándar de 10,000 extracciones.
 
 # %%
