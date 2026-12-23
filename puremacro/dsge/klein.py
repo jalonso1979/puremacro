@@ -90,7 +90,10 @@ from typing import Optional
 
 import numpy as np
 
-from ._qz import DEFAULT_QZ_CRITERIUM, UNIT_ROOT_TOL, ordqz_sorted, _check_regular
+from ._qz import (
+    DEFAULT_QZ_CRITERIUM, UNIT_ROOT_TOL, _PENCIL_RATIO, _check_regular, _equilibration,
+    ordqz_sorted,
+)
 
 # Row-scaled equilibrium-residual thresholds. Measured margins: SW07 at the
 # posterior mode achieves 7e-15, and over 1300 random determinate systems the
@@ -388,12 +391,21 @@ def klein_solve(
     C = np.asarray(C, dtype=float)
     n_u = C.shape[1]
 
+    # Units a few hundred apart are enough for LAPACK to refuse the reordering
+    # below, or to accept it at a loss of several digits. Decompose the pencil
+    # in comparable units; G and F are translated back further down. The roots
+    # have no units.
+    rows, cols = _equilibration(A, B, ratio=_PENCIL_RATIO)
+    scaled_A, scaled_B = A, B
+    if rows is not None and cols is not None:
+        scaled_A, scaled_B = rows[:, None] * A * cols, rows[:, None] * B * cols
+
     # Generalised Schur (QZ): A = Q S Z',  B = Q T Z'
     # We want stable eigenvalues at the top-left. The predicate handed to
     # ordqz here and the one `_select_stable` counts with below are the same
     # expression with the same `div`, on purpose.
     S, T, alpha, beta, Q, Z = ordqz_sorted(
-        A, B, lambda a, b: abs(b) < div * abs(a),  # stable first
+        scaled_A, scaled_B, lambda a, b: abs(b) < div * abs(a),  # stable first
     )
 
     # A diagonal block vanishing in both Schur factors means the pencil is
@@ -468,6 +480,9 @@ def klein_solve(
             # model's own equilibrium condition — see
             # tests/test_dsge/test_klein_analytic.py.
             F = (Z21 @ Z11_inv).real
+            if cols is not None:
+                G = cols[:n_pre, None] * G / cols[:n_pre]
+                F = cols[n_pre:, None] * F / cols[:n_pre]
 
             # Verify the PAIR (G, F) against the condition every solution
             # must satisfy, collecting the x_t terms of A E_t z_{t+1} = B z_t

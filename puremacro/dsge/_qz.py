@@ -21,7 +21,17 @@ pencil and the same selection without complaint; only the complex one
 arithmetic. That is not a downgrade: the real generalised Schur form spans the
 same deflating subspace, ``ordqz`` moves 2x2 blocks whole so a conjugate pair
 is never split across the stable/unstable partition, and every consumer here
-ends in ``.real`` anyway. On a healthy LAPACK the retry never runs.
+ends in ``.real`` anyway. The converse happens as well, so a real reordering
+that fails is retried in complex arithmetic.
+
+Units are the common cause of a refusal. LAPACK accepts the exchange of two
+neighbouring blocks when its error is below a bound proportional to the entries
+of those blocks. In a pencil whose variables are measured in units a few hundred
+apart, one large coupling between a finite and an infinite root is enough to
+exceed the bound, although the roots themselves are well separated. The same
+large couplings cost accuracy when the exchange is accepted. ``klein_solve``
+therefore brings such a pencil to comparable units first
+(:func:`_equilibration`); the roots do not depend on units.
 """
 from __future__ import annotations
 
@@ -67,7 +77,7 @@ _REORDER_FAILURE = "Reordering of (A, B) failed"
 
 
 def ordqz_sorted(A, B, sort_ab, *, output: str = "real"):
-    """``scipy.linalg.ordqz(A, B, sort=sort_ab)``, retried in real arithmetic.
+    """``scipy.linalg.ordqz(A, B, sort=sort_ab)``, retried in the other arithmetic.
 
     Parameters
     ----------
@@ -76,14 +86,14 @@ def ordqz_sorted(A, B, sort_ab, *, output: str = "real"):
     sort_ab : callable
         ``sort_ab(alpha, beta) -> bool``, exactly as ``ordqz`` takes it.
     output : {"real", "complex"}
-        Requested arithmetic. A failed ``"complex"`` reordering falls back to
-        ``"real"``; a failed ``"real"`` one has nowhere left to go.
+        Requested arithmetic. A reordering that LAPACK refuses is retried in
+        the other one.
 
     Returns
     -------
     (S, T, alpha, beta, Q, Z), matching ``scipy.linalg.ordqz``. After a
-    fallback these are real arrays rather than complex ones — same
-    decomposition, same deflating subspace, different storage.
+    fallback the arrays are those of the other arithmetic: the same deflating
+    subspace in different storage.
 
     Raises
     ------
@@ -96,16 +106,83 @@ def ordqz_sorted(A, B, sort_ab, *, output: str = "real"):
     except ValueError as exc:
         if _REORDER_FAILURE not in str(exc):
             raise
-        if output != "complex":
-            raise LinAlgError(_diagnosis(A, B)) from exc
-        complex_failure = exc
+        refused = exc
 
     try:
-        return scipy.linalg.ordqz(A, B, sort=sort_ab, output="real")
+        return scipy.linalg.ordqz(
+            A, B, sort=sort_ab, output="real" if output == "complex" else "complex")
     except ValueError as exc:
         if _REORDER_FAILURE not in str(exc):
             raise
-        raise LinAlgError(_diagnosis(A, B)) from complex_failure
+        raise LinAlgError(_diagnosis(A, B)) from refused
+
+
+# Coefficients of one model rarely differ by more than this when its variables
+# are in comparable units; beyond it the QZ decomposition loses the small ones.
+_BALANCE_RATIO = 1e5
+
+# The stacked pencil of a first-order solve is balanced from here on. In random models with
+# known rules and units up to 1e8 apart, the largest error of the solved rules was 1e-8
+# with this at 1e5, 1e-11 at 1e3 and 1e-12 at 1e2. Models that spread less keep their
+# arithmetic.
+_PENCIL_RATIO = 1e2
+
+# A scaled coefficient this many powers of two below the largest of its row and of its
+# column (a factor of 1e7) says nothing about the units of either.
+_NEGLIGIBLE_LOG2 = 23.0
+
+
+def _log_scales(logs: np.ndarray, counted: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Row and column shifts minimising the squares of ``logs`` over ``counted`` entries."""
+    weight = counted.astype(float)
+    n_row, n_col = np.maximum(weight.sum(axis=1), 1.0), np.maximum(weight.sum(axis=0), 1.0)
+    row_mean, col_mean = (logs * weight).sum(axis=1) / n_row, (logs * weight).sum(axis=0) / n_col
+    row, col = np.zeros(logs.shape[0]), np.zeros(logs.shape[1])
+    for _ in range(100):
+        row = -(row_mean + weight @ col / n_row)
+        update = -(col_mean + row @ weight / n_col)
+        moved = float(np.max(np.abs(update - col)))
+        col = update
+        if moved < 0.01:
+            break
+    return row, col
+
+
+def _equilibration(
+    *blocks: np.ndarray, ratio: float = _BALANCE_RATIO,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Row and column scales that bring the coefficients of a model close to 1.
+
+    A variable measured in dollars or persons has coefficients many orders of
+    magnitude away from a rate's. The generalised eigenvalues do not depend on
+    units, but the rank and stability tests on the Schur factors do. The scales
+    minimise the squared logarithms of the scaled coefficients (Curtis and Reid
+    1972) and are powers of two, so applying them rounds nothing.
+    ``(None, None)`` when no two scales are further apart than ``ratio``: the
+    model is already balanced, and its arithmetic is then left alone.
+    """
+    size = np.max([np.abs(b) for b in blocks], axis=0)
+    used = size > 0.0
+    if not np.any(used) or not np.all(np.isfinite(size)):
+        return None, None
+    logs = np.log2(np.where(used, size, 1.0))
+    # A coefficient that is zero in exact arithmetic can come out of the derivatives as
+    # rounding (1e-14 in an ordinary model). Its logarithm would weigh as much as any other,
+    # so entries far below both their row and their column, once scaled, leave the fit.
+    counted = used
+    for _ in range(10):
+        row, col = _log_scales(logs, counted)
+        scaled = np.where(used, logs + row[:, None] + col, -np.inf)
+        largest = np.minimum(scaled.max(axis=1)[:, None], scaled.max(axis=0))
+        kept = used & (scaled >= largest - _NEGLIGIBLE_LOG2)
+        if np.array_equal(kept, counted):
+            break
+        counted = kept
+    # Equations next to the identities s_t = P_s y_t, whose coefficients are 1.
+    height = np.abs(row + col.mean())
+    if max(np.ptp(col), np.ptp(row), height.max()) <= np.log2(ratio):
+        return None, None
+    return np.exp2(np.round(row)), np.exp2(np.round(col))
 
 
 class SingularPencilError(LinAlgError):

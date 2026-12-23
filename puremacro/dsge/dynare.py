@@ -58,7 +58,7 @@ from puremacro.dsge._estimated_params import (
     parse_estimated_params_bounds,
     parse_estimated_params_init,
 )
-from puremacro.dsge._qz import solver_threshold
+from puremacro.dsge._qz import _equilibration, solver_threshold
 from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
 from puremacro.dsge._macro import preprocess_macro, DynareMacroError
@@ -346,65 +346,6 @@ def _lead_lag_pencil(
     A_klein[n:, :n_s] = np.eye(n_s)
     B_klein[n:, n_s:] = P_s
     return A_klein, B_klein, C_klein
-
-
-# Coefficients of one model rarely differ by more than this when its variables
-# are in comparable units; beyond it the QZ decomposition loses the small ones.
-_BALANCE_RATIO = 1e5
-
-
-# A scaled coefficient this many powers of two below the largest of its row and of its
-# column (a factor of 1e7) says nothing about the units of either.
-_NEGLIGIBLE_LOG2 = 23.0
-
-
-def _log_scales(logs: np.ndarray, counted: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Row and column shifts minimising the squares of ``logs`` over ``counted`` entries."""
-    n_row, n_col = np.maximum(counted.sum(axis=1), 1), np.maximum(counted.sum(axis=0), 1)
-    row, col = np.zeros(logs.shape[0]), np.zeros(logs.shape[1])
-    for _ in range(100):
-        row = -((logs + col) * counted).sum(axis=1) / n_row
-        update = -((logs + row[:, None]) * counted).sum(axis=0) / n_col
-        moved = float(np.max(np.abs(update - col)))
-        col = update
-        if moved < 0.01:
-            break
-    return row, col
-
-
-def _equilibration(*blocks: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """Row and column scales that bring the coefficients of a model close to 1.
-
-    A variable measured in dollars or persons has coefficients many orders of
-    magnitude away from a rate's. The generalised eigenvalues do not depend on
-    units, but the rank and stability tests on the Schur factors do. The scales
-    minimise the squared logarithms of the scaled coefficients (Curtis and Reid
-    1972) and are powers of two, so applying them rounds nothing.
-    ``(None, None)`` when the model is already balanced: its arithmetic is then
-    left alone.
-    """
-    size = np.max([np.abs(b) for b in blocks], axis=0)
-    used = size > 0.0
-    if not np.any(used) or not np.all(np.isfinite(size)):
-        return None, None
-    logs = np.log2(np.where(used, size, 1.0))
-    # A coefficient that is zero in exact arithmetic can come out of the derivatives as
-    # rounding (1e-14 in an ordinary model). Its logarithm would weigh as much as any other,
-    # so entries far below both their row and their column, once scaled, leave the fit.
-    counted = used
-    for _ in range(10):
-        row, col = _log_scales(logs, counted)
-        scaled = np.where(used, logs + row[:, None] + col, -np.inf)
-        largest = np.minimum(scaled.max(axis=1)[:, None], scaled.max(axis=0))
-        kept = used & (scaled >= largest - _NEGLIGIBLE_LOG2)
-        if np.array_equal(kept, counted):
-            break
-        counted = kept
-    # Equations next to the identities s_t = P_s y_t, whose coefficients are 1.
-    height = np.abs(row + col.mean())
-    if max(np.ptp(col), np.ptp(row), height.max()) <= np.log2(_BALANCE_RATIO):
-        return None, None
-    return np.exp2(np.round(row)), np.exp2(np.round(col))
 
 
 def _check_lead_lag_residual(

@@ -117,26 +117,41 @@ def test_no_shock_block_returns_empty_loadings():
 # being violated. On a pencil carrying a 1e9 entry that bar is 1.5e3, so a
 # violation worth a third of its own equation's scale sailed through.
 # ---------------------------------------------------------------------------
-def test_klein_refuses_a_solution_that_does_not_solve_the_model():
+def _billion_unit_model():
     """B = W diag(0.5, 2) inv(W) with W = [[1, 0], [1e9, 1]], A = I, n_pre = 1.
 
-    The model is a well-posed determinate one — ``scipy.linalg.eig(B, A)``
-    returns 0.5 and 2.0, the stable eigenvector is [1, 1e9], so the answer is
-    G = 0.5, F = 1e9. LAPACK's ``ordqz`` loses accuracy on this pencil
-    (cond(W) ~ 1e9) and reports generalised eigenvalues [3.6e-17, 2.5]; the
-    old code returned eu=(1, 1) with G = 3.6e-17 and F = 7.5e8 — a state
-    transition wrong by every digit and a policy rule wrong by 25%.
+    A well-posed determinate model: ``scipy.linalg.eig(B, A)`` returns 0.5 and
+    2.0, the stable eigenvector is [1, 1e9], so the answer is G = 0.5, F = 1e9.
+    """
+    W = np.array([[1.0, 0.0], [1e9, 1.0]])
+    return np.eye(2), W @ np.diag([0.5, 2.0]) @ np.linalg.inv(W)
 
-    Equation 0 of ``(A1 + A2 F) G = B1 + B2 F`` is violated by 0.5 against its
-    own row scale of 1.5. The Sylvester fallback cannot repair it (it
-    conditions on the same wrong G), so the only honest answer is a refusal.
+
+def test_klein_solves_a_control_measured_in_units_a_billion_times_smaller():
+    """LAPACK's ``ordqz`` loses this pencil in the units it is written in: it
+    reports roots [3.6e-17, 2.5]. In comparable units the answer is exact."""
+    A, B = _billion_unit_model()
+    sol = klein_solve(A, B, n_pre=1, strict=True)
+    np.testing.assert_allclose(sol.G, [[0.5]], rtol=1e-12)
+    np.testing.assert_allclose(sol.F, [[1e9]], rtol=1e-12)
+    np.testing.assert_allclose(sol.eigenvalues, [0.5, 2.0], rtol=1e-12)
+
+
+def test_klein_refuses_a_solution_that_does_not_solve_the_model(monkeypatch):
+    """A decomposition that has lost the stable subspace is not answered from.
+
+    ``ordqz`` of the pencil above in its own units gives G = 3.6e-17 and
+    F = 7.5e8: a state transition wrong by every digit and a policy rule wrong
+    by 25%. Equation 0 of ``(A1 + A2 F) G = B1 + B2 F`` is then violated by 0.5
+    against its own row scale of 1.5. The Sylvester fallback cannot repair it
+    (it conditions on the same wrong G), so the only honest answer is a refusal.
     """
     import pytest
-    from puremacro.dsge.klein import klein_solve, KleinResidualError
+    from puremacro.dsge import klein
+    from puremacro.dsge.klein import KleinResidualError
 
-    W = np.array([[1.0, 0.0], [1e9, 1.0]])
-    B = W @ np.diag([0.5, 2.0]) @ np.linalg.inv(W)
-    A = np.eye(2)
+    monkeypatch.setattr(klein, "_equilibration", lambda *blocks, ratio: (None, None))
+    A, B = _billion_unit_model()
 
     with pytest.raises(KleinResidualError) as exc:
         klein_solve(A, B, n_pre=1)
