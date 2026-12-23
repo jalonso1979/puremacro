@@ -281,6 +281,8 @@ which a result was wrong and the condition under which it stands.
   message. `--shock-decomp` now stops if the file lacks a series of `varobs`.
   The tables have a row for each variable and date, with the name of the
   variable; they used to show the first variable only and did not name it.
+  The column of dates is called `period` when the table already has a column
+  with the name that the CSV gives to it. The program stopped with an error.
 - A CSV whose lines end in a comma that the header does not have keeps each value
   under its own name in `puremacro-dynare`, `puremacro` and `puremacro-mcp`. Each
   column received the values of the next one, without a message. A line with
