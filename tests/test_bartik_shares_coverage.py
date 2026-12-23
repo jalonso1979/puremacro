@@ -656,3 +656,24 @@ class TestBuildRollingSharesFiltering:
         assert result.empty or "001" not in result["county_fips"].values
         assert any("zero" in msg.lower() or "dropping" in msg.lower()
                    for msg in caplog.messages)
+
+    @pytest.mark.parametrize("quarter, shown", [(0, "0"), (5, "5"), ("A", "'A'"), (2.5, "2.5"), (float("nan"), "nan")])
+    def test_annual_rows_are_refused(self, quarter, shown):
+        """Annual totals next to the quarters would count as one more quarter of the window."""
+        from puremacro.bartik.shares import build_rolling_shares
+
+        rows = [
+            {"year": year, "qtr": q, "county_fips": "001", "naics": naics,
+             "emp_avg": 10.0 * size, "suppressed": False}
+            for year in range(2000, 2006) for q in (1, 2, 3, 4) for naics, size in (("11", 1), ("22", 3))
+        ]
+        quarters = pd.DataFrame(rows)
+        annual = {"year": 2003, "qtr": quarter, "county_fips": "001", "naics": "11",
+                  "emp_avg": 40.0, "suppressed": False}
+        panel = pd.DataFrame([*rows, annual])
+        with pytest.raises(ValueError, match=rf"column 'qtr' must hold quarters 1 to 4.*found {shown}.*annual"):
+            build_rolling_shares(panel, window_quarters=4, lag_quarters=2, min_county_obs=4)
+        panel.loc[panel.index[-1], "suppressed"] = True          # suppressed rows are not used
+        for frame in (panel, quarters.astype({"qtr": str})):
+            result = build_rolling_shares(frame, window_quarters=4, lag_quarters=2, min_county_obs=4)
+            assert result.set_index("naics")["share"]["11"].eq(0.25).all()
