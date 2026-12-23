@@ -62,7 +62,7 @@ Antolín-Díaz and Rubio-Ramírez (2018) formalize narrative restrictions on str
 
 ### 1.4 Sampling and Importance Weighting (AD-RR Algorithm 1)
 
-1. **Haar Rotation Draws**: Draw random Gaussian matrices $Z \sim \mathcal{N}(0, I_n)$ and compute $Q$ via QR decomposition with positive diagonal normalization ($R_{ii} > 0$). With `bayes_draws=True`, a fresh $(A, c, \Sigma)$ is drawn from the conjugate Normal-Inverse-Wishart posterior for every rotation draw (redrawn until the VAR is stable, up to 50 attempts; a draw with no stable candidate is skipped and counted in `n_unstable_draws`).
+1. **Haar Rotation Draws**: Draw random Gaussian matrices $Z \sim \mathcal{N}(0, I_n)$ and compute $Q$ via QR decomposition with positive diagonal normalization ($R_{ii} > 0$). By default (`bayes_draws=True`) a fresh $(A, c, \Sigma)$ is drawn from the conjugate Normal-Inverse-Wishart posterior for every rotation draw (redrawn until the VAR is stable, up to 50 attempts; a draw with no stable candidate is skipped and counted in `n_unstable_draws`). With `bayes_draws=False` the reduced form stays at its OLS estimate and only $Q$ is drawn: the bands then describe the identified set at that estimate and contain no estimation uncertainty.
 2. **Traditional Sign Check**: Check if the resulting structural impulse responses $\Psi_h = \Phi_h P Q$ satisfy traditional sign restrictions specified in `sign_matrix`.
 3. **Narrative Validation**: Compute the structural shock series $\varepsilon = u (B^{-1})'$ and evaluate each narrative restriction on its designated date(s).
 4. **Importance Weighting**: To prevent conditioning from biasing the posterior toward parameter values for which the narrative events are unsurprising, surviving draws are weighted by:
@@ -211,7 +211,7 @@ identify_narrative_sign(
     horizons: int | None = None,      # alias for horizon
     sign_matrix: dict | np.ndarray | None = None,
     dates: Sequence[datetime-like] | None = None,
-    bayes_draws: bool = False,
+    bayes_draws: bool = True,
     n_draws: int = 2000,
     n_weight_sims: int = 500,
     ci: float = 0.9,
@@ -229,7 +229,7 @@ identify_narrative_sign(
 - `horizon` / `horizons`: Impulse response horizon $H$ (default `20`). Passing both with different values raises `ValueError`.
 - `sign_matrix`: Traditional sign restrictions dict `{h: S}` with $S \in \{-1, 0, 1\}$ of shape $(n, n)$, or $(n,)$ applied to shock column 0; a bare array means `{0: S}`. `None` (the default) imposes no traditional sign restrictions.
 - `dates`: Calendar date labels of length $T$ for resolving calendar restriction dates (see §1.3). Overrides a DataFrame index when given.
-- `bayes_draws`: When `True`, samples $(A, \Sigma)$ from the conjugate Normal-Inverse-Wishart posterior for each draw (see §1.4).
+- `bayes_draws`: When `True` (the default), samples $(A, \Sigma)$ from the conjugate Normal-Inverse-Wishart posterior for each draw, so the bands are posterior credible bands (see §1.4). `False` rotates the OLS estimate only.
 - `n_draws`: Total candidate Haar rotation draws (default `2000`, must be $\ge 1$).
 - `n_weight_sims`: Monte Carlo draws used to evaluate $\omega$ for non-Type I restrictions (default `500`, must be $\ge 1$).
 - `ci`: Pointwise credible interval coverage level (default `0.90`); must lie strictly between 0 and 1.

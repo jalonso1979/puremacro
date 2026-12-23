@@ -424,7 +424,12 @@ class TestVarBootstrapWiring:
         assert r["lower"][0, 0, 1] == r["upper"][0, 0, 1] == r["point"][0, 0, 1] == 0.0
 
     def test_supt_same_draws_as_pointwise(self):
-        """band only changes post-processing; same rng gives same draws."""
+        """band only changes post-processing; same rng gives same draws.
+
+        The centres differ: the pointwise ``point`` is the bootstrap median,
+        while the sup-t band is centred on the sample estimate, as in Montiel
+        Olea and Plagborg-Moller (2019), computed here from the OLS fit.
+        """
         from puremacro.var.bootstrap import bootstrap_bands
         Y = _stable_var1_data(seed=4)
         kw = dict(p=1, identify_fn=_cholesky_identify, horizon=3, n_boot=30)
@@ -432,7 +437,12 @@ class TestVarBootstrapWiring:
         r_st = bootstrap_bands(Y, **kw, band="sup-t",
                                rng=np.random.default_rng(5))
         assert np.allclose(r_pw["draws"], r_st["draws"], equal_nan=True)
-        assert np.allclose(r_pw["point"], r_st["point"])
+        from puremacro.var.estimate import estimate_var
+        fit = estimate_var(Y, 1)
+        path = [np.linalg.cholesky(fit.Sigma)]
+        for _ in range(3):
+            path.append(fit.A_list[0] @ path[-1])
+        assert np.allclose(r_st["point"], np.stack(path))
 
     def test_unknown_band_raises(self):
         from puremacro.var.bootstrap import bootstrap_bands

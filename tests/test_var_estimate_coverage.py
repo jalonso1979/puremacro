@@ -4,9 +4,9 @@ The existing tests (test_var/test_estimate_result.py, test_var_bootstrap_coverag
 already cover estimate_var(...) and companion(...).  This file targets the
 remaining ~57% that was missing at the time it was written:
 
-  select_lag_bic   (lines 29-40)
-  lag_select       (lines 43-65) — aic / hq / bic branches + exception path
-  is_stable        (lines 79-82)
+  select_lag_bic
+  lag_select       — aic / hq / bic branches, unknown names, missing values
+  is_stable
 """
 from __future__ import annotations
 
@@ -130,12 +130,11 @@ class TestLagSelect:
         assert isinstance(p, int)
         assert 1 <= p <= 4
 
-    def test_unknown_ic_falls_through_to_bic(self):
-        """Any string that is not 'aic' or 'hq' falls into the else=bic branch."""
+    def test_unknown_ic_raises(self):
+        """A misspelt criterion must not silently return the BIC choice."""
         Y = _stationary_var1(150, 2)
-        p_bic = lag_select(Y, maxlags=4, ic="bic")
-        p_other = lag_select(Y, maxlags=4, ic="OTHER_STRING")
-        assert p_other == p_bic
+        with pytest.raises(ValueError, match="unknown criterion"):
+            lag_select(Y, maxlags=4, ic="OTHER_STRING")
 
     def test_all_three_ics_return_in_range(self):
         Y = _var2_data(T=200)
@@ -163,29 +162,13 @@ class TestLagSelect:
         assert 1 <= p_aic <= 6
         assert 1 <= p_bic <= 6
 
-    def test_exception_branch_skips_gracefully(self):
-        """If estimate_var raises, the loop should continue (except: continue path).
-
-        This docstring used to say "linalg.lstsq raises LinAlgError" on NaN
-        input. It does not: LAPACK prints a complaint straight to the terminal
-        and `lstsq` returns all-NaN coefficients. So the `except: continue`
-        branch was never taken and this test passed for the wrong reason — the
-        NaN simply propagated to `slogdet`, which returned -inf rather than
-        raising. `estimate_var` now rejects non-finite input by name, which is
-        what makes the branch below actually reachable.
-        """
-        import warnings
-
+    def test_missing_values_raise(self):
+        """No order can be estimated on NaN data, so there is no answer to return."""
         rng = np.random.default_rng(999)
         Y = rng.standard_normal((20, 2))
-        # Inject NaN so that every call to estimate_var raises LinAlgError.
-        # All p iterations will hit the except block; function falls back to best_p=1.
         Y[5, 0] = np.nan
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            p = lag_select(Y, maxlags=4, ic="bic")
-        assert isinstance(p, int)
-        assert 1 <= p <= 4
+        with pytest.raises(np.linalg.LinAlgError, match="non-finite"):
+            lag_select(Y, maxlags=4, ic="bic")
 
     def test_accepts_list_input(self):
         """lag_select coerces input via np.asarray, so lists are valid."""

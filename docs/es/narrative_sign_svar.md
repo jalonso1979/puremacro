@@ -62,7 +62,7 @@ Antolín-Díaz y Rubio-Ramírez (2018) formalizan las restricciones narrativas s
 
 ### 1.4 Muestreo y ponderación por importancia (Algoritmo 1 de AD-RR)
 
-1. **Generación de rotaciones de Haar**: Se muestrean matrices aleatorias gaussianas $Z \sim \mathcal{N}(0, I_n)$ y se calcula $Q$ mediante descomposición QR con normalización de signos positivos en la diagonal ($R_{ii} > 0$). Con `bayes_draws=True` se extrae un nuevo $(A, c, \Sigma)$ de la distribución a posteriori conjugada Normal-Inversa-Wishart para cada rotación (se vuelve a muestrear hasta obtener un VAR estable, con un máximo de 50 intentos; una extracción sin candidato estable se omite y se contabiliza en `n_unstable_draws`).
+1. **Generación de rotaciones de Haar**: Se muestrean matrices aleatorias gaussianas $Z \sim \mathcal{N}(0, I_n)$ y se calcula $Q$ mediante descomposición QR con normalización de signos positivos en la diagonal ($R_{ii} > 0$). Por defecto (`bayes_draws=True`) se extrae un nuevo $(A, c, \Sigma)$ de la distribución a posteriori conjugada Normal-Inversa-Wishart para cada rotación (se vuelve a muestrear hasta obtener un VAR estable, con un máximo de 50 intentos; una extracción sin candidato estable se omite y se contabiliza en `n_unstable_draws`). Con `bayes_draws=False` la forma reducida queda fija en su estimación por MCO y solo se extrae $Q$: las bandas describen entonces el conjunto identificado en esa estimación y no contienen incertidumbre de estimación.
 2. **Filtrado por restricciones de signo tradicionales**: Se verifica si las respuestas al impulso $\Psi_h = \Phi_h P Q$ satisfacen las restricciones de signo especificadas en `sign_matrix`.
 3. **Validación narrativa**: Se calculan las perturbaciones estructurales históricas $\varepsilon = u (B^{-1})'$ y se comprueba el cumplimiento simultáneo de todas las restricciones narrativas en sus fechas correspondientes.
 4. **Ponderación por importancia**: A fin de corregir el sesgo que favorecería a parámetros bajo los cuales los eventos narrativos fuesen fortuitamente probables, cada extracción superviviente se pondera por:
@@ -211,7 +211,7 @@ identify_narrative_sign(
     horizons: int | None = None,      # alias de horizon
     sign_matrix: dict | np.ndarray | None = None,
     dates: Sequence[datetime-like] | None = None,
-    bayes_draws: bool = False,
+    bayes_draws: bool = True,
     n_draws: int = 2000,
     n_weight_sims: int = 500,
     ci: float = 0.9,
@@ -226,7 +226,7 @@ identify_narrative_sign(
 - `horizon` / `horizons`: Horizonte de proyección $H$ para las respuestas al impulso (por defecto `20`). Pasar ambos con valores distintos produce `ValueError`.
 - `sign_matrix`: Diccionario `{h: S}` con matrices de signo tradicionales $S \in \{-1, 0, 1\}$ de forma $(n, n)$, o $(n,)$ aplicado a la columna del choque 0; un array suelto equivale a `{0: S}`. `None` (por defecto) no impone restricciones de signo tradicionales.
 - `dates`: Índices o etiquetas temporales de longitud $T$ para resolver fechas de calendario (véase §1.3). Tiene prioridad sobre el índice del `DataFrame`.
-- `bayes_draws`: Si es `True`, muestrea coeficientes $(A, \Sigma)$ de la distribución a posteriori Normal-Inversa-Wishart para cada extracción (véase §1.4).
+- `bayes_draws`: Si es `True` (por defecto), muestrea $(A, \Sigma)$ de la distribución a posteriori Normal-Inversa-Wishart para cada extracción, de modo que las bandas son bandas de credibilidad a posteriori (véase §1.4). Con `False` solo se rota la estimación por MCO.
 - `n_draws`: Cantidad total de rotaciones de Haar candidatas (por defecto `2000`, debe ser $\ge 1$).
 - `n_weight_sims`: Muestras de Monte Carlo empleadas en el cómputo de $\omega$ para restricciones de Tipo II, III o IV (por defecto `500`, debe ser $\ge 1$).
 - `ci`: Nivel de cobertura para las bandas de credibilidad (por defecto `0.90`); debe estar estrictamente entre 0 y 1.

@@ -196,6 +196,11 @@ class ProxySVARResult(_IRFPlotMixin):
         Number of bootstrap draws used.
     ci : float
         Confidence-interval level (e.g., 0.9 for 90% bands).
+    n_proxy_obs : int, optional
+        Residual dates with a proxy value: the sample of the first stage and of
+        ``Cov(u, z)``. The VAR itself uses all ``T - p`` dates.
+    bias_correct : bool
+        Whether the band is Kilian's (1998) bias-corrected bootstrap interval.
     """
 
     irf_point: np.ndarray
@@ -205,11 +210,14 @@ class ProxySVARResult(_IRFPlotMixin):
     first_stage_F: float
     n_boot: int
     ci: float
+    n_proxy_obs: int | None = None
+    bias_correct: bool = False
 
     def summary(self) -> str:
         H = self.irf_point.shape[0] - 1
         n = self.irf_point.shape[1]
         f_flag = "STRONG" if self.first_stage_F > 23.0 else "WEAK (use weak-IV-robust inference)"
+        n_obs = "" if self.n_proxy_obs is None else f"  proxy observations: {self.n_proxy_obs}\n"
         return (
             f"ProxySVAR result\n"
             f"  shocks identified : 1 (column 0 of B)\n"
@@ -218,6 +226,7 @@ class ProxySVARResult(_IRFPlotMixin):
             f"  bootstrap draws   : {self.n_boot}\n"
             f"  CI level          : {self.ci:.2f}\n"
             f"  first-stage F (OP): {self.first_stage_F:.2f}  [{f_flag}]\n"
+            f"{n_obs}"
         )
 
     def __getitem__(self, item):
@@ -244,6 +253,8 @@ class CholeskySVARResult(_IRFPlotMixin):
         Number of bootstrap draws dropped (non-PD reduced-form Σ).
     ci : float
         Confidence-interval level (e.g., 0.9 for 90% bands).
+    bias_correct : bool
+        Whether the band is Kilian's (1998) bias-corrected bootstrap interval.
     """
 
     irf_point: np.ndarray
@@ -252,6 +263,7 @@ class CholeskySVARResult(_IRFPlotMixin):
     n_boot: int
     n_fail: int
     ci: float
+    bias_correct: bool = False
 
     def summary(self) -> str:
         H = self.irf_point.shape[0] - 1
@@ -263,6 +275,7 @@ class CholeskySVARResult(_IRFPlotMixin):
             f"  horizon (H)       : {H}\n"
             f"  CI level          : {self.ci:.2f}\n"
             f"  bootstrap draws   : {self.n_boot} (dropped {self.n_fail}, {rate:.1%})\n"
+            f"  bias correction   : {'Kilian (1998)' if self.bias_correct else 'none'}\n"
         )
 
 
@@ -330,23 +343,28 @@ class SignRestrictionResult(_IRFPlotMixin):
     """Result of :func:`puremacro.var.identify.sign.sign_restriction_svar`.
 
     Sign-restriction SVAR per Rubio-Ramirez-Waggoner-Zha (2010). The
-    central tendency reported is the median over admissible Q draws,
-    not a point estimate.
+    central tendency reported is the median over admissible draws,
+    not a point estimate. ``bayes_draws`` says what a draw is: a VAR from the
+    reduced-form posterior with a rotation (a credible band), or a rotation of
+    the OLS estimate (quantiles within the estimated identified set, without
+    estimation uncertainty).
 
     Attributes
     ----------
     irf_median : ndarray, shape (H+1, n, n)
         Median impulse response across admissible draws.
     irf_lower : ndarray, shape (H+1, n, n)
-        Lower posterior quantile across admissible draws.
+        ``(1 - ci) / 2`` quantile across admissible draws.
     irf_upper : ndarray, shape (H+1, n, n)
-        Upper posterior quantile across admissible draws.
+        ``(1 + ci) / 2`` quantile across admissible draws.
     n_draws : int
-        Total Haar Q draws attempted.
+        Total draws attempted.
     n_accepted : int
         Number of draws satisfying all sign restrictions.
     ci : float
-        Confidence-interval level.
+        Central probability of the pointwise band.
+    bayes_draws : bool
+        Whether the reduced form was drawn from its posterior.
 
     References
     ----------
@@ -361,16 +379,20 @@ class SignRestrictionResult(_IRFPlotMixin):
     n_draws: int
     n_accepted: int
     ci: float
+    bayes_draws: bool = False
 
     def summary(self) -> str:
         H = self.irf_median.shape[0] - 1
         n = self.irf_median.shape[1]
         rate = self.n_accepted / max(self.n_draws, 1)
+        rf = ("Normal-inverse-Wishart posterior draws" if self.bayes_draws
+              else "OLS estimate held fixed (rotations only, no estimation uncertainty)")
         return (
             f"Sign-restriction SVAR result\n"
             f"  variables (n)     : {n}\n"
             f"  horizon (H)       : {H}\n"
             f"  CI level          : {self.ci:.2f}\n"
+            f"  reduced form      : {rf}\n"
             f"  Q draws           : {self.n_draws} ({self.n_accepted} accepted, {rate:.1%})\n"
         )
 
@@ -844,14 +866,15 @@ class SignZeroResult:
 
     Arias-Rubio Ramírez-Waggoner (2018) sign + zero restrictions SVAR.
     Always returned (no None case): inspect ``success`` to know whether
-    a draw satisfying every constraint was found.
+    a draw satisfying every constraint was found. ``B0`` is the first
+    admissible draw: one point of the identified set, not an estimate of it.
 
     Attributes
     ----------
     success : bool
         ``True`` iff at least one Haar draw satisfied all constraints.
     B0 : ndarray of shape (n, n) or None
-        Identified impact matrix; ``None`` when ``success=False``.
+        One admissible impact matrix; ``None`` when ``success=False``.
     Q : ndarray of shape (n, n) or None
         Orthogonal rotation, ``B0 = chol(Σ) @ Q``; ``None`` on failure.
     n_draws_used : int
@@ -878,6 +901,8 @@ class SignZeroResult:
                 f"  status            : SUCCESS\n"
                 f"  variables (n)     : {n}\n"
                 f"  draws used        : {self.n_draws_used}\n"
+                f"  note              : B0 is one admissible rotation, not an estimate; other\n"
+                f"                      seeds give others unless the zeros identify the model\n"
             )
         return (
             f"Sign-zero SVAR result\n"

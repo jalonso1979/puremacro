@@ -200,6 +200,9 @@ PAGES = [
     # Portfolio construction (English and Spanish, identical calls).
     "docs/portfolio_and_macro_allocation.md",
     "docs/es/portfolio_and_macro_allocation.md",
+    # The SVAR suite and policy counterfactuals (English and Spanish).
+    "docs/svar_and_policy_counterfactuals.md",
+    "docs/es/svar_and_policy_counterfactuals.md",
 ]
 
 _FENCE = re.compile(r"```python\n(.*?)```", re.S)

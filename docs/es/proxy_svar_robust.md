@@ -109,7 +109,7 @@ proxy_svar_ar_set(
 | Parámetro | Descripción |
 |---|---|
 | `Y` | Arreglo o `DataFrame` `(T, n)` de series endógenas del VAR (solo valores finitos). |
-| `z` | Instrumento externo de longitud `T` o `T - p` (puede incluir `NaN` fuera de la ventana disponible). |
+| `z` | Instrumento externo (puede incluir `NaN` fuera de la ventana disponible). Una Series con fechas se empareja por fecha con un DataFrame `Y` con fechas; en otro caso la longitud debe ser `T` o `T - p`. |
 | `p` | Orden de rezagos del VAR (`p >= 1`). |
 | `horizon` | Horizonte máximo de la FIR `H >= 0` (devuelve `H + 1` horizontes `0..H`). |
 | `target_var` | Índice `k` de la variable respuesta (`0 <= k < n`). |

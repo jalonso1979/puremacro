@@ -708,7 +708,7 @@ def test_irf_and_fevd_beyond_horizon_are_weighted_medians():
     be the weighted median across the accepted draws extended to h."""
     from puremacro.var.irf import irf as compute_irf
 
-    res = _run(CORRECT_RESTRICTIONS, n_draws=1500)  # H = 8
+    res = _run(CORRECT_RESTRICTIONS, n_draws=1500, bayes_draws=False)  # H = 8
     ext = res.irf(20)
     assert ext.shape == (21, N, N)
     np.testing.assert_allclose(ext[:9], res.irf_median, atol=1e-12)
@@ -831,7 +831,10 @@ def test_plot_multi_panel_when_index_is_none():
 
 
 def test_summary_reports_reduced_form_mode():
-    res = _run(CORRECT_RESTRICTIONS, n_draws=500)
+    res = _run(CORRECT_RESTRICTIONS, n_draws=500, bayes_draws=False)
     s = res.summary()
     assert "reduced form      : OLS point estimate" in s
     assert not res.bayes_draws and res.n_unstable_draws == 0
+    res = _run(CORRECT_RESTRICTIONS, n_draws=500)
+    assert res.bayes_draws
+    assert "Normal-Inverse-Wishart posterior draws" in res.summary()

@@ -1,7 +1,7 @@
 """Proxy-SVAR / external-instrument identification (Mertens-Ravn 2013, Stock-Watson 2018).
 
 Bootstrap confidence intervals default to the centered moving-block bootstrap
-(MBB) of Jentsch & Lunsford (2019, AER; 2022, RESTAT), which jointly resamples
+(MBB) of Jentsch & Lunsford (2019, AER; 2022, JBES), which jointly resamples
 blocks of reduced-form VAR residuals and proxy innovations to capture first-stage
 and covariance estimation uncertainty.
 
@@ -18,8 +18,10 @@ from typing import Optional, Callable, Any
 import numpy as np
 from numpy.random import default_rng
 
+from ..bootstrap import _coefficient_bias, _subtract_bias
 from ..estimate import estimate_var
 from ..._linalg import safe_cholesky
+from ._align import align_instrument
 from ._results import ProxySVARResult
 from ...inference.bootstrap import _irf_from_var, _ols_var
 from ...inference.weak_iv import olea_pflueger_f
@@ -103,28 +105,53 @@ def _proxy_impact_factory(instrument_series, shock_target_idx=0):
     return _impact
 
 
-def _mbb_bootstrap_proxy_svar(
+def _resolve_proxy_bootstrap(
+    bootstrap: str, block_size: int | None, T_eff: int
+) -> tuple[str, int]:
+    """Validate the scheme name and block length; return ``(mode, ell)``.
+
+    ``ell`` is the Jentsch & Lunsford rule of thumb ``floor(5.03 * T_eff**0.25)``
+    when ``block_size`` is ``None``, and 1 for the i.i.d. pairs bootstrap.
+    """
+    if not isinstance(bootstrap, str):
+        raise ValueError(f"bootstrap must be one of 'mbb', 'iid', or 'wild'; got {bootstrap!r}")
+    mode = bootstrap.strip().lower()
+    if mode not in ("mbb", "iid", "wild"):
+        raise ValueError(f"bootstrap must be one of 'mbb', 'iid', or 'wild'; got {bootstrap!r}")
+    if block_size is not None:
+        if isinstance(block_size, bool) or not isinstance(block_size, (int, np.integer)):
+            raise ValueError(f"block_size must be an integer when provided; got {block_size!r}")
+        ell = int(block_size)
+        if mode == "iid" and ell != 1:
+            raise ValueError(f"block_size must be None or 1 when bootstrap='iid'; got {block_size}")
+        if not (1 <= ell < T_eff):
+            raise ValueError(f"block_size must satisfy 1 <= block_size < T_eff ({T_eff}); got {block_size}")
+        return mode, ell
+    if mode == "iid":
+        return mode, 1
+    return mode, min(max(1, T_eff - 1), max(1, int(math.floor(5.03 * (T_eff ** 0.25)))))
+
+
+def _mbb_proxy_samples(
     Y_arr: np.ndarray,
     *,
     p: int,
-    horizon: int,
     A_list: list[np.ndarray],
     c: np.ndarray,
     resid: np.ndarray,
     z_eff: np.ndarray,
-    B_point: np.ndarray,
     block_len: int,
     n_boot: int,
-    ci: float,
-    seed: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Centered moving-block bootstrap for proxy-SVAR (Jentsch & Lunsford 2019, 2022).
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Bootstrap samples ``(Y*, z*)`` of the centered moving-block scheme.
 
-    Returns ``(point, lo, hi)`` each of canonical shape ``(horizon + 1, n, n)``.
+    Blocks of ``(u_t, z_t)`` are drawn jointly, so the draws carry the sampling
+    variation of ``Cov(u, z)`` and of ``Sigma`` that identifies the impact
+    column. Shapes are ``(n_boot, T, n)`` and ``(n_boot, T - p)``.
     """
     T, n = Y_arr.shape
     T_eff = resid.shape[0]
-    point = np.transpose(_irf_from_var(A_list, horizon, B_point), (2, 0, 1))
 
     n_blocks_avail = T_eff - block_len + 1
     u_blocks = np.empty((n_blocks_avail, block_len, n), dtype=float)
@@ -149,7 +176,6 @@ def _mbb_bootstrap_proxy_svar(
             elif n_fin == 1:
                 col[fin] = col[fin] - overall_z_mean
 
-    rng = default_rng(seed)
     n_draw_blocks = (T_eff + block_len - 1) // block_len
     blk_idx = rng.integers(0, n_blocks_avail, size=(n_boot, n_draw_blocks))
     E_all = u_blocks[blk_idx].reshape(n_boot, n_draw_blocks * block_len, n)[:, :T_eff, :]
@@ -161,11 +187,53 @@ def _mbb_bootstrap_proxy_svar(
     for t in range(p, T):
         lags_mat = Yb_all[:, t - p : t, :][:, ::-1, :].reshape(n_boot, p * n)
         Yb_all[:, t, :] = lags_mat @ A_stack.T + c + E_all[:, t - p, :]
+    return Yb_all, Z_all
+
+
+def _mbb_bootstrap_proxy_svar(
+    Y_arr: np.ndarray,
+    *,
+    p: int,
+    horizon: int,
+    A_list: list[np.ndarray],
+    c: np.ndarray,
+    resid: np.ndarray,
+    z_eff: np.ndarray,
+    B_point: np.ndarray,
+    block_len: int,
+    n_boot: int,
+    ci: float,
+    seed: int,
+    bias_correct: bool = False,
+    n_pilot: int = 500,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Centered moving-block bootstrap for proxy-SVAR (Jentsch & Lunsford 2019, 2022).
+
+    Returns ``(point, lo, hi)`` each of canonical shape ``(horizon + 1, n, n)``.
+    With ``bias_correct`` the coefficient bias is estimated on ``n_pilot``
+    samples of the same scheme and removed as in Kilian (1998).
+    """
+    point = np.transpose(_irf_from_var(A_list, horizon, B_point), (2, 0, 1))
+    rng = default_rng(seed)
+    bias = None
+    if bias_correct:
+        pilot, _ = _mbb_proxy_samples(
+            Y_arr, p=p, A_list=A_list, c=c, resid=resid, z_eff=z_eff,
+            block_len=block_len, n_boot=n_pilot, rng=rng,
+        )
+        bias = _coefficient_bias(pilot, p, A_list, c)
+        A_list, c = _subtract_bias(A_list, c, *bias)
+    Yb_all, Z_all = _mbb_proxy_samples(
+        Y_arr, p=p, A_list=A_list, c=c, resid=resid, z_eff=z_eff,
+        block_len=block_len, n_boot=n_boot, rng=rng,
+    )
 
     accepted: list[np.ndarray] = []
     for b_idx in range(n_boot):
         try:
-            A_b, _, Sigma_b, resid_b, _ = _ols_var(Yb_all[b_idx], p)
+            A_b, c_b, Sigma_b, resid_b, _ = _ols_var(Yb_all[b_idx], p)
+            if bias is not None:
+                A_b, _ = _subtract_bias(A_b, c_b, *bias)
             B_b = _identify_proxy_impact(Sigma_b, resid_b, Z_all[b_idx])
             irf_b = np.transpose(_irf_from_var(A_b, horizon, B_b), (2, 0, 1))
             accepted.append(irf_b)
@@ -214,6 +282,8 @@ def proxy_svar(
     z: np.ndarray | None = None,
     bootstrap: str = "mbb",
     block_size: int | None = None,
+    bias_correct: bool = False,
+    n_pilot: int = 500,
 ) -> ProxySVARResult:
     """Proxy-SVAR identification via external instrument (Mertens-Ravn 2013).
 
@@ -223,11 +293,18 @@ def proxy_svar(
 
     Parameters
     ----------
-    Y : ndarray, shape (T, n)
+    Y : ndarray or DataFrame, shape (T, n)
         VAR data.
-    instrument_series : ndarray, shape (T,)
-        External instrument / proxy. May contain ``NaN`` on periods where the
-        proxy is unavailable; at least two finite post-lag observations are required.
+    instrument_series : array-like or Series
+        External instrument / proxy. When it is a Series and ``Y`` a DataFrame,
+        both with a DatetimeIndex or PeriodIndex, the two are matched **by
+        date** (by month, quarter or year for those frequencies, by day for
+        daily data and by time stamp for data with several rows per day) and
+        periods without an instrument value count as missing. Without two
+        calendars they are matched by position, and the instrument must have
+        ``T`` values (one per row of ``Y``) or ``T - p`` (one per residual);
+        other lengths raise. ``NaN`` marks periods where the proxy is
+        unavailable; at least two finite post-lag observations are required.
     p : int
         VAR lag order (or pass ``lags=...``).
     horizon : int
@@ -259,7 +336,7 @@ def proxy_svar(
     bootstrap : {"mbb", "iid", "wild"}, default "mbb"
         Bootstrap scheme for confidence bands:
         - ``"mbb"``: Centered moving-block bootstrap of Jentsch & Lunsford
-          (2019, AER; 2022, RESTAT) on joint ``(resid, z)`` pairs.
+          (2019, AER; 2022, JBES) on joint ``(resid, z)`` pairs.
         - ``"iid"``: Centered i.i.d. pairs bootstrap (equivalent to MBB with
           ``block_size=1``).
         - ``"wild"``: Legacy Mertens-Ravn (2013) Rademacher wild bootstrap
@@ -269,6 +346,14 @@ def proxy_svar(
         Block length ``ell`` for ``bootstrap="mbb"`` satisfying
         ``1 <= block_size < T_eff``. When ``None``, uses the Jentsch & Lunsford
         rule-of-thumb ``floor(5.03 * T_eff**0.25)`` clamped to ``[1, T_eff - 1]``.
+    bias_correct : bool, default False
+        Remove the small-sample bias of the autoregressive coefficients from
+        the bootstrap as in Kilian (1998). Percentile bands of persistent
+        series lose coverage beyond the first few horizons without it; the
+        impact response is not affected. Not available with
+        ``bootstrap="wild"``. ``irf_point`` stays the uncorrected estimate.
+    n_pilot : int, default 500
+        Bootstrap draws that estimate the bias; used with ``bias_correct``.
 
     Returns
     -------
@@ -292,11 +377,6 @@ def proxy_svar(
     if not isinstance(ci, (int, float, np.floating)) or isinstance(ci, bool) or not (0.0 < float(ci) < 1.0):
         raise ValueError(f"ci must lie strictly in (0, 1); got {ci!r}")
     ci = float(ci)
-    if not isinstance(bootstrap, str):
-        raise ValueError(f"bootstrap must be one of 'mbb', 'iid', or 'wild'; got {bootstrap!r}")
-    boot_mode = bootstrap.strip().lower()
-    if boot_mode not in ("mbb", "iid", "wild"):
-        raise ValueError(f"bootstrap must be one of 'mbb', 'iid', or 'wild'; got {bootstrap!r}")
     if sign is not None:
         if isinstance(sign, bool) or not np.isfinite(float(sign)) or float(sign) == 0.0:
             raise ValueError(f"sign must be a finite non-zero float when provided; got {sign!r}")
@@ -311,35 +391,18 @@ def proxy_svar(
     if not (0 <= sign_var < n):
         raise ValueError(f"sign_var={sign_var} out of bounds for n={n} variables")
 
-    z_raw = np.asarray(instrument_series, dtype=float)
-    if z_raw.ndim == 2 and z_raw.shape[1] == 1:
-        z_raw = z_raw[:, 0]
-    elif z_raw.ndim != 1:
-        raise ValueError(f"instrument_series must be 1-D (or (T, 1)); got shape {z_raw.shape}")
-    if z_raw.shape[0] < T_eff:
-        raise ValueError(
-            f"instrument_series length ({z_raw.shape[0]}) is shorter than effective VAR sample T_eff={T_eff}."
-        )
-    z_eff = z_raw[-T_eff:]
+    z_eff = align_instrument(instrument_series, Y, p=p, caller="proxy_svar")
     if np.isinf(z_eff).any():
         raise ValueError("instrument_series contains +/-inf values.")
     valid_z = np.isfinite(z_eff)
     if int(valid_z.sum()) < 2:
         raise ValueError("instrument_series must have at least 2 finite observations in the effective VAR sample.")
 
-    if block_size is not None:
-        if isinstance(block_size, bool) or not isinstance(block_size, (int, np.integer)):
-            raise ValueError(f"block_size must be an integer when provided; got {block_size!r}")
-        ell = int(block_size)
-        if boot_mode == "iid" and ell != 1:
-            raise ValueError(f"block_size must be None or 1 when bootstrap='iid'; got {block_size}")
-        if not (1 <= ell < T_eff):
-            raise ValueError(f"block_size must satisfy 1 <= block_size < T_eff ({T_eff}); got {block_size}")
-    else:
-        if boot_mode == "iid":
-            ell = 1
-        else:
-            ell = min(max(1, T_eff - 1), max(1, int(math.floor(5.03 * (T_eff ** 0.25)))))
+    boot_mode, ell = _resolve_proxy_bootstrap(bootstrap, block_size, T_eff)
+    if bias_correct and boot_mode == "wild":
+        raise ValueError("bias_correct=True needs bootstrap='mbb' or 'iid'; the wild scheme has none.")
+    if int(n_pilot) < 1:
+        raise ValueError(f"n_pilot must be >= 1; got {n_pilot}")
 
     # Olea-Pflueger effective F of the residual of variable shock_target_idx
     # regressed on the proxy (the first stage). It only feeds first_stage_F.
@@ -361,13 +424,15 @@ def proxy_svar(
             n_boot=n_boot,
             ci=ci,
             seed=seed,
+            bias_correct=bias_correct,
+            n_pilot=int(n_pilot),
         )
     else:
         warnings.warn(
             "proxy_svar(..., bootstrap='wild'): Rademacher wild bootstrap is "
             "inconsistent for proxy-SVAR confidence intervals because w_t^2 = 1 "
             "leaves sample Cov(u*, z*) and Sigma* invariant up to O_p(T^-1) "
-            "(Jentsch & Lunsford 2019, AER; 2022, RESTAT). Use bootstrap='mbb' "
+            "(Jentsch & Lunsford 2019, AER; 2022, JBES). Use bootstrap='mbb' "
             "(the default) for asymptotically valid inference.",
             UserWarning,
             stacklevel=2,
@@ -406,4 +471,6 @@ def proxy_svar(
         first_stage_F=float(f_eff),
         n_boot=n_boot,
         ci=ci,
+        n_proxy_obs=int(valid_z.sum()),
+        bias_correct=bool(bias_correct),
     )

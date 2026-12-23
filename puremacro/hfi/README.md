@@ -37,9 +37,10 @@ z = aggregate_to_period(surprise, announce_dates, freq="M")
 # 4) Proxy-SVAR with Olea-Pflueger first-stage F and bootstrap bands.
 #    policy_idx is the column of Y_macro holding the policy rate: the F is
 #    computed on its residual, and sign=+1 makes the shock raise it.
-#    Y_macro's rows must line up with z's months.
+#    Y_macro is a DataFrame with a DatetimeIndex or PeriodIndex: proxy_svar
+#    matches it to z by month. z.values would drop the dates.
 res = proxy_svar(Y_macro, p=2, horizon=24,
-                 instrument_series=z.values, n_boot=500, seed=0,
+                 instrument_series=z, n_boot=500, seed=0,
                  shock_target_idx=policy_idx, sign_var=policy_idx, sign=+1.0)
 print(res.summary())
 

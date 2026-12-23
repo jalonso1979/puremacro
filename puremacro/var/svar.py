@@ -11,14 +11,15 @@ Result-Object Presentation Standard 2.0+:
   identification via higher-moment co-skewness and co-kurtosis GMM or FastICA.
 - :func:`svar_proxy`: Mertens & Ravn (2013) / Stock & Watson (2018) external
   instrument (Proxy-SVAR) identification with Olea-Pflueger effective F,
-  wild bootstrap bands, and weak-IV Anderson-Rubin impact confidence sets.
+  moving-block bootstrap bands (Jentsch & Lunsford 2019), and weak-IV
+  Anderson-Rubin impact confidence sets.
 - :func:`svar_sign_narrative`: Rubio-Ramírez, Waggoner & Zha (2010) Haar-QR
   sign restrictions combined with Antolín-Díaz & Rubio-Ramírez (2018) narrative
-  restrictions and Giacomini & Kitagawa (2021, *Econometrica*) prior-robust
-  identified-set bounds.
+  restrictions, with posterior bands and the identified set at the OLS estimate.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -31,6 +32,18 @@ from scipy.stats import chi2
 from puremacro._linalg import safe_cholesky
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 from puremacro.var.estimate import estimate_var
+from puremacro.var.identify._align import align_instrument
+from puremacro.var.identify._niw import (
+    draw_niw,
+    niw_posterior,
+    posterior_stream,
+    split_coefficients,
+)
+from puremacro.var.identify.proxy import (
+    _BOOT_FAIL_WARN_THRESHOLD,
+    _mbb_proxy_samples,
+    _resolve_proxy_bootstrap,
+)
 from puremacro.var.irf import fevd as compute_fevd
 from puremacro.var.irf import irf as compute_irf
 
@@ -73,15 +86,22 @@ class SVARResult:
     var_names : tuple of str
         Names of the ``n`` endogenous variables.
     ci_lower : np.ndarray or None
-        Lower pointwise confidence/credible band of shape ``(horizon + 1, n, n)``.
+        Lower pointwise confidence/credible band of shape ``(horizon + 1, n, n)``;
+        ``None`` when the method computed no band.
     ci_upper : np.ndarray or None
-        Upper pointwise confidence/credible band of shape ``(horizon + 1, n, n)``.
+        Upper pointwise confidence/credible band of shape ``(horizon + 1, n, n)``;
+        ``None`` when the method computed no band.
     gk_lower : np.ndarray or None
-        Giacomini & Kitagawa (2021) prior-robust identified-set lower bound of
-        shape ``(horizon + 1, n, n)``.
+        Lower end of the identified set at the OLS estimate, shape
+        ``(horizon + 1, n, n)``: the smallest response over the rotations that
+        :func:`svar_sign_narrative` accepted with the reduced form held at OLS.
+        It does not depend on the prior over rotations, but it contains no
+        estimation uncertainty and is not the robust credible region of
+        Giacomini & Kitagawa (2021), which
+        :func:`puremacro.var.identify.sign_robust.gk_robust_bands_from_gibbs`
+        computes.
     gk_upper : np.ndarray or None
-        Giacomini & Kitagawa (2021) prior-robust identified-set upper bound of
-        shape ``(horizon + 1, n, n)``.
+        Upper end of the same set.
     diagnostics : dict
         Identification-specific test statistics and diagnostics.
     metadata : dict
@@ -200,7 +220,7 @@ class SVARResult:
                         self.gk_upper[:, i, j],
                         color="#ff7f0e",
                         alpha=0.20,
-                        label="GK bounds",
+                        label="Identified set (OLS)",
                     )
                 if self.ci_lower is not None and self.ci_upper is not None:
                     panel.fill_between(
@@ -351,6 +371,10 @@ def svar_heteroskedastic(
     Returns
     -------
     SVARResult
+        **Point estimates only**: ``ci_lower`` and ``ci_upper`` are ``None``,
+        so its summary, tables and plot carry no measure of uncertainty.
+        :func:`puremacro.var.identify.hetero.rigobon_svar` estimates the same
+        two-regime model with a moving-block bootstrap band.
     """
     if horizon < 0:
         raise ValueError(f"horizon must be >= 0; got {horizon}.")
@@ -607,6 +631,7 @@ def svar_non_gaussian(
     Returns
     -------
     SVARResult
+        **Point estimates only**: ``ci_lower`` and ``ci_upper`` are ``None``.
     """
     method_clean = method.lower().strip()
     if method_clean not in {"gmm", "fastica"}:
@@ -754,9 +779,33 @@ def _estimate_proxy_column(
     return B0, b_col_scaled, gamma * float(scale)
 
 
+def _wild_proxy_samples(
+    Y_arr: np.ndarray,
+    *,
+    p: int,
+    A_list: list[np.ndarray],
+    c: np.ndarray,
+    resid: np.ndarray,
+    z_eff: np.ndarray,
+    n_boot: int,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Rademacher samples ``(Y*, z*)`` with one weight per date for both ``u`` and ``z``."""
+    T, n = Y_arr.shape
+    T_eff = resid.shape[0]
+    w = rng.choice(np.array([-1.0, 1.0]), size=(n_boot, T_eff))
+    A_stack = np.hstack(A_list)
+    Y_boot = np.empty((n_boot, T, n), dtype=float)
+    Y_boot[:, :p, :] = Y_arr[:p]
+    for t in range(p, T):
+        lags = Y_boot[:, t - p : t, :][:, ::-1, :].reshape(n_boot, p * n)
+        Y_boot[:, t, :] = lags @ A_stack.T + c + resid[t - p] * w[:, t - p, None]
+    return Y_boot, z_eff * w
+
+
 def svar_proxy(
     Y: np.ndarray | pd.DataFrame,
-    z: Sequence[float] | np.ndarray,
+    z: Sequence[float] | np.ndarray | pd.Series,
     p: int = 4,
     *,
     shocked_var: int = 0,
@@ -766,6 +815,8 @@ def svar_proxy(
     alpha: float = 0.10,
     seed: int = 42,
     var_names: Sequence[str] | None = None,
+    bootstrap: str = "mbb",
+    block_size: int | None = None,
 ) -> SVARResult:
     """Identify an SVAR column using an external instrument (Mertens & Ravn 2013; Stock & Watson 2018).
 
@@ -773,29 +824,61 @@ def svar_proxy(
     ----------
     Y : np.ndarray or pd.DataFrame of shape (T, n)
         Endogenous time-series data.
-    z : Sequence[float] or np.ndarray
-        External proxy / instrument series of length ``T`` or ``T - p``. May contain
-        ``NaN`` values for periods outside the proxy availability window.
+    z : Sequence[float], np.ndarray or pd.Series
+        External proxy / instrument series. A Series and a DataFrame ``Y`` that
+        both carry a DatetimeIndex or PeriodIndex are matched by date; otherwise
+        ``z`` needs length ``T`` or ``T - p`` and is matched by position. May
+        contain ``NaN`` values for periods outside the proxy availability window.
     p : int, default 4
         VAR lag order.
     shocked_var : int, default 0
         Index of the instrumented endogenous variable.
     scale : float, default 1.0
-        Scale factor applied to the identified structural shock.
+        Size of the reported shock in standard deviations, non-zero. It scales
+        the responses, the bands and the shocked column of ``B0``; ``fevd`` does
+        not depend on it.
     horizon : int, default 20
         Maximum IRF and FEVD horizon.
     n_boot : int, default 200
-        Number of Rademacher wild bootstrap replications.
+        Number of bootstrap replications; 0 returns no bands.
     alpha : float, default 0.10
         Significance level for ``1 - alpha`` bootstrap bands and Anderson-Rubin sets.
     seed : int, default 42
         Random seed for bootstrap inference.
     var_names : Sequence[str], optional
         Variable names.
+    bootstrap : {"mbb", "iid", "wild"}, default "mbb"
+        Resampling scheme for ``ci_lower`` and ``ci_upper``, with the same
+        meaning as in :func:`puremacro.var.identify.proxy.proxy_svar`:
+
+        - ``"mbb"``: centered moving-block bootstrap of Jentsch & Lunsford
+          (2019, 2022), which draws blocks of ``(u_t, z_t)`` jointly.
+        - ``"iid"``: the same scheme with blocks of length one.
+        - ``"wild"``: Rademacher weights on the residuals and the proxy. It
+          warns, because the squared weights equal one: ``Cov(u, z)`` and
+          ``Sigma`` barely move across draws and the impact band collapses.
+    block_size : int, optional
+        Block length for ``bootstrap="mbb"``, ``1 <= block_size < T - p``.
+        ``None`` uses ``floor(5.03 * (T - p)**0.25)``.
 
     Returns
     -------
     SVARResult
+        ``ci_lower`` and ``ci_upper`` are pointwise ``1 - alpha`` percentile
+        bands, or ``None`` when ``n_boot=0``. Only column ``shocked_var`` is
+        identified; the other columns complete ``B0`` and have no structural
+        reading. With a weak instrument use ``diagnostics["ar_ci_lower"]`` and
+        ``diagnostics["ar_ci_upper"]`` at impact, or
+        :func:`puremacro.var.identify.proxy_robust.proxy_svar_ar_set`.
+
+    References
+    ----------
+    Jentsch, C. and Lunsford, K.G. (2019). The dynamic effects of personal and
+        corporate income tax changes in the United States: comment. American
+        Economic Review 109(7), 2655-2678.
+    Jentsch, C. and Lunsford, K.G. (2022). Asymptotically valid bootstrap
+        inference for proxy SVARs. Journal of Business & Economic Statistics
+        40(4), 1876-1891.
     """
     if horizon < 0:
         raise ValueError(f"horizon must be >= 0; got {horizon}.")
@@ -807,16 +890,11 @@ def svar_proxy(
     T_eff = resid.shape[0]
     if not (0 <= shocked_var < n):
         raise ValueError(f"shocked_var must be in [0, {n - 1}]; got {shocked_var}.")
+    if not np.isfinite(scale) or scale == 0.0:
+        raise ValueError(f"scale must be finite and non-zero; got {scale}.")
 
-    z_arr = np.asarray(z, dtype=float).ravel()
-    if len(z_arr) == T:
-        z_aligned = z_arr[p:]
-    elif len(z_arr) == T_eff:
-        z_aligned = z_arr
-    else:
-        raise ValueError(
-            f"svar_proxy: instrument z length ({len(z_arr)}) must match T ({T}) or T - p ({T_eff})."
-        )
+    z_aligned = align_instrument(z, Y, p=p, caller="svar_proxy")
+    boot_mode, block_len = _resolve_proxy_bootstrap(bootstrap, block_size, T_eff)
 
     valid_mask = np.isfinite(z_aligned)
     T_z = int(np.sum(valid_mask))
@@ -870,53 +948,80 @@ def svar_proxy(
             ar_rel_upper[j] = np.inf
 
     shock_scale = float(b_col_scaled[shocked_var])
-    ar_ci_lower = ar_rel_lower * shock_scale
-    ar_ci_upper = ar_rel_upper * shock_scale
+    # A negative `scale` swaps the two ends of each interval.
+    ar_ends = np.stack([ar_rel_lower * shock_scale, ar_rel_upper * shock_scale])
+    ar_ci_lower, ar_ci_upper = ar_ends.min(axis=0), ar_ends.max(axis=0)
 
     irf_arr = compute_irf(A_list, B0, horizon=horizon)
-    fevd_arr = compute_fevd(A_list, B0, horizon=horizon)
+    # Variance shares belong to one-standard-deviation shocks: `scale` changes
+    # the size of the reported response, not how much variance the shock explains.
+    B0_1sd = B0.copy()
+    B0_1sd[:, shocked_var] = b_col_scaled / float(scale)
+    fevd_arr = compute_fevd(A_list, B0_1sd, horizon=horizon)
     shocks = _compute_structural_shocks(resid, B0)
 
-    # Wild bootstrap confidence bands (Mertens & Ravn 2013 Rademacher multiplier)
     ci_lower: np.ndarray | None = None
     ci_upper: np.ndarray | None = None
+    n_fail = 0
     if n_boot > 0:
         rng = np.random.default_rng(seed)
+        if boot_mode == "wild":
+            warnings.warn(
+                "svar_proxy(..., bootstrap='wild'): the Rademacher wild bootstrap "
+                "is inconsistent for proxy-SVAR confidence intervals. The squared "
+                "weights equal one, so Cov(u, z) and Sigma barely vary across draws "
+                "and the band is far too narrow at short horizons (Jentsch & "
+                "Lunsford 2019). Use bootstrap='mbb' (the default).",
+                UserWarning,
+                stacklevel=2,
+            )
+            Y_boot, z_boot = _wild_proxy_samples(
+                Y_arr, p=p, A_list=A_list, c=c_vec, resid=resid, z_eff=z_aligned,
+                n_boot=n_boot, rng=rng,
+            )
+        else:
+            Y_boot, z_boot = _mbb_proxy_samples(
+                Y_arr, p=p, A_list=A_list, c=c_vec, resid=resid, z_eff=z_aligned,
+                block_len=block_len, n_boot=n_boot, rng=rng,
+            )
         boot_irfs: list[np.ndarray] = []
-        for _ in range(n_boot):
-            w = rng.choice(np.array([-1.0, 1.0]), size=T_eff)
-            u_star = resid * w[:, None]
-            z_star = z_aligned * w
-
-            Y_star = np.zeros_like(Y_arr)
-            Y_star[:p] = Y_arr[:p]
-            for t in range(p, T):
-                y_t = c_vec.copy()
-                for l_idx in range(p):
-                    y_t = y_t + A_list[l_idx] @ Y_star[t - 1 - l_idx]
-                Y_star[t] = y_t + u_star[t - p]
-
+        for b_idx in range(n_boot):
+            z_b = z_boot[b_idx]
+            keep = np.isfinite(z_b)
             try:
-                est_b = estimate_var(Y_star, p=p)
+                est_b = estimate_var(Y_boot[b_idx], p=p)
                 u_b = np.asarray(est_b.resid, dtype=float)
-                Sigma_ub = (u_b.T @ u_b) / T_eff
+                # Column `shocked_var` has a fixed sign by construction (the
+                # shocked variable moves by `scale` times a positive number),
+                # so the draws need no sign matching.
                 B0_b, _, _ = _estimate_proxy_column(
-                    u_b[valid_mask],
-                    z_star[valid_mask],
-                    Sigma_ub,
+                    u_b[keep],
+                    z_b[keep],
+                    (u_b.T @ u_b) / T_eff,
                     shocked_var=shocked_var,
                     scale=scale,
                 )
-                if np.sign(B0_b[shocked_var, shocked_var]) != np.sign(B0[shocked_var, shocked_var]):
-                    B0_b[:, shocked_var] *= -1.0
-                boot_irfs.append(compute_irf(list(est_b.A_list), B0_b, horizon=horizon))
-            except Exception:
+            except np.linalg.LinAlgError:
+                n_fail += 1
                 continue
+            boot_irfs.append(compute_irf(list(est_b.A_list), B0_b, horizon=horizon))
 
-        if boot_irfs:
-            stack = np.stack(boot_irfs, axis=0)
-            ci_lower = np.quantile(stack, alpha / 2.0, axis=0)
-            ci_upper = np.quantile(stack, 1.0 - alpha / 2.0, axis=0)
+        if not boot_irfs:
+            raise np.linalg.LinAlgError(
+                f"svar_proxy: all {n_boot} bootstrap draws failed identification. "
+                "Likely causes: a proxy with too few observations, or a singular "
+                "reduced-form covariance. Pass n_boot=0 to skip the bands."
+            )
+        if n_fail / n_boot > _BOOT_FAIL_WARN_THRESHOLD:
+            warnings.warn(
+                f"svar_proxy: {n_fail}/{n_boot} bootstrap draws failed "
+                "identification and were dropped; the bands may be unreliable.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        stack = np.stack(boot_irfs, axis=0)
+        ci_lower = np.quantile(stack, alpha / 2.0, axis=0)
+        ci_upper = np.quantile(stack, 1.0 - alpha / 2.0, axis=0)
 
     diagnostics: dict[str, Any] = {
         "mop_f": float(mop_f),
@@ -939,6 +1044,9 @@ def svar_proxy(
         "shocked_var": shocked_var,
         "scale": scale,
         "n_boot": n_boot,
+        "n_boot_failed": n_fail,
+        "bootstrap": boot_mode,
+        "block_size": block_len if boot_mode == "mbb" else None,
         "alpha": alpha,
         "seed": seed,
     }
@@ -960,7 +1068,7 @@ def svar_proxy(
 
 
 # ---------------------------------------------------------------------------
-# 4. Sign + Narrative Restrictions with Giacomini-Kitagawa (2021) Bounds
+# 4. Sign + Narrative Restrictions
 # ---------------------------------------------------------------------------
 
 
@@ -1056,6 +1164,27 @@ def _check_narrative_restrictions(
     return True
 
 
+def _orient_columns(
+    Q: np.ndarray,
+    Phi: np.ndarray,
+    restr_by_shock: dict[int, list[tuple[int, int, int]]],
+) -> np.ndarray:
+    """Flip whole columns of ``Q`` so each shock meets its first sign restriction.
+
+    A shock without restrictions is oriented to raise its own variable on impact.
+    ``Phi`` holds the orthogonalized responses at horizons ``0 .. h_max``.
+    """
+    n = Q.shape[0]
+    for j in range(n):
+        if restr_by_shock[j]:
+            v0, h0, s0 = restr_by_shock[j][0]
+            if np.sign(float(Phi[h0, v0, :] @ Q[:, j])) != s0:
+                Q[:, j] = -Q[:, j]
+        elif float(Phi[0, j, :] @ Q[:, j]) < 0.0:
+            Q[:, j] = -Q[:, j]
+    return Q
+
+
 def svar_sign_narrative(
     Y: np.ndarray | pd.DataFrame,
     p: int = 4,
@@ -1068,13 +1197,15 @@ def svar_sign_narrative(
     alpha: float = 0.16,
     seed: int = 42,
     var_names: Sequence[str] | None = None,
+    bayes_draws: bool = True,
 ) -> SVARResult:
-    """Identify an SVAR via Haar-QR sign & narrative restrictions with GK (2021) bounds.
+    """Identify an SVAR with sign and narrative restrictions.
 
-    Combines Rubio-Ramírez, Waggoner & Zha (2010) sign restrictions and
-    Antolín-Díaz & Rubio-Ramírez (2018) narrative sign / historical decomposition
-    restrictions, and reports Giacomini & Kitagawa (2021, *Econometrica*)
-    prior-robust identified-set bounds ``gk_lower`` and ``gk_upper``.
+    Combines Rubio-Ramírez, Waggoner & Zha (2010) sign restrictions with
+    Antolín-Díaz & Rubio-Ramírez (2018) narrative restrictions on the sign of a
+    shock or on its contribution at a date. Accepted draws have equal weight;
+    :func:`puremacro.var.identify.narrative_sign.narrative_sign_svar` applies
+    the importance weights of the 2018 paper.
 
     Parameters
     ----------
@@ -1092,96 +1223,133 @@ def svar_sign_narrative(
     horizon : int, default 20
         Maximum IRF and FEVD horizon.
     n_draws : int, default 500
-        Target number of accepted orthogonal rotations ``Q``.
+        Target number of accepted draws.
     max_trials : int, default 20000
-        Maximum number of Haar-QR rotation proposals.
+        Maximum number of proposals.
     alpha : float, default 0.16
-        Tail probability for pointwise percentile bands ``ci_lower`` and ``ci_upper``
-        (default 0.16 gives 68% bands).
+        Probability left in each tail of the pointwise band, in ``(0, 0.5)``:
+        ``ci_lower`` and ``ci_upper`` are the ``alpha`` and ``1 - alpha``
+        quantiles. The default gives the 16th and 84th percentiles, a 68% band;
+        ``alpha=0.05`` gives a 90% band. (:func:`svar_proxy` defines ``alpha``
+        as the total probability outside the band.)
     seed : int, default 42
-        Random seed for Haar rotation sampling.
+        Random seed.
     var_names : Sequence[str], optional
         Variable names.
+    bayes_draws : bool, default True
+        ``True`` draws the reduced form from its conjugate
+        Normal-inverse-Wishart posterior (diffuse prior, not truncated to
+        stable VARs) before each rotation, so ``ci_lower``/``ci_upper`` is a
+        posterior credible band. ``False`` rotates the OLS estimate only: the
+        band then describes the uniform prior on rotations inside the estimated
+        identified set and contains no estimation uncertainty.
 
     Returns
     -------
     SVARResult
+        ``irf`` is the pointwise median of the accepted draws. ``B0``,
+        ``A_list``, ``Sigma``, ``fevd`` and ``structural_shocks`` belong to one
+        draw, the one closest to that median (Fry & Pagan 2011). With
+        ``bayes_draws=False`` ``A_list`` and ``Sigma`` are the OLS estimates.
+        ``gk_lower`` and ``gk_upper`` are the extreme responses over the
+        accepted rotations of the OLS estimate, in both modes: a plug-in
+        estimate of the identified set, from the inside, with no estimation
+        uncertainty. They are ``None``, with a warning, when no rotation of the
+        OLS estimate is accepted.
     """
     if horizon < 0:
         raise ValueError(f"horizon must be >= 0; got {horizon}.")
-    if not (0.0 < alpha < 1.0):
-        raise ValueError(f"alpha must be in (0, 1); got {alpha}.")
+    if not (0.0 < alpha < 0.5):
+        raise ValueError(
+            f"svar_sign_narrative: alpha is the probability in each tail and must be "
+            f"in (0, 0.5); got {alpha}. alpha=0.16 gives the 16th-84th percentile band."
+        )
     if n_draws < 1 or max_trials < 1:
         raise ValueError("n_draws and max_trials must be >= 1.")
 
-    Y_arr, names, A_list, _, Sigma, resid = _extract_var_inputs(Y, p, var_names)
+    Y_arr, names, A_ols, c_ols, Sigma, resid = _extract_var_inputs(Y, p, var_names)
     T, n = Y_arr.shape
     T_eff = resid.shape[0]
 
     parsed_signs = _parse_sign_restrictions(sign_restrictions, n=n, horizon=horizon)
     narr_list = list(narrative_restrictions) if narrative_restrictions is not None else []
-
-    Sigma_u = (resid.T @ resid) / T_eff
-    L = safe_cholesky(Sigma_u, name="svar_sign_narrative Sigma_u")
-    e_whitened = np.linalg.solve(L, resid.T).T  # (T_eff, n)
-
-    # Precompute Cholesky-orthogonalized IRF basis Phi_L of shape (horizon + 1, n, n)
-    Phi_L = compute_irf(A_list, L, horizon=horizon)
+    h_check = max((h for _, _, h, _ in parsed_signs), default=0)
 
     # Group sign restrictions by shock column j so we can flip individual column signs
     restr_by_shock: dict[int, list[tuple[int, int, int]]] = {j: [] for j in range(n)}
     for v_idx, s_idx, h, s in parsed_signs:
         restr_by_shock[s_idx].append((v_idx, h, s))
 
-    rng = np.random.default_rng(seed)
-    accepted_irfs: list[np.ndarray] = []
-    accepted_B0s: list[np.ndarray] = []
-    trials = 0
-
-    while len(accepted_irfs) < n_draws and trials < max_trials:
-        trials += 1
-        G = rng.standard_normal((n, n))
-        Q, R_mat = np.linalg.qr(G)
-        d = np.diag(R_mat)
-        Q = Q * np.where(d >= 0.0, 1.0, -1.0)[None, :]
-
-        # Try flipping individual column signs using the first restriction on each shock
-        for j in range(n):
-            if restr_by_shock[j]:
-                v0, h0, s0 = restr_by_shock[j][0]
-                resp0 = float(Phi_L[h0, v0, :] @ Q[:, j])
-                if np.sign(resp0) != s0:
-                    Q[:, j] = -Q[:, j]
-            else:
-                if float(L[j, :] @ Q[:, j]) < 0.0:
-                    Q[:, j] = -Q[:, j]
-
-        irf_cand = np.einsum("hij,jk->hik", Phi_L, Q)
-
-        signs_ok = True
+    def _propose(
+        P: np.ndarray,
+        u: np.ndarray,
+        Phi_check: np.ndarray,
+        rng: np.random.Generator,
+    ) -> np.ndarray | None:
+        """Impact matrix of one random rotation of ``P``, or None if it is rejected."""
+        Q, R_mat = np.linalg.qr(rng.standard_normal((n, n)))
+        Q = Q * np.where(np.diag(R_mat) >= 0.0, 1.0, -1.0)[None, :]
+        Q = _orient_columns(Q, Phi_check, restr_by_shock)
         for v_idx, s_idx, h, s in parsed_signs:
-            if np.sign(irf_cand[h, v_idx, s_idx]) != s:
-                signs_ok = False
-                break
-        if not signs_ok:
-            continue
-
-        B0_cand = L @ Q
+            if np.sign(float(Phi_check[h, v_idx, :] @ Q[:, s_idx])) != s:
+                return None
+        B0_cand = P @ Q
         if narr_list:
-            eps_cand = e_whitened @ Q
-            if not _check_narrative_restrictions(narr_list, eps_cand, B0_cand, n=n, p=p):
-                continue
+            eps = np.linalg.solve(B0_cand, u.T).T
+            if not _check_narrative_restrictions(narr_list, eps, B0_cand, n=n, p=p):
+                return None
+        return B0_cand
 
-        accepted_irfs.append(irf_cand)
-        accepted_B0s.append(B0_cand)
+    # Rotations of the OLS estimate. They give the estimated identified set in
+    # both modes, and the whole answer when bayes_draws=False.
+    P_ols = safe_cholesky((resid.T @ resid) / T_eff, name="svar_sign_narrative Sigma_u")
+    Phi_ols = compute_irf(A_ols, P_ols, horizon=h_check)
+    rng = np.random.default_rng(seed)
+    ols_B0s: list[np.ndarray] = []
+    ols_trials = 0
+    while len(ols_B0s) < n_draws and ols_trials < max_trials:
+        ols_trials += 1
+        cand = _propose(P_ols, resid, Phi_ols, rng)
+        if cand is not None:
+            ols_B0s.append(cand)
 
-    if not accepted_irfs:
+    accepted_B0s: list[np.ndarray] = []
+    accepted_coef: list[np.ndarray] = []
+    trials = 0
+    X = np.column_stack(
+        [np.ones(T_eff)] + [Y_arr[p - lag - 1 : T - lag - 1] for lag in range(p)]
+    )
+    if bayes_draws:
+        post = niw_posterior(X, Y_arr[p:], p=p, name="svar_sign_narrative")
+        rng_post = posterior_stream(seed)
+        while len(accepted_B0s) < n_draws and trials < max_trials:
+            coefs, factors = draw_niw(post, min(256, max_trials - trials), rng_post)
+            for coef, P_k in zip(coefs, factors):
+                trials += 1
+                A_k = split_coefficients(coef, p)
+                u_k = Y_arr[p:] - X @ coef if narr_list else resid
+                cand = _propose(P_k, u_k, compute_irf(A_k, P_k, horizon=h_check), rng_post)
+                if cand is not None:
+                    accepted_B0s.append(cand)
+                    accepted_coef.append(coef)
+                    if len(accepted_B0s) == n_draws:
+                        break
+    else:
+        trials = ols_trials
+        accepted_B0s = ols_B0s
+        coef_ols = np.vstack([c_ols[None, :]] + [A.T for A in A_ols])
+        accepted_coef = [coef_ols] * len(ols_B0s)
+
+    if not accepted_B0s:
         raise RuntimeError(
             f"svar_sign_narrative: 0 draws accepted out of {trials} trials. "
             "Relax restrictions or increase max_trials."
         )
 
-    irf_stack = np.stack(accepted_irfs, axis=0)  # (M, H+1, n, n)
+    irf_stack = np.stack([  # (M, H+1, n, n)
+        compute_irf(split_coefficients(coef, p), B, horizon=horizon)
+        for coef, B in zip(accepted_coef, accepted_B0s)
+    ])
     B0_stack = np.stack(accepted_B0s, axis=0)    # (M, n, n)
 
     # Pointwise median and Fry-Pagan (2011) median-target draw
@@ -1192,23 +1360,49 @@ def svar_sign_narrative(
     best_idx = int(np.argmin(dists))
 
     B0_best = B0_stack[best_idx]
-    fevd_arr = compute_fevd(A_list, B0_best, horizon=horizon)
-    shocks = e_whitened @ np.linalg.solve(L, B0_best)
+    coef_best = accepted_coef[best_idx]
+    A_best = split_coefficients(coef_best, p)
+    fevd_arr = compute_fevd(A_best, B0_best, horizon=horizon)
+    shocks = _compute_structural_shocks(Y_arr[p:] - X @ coef_best, B0_best)
 
-    ci_lower = np.quantile(irf_stack, alpha / 2.0, axis=0)
-    ci_upper = np.quantile(irf_stack, 1.0 - alpha / 2.0, axis=0)
-    gk_lower = np.min(irf_stack, axis=0)
-    gk_upper = np.max(irf_stack, axis=0)
+    ci_lower = np.quantile(irf_stack, alpha, axis=0)
+    ci_upper = np.quantile(irf_stack, 1.0 - alpha, axis=0)
+
+    gk_lower: np.ndarray | None = None
+    gk_upper: np.ndarray | None = None
+    if ols_B0s:
+        ols_irfs = np.stack([compute_irf(A_ols, B, horizon=horizon) for B in ols_B0s])
+        gk_lower = np.min(ols_irfs, axis=0)
+        gk_upper = np.max(ols_irfs, axis=0)
+    else:
+        warnings.warn(
+            f"svar_sign_narrative: none of {ols_trials} rotations of the OLS estimate "
+            "satisfies the restrictions, so gk_lower and gk_upper are None. The "
+            "restrictions hold only for parameter values away from the estimate.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     diagnostics: dict[str, Any] = {
-        "n_accepted": len(accepted_irfs),
+        "n_accepted": len(accepted_B0s),
         "n_trials": trials,
-        "acceptance_rate": float(len(accepted_irfs)) / float(trials),
-        "identified_set_mean_width": float(np.mean(gk_upper - gk_lower)),
-        "identified_set_impact_width": gk_upper[0] - gk_lower[0],
+        "acceptance_rate": float(len(accepted_B0s)) / float(trials),
         "accepted_B0_draws": B0_stack,
         "accepted_irf_draws": irf_stack,
+        "accepted_A_draws": np.stack(
+            [np.stack(split_coefficients(coef, p)) for coef in accepted_coef]
+        ),
+        "accepted_c_draws": np.stack([coef[0] for coef in accepted_coef]),
         "median_target_index": best_idx,
+        "identified_set_n_rotations": len(ols_B0s),
+        "identified_set_mean_width": (
+            float(np.mean(gk_upper - gk_lower))
+            if gk_lower is not None and gk_upper is not None else float("nan")
+        ),
+        "identified_set_impact_width": (
+            gk_upper[0] - gk_lower[0]
+            if gk_lower is not None and gk_upper is not None else np.full((n, n), np.nan)
+        ),
     }
     metadata: dict[str, Any] = {
         "T": T,
@@ -1218,12 +1412,15 @@ def svar_sign_narrative(
         "n_draws": n_draws,
         "max_trials": max_trials,
         "alpha": alpha,
+        "band_quantiles": (alpha, 1.0 - alpha),
+        "band_coverage": 1.0 - 2.0 * alpha,
+        "bayes_draws": bool(bayes_draws),
         "seed": seed,
     }
     return SVARResult(
         B0=B0_best,
-        A_list=A_list,
-        Sigma=Sigma,
+        A_list=A_best,
+        Sigma=B0_best @ B0_best.T if bayes_draws else Sigma,
         irf=irf_med,
         fevd=fevd_arr,
         structural_shocks=shocks,

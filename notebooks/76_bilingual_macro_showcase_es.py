@@ -17,7 +17,7 @@
 #
 # Esta demostración ejercita el conjunto de herramientas cuantitativas avanzadas de macroeconomía y macrofinanzas en PureMacro:
 # 1. **Herramientas de política DSGE/HANK**: Diseño de política de Ramsey en el espacio de secuencias, descomposición del bienestar utilitarista vs. redistributivo entre hogares heterogéneos, Estado Estacionario con Riesgo (RSS) y método de iteración temporal no lineal global para el sesgo precautorio del límite inferior cero (ZLB).
-# 2. **Suite de SVAR y contrafactuales**: Identificación por regímenes de volatilidad (heterocedasticidad), GMM no gaussiano de comomentos superiores, proxy SVAR con instrumentos externos y remuestreo bootstrap salvaje (wild bootstrap), restricciones de signo y narrativas con cotas robustas a la distribución a priori de Giacomini y Kitagawa, reglas de política contrafactuales robustas a la crítica de Lucas (McKay y Wolf, 2023), Perturbaciones Óptimas de Política (OPP) de Barnichon y Mesters, dinámica en el símplex de VAR Funcional/Distribucional y Variables Instrumentales Granulares (GIV).
+# 2. **Suite de SVAR y contrafactuales**: Identificación por regímenes de volatilidad (heterocedasticidad), GMM no gaussiano de comomentos superiores, proxy SVAR con instrumentos externos y bandas de bootstrap por bloques móviles, restricciones de signo y narrativas con bandas posteriores y el conjunto identificado en la estimación MCO, reglas de política contrafactuales robustas a la crítica de Lucas (McKay y Wolf, 2023), Perturbaciones Óptimas de Política (OPP) de Barnichon y Mesters, dinámica en el símplex de VAR Funcional/Distribucional y Variables Instrumentales Granulares (GIV).
 # 3. **Flujos de trabajo cuantitativos de carteras**: Contracción de covarianza de Ledoit-Wolf y Teoría de Matrices Aleatorias (RMT) de Marčenko-Pastur, Contribución Igualitaria al Riesgo (Paridad de Riesgo / ERC), Paridad de Riesgo Jerárquica (HRP), frontera eficiente de Markowitz, modelo de Black-Litterman con opiniones de analistas, clasificación macroeconómica en 4 cuadrantes de Bridgewater/Dalio, asignación All-Weather, atribución de rendimientos multifactorial con errores estándar Newey-West HAC, backtesting de rebalanceo trimestral con costes de transacción y simulaciones Monte Carlo de trayectoria patrimonial con Tasa de Retiro Seguro (SWR).
 
 # %% [markdown]
@@ -180,7 +180,7 @@ print(f"Precautionary OBC Grid Points Binding: {int(np.sum(obc_res.binding_mask)
 # %% [markdown]
 # ### 2. SVAR Identification Suite & Semi-Structural Policy Counterfactuals
 #
-# Demostramos la identificación en modelos VAR estructurales mediante regímenes de volatilidad (Rigobon, 2003), GMM no gaussiano (LMS, 2017), variables proxy externas con remuestreo bootstrap (Mertens y Ravn, 2013) y restricciones de signo con cotas de Giacomini-Kitagawa. Posteriormente evaluamos reglas de política contrafactuales robustas a Lucas (McKay y Wolf, 2023), pruebas OPP de Barnichon y Mesters, dinámica de VAR Funcional y Variables Instrumentales Granulares (Gabaix y Koijen, 2024).
+# Demostramos la identificación en modelos VAR estructurales mediante regímenes de volatilidad (Rigobon, 2003), GMM no gaussiano (LMS, 2017), variables proxy externas con bootstrap por bloques móviles (Mertens y Ravn, 2013) y restricciones de signo con una banda posterior y el conjunto identificado en la estimación MCO. Posteriormente evaluamos reglas de política contrafactuales robustas a Lucas (McKay y Wolf, 2023), pruebas OPP de Barnichon y Mesters, dinámica de VAR Funcional y Variables Instrumentales Granulares (Gabaix y Koijen, 2024).
 
 # %%
 rng = np.random.default_rng(42)
@@ -197,11 +197,11 @@ svar_het = svar_heteroskedastic(macro_df, p=1, regime_indicator=T_svar // 2, hor
 # 2. Identification via Non-Gaussian GMM (Lanne, Meitz & Saikkonen, 2017)
 svar_ng = svar_non_gaussian(macro_df, p=1, horizon=12, method="gmm", seed=42)
 
-# 3. External Instrument Proxy-SVAR with Wild Bootstrap (Mertens & Ravn, 2013)
+# 3. External Instrument Proxy-SVAR with Moving-Block Bootstrap (Mertens & Ravn, 2013; Jentsch & Lunsford, 2019)
 z = eps[:, 0] + rng.normal(0, 0.35, size=T_svar)
 svar_pr = svar_proxy(macro_df, z=z, p=1, shocked_var=0, horizon=12, n_boot=50, seed=42)
 
-# 4. Sign Restrictions & Giacomini-Kitagawa Prior-Robust Bounds (Rubio-Ramírez et al., 2010; GK, 2021)
+# 4. Sign Restrictions: Posterior Band & Identified Set at the OLS Estimate (Uhlig, 2005; Rubio-Ramírez et al., 2010)
 sign_restr = {(0, 0, 0): 1, (1, 0, 0): -1}
 svar_sn = svar_sign_narrative(macro_df, p=1, horizon=12, sign_restrictions=sign_restr, n_draws=100, seed=42)
 
@@ -340,7 +340,7 @@ print(f"25-Year Wealth Glidepath: Ruin Prob = {glide_res.prob_ruin:.1%} | 95% Sa
 # Los 4 paneles ilustran los mecanismos teóricos y empíricos centrales:
 # - **Panel 1**: Trayectorias de política monetaria óptima de Ramsey en el espacio de secuencias frente a la inflación base.
 # - **Panel 2**: Sesgo deflacionario precautorio del ZLB bajo riesgo estocástico en comparación con la equivalencia de certidumbre.
-# - **Panel 3**: Trayectoria contrafactual del objetivo bajo la regla de McKay-Wolf y cotas del conjunto identificado de Giacomini-Kitagawa.
+# - **Panel 3**: Trayectoria contrafactual del objetivo bajo la regla de McKay-Wolf y conjunto identificado de una respuesta con restricciones de signo en la estimación MCO.
 # - **Panel 4**: Backtesting con rebalanceo de Paridad de Riesgo: crecimiento del patrimonio acumulado y caídas históricas (drawdowns).
 
 # %%
@@ -367,7 +367,7 @@ axes[0, 1].axhline(0.0, color=_nbstyle.SPINE, lw=0.8, linestyle=":")
 axes[0, 1].set(xlabel=r"Natural Rate Shock $r_t^n$ (%)", ylabel="Inflation (%)", title="2. Precautionary ZLB Bias")
 axes[0, 1].legend(loc="lower right", frameon=True, facecolor=_nbstyle.FONDO, edgecolor=_nbstyle.SPINE)
 
-# Panel 3: McKay-Wolf Policy Counterfactual & Giacomini-Kitagawa Bounds
+# Panel 3: McKay-Wolf Policy Counterfactual & Identified Set at the OLS Estimate
 h_cf = np.arange(H + 1)
 axes[1, 0].plot(h_cf, cf_res.baseline_target, color=col[0], lw=2.0, linestyle=dash[1], label="Baseline Target")
 axes[1, 0].plot(h_cf, cf_res.counterfactual_target, color=col[0], lw=2.4, label="Counterfactual Target")
@@ -377,10 +377,10 @@ axes[1, 0].fill_between(
     svar_sn.gk_upper[:13, 0, 0],
     color=col[2],
     alpha=0.20,
-    label="GK Identified Set",
+    label="Identified Set at OLS",
 )
 axes[1, 0].axhline(0.0, color=_nbstyle.SPINE, lw=0.8, linestyle=":")
-axes[1, 0].set(xlabel="Horizons (Quarters)", ylabel="Response Level", title="3. Counterfactual & GK Identified Set")
+axes[1, 0].set(xlabel="Horizons (Quarters)", ylabel="Response Level", title="3. Counterfactual & Identified Set at OLS")
 axes[1, 0].legend(loc="lower right", frameon=True, facecolor=_nbstyle.FONDO, edgecolor=_nbstyle.SPINE)
 
 # Panel 4: Rebalancing Backtest Cumulative Wealth & Underwater Drawdowns
@@ -441,7 +441,7 @@ record(
     bool(svar_pr.diagnostics["mop_f"] >= 10.0),
 )
 record(
-    "svar_gk_bounds_consistency",
+    "svar_sign_irf_inside_band",
     float(max(np.max(svar_sn.ci_lower - svar_sn.irf), np.max(svar_sn.irf - svar_sn.ci_upper))),
     1e-12,
     True,
@@ -493,7 +493,7 @@ print(f"\nAll {len(scorecard)} macroeconomic showcase workflow checks pass.")
 #
 # 1. **Política óptima de Ramsey**: La autoridad se compromete a mantener el tipo de interés de política elevado inicialmente para estabilizar la inflación de empuje de costes, generando una ganancia positiva de bienestar social y satisfaciendo la condición de primer orden en el espacio de secuencias con precisión de máquina.
 # 2. **Sesgo deflacionario del ZLB**: La política bajo equivalencia de certidumbre subestima el riesgo deflacionario. Ante choques estocásticos, la probabilidad de que el límite inferior se active en el futuro deprime endógenamente las expectativas de inflación.
-# 3. **Regla contrafactual e identificación**: El método de McKay y Wolf (2023) garantiza el cumplimiento estricto de la regla ($\text{RMSE} < 10^{-10}$), mientras que las cotas del conjunto identificado de Giacomini y Kitagawa acotan adecuadamente las estimaciones puntuales y las bandas de confianza.
+# 3. **Regla contrafactual e identificación**: El método de McKay y Wolf (2023) garantiza el cumplimiento estricto de la regla ($\text{RMSE} < 10^{-10}$). El conjunto identificado del panel 3 (`gk_lower`, `gk_upper`) mantiene el VAR fijo en su estimación MCO y no recoge incertidumbre de estimación, por lo que la banda posterior (`ci_lower`, `ci_upper`) puede rebasarlo. Para obtener cotas que incluyan esa incertidumbre y no dependan de la distribución a priori sobre las rotaciones, utilice `gk_robust_bands` (Giacomini y Kitagawa, 2021).
 # 4. **Comportamiento de la cartera**: La Paridad de Riesgo equilibra dinámicamente las contribuciones a la volatilidad entre renta variable, renta fija y activos de cobertura contra la inflación, manteniendo la caída máxima del backtest por debajo del 35% con una probabilidad de ruina del 0% en la trayectoria de 25 años.
 
 # %% [markdown]
@@ -548,7 +548,7 @@ assert np.isclose(res_target_user.expected_return, float(user_target_cagr), atol
 #
 # Esta demostración verifica las propiedades numéricas y teóricas fundamentales de la plataforma PureMacro:
 # - **DSGE / HANK**: Implementa McKay y Wolf (2023), Bhandari et al. (2021), Coeurdacier et al. (2011) y Nakata y Schmidt (2019).
-# - **SVAR y contrafactuales**: Implementa Rigobon (2003), Lanne et al. (2017), Mertens y Ravn (2013), Rubio-Ramírez et al. (2010), Giacomini y Kitagawa (2021), Barnichon y Mesters (2020), Chang et al. (2024) y Gabaix y Koijen (2024).
+# - **SVAR y contrafactuales**: Implementa Rigobon (2003), Lanne et al. (2017), Mertens y Ravn (2013), Rubio-Ramírez et al. (2010), Barnichon y Mesters (2020), Chang et al. (2024) y Gabaix y Koijen (2024).
 # - **Carteras macroeconómicas**: Implementa Ledoit y Wolf (2004), López de Prado (2016), Black y Litterman (1992) y Dalio / Bridgewater (2015).
 #
 # Para derivaciones matemáticas completas, detalles econométricos y documentación de la API, consulte `docs/es/hank_ssj_and_aggregate_risk.md`, `docs/es/svar_and_policy_counterfactuals.md` y `docs/es/portfolio_and_macro_allocation.md`.

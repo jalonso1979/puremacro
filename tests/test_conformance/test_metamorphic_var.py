@@ -815,6 +815,7 @@ class TestSignZeroAndNarrativeAcceptance:
             n_draws=600,
             n_weight_sims=250,
             seed=12,
+            bayes_draws=False,  # every accepted draw then shares A_list and Sigma
         )
         assert res.n_narrative_accepted > 0
         # 1. Covariance reconstruction on median-target B
@@ -881,6 +882,7 @@ class TestSignZeroAndNarrativeAcceptance:
             n_draws=30,
             max_trials=3000,
             seed=7,
+            bayes_draws=False,  # every accepted draw then shares A_list and Sigma
         )
         resid = estimate_var(Y, p=p).resid
         Sigma_u = (resid.T @ resid) / resid.shape[0]

@@ -121,7 +121,7 @@ class Instrument:
 
     def to_proxy_svar(
         self,
-        Y: np.ndarray,
+        Y: np.ndarray | pd.DataFrame,
         *,
         p: int,
         horizon: int,
@@ -133,6 +133,11 @@ class Instrument:
         """Run :func:`puremacro.var.identify.proxy.proxy_svar` with this
         instrument as the external proxy.
 
+        Pass ``Y`` as a DataFrame with a DatetimeIndex or PeriodIndex: the
+        instrument is then matched to it by date and may start earlier or end
+        later than the data. An undated ``Y`` is matched by position, which
+        requires a series of ``T`` or ``T - p`` values and raises otherwise.
+
         Returns
         -------
         :class:`puremacro.var.identify._results.ProxySVARResult`
@@ -140,7 +145,7 @@ class Instrument:
         from ..var.identify.proxy import proxy_svar
         return proxy_svar(
             Y, p=p, horizon=horizon,
-            instrument_series=np.asarray(self.series.values, dtype=float),
+            instrument_series=self.series,
             shock_target_idx=shock_target_idx,
             n_boot=n_boot, ci=ci, seed=seed,
         )
@@ -148,11 +153,14 @@ class Instrument:
     def to_lp_iv(self, df: pd.DataFrame, *, y: str, x: str, **kwargs) -> pd.DataFrame:
         """Run :func:`puremacro.lp.iv.lp_iv` with this instrument as ``z``.
 
-        The instrument series is reindexed onto ``df.index`` and added as
-        a column with a unique name; this column is then passed as ``z=``
-        to ``lp_iv``. Any extra ``kwargs`` are forwarded.
+        The instrument series is matched to ``df.index`` by date (a
+        ``PeriodIndex`` and a ``DatetimeIndex`` of the same frequency agree)
+        and added as a column with a unique name; this column is then passed as
+        ``z=`` to ``lp_iv``. Any extra ``kwargs`` are forwarded. Raises
+        ``ValueError`` when no row of ``df`` has an instrument value.
         """
         from ..lp.iv import lp_iv
+        from ..var.identify._align import align_to_frame
         z_col = "_instrument_z"
         if z_col in df.columns:
             raise ValueError(
@@ -160,7 +168,7 @@ class Instrument:
                 f"for the instrument series in to_lp_iv()."
             )
         df2 = df.copy()
-        df2[z_col] = self.series.reindex(df2.index)
+        df2[z_col] = align_to_frame(self.series, df2, caller="to_lp_iv")
         return lp_iv(df2, y=y, x=x, z=z_col, **kwargs)
 
     def compose(

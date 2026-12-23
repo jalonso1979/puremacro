@@ -112,7 +112,8 @@ def run_mertens_ravn_replication(
     Returns a dict with keys:
 
     - ``irf_point`` : ndarray ``(H+1, n, n)`` from ``proxy_svar``.
-    - ``irf_lower`` / ``irf_upper`` : same shape, wild-bootstrap bands.
+    - ``irf_lower`` / ``irf_upper`` : same shape, 90% moving-block
+      bootstrap bands.
     - ``cd_f`` : Cragg-Donald first-stage F.
     - ``msw_lo`` / ``msw_hi`` : Anderson-Rubin (MSW) band on the scalar
       impact ratio of var1's residual on var0's residual.
@@ -127,7 +128,7 @@ def run_mertens_ravn_replication(
     proxy = proxy_s.values
     p = 2
 
-    # Proxy-SVAR with wild-bootstrap bands.
+    # Proxy-SVAR with moving-block bootstrap bands, the default of proxy_svar.
     res = proxy_svar(
         Y, p=p, horizon=horizon,
         instrument_series=proxy, n_boot=n_boot, ci=0.9, seed=seed,

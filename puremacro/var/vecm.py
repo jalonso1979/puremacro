@@ -146,13 +146,58 @@ def engle_granger(y, x) -> dict:
     }
 
 
+def _reduced_rank_moments(Y, p: int, *, caller: str) -> dict:
+    """Regressors, concentrated residuals and eigenvectors of the VECM of a VAR(p).
+
+    ``dY`` and ``Y_{-1}`` are regressed on ``Z = [1, dY_{-1}, ..., dY_{-(p-1)}]``;
+    the eigenvectors of ``S11^{-1} S10 S00^{-1} S01`` come in descending order.
+    """
+    if isinstance(p, bool) or not isinstance(p, (int, np.integer)) or p < 1:
+        raise ValueError(
+            f"{caller}: p must be an integer >= 1 (lags of the VAR in levels); got {p!r}")
+    Y_arr = np.asarray(Y, dtype=float)
+    if not np.isfinite(Y_arr).all():
+        raise np.linalg.LinAlgError(
+            f"{caller}: Y contains {int((~np.isfinite(Y_arr)).sum())} non-finite value(s). "
+            "Drop or interpolate the missing observations first.")
+    T, n = Y_arr.shape
+    k = int(p) - 1  # number of lagged differences
+    if T <= p + k + 5:
+        raise ValueError(f"need T > p + k + 5; got T={T}, p={p}")
+
+    dY = np.diff(Y_arr, axis=0)                # (T-1, n)
+    target = dY[k:]                            # (T-p, n)
+    level = Y_arr[k:-1]                        # Y_{t-1} for each target row
+    T_eff = target.shape[0]
+    Z = np.column_stack(
+        [np.ones(T_eff)] + [dY[k - j : T - 1 - j] for j in range(1, k + 1)]
+    )                                          # (T-p, 1 + n k)
+
+    def _residualize(M: np.ndarray) -> np.ndarray:
+        return M - Z @ np.linalg.lstsq(Z, M, rcond=None)[0]
+
+    R0 = _residualize(target)
+    R1 = _residualize(level)
+    S00 = R0.T @ R0 / T_eff
+    S01 = R0.T @ R1 / T_eff
+    S11 = R1.T @ R1 / T_eff
+
+    # Generalized eigenvalue problem |λ S11 − S01' S00^{-1} S01| = 0
+    eigvals, eigvecs = np.linalg.eig(np.linalg.solve(S11, S01.T @ np.linalg.solve(S00, S01)))
+    order = np.argsort(-eigvals.real)
+    return {
+        "target": target, "level": level, "Z": Z, "S01": S01, "S11": S11,
+        "eigvals": eigvals[order].real, "eigvecs": eigvecs[:, order].real,
+    }
+
+
 def johansen(Y: pd.DataFrame, p: int = 2) -> dict:
     """Johansen (1988, 1991) trace test for cointegrating rank.
 
     Algorithm:
       1. Build ΔY_t and Y_{t-1}.
-      2. Regress both on lagged ΔY (k = p-1 lags) + constant; collect
-         residuals R0 (from ΔY) and R1 (from Y_{t-1}).
+      2. Regress both on lagged ΔY (k = p-1 lags; none when p = 1) +
+         constant; collect residuals R0 (from ΔY) and R1 (from Y_{t-1}).
       3. Form S_ij = R_i' R_j / T and solve generalized eigenvalue
          problem |λ S_11 − S_01' S_00^{-1} S_01| = 0.
       4. Trace statistic at rank r: −T Σ_{i=r+1}^{n} log(1 − λ_i).
@@ -165,6 +210,14 @@ def johansen(Y: pd.DataFrame, p: int = 2) -> dict:
     5% quantiles for that case: 3.84, 15.49, 29.80, 47.85, 69.82, … for
     ``n − r = 1, 2, 3, 4, 5, …``.
 
+    Parameters
+    ----------
+    Y : array-like, shape (T, n)
+        Data in levels.
+    p : int, default 2
+        Lag order of the VAR **in levels**, ``>= 1``. The regression uses
+        ``p - 1`` lagged differences (statsmodels' ``k_ar_diff``).
+
     Returns
     -------
     dict with keys:
@@ -175,57 +228,11 @@ def johansen(Y: pd.DataFrame, p: int = 2) -> dict:
         alpha       : (n, r̂) loadings
         beta        : (n, r̂) cointegrating vectors
     """
-    Y_arr = np.asarray(Y, dtype=float)
-    T, n = Y_arr.shape
-    if p < 2:
-        p = 2
-    k = p - 1  # number of lagged differences
-    if T <= p + k + 5:
-        raise ValueError(f"need T > p + k + 5; got T={T}, p={p}")
-
-    dY = np.diff(Y_arr, axis=0)  # (T-1, n)
-    Y_lag = Y_arr[:-1]            # (T-1, n)
-
-    # Auxiliary regressors: lagged differences + const
-    aux_rows: list = []
-    targets_dY_list: list = []
-    targets_Ylag_list: list = []
-    for t in range(k, T - 1):
-        row = [1.0]
-        for j in range(1, k + 1):
-            row.extend(dY[t - j])
-        aux_rows.append(row)
-        targets_dY_list.append(dY[t])
-        targets_Ylag_list.append(Y_lag[t])
-    Z = np.array(aux_rows)         # (T_eff, 1 + n*k)
-    targets_dY: np.ndarray = np.array(targets_dY_list)
-    targets_Ylag: np.ndarray = np.array(targets_Ylag_list)
-    T_eff = len(Z)
-
-    # Residuals R0 (from ΔY) and R1 (from Y_lag), regressed on Z
-    # OLS for each column then residuals
-    def _residualize(Y_target):
-        beta_aux, *_ = np.linalg.lstsq(Z, Y_target, rcond=None)
-        return Y_target - Z @ beta_aux
-
-    R0 = _residualize(targets_dY)
-    R1 = _residualize(targets_Ylag)
-
-    S00 = R0.T @ R0 / T_eff
-    S01 = R0.T @ R1 / T_eff
-    S11 = R1.T @ R1 / T_eff
-
-    # Generalized eigenvalue problem: solve |λ S11 − S01' S00^{-1} S01| = 0
-    # Equivalent to standard eigvals of S11^{-1/2} S01' S00^{-1} S01 S11^{-1/2}
-    # We do it via scipy or just direct inversion.
-    A = np.linalg.solve(S11, S01.T @ np.linalg.solve(S00, S01))
-    eigvals, eigvecs = np.linalg.eig(A)
-    # Sort descending by real part
-    order = np.argsort(-eigvals.real)
-    eigvals = eigvals[order].real
-    eigvecs = eigvecs[:, order].real
+    mom = _reduced_rank_moments(Y, p, caller="johansen")
+    S01, S11, eigvecs = mom["S01"], mom["S11"], mom["eigvecs"]
+    T_eff, n = mom["target"].shape
     # Clip to [0, 1) to avoid numerical issues in log(1 - λ)
-    eigvals = np.clip(eigvals, 0.0, 0.999999)
+    eigvals = np.clip(mom["eigvals"], 0.0, 0.999999)
 
     # Trace statistic for each rank hypothesis
     trace_stats = np.array([
@@ -269,61 +276,67 @@ def johansen(Y: pd.DataFrame, p: int = 2) -> dict:
 
 
 def fit_vecm(Y: pd.DataFrame, p: int = 2, r: int = 1) -> dict:
-    """Fit a VECM with cointegrating rank r. Returns α, β, Π = α β'."""
-    out = johansen(Y, p=p)
-    # Override r_hat with user-supplied r
-    eigvals = out["eigenvalues"]
-    Y_arr = np.asarray(Y, dtype=float)
-    T, n = Y_arr.shape
-    k = max(1, p - 1)
-    dY = np.diff(Y_arr, axis=0)
-    Y_lag = Y_arr[:-1]
+    """Maximum-likelihood VECM with cointegrating rank ``r``.
 
-    aux_rows_v: list = []
-    targets_dY_list_v: list = []
-    targets_Ylag_list_v: list = []
-    for t in range(k, T - 1):
-        row = [1.0]
-        for j in range(1, k + 1):
-            row.extend(dY[t - j])
-        aux_rows_v.append(row)
-        targets_dY_list_v.append(dY[t])
-        targets_Ylag_list_v.append(Y_lag[t])
-    Z = np.array(aux_rows_v)
-    targets_dY: np.ndarray = np.array(targets_dY_list_v)
-    targets_Ylag: np.ndarray = np.array(targets_Ylag_list_v)
-    T_eff = len(Z)
+    Estimates, by Johansen's reduced-rank regression,
 
-    def _residualize(Y_target):
-        beta_aux, *_ = np.linalg.lstsq(Z, Y_target, rcond=None)
-        return Y_target - Z @ beta_aux
+        ``dY_t = const + alpha beta' Y_{t-1} + sum_j Gamma_j dY_{t-j} + u_t``,
 
-    R0 = _residualize(targets_dY)
-    R1 = _residualize(targets_Ylag)
-    S00 = R0.T @ R0 / T_eff
-    S01 = R0.T @ R1 / T_eff
-    S11 = R1.T @ R1 / T_eff
+    with ``p - 1`` lagged differences and an unrestricted constant
+    (``deterministic="co"`` in ``statsmodels.tsa.vector_ar.vecm.VECM``).
 
-    A = np.linalg.solve(S11, S01.T @ np.linalg.solve(S00, S01))
-    eigvals, eigvecs = np.linalg.eig(A)
-    order = np.argsort(-eigvals.real)
-    eigvecs = eigvecs[:, order].real
+    Parameters
+    ----------
+    Y : array-like, shape (T, n)
+        Data in levels.
+    p : int, default 2
+        Lag order of the VAR **in levels**, ``>= 1``.
+    r : int, default 1
+        Cointegrating rank, ``0 <= r <= n``. ``r = n`` is the unrestricted VAR.
 
-    beta = eigvecs[:, :r]
-    Sbb = beta.T @ S11 @ beta
-    alpha = S01 @ beta @ np.linalg.inv(Sbb)
+    Returns
+    -------
+    dict with keys:
+        alpha     : (n, r) loadings
+        beta      : (n, r) cointegrating vectors, each of unit length. Only
+                    their span is identified; ``beta @ inv(beta[:r])`` gives the
+                    usual normalization with an identity in the first r rows,
+                    and ``alpha @ beta[:r].T`` the matching loadings.
+        Pi        : (n, n) long-run matrix ``alpha @ beta.T``, of rank r
+        residuals : (T - p, n) residuals of the rank-r model
+        Gamma     : (p - 1, n, n) short-run coefficients, ``Gamma[j - 1]`` on lag j
+        const     : (n,) intercept
+        Sigma     : (n, n) residual covariance ``U'U / (T - p)``
+
+    Notes
+    -----
+    No standard errors are computed.
+    """
+    mom = _reduced_rank_moments(Y, p, caller="fit_vecm")
+    n = mom["target"].shape[1]
+    if isinstance(r, bool) or not isinstance(r, (int, np.integer)) or not 0 <= r <= n:
+        raise ValueError(f"fit_vecm: r must be an integer in [0, {n}]; got {r!r}")
+
+    beta = mom["eigvecs"][:, :r]
+    alpha = mom["S01"] @ beta @ np.linalg.inv(beta.T @ mom["S11"] @ beta)
     Pi = alpha @ beta.T
 
-    # Residuals: ΔY_t − Π Y_{t-1} − Γ Z_t (project ΔY on [Y_lag, Z])
-    full_X = np.column_stack([targets_Ylag, Z])
-    full_coefs, *_ = np.linalg.lstsq(full_X, targets_dY, rcond=None)
-    residuals = targets_dY - full_X @ full_coefs
+    # Given Pi, the constant and the short-run terms are plain least squares.
+    remainder = mom["target"] - mom["level"] @ Pi.T
+    coef = np.linalg.lstsq(mom["Z"], remainder, rcond=None)[0]
+    residuals = remainder - mom["Z"] @ coef
+    Gamma = np.array(
+        [coef[1 + j * n : 1 + (j + 1) * n].T for j in range(int(p) - 1)]
+    ).reshape(int(p) - 1, n, n)
 
     return {
         "alpha": alpha,
         "beta": beta,
         "Pi": Pi,
         "residuals": residuals,
+        "Gamma": Gamma,
+        "const": coef[0],
+        "Sigma": residuals.T @ residuals / residuals.shape[0],
     }
 
 

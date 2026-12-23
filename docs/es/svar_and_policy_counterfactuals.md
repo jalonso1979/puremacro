@@ -11,7 +11,7 @@ modelos estructurales y momentos empíricos:
    - Identificación por regímenes de volatilidad (`svar_heteroskedastic` — Rigobon 2003; Lanne y Lütkepohl 2008)
    - Identificación no gaussiana / momentos superiores (`svar_non_gaussian` — Lanne, Meitz y Saikkonen 2017; Keweloh 2021)
    - Proxy-SVAR con instrumentos externos, estadístico $F$ efectivo de Olea-Pflueger y bandas Anderson-Rubin robustas a instrumentos débiles (`svar_proxy` — Mertens y Ravn 2013; Stock y Watson 2018)
-   - Restricciones de signo y narrativas con cotas robustas a la distribución a priori de Giacomini y Kitagawa (2021) (`svar_sign_narrative`)
+   - Restricciones de signo y narrativas con bandas a posteriori y el conjunto identificado en la estimación por MCO (`svar_sign_narrative` — Rubio-Ramírez, Waggoner y Zha 2010; Antolín-Díaz y Rubio-Ramírez 2018)
 2. **Contrafactuales de Política Semi-Estructurales (`puremacro.lp.counterfactual`)**:
    - Contrafactuales de IRF robustos a la crítica de Lucas (`mckay_wolf_counterfactual` — McKay y Wolf 2023)
    - Perturbaciones Óptimas de Política (`barnichon_mesters_opp` — Barnichon y Mesters 2020, 2023)
@@ -45,15 +45,20 @@ eps[T // 2 :, 0] *= 2.2  # Régimen de alta volatilidad en la segunda mitad
 u = eps @ B0_true.T
 Y = pd.DataFrame(u, columns=["output", "inflation"])
 
-# 1a. Identificación por heterocedasticidad
-het_res = svar_heteroskedastic(Y, regime_split=T // 2, p=1, horizon=12)
+# 1a. Identificación por heterocedasticidad (solo estimaciones puntuales)
+het_res = svar_heteroskedastic(Y, p=1, regime_indicator=T // 2, horizon=12)
 print(het_res.summary())
 
-# 1b. Identificación no gaussiana por momentos superiores
+# 1b. Identificación no gaussiana por momentos superiores (solo estimaciones puntuales)
 ng_res = svar_non_gaussian(Y, p=1, horizon=12, method="gmm")
 print(ng_res.summary())
 
-# 1c. Restricciones de signo y narrativas con cotas Giacomini-Kitagawa (2021)
+# 1c. Instrumento externo: banda bootstrap por bloques y conjunto de Anderson-Rubin en el impacto
+z = pd.Series(eps[:, 0] + rng.standard_normal(T), index=Y.index)
+iv_res = svar_proxy(Y, z, p=1, shocked_var=0, horizon=12, n_boot=200, alpha=0.10)
+print(iv_res.summary())
+
+# 1d. Restricciones de signo: banda a posteriori del 68 % y conjunto identificado en MCO
 sn_res = svar_sign_narrative(
     Y,
     p=1,
@@ -63,6 +68,26 @@ sn_res = svar_sign_narrative(
 )
 print(sn_res.summary())
 ```
+
+**Cuáles incluyen una banda.** `svar_heteroskedastic` y `svar_non_gaussian`
+devuelven estimaciones puntuales: `ci_lower` y `ci_upper` son `None`, y sus
+tablas y gráficos no muestran incertidumbre. Para los regímenes de volatilidad,
+`puremacro.var.identify.hetero` estima el mismo modelo con una banda *bootstrap*
+por bloques móviles:
+
+```python
+from puremacro.var.identify import hetero
+
+regime = np.repeat([0, 1], T // 2)       # una etiqueta 0/1 por fila de Y
+band = hetero(Y.to_numpy(), p=1, regime_indicator=regime, horizon=12, n_boot=200, ci=0.9)
+band.lower[0], band.upper[0]             # banda del 90 % de la matriz de impacto
+```
+
+`svar_proxy` devuelve una banda percentil de nivel `1 - alpha`.
+`svar_sign_narrative` devuelve los cuantiles `alpha` y `1 - alpha` de la
+distribución a posteriori, de modo que su valor por defecto, `alpha=0.16`, es
+una banda del 68 %; `gk_lower` y `gk_upper` acotan las respuestas entre las
+rotaciones de la estimación por MCO y no contienen incertidumbre de estimación.
 
 ---
 
@@ -90,20 +115,17 @@ Theta_y = -0.45 * np.eye(H + 1)
 Theta_i = np.eye(H + 1)
 
 cf = mckay_wolf_counterfactual(
-    baseline_target_irf=base_y,
-    baseline_instrument_irf=base_i,
+    baseline_target=base_y,
+    baseline_instrument=base_i,
     policy_target_irfs=Theta_y,
     policy_instrument_irfs=Theta_i,
     rule_target_weights=1.5,
 )
 print(cf.summary())
 
-opp = barnichon_mesters_opp(
-    baseline_target_irf=base_y,
-    policy_target_irfs=Theta_y,
-    loss_weights=1.0,
-    discount_beta=0.99,
-)
+# Respuesta de la brecha objetivo a una perturbación unitaria de política, con la forma de base_y
+policy_y = -0.45 * (0.60 ** h_grid)
+opp = barnichon_mesters_opp(target_gaps=base_y, policy_irfs=policy_y, beta=0.99)
 print(opp.summary())
 ```
 

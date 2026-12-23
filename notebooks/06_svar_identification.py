@@ -35,7 +35,10 @@
 # - **Sign restrictions** use that for *any* orthogonal $Q$ ($QQ'=I$), $\tilde B = BQ$ also
 #   satisfies $\Sigma_u = \tilde B\tilde B'$. Instead of zeros we keep every rotation whose
 #   impact responses match a sign prior. Many $B$'s qualify, so the shock is
-#   **set-identified** — we report the median and a band across admissible rotations.
+#   **set-identified** — we report the median and a band. The band covers the admissible
+#   rotations and the estimation error of the VAR: each draw takes its own
+#   $(A,\Sigma_u)$ from the posterior, as in Uhlig (2005). `bayes_draws=False` rotates the
+#   OLS estimate only.
 #
 # ### Baseline Parameterization
 #
@@ -46,7 +49,7 @@
 # | $H$ | IRF horizon | Quarters ahead for impulse response propagation | $16$ | Quarters (4 Years) |
 # | $B_{0,\text{true}}$ | Impact matrix | Structural shock contemporaneous transmission matrix | Planted VAR(2) | Elasticity / Impact |
 # | $n_{\text{boot}}$ | Bootstrap iterations | Resampling draws for residual bootstrap CI | $400$ | Integer draws |
-# | $n_{\text{draws}}$ | Haar rotations | Random orthogonal rotation draws for sign set | $600$ | Integer draws |
+# | $n_{\text{draws}}$ | Posterior draws | Draws of the VAR parameters, each with one Haar rotation | $600$ | Integer draws |
 # | $\text{CI}$ | Confidence level | Probability coverage of error bands | $0.90$ | Dimensionless probability |
 #
 # **Intuition.** A recursive ordering is an *economic* assumption about what can move within
@@ -137,9 +140,10 @@ assert np.all(c_point <= c_upper + 1e-9)          # point <= upper everywhere
 # %% [markdown]
 # ## 3. Sign-restriction identification (Rubio-Ramirez-Waggoner-Zha)
 # We impose only the *signs* of the impact response: at `h=0` the monetary
-# shock makes output and prices negative and the rate positive. Each admissible
-# Haar rotation that satisfies the prior is kept; the central tendency is the
-# **median** across draws (not a single point estimate).
+# shock makes output and prices negative and the rate positive. Each draw takes
+# the VAR parameters from their posterior and one Haar rotation, and is kept if it
+# satisfies the prior; the central tendency is the **median** across the draws kept
+# (not a single point estimate).
 
 # %%
 restrictions = {0: [-1, -1, +1]}                  # h=0: output-, prices-, rate+
@@ -173,19 +177,21 @@ assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
 #
 # 1. **Recursive Cholesky ordering (`chol.summary()`)**: With the policy rate ordered last,
 # contemporaneous feedback from monetary policy to output and prices is restricted to zero
-# by construction. The policy rate jumps by +0.40 on impact and drives both output and prices
+# by construction. The policy rate jumps by +0.58 on impact and drives both output and prices
 # down with a smooth, hump-free decay. Because the recursive zeros point-identify the impact
 # matrix $B$, residual bootstrap iterations yield tightly bounded confidence intervals.
 # 2. **Sign restrictions (`sgn.summary()`)**: Imposing only qualitative directions
-# (output $\le 0$, prices $\le 0$, rate $\ge 0$ at $h=0$) accepts ~15–20% of random Haar
-# rotations that satisfy the prior. Because sign restrictions yield set identification rather
+# (output $\le 0$, prices $\le 0$, rate $\ge 0$ at $h=0$) keeps about 20% of the
+# draws. Because sign restrictions yield set identification rather
 # than point identification, there is no single structural impact vector $B$ but rather a set
 # of admissible models.
 # 3. **Hero impulse response bands**: In the hero figure below, normalizing each scheme's
-# policy-rate response to a +1 impact puts both trajectories on the same scale. While the median
-# sign-restricted response closely traces the Cholesky trajectory, the 90% credible bands across
-# admissible rotations are substantially wider — reflecting the honest structural uncertainty
-# that remains when we refuse to assume a zero contemporaneous impact.
+# policy-rate response to a +1 impact puts both trajectories on the same scale. The median
+# sign-restricted response fades sooner than the Cholesky one, and its 90% posterior band is
+# several times wider. That width has two sources: the spread across admissible rotations,
+# which no amount of data removes, and the estimation error of the VAR, which shrinks with
+# the sample. The rotations account for nearly all of it on impact; estimation error is the
+# larger part at long horizons.
 
 # %% [markdown]
 # ### Hero figure — one shock, two identifications
@@ -232,8 +238,8 @@ ax.legend()
 
 # %% [markdown]
 # ### Supporting — all-variable IRFs (sign restrictions)
-# The full set-identified response of every variable to the monetary shock,
-# with 90% bands taken across admissible rotations.
+# The set-identified response of every variable to the monetary shock, with 90%
+# posterior bands (admissible rotations and estimation error).
 
 # %%
 c3 = _nbstyle.palette(3)

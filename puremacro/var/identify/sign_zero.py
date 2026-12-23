@@ -93,6 +93,12 @@ def sign_zero(
     """Search for an orthogonal rotation Q of chol(Σ_u) such that
     B0 = chol(Σ_u) @ Q satisfies all zero and sign restrictions.
 
+    The search stops at the first admissible rotation. Unless the zeros
+    identify the model exactly, that is **one arbitrary point of the identified
+    set, not an estimate**: another ``rng`` returns another ``B0`` that fits the
+    data equally well. For responses and bands over the whole set use
+    :func:`puremacro.var.identify.arrw.sign_zero_arrw`.
+
     Parameters
     ----------
     A_list, Sigma : VAR coefficients and reduced-form residual covariance.
@@ -106,8 +112,10 @@ def sign_zero(
         Impose sign(B0[i, j]) = +1 or -1; zero is not an unrestricted entry.
     n_draws : int
         Nonnegative integer maximum number of Haar draws to try.
-    rng : np.random.Generator
-        Random source.
+    rng : np.random.Generator, optional
+        Random source. ``None`` uses a fixed seed, so repeated calls return the
+        same rotation; that agreement says nothing about identification. Pass
+        generators with different seeds to see how far the set extends.
 
     Returns
     -------

@@ -1348,7 +1348,15 @@ def _extract_irf_series(
         )
         meta = getattr(obj, "metadata", None) or {}
         alpha = meta.get("alpha") if isinstance(meta, Mapping) else None
-        ci_lvl = (1.0 - float(alpha)) if (alpha is not None and bk != "none") else None
+        # `alpha` is a two-sided level for some methods and a single tail for
+        # others, so a result that records its band content takes precedence.
+        coverage = meta.get("band_coverage") if isinstance(meta, Mapping) else None
+        if bk == "none":
+            ci_lvl = None
+        elif coverage is not None:
+            ci_lvl = float(coverage)
+        else:
+            ci_lvl = (1.0 - float(alpha)) if alpha is not None else None
         return [
             _ExtractedSeries(
                 label=key,

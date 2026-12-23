@@ -49,10 +49,17 @@ A_list, c, Sigma, resid, X = fit_var(Y, p=2)     # equivalent
 ```
 
 `lag_select(Y, maxlags=8, ic="bic")` returns an int; `ic` accepts `"aic"`,
-`"hq"` or `"bic"`, and anything else falls through to BIC rather than raising.
-It minimises `log|Σ_p|` plus the usual penalty in the coefficient count `n²p`
-(intercepts excluded), each candidate evaluated on its own effective sample
-`T − p`, and skips any `p` that fails to estimate.
+`"hq"` or `"bic"` and raises on anything else.
+It minimises `log|Σ̂_p|` plus the usual penalty in the coefficient count `n²p`
+(intercepts excluded). `Σ̂_p = U′U/N` is the maximum-likelihood covariance, not
+the degrees-of-freedom-corrected `Sigma` above, and every order is evaluated on
+the same `N = T − maxlags` observations. The result therefore equals the choice
+of `VAR.select_order` in statsmodels over orders `1 … maxlags` (statsmodels also
+considers order 0). Missing values raise; orders the sample cannot estimate are
+dropped with a warning. In a short sample, choose `maxlags` with care: when the
+longest order leaves few residual degrees of freedom, all three criteria pick it
+whatever the true order is. `lag_select` warns when its choice leaves fewer than
+`3n` and names a `maxlags` that does not.
 `companion(A_list)` returns the `(np, np)` companion matrix and
 `is_stable(A_list)` tests `max |eig| < 1.0` on it.
 
@@ -203,16 +210,51 @@ schemes restrict different objects. This is the table to check before typing:
 
 `0` means unrestricted in the sign-matrix APIs. In `sign_zero`'s dictionary,
 omit an entry for no restriction; its values must be `+1` or `-1`.
-`sign_restrictions` draws `n_draws=2000`
-Haar-uniform rotations by default and raises `RuntimeError` if none is
+`sign_restrictions` makes `n_draws=2000`
+draws by default and raises `RuntimeError` if none is
 admissible; `n_accepted / n_draws` is in the `summary()` and is the number to
 look at before believing the bands, since a 1% acceptance rate means the median
 is a median over twenty draws.
+
+**What the band contains.** Each draw of `sign_restrictions` takes a VAR from
+the Normal–inverse-Wishart posterior and one Haar-uniform rotation of it, so
+the band holds estimation uncertainty and the width of the identified set
+(Uhlig 2005; Rubio-Ramírez, Waggoner & Zha 2010). It narrows as the sample
+grows, but only down to the identified set. `bayes_draws=False` holds the VAR
+at its OLS estimate and only rotates it. The result is a set of quantiles
+*within the estimated identified set*, not a confidence or credible band: it is
+about as wide with 80 observations as with 800 and, beyond the first few horizons,
+can be several times narrower than the posterior band.
+
+```python
+from puremacro.var.identify import sign_restrictions
+
+res = sign_restrictions(Y, p=4, horizon=20, restrictions={0: [1, 1, 0]})   # posterior band
+rot = sign_restrictions(Y, p=4, horizon=20, restrictions={0: [1, 1, 0]},
+                        bayes_draws=False)                                 # rotations of the OLS fit
+```
+
+`svar_sign_narrative` in `puremacro.var.svar` has the same switch. Its `alpha`
+is the probability in *each* tail, so the default `alpha=0.16` returns the 16th
+and 84th percentiles, a 68% band. Its `gk_lower` and `gk_upper` are the smallest
+and largest responses over rotations of the OLS estimate: an estimate of the
+identified set, without estimation uncertainty. For bounds that are robust to
+the prior on rotations *and* carry estimation uncertainty use
+`gk_robust_bands` or `gk_robust_bands_from_gibbs`.
 
 `sign_zero` is the odd one out in the whole subpackage: it takes `A_list` and
 `Sigma` rather than `Y`, it returns only `B0` and `Q` (no IRFs), and a failed
 search does not raise — inspect `success`, which is `False` with `B0=None` when
 no draw satisfied everything within `n_draws=1000`.
+
+**`B0` is one point of the identified set, not an estimate.** The search returns
+the first admissible rotation, and with `rng=None` it always starts from the same
+seed, so repeated calls agree although nothing pins the matrix down. Another seed
+gives another `B0` with the same likelihood: with one zero and two signs in a
+three-variable system the impact of the restricted shock can range from about
+zero to almost a full standard deviation. To report results, use `sign_zero_arrw`
+([ARRW sampler](var_arrw.md)), which draws the reduced form and the rotation and
+returns responses with bands.
 
 `sign_zero` orients each column against all its signs together, then checks
 every sign and zero, orthogonality, and covariance before returning success.
@@ -256,9 +298,10 @@ count of zero means the restriction did nothing and a count equal to
 `n_traditional_accepted` means it killed everything. And `ess` is the Kish
 effective sample size of the AD-RR importance weights: when `ess` is far below
 `n_narrative_accepted`, a handful of draws are carrying the bands and the
-percentiles are not describing what they appear to describe. Reduced-form
-parameters are fixed at OLS unless `bayes_draws=True`, which samples them from
-the conjugate Normal-Inverse-Wishart posterior instead.
+percentiles are not describing what they appear to describe. Every draw takes
+its own reduced form from the conjugate Normal-Inverse-Wishart posterior,
+truncated to stable VARs; `bayes_draws=False` fixes it at OLS instead, with the
+meaning described above.
 
 ### Proxy / external instrument
 
@@ -270,8 +313,22 @@ res.first_stage_F        # Olea-Pflueger effective F
 res.B[:, 0]              # the identified impact vector
 ```
 
-The instrument is aligned to the residuals by its **last** `T − p` observations
-(`z[-T_eff:]`) and demeaned. Under the Mertens–Ravn / Stock–Watson assumptions
+**Give both series a calendar.** When `Y` is a DataFrame and the instrument a
+Series, both with a `DatetimeIndex` or `PeriodIndex`, they are matched by date:
+the instrument may start earlier or end later than the data, month-start and
+month-end labels agree, and periods without a value count as missing. Weekly and
+fiscal `PeriodIndex` labels match the time stamps inside each period, daily data
+are matched by day, and data with several rows per day by time stamp. Quarterly
+and annual time stamps are read as calendar quarters and years, so use a
+`PeriodIndex` such as `Q-JAN` for fiscal ones. Without two
+calendars they are matched by position, which is only accepted when the
+instrument has `T` values (one per row) or `T − p` (one per residual); any other
+length raises. An instrument that runs past the end of the data would otherwise
+be paired with the wrong months, and only a collapsed `first_stage_F` would show
+it. `n_proxy_obs` counts the dates used. `Instrument.to_proxy_svar`,
+`svar_proxy` and `proxy_svar_ar_set` follow the same rule.
+
+The matched instrument is demeaned. Under the Mertens–Ravn / Stock–Watson assumptions
 `Π = Cov(u, z)/Var(z)` **is** the impact column up to scale, and the
 normalisation that pins the scale is `b₁′ Σ⁻¹ b₁ = 1`, which follows from
 `Σ = BB′`. So the impact vector is
@@ -310,6 +367,11 @@ joint `(u_t, z_t)` covariance distribution in proxy SVARs. Subsample proxies
 padded with `NaN` on dates where the external instrument is unavailable are
 supported natively: the VAR is estimated on the full `T - p` sample while proxy
 covariance and first-stage diagnostics use the non-missing instrument dates.
+
+`puremacro.var.svar.svar_proxy` identifies the same shock but puts it in column
+`shocked_var` and adds Anderson–Rubin impact sets. It takes the same
+`bootstrap=` and `block_size=` arguments with the same default, `"mbb"`; its
+band level is `alpha` (`alpha=0.10` is a 90% band).
 
 ### Max-share
 
@@ -422,11 +484,11 @@ everywhere — a median over rotation draws is not a point estimate:
 
 | function | class | central | bands | notes |
 |---|---|---|---|---|
-| `cholesky` | `CholeskySVARResult` | `irf_point` | `irf_lower`, `irf_upper` | `n_boot`, `n_fail`, `ci` |
+| `cholesky` | `CholeskySVARResult` | `irf_point` | `irf_lower`, `irf_upper` | `n_boot`, `n_fail`, `ci`, `bias_correct` |
 | `bq` | `BQSVARResult` | `irf_point` | `irf_lower`, `irf_upper` | rows in `cumulate=` are **cumulated** (default: all) |
-| `sign_restrictions` | `SignRestrictionResult` | `irf_median` | `irf_lower`, `irf_upper` | `n_draws`, `n_accepted` |
+| `sign_restrictions` | `SignRestrictionResult` | `irf_median` | `irf_lower`, `irf_upper` | `n_draws`, `n_accepted`, `bayes_draws` |
 | `narrative_sign_svar` | `NarrativeSignSVARResult` | `irf_median` (weighted) | `irf_lower`, `irf_upper` | `weights`, `ess`, `restriction_fail_counts` |
-| `proxy` | `ProxySVARResult` | `irf_point` | `irf_lower`, `irf_upper` | `B`, `first_stage_F` |
+| `proxy` | `ProxySVARResult` | `irf_point` | `irf_lower`, `irf_upper` | `B`, `first_stage_F`, `n_proxy_obs`, `bias_correct` |
 | `hetero` | `HeteroResult` | `irfs` (= `point`) | `lower`, `upper` (or `None`) | `B`, `variance_ratios`, `fevd` |
 | `identify_maxshare` | `MaxShareResult` | `irfs` | `irf_lower`, `irf_upper` (or `None`) | `B`, `q`, `fevd`, `fev_share_at_target` |
 | `magmav_svar` | `MagMavSVARResult` | `irf_point` | `irf_lower`, `irf_upper` | `variance_change_dates`, `k_breaks`, `eu` |
@@ -452,8 +514,8 @@ tells you it happened.
 |---|---|---|
 | `cholesky`, `bq`, `identify_maxshare` | recursive residual | **dropped**; warns above 5%; raises if all fail |
 | `magmav_svar` | regime-preserving residual | dropped; warns above 5%; NaN bands if all fail |
-| `proxy` | Rademacher wild (residuals *and* proxy re-signed together) | dropped; warning above 5% failures; `n_fail` reported |
-| `hetero` | moving block | replaced by the point IRF, silently |
+| `proxy`, `svar_proxy` | moving block of `(u, z)` pairs | **dropped**; warns above 5%; raises if all fail |
+| `hetero` | moving block, regime label travels with its residual | **dropped**; warns above 5%; raises if all fail |
 | `favar` | recursive residual | replaced by the point IRF, silently |
 | `gk_robust_bands` | recursive residual | NaN row, excluded by `nanpercentile` |
 | `bootstrap_bands` | your choice | NaN draw, excluded by `nanpercentile` |
@@ -486,17 +548,19 @@ out["point"], out["lower"], out["upper"], out["draws"]
 
 `identify_fn(A_list, Sigma, **id_kwargs) -> B0`. `method` is `"recursive"`,
 `"wild"` (Rademacher) or `"block"` (block length `round(T^(1/3))`).
-`bias_correct=True` runs the Kilian (1998) pilot stage — `n_pilot=100` draws to
-estimate the finite-sample bias of the coefficients, subtracted and then shrunk
-in steps of 0.01 until the corrected companion has `max |eig| < 0.999`.
+`bias_correct=True` computes the bias-corrected interval of Kilian (1998):
+`n_pilot=100` draws estimate the finite-sample bias of the coefficients, which
+is subtracted from the estimate that generates the bootstrap samples and from
+the estimate on each of them. A correction that would push a root to the unit
+circle is scaled down until it does not.
 
 Two things about this function differ from the rest of the page and will bite:
 
 - **It takes `alpha`, not `ci`.** `alpha=0.10` is a 90% band. Everything else in
   `puremacro.var` takes `ci=0.9` for the same thing.
-- **`out["point"]` is the bootstrap median, not the OLS estimate.** It is
-  `nanpercentile(draws, 50)`. If you want the point estimate, compute it
-  yourself from `fit_var` and your `identify_fn`.
+- **`out["point"]` of a pointwise band is the bootstrap median, not the OLS
+  estimate.** It is `nanpercentile(draws, 50)`. If you want the point estimate,
+  compute it yourself from `fit_var` and your `identify_fn`.
 
 `band="sup-t"` returns simultaneous bands instead (Montiel Olea &
 Plagborg-Møller 2019), computed per `(response, shock)` pair across horizons,
@@ -505,9 +569,40 @@ NaN where every horizon was degenerate) to the returned dict. Horizons whose
 draws are exactly degenerate — the structural zeros a Cholesky impact matrix has
 in every draw — collapse to the point rather than studentising `0/0`. It raises
 if fewer than 20 draws came back fully finite, since a sup-t critical value
-estimated from a handful of draws is not a critical value. The band is centred
-on the bootstrap median, a documented simplification of the paper's Algorithm 2,
-which centres on the original-sample estimate.
+estimated from a handful of draws is not a critical value. The band is
+`θ̂ ± c·sd`, centred on the estimate from the sample, and `out["point"]` is that
+estimate. Its level is asymptotic: with a root of 0.98, 200 observations and a
+nominal 90% band the whole path to `h = 20` was inside 64–76% of the time in a
+simulation, and 85–88% with `bias_correct=True`.
+
+### Persistent data: `bias_correct=True`
+
+All bootstrap bands on this page are percentile intervals of re-estimated
+coefficients. OLS underestimates large autoregressive roots, and the bootstrap
+repeats that bias around an estimate that already has it, so for rates,
+inflation or debt ratios the band sits too low beyond the first few horizons.
+This is a property of percentile intervals in small samples (Kilian 1998), not
+of one scheme. `cholesky_svar`, `proxy_svar` and `bootstrap_bands` accept
+`bias_correct=True`; the default stays the uncorrected interval.
+
+```python
+from puremacro.var.identify import cholesky
+
+res = cholesky(Y, p=4, horizon=20, ci=0.9, bias_correct=True, n_pilot=500)
+```
+
+In 400 simulated samples of a bivariate VAR(2) with 200 observations, a nominal
+90% band covered the true response of the second variable this often:
+
+| largest root | `bias_correct` | `h = 4` | `h = 12` | `h = 20` |
+|---|---|---|---|---|
+| 0.98 | `False` | 0.87 | 0.50 | 0.39 |
+| 0.98 | `True` | 0.89 | 0.87 | 0.89 |
+| 0.80 | `False` | 0.88 | 0.74 | 0.77 |
+| 0.80 | `True` | 0.90 | 0.91 | 0.92 |
+
+`irf_point` is the OLS estimate in both cases, so at long horizons it can lie
+near the lower edge of the corrected band.
 
 ## FAVAR
 

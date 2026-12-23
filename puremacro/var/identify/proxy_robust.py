@@ -50,6 +50,7 @@ from ...inference.weak_iv import _bartlett_lrv
 from ...regress.ols import _default_maxlags
 from ...reports import _df_to_latex, _df_to_markdown, _df_to_typst
 from ..estimate import estimate_var
+from ._align import align_instrument
 
 __all__ = ["ProxyARSetResult", "proxy_svar_ar_set"]
 
@@ -551,7 +552,9 @@ def proxy_svar_ar_set(
     Y : array-like or pd.DataFrame, shape (T, n)
         Endogenous VAR time series (must be finite and 2-D).
     z : array-like or pd.Series, shape (T,) or (T - p,)
-        External instrument / proxy series. May contain ``NaN`` outside the
+        External instrument / proxy series. A Series and a DataFrame ``Y`` that
+        both carry a DatetimeIndex or PeriodIndex are matched by date, whatever
+        their lengths; otherwise by position. May contain ``NaN`` outside the
         proxy availability window, but must not contain ``+/-inf`` and must have
         at least 3 finite observations with positive variance in the effective
         sample.
@@ -640,20 +643,7 @@ def proxy_svar_ar_set(
             f"(require T - p > 1 + n*p = {1 + n * p_int})."
         )
 
-    z_arr = np.asarray(z, dtype=float)
-    if z_arr.ndim == 2 and z_arr.shape[1] == 1:
-        z_arr = z_arr[:, 0]
-    elif z_arr.ndim != 1:
-        raise ValueError(f"z must be 1-D (or (L, 1)); got shape {z_arr.shape}")
-
-    if z_arr.shape[0] == T:
-        z_eff = z_arr[p_int:]
-    elif z_arr.shape[0] == T_eff:
-        z_eff = z_arr
-    else:
-        raise ValueError(
-            f"z length ({z_arr.shape[0]}) must equal T ({T}) or T - p ({T_eff})."
-        )
+    z_eff = align_instrument(z, Y, p=p_int, caller="proxy_svar_ar_set")
     if np.isinf(z_eff).any():
         raise ValueError("z contains +/-inf values.")
     valid_z = np.isfinite(z_eff)

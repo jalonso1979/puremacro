@@ -34,10 +34,11 @@ Three families of narrative restrictions are supported:
 
 Algorithm (AD-RR Algorithm 1, with simplifications stated below)
 ----------------------------------------------------------------
-1. Estimate the reduced-form VAR(p) by OLS; take ``P = chol(Sigma)``.
-   With ``bayes_draws=True`` a fresh ``(A, c, Sigma)`` is drawn from the
-   conjugate Normal-Inverse-Wishart posterior for every rotation draw
-   (redrawn until the companion matrix is stable, up to 50 attempts).
+1. Estimate the reduced-form VAR(p) by OLS and draw a fresh
+   ``(A, c, Sigma)`` from the conjugate Normal-Inverse-Wishart posterior
+   for every rotation draw (redrawn until the companion matrix is
+   stable, up to 50 attempts); take ``P = chol(Sigma)``. With
+   ``bayes_draws=False`` every rotation uses the OLS estimate instead.
 2. Draw Haar-uniform rotations ``Q`` (QR of a Gaussian matrix with
    positive-diagonal ``R`` sign fix); keep draws whose IRFs satisfy the
    traditional sign restrictions (``sign_matrix``).
@@ -64,12 +65,13 @@ Algorithm (AD-RR Algorithm 1, with simplifications stated below)
 
 Stated simplifications relative to AD-RR (2018)
 -----------------------------------------------
-* By default (``bayes_draws=False``) the reduced-form parameters are
-  **fixed at the OLS estimate** — only rotation (identification)
-  uncertainty is sampled, matching the convention of
-  :func:`puremacro.var.identify.sign.sign_restriction_svar`.
-  ``bayes_draws=True`` integrates over the Normal-Inverse-Wishart
-  posterior for (A, Sigma) as AD-RR do.
+* ``bayes_draws=True`` (the default) integrates over the
+  Normal-Inverse-Wishart posterior for (A, Sigma) as AD-RR do, truncated
+  to stable VARs. ``bayes_draws=False`` keeps the reduced form **fixed
+  at the OLS estimate**: only rotation uncertainty is sampled, so the
+  bands describe the identified set at that estimate and contain no
+  estimation uncertainty. :func:`puremacro.var.identify.sign.sign_restriction_svar`
+  has the same switch and the same default, without the truncation.
 * Importance weights enter **weighted pointwise percentiles** directly
   instead of AD-RR's resampling (SIR) step; the two are equivalent in
   expectation, and the raw weights are returned so callers can resample.
@@ -120,6 +122,7 @@ from ..._linalg import safe_cholesky
 from .._results import VarEstimateResult
 from ..estimate import estimate_var
 from ..irf import irf as compute_irf
+from ._niw import chol_xtx_inverse
 from ._results import NarrativeSignResult, NarrativeSignSVARResult
 
 _VALID_KINDS = {"shock_sign", "hd_dominance", "shock_bound"}
@@ -609,7 +612,7 @@ def identify_narrative_sign(
     horizons: int | None = None,
     sign_matrix: dict | np.ndarray | None = None,
     dates=None,
-    bayes_draws: bool = False,
+    bayes_draws: bool = True,
     n_draws: int = 2000,
     n_weight_sims: int = 500,
     ci: float = 0.9,
@@ -654,13 +657,16 @@ def identify_narrative_sign(
         restriction date is not an integer row index and ``Y`` is not a
         DataFrame with a datetime index. An explicit ``dates`` overrides
         the DataFrame index.
-    bayes_draws : bool, default False
+    bayes_draws : bool, default True
         If True, samples reduced-form VAR parameters (A_list, Sigma) from
         the conjugate Normal-Inverse-Wishart posterior (AD-RR full Bayesian
         algorithm) for each draw; a posterior draw is redrawn until the
         VAR is stable (up to 50 attempts) and skipped — with a
         ``RuntimeWarning`` and a count in ``n_unstable_draws`` — if no
-        stable draw is found. If False, conditions on OLS point estimates.
+        stable draw is found. The bands are then posterior credible bands.
+        If False, conditions on the OLS point estimates: the bands are
+        quantiles within the estimated identified set under the uniform
+        prior on rotations, and do not narrow with the sample.
     n_draws : int
         Haar rotation draws (>= 1).
     n_weight_sims : int
@@ -743,7 +749,9 @@ def identify_narrative_sign(
         if (dates is None and isinstance(Y, pd.DataFrame)
                 and isinstance(Y.index, (pd.DatetimeIndex, pd.PeriodIndex))):
             dates = Y.index
-        Y_arr = np.asarray(Y, dtype=float)
+        # One memory layout for arrays and DataFrames, so equal data give equal
+        # posterior draws to the last bit.
+        Y_arr = np.asarray(Y, dtype=float, order="C")
         if Y_arr.ndim != 2:
             raise ValueError(
                 f"narrative_sign_svar: Y must be a (T, n) matrix; got shape {Y_arr.shape}"
@@ -780,15 +788,13 @@ def identify_narrative_sign(
     P_ols = safe_cholesky(Sigma_ols, name="narrative_sign_svar")
 
     if bayes_draws:
-        XtX = X_design.T @ X_design
-        XtX_inv = np.linalg.inv(XtX)
-        B_hat = XtX_inv @ (X_design.T @ Y_dep)
+        B_hat = _stack_coefficients(c_ols, A_list_ols, p)
         U_hat = Y_dep - X_design @ B_hat
         S_hat = U_hat.T @ U_hat
         df = max(n + 1, T_eff - X_design.shape[1])
         S_inv = np.linalg.inv(S_hat)
         L_S_inv = np.linalg.cholesky(S_inv)
-        L_XtX_inv = np.linalg.cholesky(XtX_inv)
+        L_XtX_inv = chol_xtx_inverse(X_design, name="narrative_sign_svar")
         k_reg = X_design.shape[1]
 
     # Resolve restriction dates to eps rows; validate shock/variable indices.

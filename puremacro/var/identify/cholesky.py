@@ -7,6 +7,7 @@ import warnings
 import numpy as np
 
 from ..._linalg import safe_cholesky
+from ..bootstrap import _pilot_bias, _subtract_bias
 from ..estimate import estimate_var
 from ..irf import irf as compute_irf
 from ._results import CholeskySVARResult
@@ -89,7 +90,8 @@ def compute_chol_shocks(
     return t_index, eps
 
 
-def _residual_bootstrap_var(Y, p, horizon, n_boot=500, ci=0.9, seed=0, ordering=None):
+def _residual_bootstrap_var(Y, p, horizon, n_boot=500, ci=0.9, seed=0, ordering=None,
+                            bias_correct=False, n_pilot=500):
     """Residual bootstrap for Cholesky-identified VAR IRFs.
     Returns (point, lower, upper, n_fail), arrays each (H+1, n, n).
     """
@@ -116,6 +118,10 @@ def _residual_bootstrap_var(Y, p, horizon, n_boot=500, ci=0.9, seed=0, ordering=
     lo_q = (1 - ci) / 2 * 100
     hi_q = (1 - (1 - ci) / 2) * 100
 
+    bias = None
+    if bias_correct:
+        bias = _pilot_bias(np.asarray(Y, dtype=float), p, A_list, c, resid, n_pilot, rng)
+        A_list, c = _subtract_bias(A_list, c, *bias)
     A_stack = np.hstack(A_list)          # (n, n*p), lags newest-first
     for b in range(n_boot):
         idx = rng.integers(0, len(resid), size=len(resid))
@@ -129,7 +135,9 @@ def _residual_bootstrap_var(Y, p, horizon, n_boot=500, ci=0.9, seed=0, ordering=
         # columns of `A_stack` were concatenated in.
         for t in range(p, T):
             Yb[t] = c + A_stack @ Yb[t - 1:t - 1 - p if t - 1 - p >= 0 else None:-1].ravel() + eps_b[t - p]
-        A_b, _, Sigma_b, _, _ = estimate_var(Yb, p)
+        A_b, c_b, Sigma_b, _, _ = estimate_var(Yb, p)
+        if bias is not None:
+            A_b, _ = _subtract_bias(A_b, c_b, *bias)
         try:
             P_b = safe_cholesky(Sigma_b, name="cholesky_svar bootstrap Σ_b")
         except np.linalg.LinAlgError:
@@ -188,22 +196,61 @@ def cholesky_svar(
     ci: float = 0.9,
     seed: int = 0,
     lags: int | None = None,
+    bias_correct: bool = False,
+    n_pilot: int = 500,
 ) -> CholeskySVARResult:
-    """Cholesky SVAR. ``ordering`` re-orders variables before decomposition.
+    """Cholesky SVAR with residual-bootstrap percentile bands.
+
+    Parameters
+    ----------
+    Y : ndarray, shape (T, n)
+        Data, rows time-ordered.
+    p : int, optional
+        Lag order (default 1; ``lags`` is an alias).
+    horizon : int, default 20
+        Largest impulse-response horizon.
+    ordering : list of int, optional
+        Order of the variables for the decomposition. The output keeps the
+        original column order.
+    n_boot : int, default 500
+        Bootstrap draws; 0 returns NaN bands.
+    ci : float, default 0.9
+        Pointwise level of the percentile band.
+    seed : int, default 0
+        Random seed.
+    bias_correct : bool, default False
+        Use the bias-corrected interval of Kilian (1998). With persistent
+        series OLS underestimates the largest roots and the bootstrap repeats
+        that bias around the biased estimate, so the default band sits too low
+        and covers the true response less often than ``ci`` beyond the first
+        few horizons: with a root of 0.98 and 200 observations a nominal 90%
+        band can cover less than half of the time at horizon 20. The correction
+        subtracts the estimated bias from the coefficients that generate the
+        bootstrap samples and from those estimated on each of them, keeping
+        every root inside the unit circle. ``irf_point`` stays the OLS estimate
+        and can lie near or outside the edge of the corrected band.
+    n_pilot : int, default 500
+        Bootstrap draws that estimate the bias; used with ``bias_correct``.
 
     Returns
     -------
     CholeskySVARResult
         Frozen dataclass with fields ``irf_point``, ``irf_lower``,
         ``irf_upper`` (each shaped ``(H+1, n, n)``), ``n_boot``,
-        ``n_fail``, ``ci``.
+        ``n_fail``, ``ci``, ``bias_correct``.
+
+    References
+    ----------
+    Kilian, L. (1998). Small-sample confidence intervals for impulse response
+        functions. Review of Economics and Statistics 80(2), 218-230.
     """
     if lags is not None:
         p = lags
     if p is None:
         p = 1
     point, lo, hi, n_fail = _residual_bootstrap_var(
-        Y, p=p, horizon=horizon, n_boot=n_boot, ci=ci, seed=seed, ordering=ordering
+        Y, p=p, horizon=horizon, n_boot=n_boot, ci=ci, seed=seed, ordering=ordering,
+        bias_correct=bias_correct, n_pilot=n_pilot,
     )
     return CholeskySVARResult(
         irf_point=point,
@@ -212,4 +259,5 @@ def cholesky_svar(
         n_boot=n_boot,
         n_fail=n_fail,
         ci=ci,
+        bias_correct=bool(bias_correct),
     )

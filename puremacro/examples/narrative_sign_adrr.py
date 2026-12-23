@@ -78,7 +78,13 @@ def _simulate(T: int = 172, seed: int = 12) -> tuple[np.ndarray, pd.DatetimeInde
     return Y, dates, t_volcker
 
 
-def run_demo(H: int = 16, n_draws: int = 3000) -> dict:
+def run_demo(H: int = 16, n_draws: int = 3000, bayes_draws: bool = True) -> dict:
+    """Plain and narrative sign restrictions on the same synthetic sample.
+
+    ``bayes_draws=True`` integrates over the reduced-form posterior, as AD-RR
+    do; ``False`` rotates the OLS estimate, which isolates how much the
+    narrative restrictions shrink the identified set itself.
+    """
     Y, dates, t_volcker = _simulate()
 
     # Traditional sign restrictions at h=0 and h=1 on the monetary
@@ -106,11 +112,12 @@ def run_demo(H: int = 16, n_draws: int = 3000) -> dict:
 
     plain = narrative_sign_svar(
         Y, p=1, horizon=H, sign_matrix=sign_matrix, restrictions=[],
-        dates=dates, n_draws=n_draws, ci=0.68, seed=0,
+        dates=dates, n_draws=n_draws, ci=0.68, seed=0, bayes_draws=bayes_draws,
     )
     narr = narrative_sign_svar(
         Y, p=1, horizon=H, sign_matrix=sign_matrix, restrictions=narrative,
         dates=dates, n_draws=n_draws, n_weight_sims=300, ci=0.68, seed=0,
+        bayes_draws=bayes_draws,
     )
     return {"plain": plain, "narr": narr, "H": H, "t_volcker": t_volcker,
             "dates": dates}

@@ -10,7 +10,7 @@ estimation, and structural-empirical sensitivity bridges:
    - Volatility-regime identification (`svar_heteroskedastic` — Rigobon 2003; Lanne & Lütkepohl 2008)
    - Non-Gaussian / higher-moment identification (`svar_non_gaussian` — Lanne, Meitz & Saikkonen 2017; Keweloh 2021)
    - External-instrument Proxy-SVAR with Olea-Pflueger effective $F$ and weak-IV Anderson-Rubin bands (`svar_proxy` — Mertens & Ravn 2013; Stock & Watson 2018)
-   - Sign + Narrative restrictions with Giacomini & Kitagawa (2021) prior-robust identified-set bounds (`svar_sign_narrative`)
+   - Sign + Narrative restrictions with posterior bands and the identified set at the OLS estimate (`svar_sign_narrative` — Rubio-Ramírez, Waggoner & Zha 2010; Antolín-Díaz & Rubio-Ramírez 2018)
 2. **Semi-Structural Policy Counterfactuals (`puremacro.lp.counterfactual`)**:
    - Lucas-critique-robust IRF counterfactuals (`mckay_wolf_counterfactual` — McKay & Wolf 2023)
    - Optimal Policy Perturbations (`barnichon_mesters_opp` — Barnichon & Mesters 2020, 2023)
@@ -44,15 +44,20 @@ eps[T // 2 :, 0] *= 2.2  # High-volatility regime in second half
 u = eps @ B0_true.T
 Y = pd.DataFrame(u, columns=["output", "inflation"])
 
-# 1a. Identification via heteroskedasticity
-het_res = svar_heteroskedastic(Y, regime_split=T // 2, p=1, horizon=12)
+# 1a. Identification via heteroskedasticity (point estimates only)
+het_res = svar_heteroskedastic(Y, p=1, regime_indicator=T // 2, horizon=12)
 print(het_res.summary())
 
-# 1b. Non-Gaussian / higher-moment identification
+# 1b. Non-Gaussian / higher-moment identification (point estimates only)
 ng_res = svar_non_gaussian(Y, p=1, horizon=12, method="gmm")
 print(ng_res.summary())
 
-# 1c. Sign + Narrative restrictions with Giacomini-Kitagawa (2021) bounds
+# 1c. External instrument: moving-block bootstrap band, Anderson-Rubin set at impact
+z = pd.Series(eps[:, 0] + rng.standard_normal(T), index=Y.index)
+iv_res = svar_proxy(Y, z, p=1, shocked_var=0, horizon=12, n_boot=200, alpha=0.10)
+print(iv_res.summary())
+
+# 1d. Sign restrictions: 68% posterior band and identified set at the OLS estimate
 sn_res = svar_sign_narrative(
     Y,
     p=1,
@@ -62,6 +67,25 @@ sn_res = svar_sign_narrative(
 )
 print(sn_res.summary())
 ```
+
+**Which of these carry a band.** `svar_heteroskedastic` and `svar_non_gaussian`
+return point estimates: `ci_lower` and `ci_upper` are `None`, and their tables
+and plots show no uncertainty. For volatility regimes,
+`puremacro.var.identify.hetero` estimates the same model with a moving-block
+bootstrap band:
+
+```python
+from puremacro.var.identify import hetero
+
+regime = np.repeat([0, 1], T // 2)       # one 0/1 label per row of Y
+band = hetero(Y.to_numpy(), p=1, regime_indicator=regime, horizon=12, n_boot=200, ci=0.9)
+band.lower[0], band.upper[0]             # 90% band of the impact matrix
+```
+
+`svar_proxy` returns a `1 - alpha` percentile band. `svar_sign_narrative`
+returns the `alpha` and `1 - alpha` posterior quantiles, so its default
+`alpha=0.16` is a 68% band; `gk_lower` and `gk_upper` bound the responses over
+rotations of the OLS estimate and contain no estimation uncertainty.
 
 ---
 
@@ -90,20 +114,17 @@ Theta_y = -0.45 * np.eye(H + 1)
 Theta_i = np.eye(H + 1)
 
 cf = mckay_wolf_counterfactual(
-    baseline_target_irf=base_y,
-    baseline_instrument_irf=base_i,
+    baseline_target=base_y,
+    baseline_instrument=base_i,
     policy_target_irfs=Theta_y,
     policy_instrument_irfs=Theta_i,
     rule_target_weights=1.5,
 )
 print(cf.summary())
 
-opp = barnichon_mesters_opp(
-    baseline_target_irf=base_y,
-    policy_target_irfs=Theta_y,
-    loss_weights=1.0,
-    discount_beta=0.99,
-)
+# Response of the target gap to one unit policy perturbation, same shape as base_y
+policy_y = -0.45 * (0.60 ** h_grid)
+opp = barnichon_mesters_opp(target_gaps=base_y, policy_irfs=policy_y, beta=0.99)
 print(opp.summary())
 ```
 

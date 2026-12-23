@@ -109,7 +109,7 @@ proxy_svar_ar_set(
 | Parameter | Description |
 |---|---|
 | `Y` | `(T, n)` array or `DataFrame` of endogenous VAR series (finite values only). |
-| `z` | External instrument of length `T` or `T - p` (may contain `NaN` outside the proxy window). |
+| `z` | External instrument (may contain `NaN` outside the proxy window). A dated Series is matched by date to a dated DataFrame `Y`; otherwise the length must be `T` or `T - p`. |
 | `p` | VAR lag order (`p >= 1`). |
 | `horizon` | Maximum IRF horizon `H >= 0` (returns `H + 1` horizons `0..H`). |
 | `target_var` | Index `k` of the response variable (`0 <= k < n`). |

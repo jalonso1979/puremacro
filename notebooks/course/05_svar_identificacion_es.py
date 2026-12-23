@@ -385,7 +385,7 @@ comp_df = pd.DataFrame({
     "Signo: mediana acum.*": [sign_cum_hours[h] for h in horizons_tab],
 })
 
-print(f"Restricciones de signo aceptadas: {res_sign.n_accepted}/{res_sign.n_draws} sorteos Haar.")
+print(f"Restricciones de signo aceptadas: {res_sign.n_accepted}/{res_sign.n_draws} sorteos.")
 print(f"horas en el impacto bajo signo: mediana {res_sign.irf_median[0, 1, 0]:+.2f} %, "
       f"banda {100 * res_sign.ci:.0f}% [{res_sign.irf_lower[0, 1, 0]:+.2f}, "
       f"{res_sign.irf_upper[0, 1, 0]:+.2f}]")
@@ -400,10 +400,11 @@ assert res_sign.irf_lower[0, 1, 0] < 0.0 < res_sign.irf_upper[0, 1, 0]
 
 # %% [markdown] slideshow={"slide_type": "subslide"}
 # ### Lectura
-# La restricción de signo acepta 502 de 1000 rotaciones, y entre ellas la respuesta de las
-# horas en el impacto va de −1.24 % a +1.18 % (banda del 90 %). La mediana, −0.16 %, no es
-# una estimación puntual: es la mediana de una distribución que fija la *prior* uniforme
-# (Haar) sobre las rotaciones, no el dato. Con una sola restricción sobre la productividad,
+# Cada sorteo toma un VAR de su distribución posterior y una rotación de Haar. La restricción
+# de signo acepta 502 de 1000, y entre ellos la respuesta de las horas en el impacto va de
+# −1.25 % a +1.19 % (banda del 90 %, que incluye el error de estimación del VAR). La mediana,
+# −0.14 %, no es una estimación puntual: depende de la *prior* uniforme (Haar) sobre las
+# rotaciones, que el dato no corrige. Con una sola restricción sobre la productividad,
 # el signo de las horas queda **sin determinar**: el esquema agnóstico ni confirma ni
 # refuta a Galí. La columna de signo de la tabla, además, acumula la mediana punto a punto,
 # que no es la mediana de la trayectoria acumulada (el mismo error que evitamos con las

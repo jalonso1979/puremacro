@@ -249,21 +249,27 @@ class NarrativeInstrument:
 
         ``iv_kind`` selects which internal series to feed in
         (``"implementation"`` default, ``"announcement"`` legacy).
-        Pass ``z`` explicitly to override.
+        Pass ``z`` explicitly to override. A dated series and a ``Y`` with a
+        DatetimeIndex or PeriodIndex are matched by date; otherwise the
+        instrument needs one value per row of ``Y`` (or per residual).
         """
         from ..var.identify.proxy import proxy_svar
         if z is None:
-            z = self._series_for(iv_kind).values
-        z = np.asarray(z, dtype=float)
+            z = self._series_for(iv_kind)
         return proxy_svar(Y, p=p, horizon=horizon,
                           instrument_series=z, n_boot=n_boot, ci=ci, seed=seed)
 
     def to_lp_iv(self, df, *, y, x, iv_kind: str = "implementation", **kwargs):
-        """Wrap :func:`puremacro.lp.iv.lp_iv` using this instrument as ``z``."""
+        """Wrap :func:`puremacro.lp.iv.lp_iv` using this instrument as ``z``.
+
+        The series is matched to ``df.index`` by date; ``ValueError`` when no
+        row of ``df`` has an instrument value.
+        """
         from ..lp.iv import lp_iv
+        from ..var.identify._align import align_to_frame
         z_col = "_narrative_iv_z"
         df2 = df.copy()
-        df2[z_col] = self._series_for(iv_kind).reindex(df2.index)
+        df2[z_col] = align_to_frame(self._series_for(iv_kind), df2, caller="to_lp_iv")
         return lp_iv(df2, y=y, x=x, z=z_col, **kwargs)
 
     def _series_for(self, iv_kind: str) -> pd.Series:

@@ -31,7 +31,7 @@ res.irf_point[4, 1, 0]                    # respuesta de la variable 1 en h=4 al
 | `resid` | `(T - p, n)` | Residuos estimados de forma reducida |
 | `X` | `(T - p, 1 + np)` | Matriz de diseño con la constante en la columna 0 |
 
-`lag_select(Y, maxlags=8, ic="bic")` selecciona el número de retardos minimizando el criterio informativo seleccionado (`"aic"`, `"bic"` o `"hq"`). `companion(A_list)` calcula la matriz compañera e `is_stable(A_list)` comprueba la condición de estabilidad $\max |\lambda_i| < 1$.
+`lag_select(Y, maxlags=8, ic="bic")` selecciona el número de retardos minimizando el criterio de información elegido (`"aic"`, `"hq"` o `"bic"`; cualquier otro nombre produce un error). El criterio usa la covarianza de máxima verosimilitud $\hat\Sigma_p = U'U/N$, no la `Sigma` corregida por grados de libertad, y evalúa todos los órdenes con las mismas $N = T - $`maxlags` observaciones, de modo que coincide con `VAR.select_order` de statsmodels para los órdenes de 1 a `maxlags` (statsmodels considera además el orden 0). Los datos faltantes producen un error y los órdenes que la muestra no permite estimar se descartan con un aviso. En muestras cortas conviene elegir `maxlags` con cuidado: cuando el orden más largo deja pocos grados de libertad residuales, los tres criterios lo eligen sea cual sea el orden verdadero. `lag_select` avisa si su elección deja menos de `3n` e indica un `maxlags` adecuado. `companion(A_list)` calcula la matriz compañera e `is_stable(A_list)` comprueba la condición de estabilidad $\max |\lambda_i| < 1$.
 
 ---
 
@@ -82,15 +82,20 @@ Implementa el algoritmo de rotación ortogonal QR de Rubio-Ramírez, Waggoner y 
 ```python
 from puremacro.var.identify import sign_restrictions
 
-# Restricciones de signo por choque: {índice del choque: [signo por variable]},
-# con +1 (positivo), -1 (negativo) y 0 (sin restricción) en el impacto
+# Restricciones de signo por horizonte: {h: [signo por variable]}, con
+# +1 (positivo), -1 (negativo) y 0 (sin restricción). Todas se refieren al
+# choque de la columna 0; aquí, un choque de oferta: PIB sube, inflación baja
 restricciones = {
-    0: [+1, -1],   # choque de oferta: PIB sube, inflación baja
-    1: [-1, -1],   # choque de política monetaria: PIB baja, inflación baja
+    0: [+1, -1],   # en el impacto
+    1: [+1, -1],   # un período después
 }
 
 res_signs = sign_restrictions(Y, restrictions=restricciones, p=2, horizon=20, n_draws=5000)
 ```
+
+**Qué contiene la banda.** Cada extracción toma un VAR de la distribución a posteriori Normal–Wishart inversa y una rotación uniforme de Haar, de modo que la banda recoge la incertidumbre de estimación y la anchura del conjunto identificado (Uhlig 2005; Rubio-Ramírez, Waggoner y Zha 2010). Se estrecha al crecer la muestra, pero solo hasta el conjunto identificado. Con `bayes_draws=False` el VAR queda fijo en su estimación por MCO y solo se rota: el resultado son cuantiles *dentro del conjunto identificado estimado*, no una banda de confianza ni de credibilidad. Es casi igual de ancha con 80 observaciones que con 800 y, pasados los primeros horizontes, puede ser varias veces más estrecha que la banda a posteriori. `narrative_sign_svar` y `svar_sign_narrative` tienen la misma opción y el mismo valor por defecto.
+
+En `svar_sign_narrative`, `alpha` es la probabilidad de *cada* cola: el valor por defecto, `alpha=0.16`, devuelve los percentiles 16 y 84, una banda del 68 %. `gk_lower` y `gk_upper` son la menor y la mayor respuesta entre las rotaciones de la estimación por MCO: una estimación del conjunto identificado, sin incertidumbre de estimación.
 
 Para restricciones de signo combinadas con ceros en el impacto, utilice
 `puremacro.var.identify.sign_zero(A_list, Sigma, ...)`. Recibe
@@ -107,8 +112,16 @@ sorteos no demuestra inviabilidad. Coordenadas, signos, número de sorteos o
 covarianzas inválidos generan un error. Revise matrices aceptadas por versiones
 anteriores cuando varios signos restringían la misma columna.
 
-Para inferencia robusta al conjunto identificado, utilice las bandas de
-Giacomini y Kitagawa (2021).
+**`B0` es un punto del conjunto identificado, no una estimación.** La búsqueda
+devuelve la primera rotación admisible y, con `rng=None`, parte siempre de la
+misma semilla: las llamadas repetidas coinciden aunque nada fije la matriz. Otra
+semilla da otra `B0` con la misma verosimilitud. Para presentar resultados use
+`sign_zero_arrw` ([muestreador ARRW](var_arrw.md)), que extrae la forma reducida
+y la rotación y devuelve respuestas con bandas.
+
+Para cotas que no dependan de la a priori sobre las rotaciones y que incluyan
+la incertidumbre de estimación, utilice `gk_robust_bands` o
+`gk_robust_bands_from_gibbs` (Giacomini y Kitagawa 2021).
 
 ### SVAR con Proxy / Instrumentos externos (`proxy_svar`)
 Identifica el choque estructural mediante una variable instrumental externa $z_t$ correlacionada con el choque de interés y ortogonal a las demás perturbaciones estructurales (Mertens y Ravn 2013, Stock y Watson 2018):
@@ -120,9 +133,13 @@ res_proxy = proxy_svar(Y, p=2, instrument_series=z, horizon=20)
 print("Estadístico F de primera etapa:", res_proxy.first_stage_F)
 ```
 
+**Dé un calendario a las dos series.** Si `Y` es un DataFrame y el instrumento una Series, ambos con `DatetimeIndex` o `PeriodIndex`, se emparejan por fecha: el instrumento puede empezar antes o terminar después que los datos, las etiquetas de inicio y de fin de mes son equivalentes y los períodos sin valor cuentan como datos faltantes. Las etiquetas semanales o fiscales de un `PeriodIndex` se emparejan con las fechas que caen dentro de cada período, los datos diarios se emparejan por día y los datos con varias filas por día, por marca de tiempo. Las fechas trimestrales y anuales se interpretan como trimestres y años naturales; para períodos fiscales use un `PeriodIndex` como `Q-JAN`. Sin dos calendarios se emparejan por posición, y entonces el instrumento debe tener `T` valores (uno por fila) o `T − p` (uno por residuo); cualquier otra longitud produce un error. De lo contrario, un instrumento que termina después que los datos quedaría asociado a los meses equivocados y solo lo delataría un `first_stage_F` muy bajo. `n_proxy_obs` cuenta las fechas utilizadas. `Instrument.to_proxy_svar`, `svar_proxy` y `proxy_svar_ar_set` siguen la misma regla.
+
 Las bandas de confianza emplean por defecto `bootstrap="mbb"`, el *moving-block bootstrap* centrado por posición dentro del bloque de Jentsch y Lunsford (2019, 2022) sobre pares conjuntos `(resid, z)` con longitud de bloque por defecto `block_size = min(max(1, T_eff - 1), max(1, int(5.03 * T_eff**0.25)))`. También admite `bootstrap="iid"` (remuestreo i.i.d. por pares, `block_size=1`) y `bootstrap="wild"` (que conserva el *wild bootstrap* de Rademacher heredado emitiendo un `UserWarning` por su inconsistencia para la covarianza conjunta `(u_t, z_t)` en SVAR con proxy). Los instrumentos disponibles solo en una submuestra rellenados con `NaN` se admiten de forma nativa: el VAR se estima con la muestra completa `T - p` y la covarianza con el instrumento y el estadístico $F$ de primera etapa utilizan las fechas válidas.
 
-### Máxima participación espectral / News (`max_share_svar`)
+`puremacro.var.svar.svar_proxy` identifica el mismo choque, pero lo coloca en la columna `shocked_var` y añade conjuntos de Anderson–Rubin en el impacto. Acepta los mismos argumentos `bootstrap=` y `block_size=`, con el mismo valor por defecto, `"mbb"`; el nivel de la banda es `alpha` (`alpha=0.10` da una banda del 90 %).
+
+### Máxima participación en la varianza y noticias (`identify_maxshare`)
 Identifica choques que maximizan la contribución a la varianza del error de pronóstico de una variable objetivo en horizontes específicos (Barsky y Sims 2011, Francis et al. 2014).
 
 ### BVAR con a priori de Minnesota (`puremacro.var.bvar`)
@@ -138,6 +155,27 @@ Hay dos posteriores, y difieren en lo que puede hacer el factor de contracción 
 2. **Wild Bootstrap**: Multiplica los residuos por perturbaciones Rademacher ($\pm 1$) o normales, preservando la heterocedasticidad condicional.
 3. **Block Bootstrap**: Remuestreo de bloques temporales contiguos para preservar dependencia serial residual.
 4. **Moving Block Bootstrap**: Remuestreo por bloques superpuestos.
+
+**Datos persistentes: `bias_correct=True`.** Todas estas bandas son intervalos percentiles de coeficientes reestimados. MCO subestima las raíces autorregresivas altas y el bootstrap repite ese sesgo alrededor de una estimación que ya lo tiene, de modo que con tipos de interés, inflación o deuda la banda queda demasiado baja a partir de los primeros horizontes. Es una propiedad de los intervalos percentiles en muestras pequeñas (Kilian 1998), no de un esquema concreto. `cholesky_svar`, `proxy_svar` y `bootstrap_bands` aceptan `bias_correct=True`, que calcula el intervalo corregido de Kilian (1998); por defecto se mantiene el intervalo sin corregir.
+
+```python
+from puremacro.var.identify import cholesky_svar
+
+res = cholesky_svar(Y, p=4, horizon=20, ci=0.9, bias_correct=True, n_pilot=500)
+```
+
+En 400 muestras simuladas de un VAR(2) bivariante con 200 observaciones, una banda nominal del 90 % cubrió la respuesta verdadera de la segunda variable con esta frecuencia:
+
+| raíz mayor | `bias_correct` | `h = 4` | `h = 12` | `h = 20` |
+|---|---|---|---|---|
+| 0,98 | `False` | 0,87 | 0,50 | 0,39 |
+| 0,98 | `True` | 0,89 | 0,87 | 0,89 |
+| 0,80 | `False` | 0,88 | 0,74 | 0,77 |
+| 0,80 | `True` | 0,90 | 0,91 | 0,92 |
+
+`irf_point` es la estimación por MCO en ambos casos, así que en horizontes largos puede quedar cerca del borde inferior de la banda corregida.
+
+`bootstrap_bands(..., band="sup-t")` devuelve bandas simultáneas (Montiel Olea y Plagborg-Møller 2019), $\hat\theta \pm c \cdot sd$, centradas en la estimación muestral. Su nivel es asintótico: con una raíz de 0,98, 200 observaciones y una banda nominal del 90 %, la trayectoria completa hasta `h = 20` quedó dentro entre el 64 % y el 76 % de las veces en una simulación, y entre el 85 % y el 88 % con `bias_correct=True`.
 
 ---
 

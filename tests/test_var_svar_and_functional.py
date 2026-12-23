@@ -209,7 +209,7 @@ def test_svar_proxy_recovers_impact_and_diagnostics():
     ar_hi = res.diagnostics["ar_ci_upper"][1]
     assert ar_lo < B0_true[1, 0] < ar_hi
 
-    # Wild bootstrap confidence bands bracket point estimate
+    # Bootstrap confidence bands are ordered
     assert res.ci_lower is not None and res.ci_upper is not None
     assert np.all(res.ci_lower <= res.ci_upper)
     _assert_presentation_standard(res)
@@ -243,8 +243,8 @@ def test_svar_proxy_validation_errors():
 # ---------------------------------------------------------------------------
 
 
-def test_svar_sign_narrative_enforces_restrictions_and_gk_bounds():
-    """svar_sign_narrative enforces sign + narrative restrictions and narrows GK bounds."""
+def test_svar_sign_narrative_enforces_restrictions_and_set_bounds():
+    """svar_sign_narrative enforces sign + narrative restrictions and narrows the set."""
     rng = np.random.default_rng(42)
     T = 300
     A1 = np.array([[0.5, -0.15], [0.2, 0.45]])
@@ -267,6 +267,7 @@ def test_svar_sign_narrative_enforces_restrictions_and_gk_bounds():
         n_draws=200,
         max_trials=5000,
         seed=42,
+        bayes_draws=False,
     )
 
     assert isinstance(res_sign, SVARResult)
@@ -278,13 +279,14 @@ def test_svar_sign_narrative_enforces_restrictions_and_gk_bounds():
     assert np.all(irf_draws[:, 0, 0, 0] > 0.0)
     assert np.all(irf_draws[:, 0, 1, 0] > 0.0)
 
-    # Giacomini-Kitagawa bounds enclose the confidence interval and point IRF
+    # With the reduced form held at OLS, the extremes of the accepted rotations
+    # enclose their own quantiles. A posterior band need not lie inside them.
     assert np.all(res_sign.gk_lower <= res_sign.ci_lower + 1e-12)
     assert np.all(res_sign.ci_lower <= res_sign.irf + 1e-12)
     assert np.all(res_sign.irf <= res_sign.ci_upper + 1e-12)
     assert np.all(res_sign.ci_upper <= res_sign.gk_upper + 1e-12)
 
-    # Adding narrative restrictions narrows or preserves the GK identified set
+    # Adding narrative restrictions narrows or preserves the identified set
     narr_restr = [
         ("shock_sign", 0, 50, 1),
         ("hd_dominance", 0, 50, 0),

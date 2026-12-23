@@ -118,3 +118,24 @@ def test_validation_gallery_sign_zero_fails_when_search_exhausted(monkeypatch):
     )
     failed = _sign_zero_orthogonality()
     assert np.isinf(failed["zero_res"]) and failed["zero_res"] > 0.0
+
+
+def test_result_says_that_it_is_one_point_of_a_set():
+    """Two variables, one sign: every rotation with a positive (0, 0) entry is
+    admissible, so seeds must disagree and the summary must say so."""
+    sigma = np.array([[1.0, 0.3], [0.3, 1.0]])
+    draws = [
+        sign_zero([], sigma, sign_constraints={(0, 0): 1}, rng=np.random.default_rng(seed))
+        for seed in range(40)
+    ]
+    entry = np.array([d.B0[1, 0] for d in draws])
+    # Exact set: B0[:, 0] = P q with q on the half circle, so |B0[1, 0]| <= 1.
+    assert entry.min() < -0.6 and entry.max() > 0.9
+    assert "not an estimate" in draws[0].summary()
+    # A zero and a sign identify this system: every seed returns P's first column.
+    exact = [
+        sign_zero([], sigma, zero_constraints=[(0, 1)], sign_constraints={(0, 0): 1},
+                  rng=np.random.default_rng(seed)).B0[:, 0]
+        for seed in range(5)
+    ]
+    np.testing.assert_allclose(exact, np.tile(np.linalg.cholesky(sigma)[:, 0], (5, 1)), atol=1e-12)

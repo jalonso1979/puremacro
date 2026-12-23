@@ -70,8 +70,12 @@ DEMO_MIN_SHRINKAGE = {
 
 @pytest.fixture(scope="module")
 def adrr_demo():
-    """Run the Volcker 1979Q4 demo on the synthetic DGP."""
-    return run_demo(H=16, n_draws=3000)
+    """Run the Volcker 1979Q4 demo on the synthetic DGP, rotating the OLS fit.
+
+    The snapshot and the shrinkage floors below describe the identified set at
+    the OLS estimate, so the reduced form is held fixed here.
+    """
+    return run_demo(H=16, n_draws=3000, bayes_draws=False)
 
 
 def test_demo_data_is_synthetic_and_deterministic():
@@ -119,6 +123,21 @@ def test_adrr2018_demo_narrative_restrictions_tighten_bands(adrr_demo):
             f"synthetic-DGP floor {DEMO_MIN_SHRINKAGE[name]:.1%}"
         )
     assert float(np.mean(shrinkages)) >= 0.20
+
+
+def test_adrr2018_narrative_restrictions_also_tighten_posterior_bands():
+    """Default mode: the bands add reduced-form uncertainty, so they are wider
+    than the identified set at the OLS estimate, and the narrative
+    restrictions still narrow them for every variable."""
+    fixed = run_demo(H=16, n_draws=1500, bayes_draws=False)
+    full = run_demo(H=16, n_draws=1500)
+    assert full["narr"].bayes_draws
+
+    def width(res):
+        return (res.irf_upper - res.irf_lower)[:, :, 0].mean(axis=0)
+
+    assert np.all(width(full["narr"]) > width(fixed["narr"]))
+    assert np.all(width(full["narr"]) < width(full["plain"]))
 
 
 def test_adrr2018_acceptance_diagnostics(adrr_demo):

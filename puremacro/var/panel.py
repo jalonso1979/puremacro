@@ -33,6 +33,7 @@ Pesaran, M.H. and Smith, R. (1995). Estimating long-run relationships from
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -125,12 +126,27 @@ def _bq_irf(Y: np.ndarray, p: int, horizon: int, **kwargs) -> np.ndarray:
 def _proxy_irf(Y: np.ndarray, p: int, horizon: int, **kwargs) -> np.ndarray:
     """Proxy-SVAR IRF. Returns (H+1, n, n).
 
-    Required kwarg: ``instrument_series`` (array-like, length >= T_eff).
+    Required kwarg: ``instrument_series``. A dated Series and dated DataFrames
+    are matched by date. Otherwise the last ``T_i - p`` values are used, which
+    assumes that the instrument and every country end in the same period.
     """
+    from .identify._align import _calendar, align_instrument
     from .identify.proxy import _proxy_impact_factory
     instrument_series = kwargs["instrument_series"]
     shock_target_idx = kwargs.get("shock_target_idx", 0)
     A_list, c, Sigma, resid, _ = estimate_var(Y, p)
+    T = len(Y)
+    dated = _calendar(Y) is not None and _calendar(instrument_series) is not None
+    if dated or len(instrument_series) in (T, T - p):
+        instrument_series = align_instrument(instrument_series, Y, p=p, caller="mean_group_svar")
+    elif len(instrument_series) > T - p:
+        warnings.warn(
+            f"mean_group_svar: the instrument has {len(instrument_series)} values and a "
+            f"country has {T} rows; its last {T - p} values are used. Pass a dated "
+            "Series and dated DataFrames to match them by date.",
+            UserWarning,
+            stacklevel=3,
+        )
     impact_fn = _proxy_impact_factory(instrument_series, shock_target_idx)
     B = impact_fn(A_list, Sigma, resid)
     return compute_irf(A_list, B, horizon)
@@ -245,7 +261,6 @@ def mean_group_svar(
         try:
             irf_i = irf_fn(Y_i, p, horizon, **id_kwargs)  # (H+1, n, n)
         except (np.linalg.LinAlgError, ValueError, KeyError) as exc:
-            import warnings
             warnings.warn(
                 f"Country '{cid}' identification failed ({exc!r}); "
                 "substituting zeros.",

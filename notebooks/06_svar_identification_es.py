@@ -36,7 +36,9 @@
 # - **Restricciones de signo** utilizan que para *cualquier* matriz ortogonal $Q$ ($QQ'=I$), $\tilde B = BQ$
 #   también satisface $\Sigma_u = \tilde B\tilde B'$. En lugar de ceros, se retienen todas las rotaciones
 #   cuyas respuestas de impacto coinciden con una prior de signos. Muchas $B$ son admisibles, por lo que
-#   el choque está **identificado en conjunto** — se reporta la mediana y una banda sobre las rotaciones admisibles.
+#   el choque está **identificado en conjunto** — se reporta la mediana y una banda. La banda recoge las
+#   rotaciones admisibles y el error de estimación del VAR: cada extracción toma sus propios $(A,\Sigma_u)$ de
+#   la distribución posterior, como en Uhlig (2005). Con `bayes_draws=False` solo se rota la estimación MCO.
 #
 # ### Parametrización base
 #
@@ -47,7 +49,7 @@
 # | $H$ | Horizonte de FIR | Trimestres hacia adelante para la propagación del impulso | $16$ | Trimestres (4 Años) |
 # | $B_{0,\text{true}}$ | Matriz de impacto | Matriz de transmisión contemporánea de choques estructurales | VAR(2) plantado | Elasticidad / Impacto |
 # | $n_{\text{boot}}$ | Iteraciones de bootstrap | Remuestreos para el intervalo de confianza bootstrap residual | $400$ | Extracciones enteras |
-# | $n_{\text{draws}}$ | Rotaciones de Haar | Extracciones ortogonales aleatorias para el conjunto de signos | $600$ | Extracciones enteras |
+# | $n_{\text{draws}}$ | Extracciones posteriores | Extracciones de los parámetros del VAR, cada una con una rotación de Haar | $600$ | Extracciones enteras |
 # | $\text{CI}$ | Nivel de confianza | Cobertura probabilística de las bandas de error | $0.90$ | Probabilidad adimensional |
 #
 # **Intuición.** Un ordenamiento recursivo es un supuesto *económico* sobre qué puede moverse dentro del
@@ -141,9 +143,9 @@ assert np.all(c_point <= c_upper + 1e-9)          # point <= upper everywhere
 # ## 3. Identificación por restricciones de signo (Rubio-Ramirez-Waggoner-Zha)
 # Imponemos únicamente los *signos* de la respuesta de impacto: en `h=0` el
 # choque monetario hace que la producción y los precios sean negativos y que la
-# tasa sea positiva. Cada rotación de Haar admisible que satisface la prior se
-# retiene; la tendencia central es la **mediana** entre los sorteos (no una
-# estimación puntual única).
+# tasa sea positiva. Cada sorteo toma los parámetros del VAR de su distribución
+# posterior y una rotación de Haar, y se retiene si satisface la prior; la tendencia
+# central es la **mediana** entre los sorteos retenidos (no una estimación puntual única).
 
 # %%
 restrictions = {0: [-1, -1, +1]}                  # h=0: output-, prices-, rate+
@@ -177,21 +179,22 @@ assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
 #
 # 1. **Ordenamiento recursivo de Cholesky (`chol.summary()`)**: Con la tasa de política ordenada
 # al final, la retroalimentación contemporánea de la política hacia la producción y los precios
-# se restringe a cero por construcción. La tasa de política salta +0.40 en el impacto y empuja
+# se restringe a cero por construcción. La tasa de política salta +0.58 en el impacto y empuja
 # tanto la producción como los precios a la baja con un decaimiento suave y sin joroba. Debido a
 # que los ceros recursivos identifican puntualmente la matriz de impacto $B$, las iteraciones de
 # bootstrap de residuos producen intervalos de confianza estrechamente acotados.
 # 2. **Restricciones de signo (`sgn.summary()`)**: Imponer únicamente direcciones cualitativas
-# (producción $\le 0$, precios $\le 0$, tasa $\ge 0$ en $h=0$) acepta ~15–20% de las rotaciones
-# de Haar aleatorias que satisfacen la prior. Dado que las restricciones de signo producen
+# (producción $\le 0$, precios $\le 0$, tasa $\ge 0$ en $h=0$) retiene cerca del 20% de los
+# sorteos. Dado que las restricciones de signo producen
 # identificación de conjunto en lugar de identificación puntual, no existe un único vector de
 # impacto estructural $B$, sino un conjunto de modelos admisibles.
 # 3. **Bandas de respuesta al impulso de la figura principal**: En la figura principal que sigue,
 # normalizar la respuesta de la tasa de cada esquema a un impacto de +1 sitúa ambas trayectorias
-# en la misma escala. Aunque la respuesta mediana con restricciones de signo sigue de cerca la
-# trayectoria de Cholesky, las bandas de credibilidad al 90% entre las rotaciones admisibles son
-# sustancialmente más amplias, reflejando la incertidumbre estructural honesta que persiste cuando
-# nos negamos a asumir una reacción contemporánea nula.
+# en la misma escala. La respuesta mediana con restricciones de signo se desvanece antes que la de
+# Cholesky y su banda posterior al 90% es varias veces más ancha. Esa amplitud tiene dos orígenes:
+# la dispersión entre rotaciones admisibles, que ninguna cantidad de datos elimina, y el error de
+# estimación del VAR, que disminuye al crecer la muestra. Las rotaciones explican casi toda la
+# amplitud en el impacto; el error de estimación es la parte mayor en los horizontes largos.
 
 # %% [markdown]
 # ### Figura principal — un choque, dos identificaciones
@@ -240,7 +243,7 @@ ax.legend()
 # %% [markdown]
 # ### Apoyo — FIR de todas las variables (restricciones de signo)
 # El conjunto de respuestas con identificación parcial de cada variable al choque
-# monetario, con bandas al 90% tomadas sobre las rotaciones admisibles.
+# monetario, con bandas posteriores al 90% (rotaciones admisibles y error de estimación).
 
 # %%
 c3 = _nbstyle.palette(3)
