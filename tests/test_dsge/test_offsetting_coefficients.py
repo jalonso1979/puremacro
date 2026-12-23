@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from puremacro.dsge import klein, load_mod
+from puremacro.dsge._moments import _lyapunov_series, _state_covariance
 from puremacro.dsge.klein import klein_solve
 
 # Kiyotaki and Moore (1997), section 2, with the gatherers' production function (z + k')^alpha.
@@ -54,6 +55,32 @@ VARIANCES = {
     "kp": 0.04481770381739, "q": 0.15363781329636, "mu": 81.707784577934, "phi": 137.48347805117,
     "C": 0.00096312787428735,
 }
+# Correlations and autocorrelations of the same solution. Dynare 7.2 prints 0.2643 for k and Y.
+CORRELATIONS = {
+    ("k", "Y"): 0.264347752371, ("k", "xp"): 0.734310326137, ("x", "C"): 0.999115353039,
+    ("x", "xp"): -0.497474240096, ("k", "b"): 1.0, ("kp", "q"): -1.0, ("mu", "q"): -1.0,
+}
+AUTOCORRELATIONS = {
+    "x": (0.2235561833, 0.04997736707, 0.01117274943), "xp": (-0.3653004715, -0.08166517915, -0.01825675576),
+    "k": (0.2235561833, 0.04997736707, 0.01117274943), "mu": (0.2235561833, 0.04997736707, 0.01117274943),
+    "Y": (0.2641138979, 0.05904429497, 0.01319971723),
+}
+# Other parameter values, also in 60 digits: (alpha, m, betap, beta, z), coefficients of k on
+# b(-1) and k(-1), variances of k and q, and correlation of k with C.
+OTHER_VALUES = [
+    (("1/3", "1", "0.9975", "0.99", "0.5"), (-404.196732186, 113174.3776678),
+     (0.2962814836, 1.209343686), 0.3071910463),
+    (("0.8", "0.5", "0.999", "0.99", "0.5"), (-79.41373951786, 55589.56207288),
+     (0.005623555583, 0.03798694361), 0.9619794848),
+    (("1/3", "0.1", "0.99", "0.98", "0.01"), (-137.4811956256, 9622.721325425),
+     (0.02107900366, 4.826839649), 0.0745043374),
+    (("1/3", "0.1", "0.995", "0.985", "0.01"), (-273.4103490297, 38276.49192793),
+     (0.08417125718, 19.00876357), 0.06133240991),
+    (("1/3", "0.1", "0.9975", "0.99", "0.01"), (-545.2793863242, 152677.2739318),
+     (0.3363944951, 75.44692558), 0.05485398793),
+    (("1/3", "1", "0.99", "0.98", "0.01"), (-85.1102386306, 5957.120932471),
+     (0.004884961389, 0.02918750095), 0.4801594587),
+]
 RESPONSE_KP = np.array([
     -0.206343967642, -0.0461294698443, -0.0103125282141, -0.00230542944727, -0.000515393008001,
     -0.000115219293746,
@@ -69,6 +96,173 @@ def test_kiyotaki_and_moore_is_solved_to_the_digits_of_its_coefficients():
     np.testing.assert_allclose(model.irf("ed", horizon=6)["kp"].iloc[:6], RESPONSE_KP, rtol=2e-6)
     moments = model.theoretical_moments().moments
     np.testing.assert_allclose(moments.loc[list(VARIANCES), "Variance"], list(VARIANCES.values()), rtol=5e-6)
+
+
+def test_kiyotaki_and_moore_has_correlations_for_every_variable():
+    result = load_mod(CREDIT_CYCLE).theoretical_moments()
+    for (one, other), value in CORRELATIONS.items():
+        assert result.correlation.loc[one, other] == pytest.approx(value, rel=1e-5), (one, other)
+    lags = ["Lag 1", "Lag 2", "Lag 3"]
+    np.testing.assert_allclose(
+        result.autocorr.loc[list(AUTOCORRELATIONS), lags], list(AUTOCORRELATIONS.values()), rtol=1e-5)
+    assert not result.correlation.isna().any(axis=None)
+    assert not result.autocorr.isna().any(axis=None)
+
+
+@pytest.mark.parametrize("values, rule, variances, correlation", OTHER_VALUES)
+def test_kiyotaki_and_moore_with_other_parameter_values(values, rule, variances, correlation):
+    alpha, m, betap, beta, z = values
+    text = (CREDIT_CYCLE.replace("alpha = 1/3;", f"alpha = {alpha};").replace("m = 0.5;", f"m = {m};")
+            .replace("betap = 0.99; beta = 0.98;", f"betap = {betap}; beta = {beta};")
+            .replace("z = 0.01;", f"z = {z};"))
+    with warnings.catch_warnings():
+        # An exact rule is neither refused nor reported as accurate to only a few digits.
+        warnings.filterwarnings("error", message="klein_solve: the returned solution")
+        warnings.filterwarnings("error", message="the variances carry")
+        model = load_mod(text)
+        result = model.theoretical_moments()
+    np.testing.assert_allclose(model.decision_rules().ghx.loc["k", ["b", "k"]], rule, rtol=1e-9)
+    np.testing.assert_allclose(result.moments.loc[["k", "q"], "Variance"], variances, rtol=1e-4)
+    assert result.correlation.loc["k", "C"] == pytest.approx(correlation, rel=1e-4)
+    # The same variance, period by period.
+    path = 0.0011 * model.irf("ed", horizon=2000)["k"]
+    assert (path**2).sum() == pytest.approx(result.moments.loc["k", "Variance"], rel=1e-4)
+
+
+def _persistent(size: float, ratio: float, root: float, redundant: bool) -> str:
+    """One model, written with the value ``b = ratio * k`` of the stock ``k`` or without it."""
+    law = f"-{size!r}*b(-1) + {ratio * size + root!r}*k(-1)" if redundant else f"{root!r}*k(-1)"
+    return f"""
+        var k {'b' if redundant else ''} a q y; varexo e u; model(linear);
+        k = {law} + e + 0.3*a;
+        {f'b = {ratio!r}*k;' if redundant else ''}
+        a = 0.8*a(-1) + u;
+        q = 0.95*q(+1) + k + 0.2*a;
+        y = 0.5*y(-1) + 0.2*y(+1) + 0.1*q - k(-1);
+        end; shocks; var e; stderr 1; var u; stderr 0.5; end;"""
+
+
+@pytest.mark.parametrize("root", [-0.7, 0.25, 0.9, 0.99, 0.999])
+@pytest.mark.parametrize("size, ratio", [(5.0, 70.0), (100.0, 5.0), (300.0, 70.0), (1000.0, 5.0)])
+def test_a_redundant_state_does_not_change_the_moments(size, ratio, root):
+    # Before, at size 300 and root 0.999 the variance of k was 1111.5 instead of 780.4 with no
+    # warning, and most correlations were NaN from size 5.
+    names = ["k", "a", "q", "y"]
+    wanted = load_mod(_persistent(1.0, ratio, root, False)).theoretical_moments()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = load_mod(_persistent(size, ratio, root, True)).theoretical_moments()
+    # The coefficients squared, with errors that add up over 1 / (1 - root) periods.
+    tol = 50 * np.finfo(float).eps * (2 * size * ratio) ** 2 / (1 - abs(root)) ** 0.5
+    np.testing.assert_allclose(
+        found.moments.loc[names, "Variance"], wanted.moments.loc[names, "Variance"], rtol=tol)
+    np.testing.assert_allclose(
+        found.correlation.loc[names, names], wanted.correlation.loc[names, names], atol=tol)
+    np.testing.assert_allclose(found.autocorr.loc[names], wanted.autocorr.loc[names], atol=tol)
+    assert found.correlation.loc["b", "k"] == pytest.approx(1.0)
+    np.testing.assert_allclose(
+        found.fevd.xs("Infinity", level="Horizon").loc[names],
+        wanted.fevd.xs("Infinity", level="Horizon").loc[names], atol=100 * tol)
+
+
+def test_the_filtered_moments_of_proportional_states():
+    names = ["k", "a", "q", "y"]
+    wanted, found = (
+        load_mod(_persistent(300.0, 70.0, 0.99, redundant)).theoretical_moments(hp_filter=1600)
+        for redundant in (False, True))
+    np.testing.assert_allclose(
+        found.moments.loc[names, "Variance"], wanted.moments.loc[names, "Variance"], rtol=1e-5)
+    np.testing.assert_allclose(
+        found.correlation.loc[names, names], wanted.correlation.loc[names, names], atol=1e-5)
+
+
+@pytest.mark.parametrize("root", [0.25, -0.7, 0.99, 0.9999])
+@pytest.mark.parametrize("size", [1.0, 100.0, 3000.0])
+@pytest.mark.parametrize("solve", [
+    lambda a, b: _state_covariance(a, b, np.eye(1)), lambda a, b: _lyapunov_series(a, b @ b.T),
+])
+def test_proportional_states_with_a_persistent_root(solve, size, root):
+    # b = 64 k and k = -size b(-1) + (64 size + root) k(-1) + e. The powers of the transition,
+    # squared in working precision, lost what is left after the coefficients offset each other.
+    law = np.array([-size, 64.0 * size + root])
+    left = law[1] - 64.0 * size                     # the root of the rounded coefficients
+    x = solve(np.array([64.0 * law, law]), np.array([[64.0], [1.0]]))
+    tol = 1e-12 + 10 * np.finfo(float).eps * (128 * size) ** 2
+    np.testing.assert_allclose(x * (1 - left**2), [[4096.0, 64.0], [64.0, 1.0]], rtol=tol)
+
+
+def test_variances_that_rounding_reaches_are_reported_or_refused():
+    def variance(size: float) -> float:
+        law = np.array([-size, 70.0 * size + 0.5])
+        return _state_covariance(np.array([70.0 * law, law]), np.array([[70.0], [1.0]]), np.eye(1))[1, 1]
+
+    with pytest.warns(RuntimeWarning, match="the variances carry a relative rounding error of about"):
+        assert variance(2.0**14) == pytest.approx(4 / 3, rel=1e-2)
+    with pytest.raises(np.linalg.LinAlgError, match="no accurate solution"):
+        variance(2.0**20)
+
+
+def test_a_difference_between_equal_countries_is_not_a_failure():
+    # The gap between two countries hit by one shock is zero up to rounding, and so is what
+    # depends on it. Neither is an error of the variances of the countries.
+    text = """
+        var x1 x2 gap d y; varexo e; model(linear);
+        x1 = 0.9*x1(-1) - 0.3*gap(-1) + 0.1*e; x2 = 0.9*x2(-1) + 0.3*gap(-1) + 0.1*e;
+        gap = 0.7*x1(-1) - 0.7*x2(-1) + 0.2*gap(-1); d = 0.5*d(-1) + gap(-1);
+        y = 0.95*y(+1) + x1 + d;
+        end; shocks; var e; stderr 1; end;"""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="the variances carry")
+        result = load_mod(text).theoretical_moments()
+    np.testing.assert_allclose(result.moments.loc[["x1", "x2"], "Variance"], 0.01 / 0.19, rtol=1e-12)
+    assert result.moments.loc["y", "Variance"] == pytest.approx(0.01 / 0.19 / (1 - 0.95 * 0.9)**2, rel=1e-12)
+    assert result.correlation.loc["x1", ["gap", "d"]].isna().all()
+
+
+def _nonlinear(size: float, ratio: float, root: float, redundant: bool) -> str:
+    law = f"-{size!r}*b(-1) + {ratio * size + root!r}*k(-1)" if redundant else f"{root!r}*k(-1)"
+    return f"""
+        var k {'b' if redundant else ''} a y; varexo e u; model;
+        k = {law} + e + 0.3*a;
+        {f'b = {ratio!r}*k;' if redundant else ''}
+        a = 0.8*a(-1) + u;
+        y = exp(0.5*k) + 0.2*a*k(-1) - 1 + 0.3*y(+1);
+        end; initval; k = 0; {'b = 0;' if redundant else ''} a = 0; y = 0; end;
+        shocks; var e; stderr 0.1; var u; stderr 0.05; end;"""
+
+
+@pytest.mark.parametrize("order, size, ratio, tol", [
+    (2, 10.0, 70.0, 1e-5), (2, 100.0, 5.0, 1e-5), (3, 3.0, 5.0, 1e-5), (3, 1.0, 70.0, 1e-3),
+])
+def test_pruned_moments_with_a_redundant_persistent_state(order, size, ratio, tol):
+    # At order 3 with b = 70 k the variance of y was 9 percent too low, with no message.
+    names, option = ["k", "a", "y"], {"pruning": True} if order == 2 else {}
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="the variances carry a relative rounding error")
+        wanted, found = (
+            load_mod(_nonlinear(size, ratio, 0.95, redundant), order=order).theoretical_moments(**option)
+            for redundant in (False, True))
+    np.testing.assert_allclose(found.moments.loc[names], wanted.moments.loc[names], rtol=tol, atol=1e-12)
+    np.testing.assert_allclose(found.autocorr.loc[names], wanted.autocorr.loc[names], atol=tol)
+
+
+def test_second_order_means_that_rounding_reaches_are_reported():
+    # In 60 digits the mean of mu is 0.27584532, 0.0046 standard deviations below the result. The
+    # terms of the two states are of size 2e4 and offset each other. 7.1.1 returned -150.5.
+    credit = load_mod(CREDIT_CYCLE, order=2)
+    message = "the second-order means carry a rounding error of about .* standard deviations"
+    with pytest.warns(RuntimeWarning, match=message):
+        moments = credit.theoretical_moments().moments
+    assert moments.loc["mu", "Mean"] == pytest.approx(0.27584532, abs=0.02 * moments.loc["mu", "Variance"] ** 0.5)
+    for method in (credit.ergodic_mean, credit.risk_decomposition, credit.risky_steady_state):
+        with pytest.warns(RuntimeWarning, match=message):
+            method()
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="the second-order means carry")
+        redundant = load_mod(_nonlinear(3000.0, 70.0, 0.95, True), order=2)
+        plain = load_mod(_nonlinear(1.0, 70.0, 0.95, False), order=2)
+        np.testing.assert_allclose(redundant.theoretical_moments().moments.loc[["k", "a", "y"], "Mean"],
+                                   plain.theoretical_moments().moments.loc[["k", "a", "y"], "Mean"], atol=1e-6)
 
 
 def _offsetting(seed: int, power: int | None = None):

@@ -47,7 +47,7 @@ from typing import Any, Sequence
 import numpy as np
 import scipy.linalg
 
-from ._moments import _long_run, _state_covariance
+from ._moments import _long_run, _state_covariance, _state_root
 
 MAX_PRUNED_STATE_DIM = 3000
 """Largest augmented state solved by default: 13 states at third order (2574
@@ -138,7 +138,8 @@ def pruned_state_space_order2(
     Returns
     -------
     dict
-        ``A, B, c, C, D, d``, ``Sigma_eps``, ``Var_z``, ``E_z``, the block slices
+        ``A, B, c, C, D, d``, ``Sigma_eps``, ``Var_z``, ``E_z``, ``root_z`` with
+        ``root_z' root_z = Var_z``, the block slices
         ``z_blocks`` / ``eps_blocks``, and ``E_xfxf`` (the covariance of xf) and
         ``E_xs`` (the mean of xs).
     """
@@ -177,10 +178,10 @@ def pruned_state_space_order2(
     c[zb[2]] = np.kron(hu, hu) @ vs
     s_eps = scipy.linalg.block_diag(sigma_u, var_uu, np.kron(e_xfxf, sigma_u))
     if n:
-        var_z = _state_covariance(a, b, s_eps)
+        root_z = _state_root(a, b, s_eps)
         e_xs = _long_run(hx, 0.5 * h["gxx"] @ vec_s1 + c_xs)
     else:
-        var_z, e_xs = np.zeros((0, 0)), np.zeros(0)
+        root_z, e_xs = np.zeros((0, 0)), np.zeros(0)
     e_z = np.zeros(z_dim)
     e_z[zb[1]] = e_xs
     e_z[zb[2]] = vec_s1
@@ -197,7 +198,7 @@ def pruned_state_space_order2(
 
     return {
         "A": a, "B": b, "c": c, "C": cm, "D": dm, "d": d,
-        "Sigma_eps": s_eps, "Var_z": var_z, "E_z": e_z,
+        "Sigma_eps": s_eps, "Var_z": root_z.T @ root_z, "root_z": root_z, "E_z": e_z,
         "z_blocks": zb, "eps_blocks": eb, "E_xfxf": e_xfxf, "E_xs": e_xs,
     }
 
@@ -232,9 +233,10 @@ def pruned_state_space_order3(
     -------
     dict
         ``A, B, c, C, D, d`` of the centred system, ``Sigma_eps``, ``Var_z``,
-        ``E_z``, the block slices ``z_blocks`` / ``eps_blocks``, the lower-order
-        moments ``E_xfxf`` and ``E_xs``, and ``Var_z2`` (the covariance of the
-        second-order state [xf; xs; xf (x) xf]).
+        ``root_z`` with ``root_z' root_z = Var_z``, ``E_z``, the block slices
+        ``z_blocks`` / ``eps_blocks``, the lower-order moments ``E_xfxf`` and
+        ``E_xs``, and ``Var_z2`` (the covariance of the second-order state
+        [xf; xs; xf (x) xf]).
     """
     n = int(n_x)
     _check_state_dim(n, 3, max_state_dim)
@@ -333,10 +335,7 @@ def pruned_state_space_order3(
     put(5, 5, np.kron(e_xfxf, var_uu))
     put(6, 6, m6u)
 
-    if n:
-        var_z = _state_covariance(a, b, s_eps)
-    else:
-        var_z = np.zeros((0, 0))
+    root_z = _state_root(a, b, s_eps)
 
     e_z = np.zeros(z_dim)
     e_z[zb[1]] = e_xs
@@ -360,7 +359,7 @@ def pruned_state_space_order3(
 
     return {
         "A": a, "B": b, "c": c, "C": cm, "D": dm, "d": second["d"],
-        "Sigma_eps": s_eps, "Var_z": var_z, "E_z": e_z,
+        "Sigma_eps": s_eps, "Var_z": root_z.T @ root_z, "root_z": root_z, "E_z": e_z,
         "z_blocks": zb, "eps_blocks": eb,
         "E_xfxf": e_xfxf, "E_xs": e_xs, "Var_z2": var_z2,
     }
@@ -369,12 +368,13 @@ def pruned_state_space_order3(
 def _output_moments(ss: dict[str, Any], lags: int) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     """Mean deviation, Gamma_0 and Gamma_1..Gamma_lags of y from a centred pruned system."""
     a, b, cm, dm = ss["A"], ss["B"], ss["C"], ss["D"]
-    s_eps, var_z = ss["Sigma_eps"], ss["Var_z"]
+    s_eps, root = ss["Sigma_eps"], ss["root_z"]
+    seen = root @ cm.T
     mean_dev = cm @ ss["E_z"] + ss["d"]
-    gamma_0 = cm @ var_z @ cm.T + dm @ s_eps @ dm.T
+    gamma_0 = seen.T @ seen + dm @ s_eps @ dm.T
     gamma_0 = 0.5 * (gamma_0 + gamma_0.T)
     gammas: list[np.ndarray] = []
-    lagged_state = var_z @ cm.T                   # A^k Var(z) C'
+    lagged_state = root.T @ seen                  # A^k Var(z) C'
     lagged_shock = b @ s_eps @ dm.T               # A^(k-1) B Sigma_eps D'
     for _ in range(int(lags)):
         lagged_state = a @ lagged_state

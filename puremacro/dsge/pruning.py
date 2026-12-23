@@ -73,6 +73,8 @@ from ._results import TheoreticalMomentsResult
 if TYPE_CHECKING:
     from ._results import StochSimulResult
 from ._moments import (
+    _covariance_root,
+    _early_sizes,
     _is_asymptotic,
     _LinearSystem,
     _long_run,
@@ -204,6 +206,31 @@ def _constant_up_to(
     return _noise_sd(coef["gx"], coef["gu"], sd, sigma_e, error)
 
 
+def _warn_inaccurate_mean(sol: Any, sigma_e: np.ndarray, forcing: np.ndarray) -> None:
+    """Warn if rounding moves the second-order means by a thousandth of a standard deviation.
+
+    The mean of the states solves ``x = G x + forcing``. If two states move together, their
+    coefficients in ``G`` and their terms in ``forcing`` can be large and offset each other,
+    and the solution multiplies the error of each term. ``forcing`` holds the absolute values.
+    The second-order coefficients then have a relative error of about 1e-10.
+    """
+    sizes = _early_sizes(sol.G, (sol.N @ _covariance_root(sigma_e)).T)
+    terms = np.abs(sol.G) @ sizes + np.abs(sol.N) @ np.sqrt(np.maximum(np.diag(sigma_e), 0.0))
+    moves = sizes > 3e-8 * terms
+    if not moves.any():
+        return
+    error = 1e-10 * np.abs(np.linalg.inv(np.eye(sol.n_states) - sol.G)) @ forcing
+    worst = float(np.max(error[moves] / sizes[moves]))
+    if worst > 1e-3:
+        warnings.warn(
+            f"the second-order means carry a rounding error of about {worst:.0e} standard deviations, "
+            "because two states that always move together have very large coefficients that offset each "
+            "other. Do not use these means or simulations of this order. Variances and first-order "
+            "responses do not have this error. If you can, write the model with only one of the two states.",
+            RuntimeWarning, stacklevel=4,
+        )
+
+
 def _ergodic_mean_parts(
     sol: Any, sigma: float, shock_cov: np.ndarray | None, *, warn_as: str | None = None
 ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -253,6 +280,7 @@ def _ergodic_mean_parts(
     if n_x > 0:
         rhs_x = forcing_x["state_curvature"] + forcing_x["shock_curvature"] + forcing_x["risk"]
         mu_x = _long_run(sol.G, rhs_x)
+        _warn_inaccurate_mean(sol, sigma_e, np.sum([np.abs(part) for part in forcing_x.values()], axis=0))
         stacked = _long_run(sol.G, np.column_stack([forcing_x[name] for name in _MEAN_PARTS]))
         x_parts = {name: stacked[:, k] for k, name in enumerate(_MEAN_PARTS)}
     else:
@@ -411,6 +439,7 @@ def _risky_steady_state(
     # survives x^{(1)} = u = 0, and x^{(2)} converges to (I - G)^{-1} 0.5 H_σσ σ².
     if n_x > 0:
         x = scipy.linalg.solve(np.eye(n_x) - sol.G, 0.5 * sol.H_sigmasigma * sig2)
+        _warn_inaccurate_mean(sol, sol._sigma_u(sigma, None), np.abs(0.5 * sol.H_sigmasigma * sig2))
     else:
         x = np.zeros(0)
     if pruned:

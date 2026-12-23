@@ -741,11 +741,17 @@ def _solve_in_units(
                     return 0.0, 0
                 return _scaled((A1 + A2 @ F_) @ G - B1 - B2 @ F_)
 
-            def _rounding(X: np.ndarray, target: np.ndarray, gap: np.ndarray) -> bool:
-                """Whether ``gap = (A1 + A2 F) X1 - B2 X2 - target`` is rounding of its terms."""
+            def _rounding(
+                X: np.ndarray, target: np.ndarray, gap: np.ndarray, unit: np.ndarray,
+            ) -> bool:
+                """Whether ``gap = (A1 + A2 F) X1 - B2 X2 - target`` is rounding of its terms.
+
+                Where the terms are themselves rounding, in place of a zero, it is compared with
+                the ``unit`` of the equation.
+                """
                 terms = (np.abs(A1) + np.abs(A2) @ np.abs(F)) @ np.abs(X[:n_pre])
                 terms += np.abs(B2) @ np.abs(X[n_pre:]) + np.abs(target)
-                return bool(np.all(np.abs(gap) <= 1e-13 * terms))
+                return bool(np.all(np.abs(gap) <= 1e-13 * np.maximum(terms, unit)))
 
             residual, worst_row = _state_resid(F)
             worst_what = "(A1 + A2 F) G - B1 - B2 F"
@@ -760,7 +766,7 @@ def _solve_in_units(
                 G, F = rules[errors.index(min(errors))]
                 residual, worst_row = _state_resid(F)
                 gap = (A1 + A2 @ F) @ G - B1 - B2 @ F
-                if residual > _RESID_ROUNDING and not _rounding(np.vstack([G, F]), B1, gap):
+                if residual > _RESID_ROUNDING and not _rounding(np.vstack([G, F]), B1, gap, rowscale):
                     doubt = residual
             if doubt > _RESID_FALLBACK and n_fwd > 0 and n_pre > 0:
                 F_syl = _solve_F_sylvester(A, B, G, n_pre=n_pre)
@@ -811,7 +817,9 @@ def _solve_in_units(
                             break
                         NL, gap = better, gap_better
                     r_shock, row_shock = _scaled((M_shock @ NL - C) / impact)
-                    if r_shock > _RESID_ROUNDING and not _rounding(NL, C, M_shock @ NL - C):
+                    if r_shock > _RESID_ROUNDING and not _rounding(
+                        NL, C, M_shock @ NL - C, rowscale * impact,
+                    ):
                         doubt_shock = r_shock
                 N, L = NL[:n_pre], NL[n_pre:]
                 residual = max(residual, r_shock)

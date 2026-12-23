@@ -46,6 +46,7 @@ import scipy.sparse
 import scipy.sparse.csgraph
 
 from ._qz import UNIT_ROOT_TOL
+from .klein import _twice_product, _two_sum
 from ._sylvester import _equilibrate, _powers_of_two
 
 __all__ = [
@@ -63,51 +64,118 @@ class ZeroVarianceWarning(UserWarning):
     variance shares are undefined (reported as NaN)."""
 
 
-def _lyapunov_error(a: np.ndarray, q: np.ndarray, x: np.ndarray, moved: np.ndarray) -> float:
+def _lyapunov_error(
+    a: np.ndarray, q: np.ndarray, x: np.ndarray, moved: np.ndarray, largest: np.ndarray,
+) -> float:
     """Largest residual of ``x = a x a' + q`` relative to the terms of its own equation.
 
     ``moved`` holds, per state, the size of the terms that add up to its innovation; ``q`` can be
     much smaller if they cancel. The entry for two states is compared with the terms in the
     variance equations of both, so the measure does not depend on the units of the states.
-    ``inf`` for a nonfinite ``x``.
+    Equal terms can cancel in a state and leave rounding error, which then is all that moves
+    the states that depend on it. ``largest`` holds the largest absolute value of each entry of
+    the powers of ``a`` and tells how far it reaches. ``inf`` for a nonfinite ``x``.
     """
     if not np.isfinite(x).all():
         return float("inf")
     abs_a = np.abs(a)
     residual = np.abs(q - x + a @ x @ a.T)
     size = np.sqrt(moved**2 + np.abs(np.diag(x)) + np.einsum("ij,ij->i", abs_a @ np.abs(x), abs_a))
-    outer = size[:, None] * size
+    reach = np.outer(largest @ size, size)
+    outer = size[:, None] * size + 1e-6 * (reach + reach.T)
     if np.any(residual[outer == 0.0] > 0.0):
         return float("inf")
     return float(np.max(residual / np.where(outer > 0.0, outer, 1.0)))
 
 
-def _lyapunov_series(a: np.ndarray, q: np.ndarray, doublings: int = 64) -> np.ndarray:
-    """``sum_j a^j q a'^j`` over ``2 ** doublings`` periods (Smith 1968), or until it settles.
+_Pair = tuple[np.ndarray, np.ndarray]
 
-    Each step only adds and multiplies, so changing the units of a state changes the result by
-    that factor and nothing else.
+
+def _pair_product(x: _Pair, y: _Pair) -> _Pair:
+    """Product in twice the working precision, as is each factor: a matrix and what it rounds off."""
+    high, low = _twice_product(x[0], y[0])
+    return _two_sum(high, low + x[0] @ y[1] + x[1] @ y[0])
+
+
+def _offset_rounding(largest: np.ndarray, size: np.ndarray, times: int) -> np.ndarray:
+    """Relative rounding error of each state after ``times`` products with the transition.
+
+    ``largest`` bounds the entries of the powers of the transition and ``size`` holds the
+    standard deviations of the states. A state feels what is left after the coefficients
+    offset each other; its rounding error is multiplied by the coefficients.
     """
-    x, power = q.copy(), a.copy()
+    terms = size
+    with np.errstate(over="ignore", invalid="ignore"):
+        for _ in range(times):
+            terms = largest @ terms
+        return np.finfo(float).eps * terms / np.where(size > 0.0, size, np.inf)
+
+
+# Rounding error of plain squares above which they are computed in twice the working precision.
+_SQUARE_ROUNDING = 1e-12
+
+
+def _early_sizes(a: np.ndarray, impact: np.ndarray, seen: np.ndarray | None = None) -> np.ndarray:
+    """Standard deviations of the states, or of ``seen @ x``, 32 periods after a known start.
+
+    ``impact`` holds the first response to each shock in a row. The sizes exist with a unit root
+    too. The responses are followed period by period, so large coefficients that offset each
+    other do not enlarge their rounding error.
+    """
+    total = np.zeros(a.shape[0] if seen is None else seen.shape[0])
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
-        for _ in range(doublings):
+        for _ in range(32):
+            total = total + np.sum((impact if seen is None else impact @ seen.T) ** 2, axis=0)
+            impact = impact @ a.T
+        return np.sqrt(total)
+
+
+def _comparable_units(a: np.ndarray, impact: np.ndarray) -> np.ndarray:
+    """Units of the states, as powers of two, in which their movements are comparable.
+
+    They are the :func:`_early_sizes`, or one if nothing moves the state. The entries of ``a``
+    alone cannot give them: those that are rounding error look like an effect of a state in
+    very large units.
+    """
+    sizes = _early_sizes(a, impact)
+    return _powers_of_two(np.where((sizes > 0.0) & np.isfinite(sizes), sizes, 1.0))
+
+
+def _lyapunov_series(a: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """``sum_j a^j q a'^j`` for any symmetric ``q``, nonfinite if it does not settle.
+
+    Each step doubles the number of periods (Smith 1968). It only adds and multiplies, so
+    changing the units of a state changes the result by that factor and nothing else. If large
+    coefficients in ``a`` offset each other, the products on both sides multiply the rounding
+    error of each step by them, so the sum is repeated in twice the working precision.
+    """
+    x, power, largest = q.copy(), a, np.abs(a)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for _ in range(64):
             step = power @ x @ power.T
             x = x + 0.5 * (step + step.T)
             size = np.sqrt(np.abs(np.diag(x)))
             if not np.isfinite(size).all() or np.all(np.abs(step) <= 1e-17 * size[:, None] * size):
                 break
             power = power @ power
-    return x
-
-
-def _state_sizes(a: np.ndarray, q: np.ndarray) -> np.ndarray:
-    """Standard deviations of the states 32 periods after a known start, zero if nothing moves them.
-
-    They measure each state in its own units, with a unit root too. The entries of ``a`` alone
-    cannot do that: those that are rounding error look like an effect of a state in very large
-    units.
-    """
-    return np.sqrt(np.abs(np.diag(_lyapunov_series(a, q, 5))))
+            largest = np.maximum(largest, np.abs(power))
+        if np.all(_offset_rounding(largest, size, 3) <= _SQUARE_ROUNDING):
+            return x
+        unit = np.sqrt(np.abs(np.diag(q)))
+        unit = np.where(unit > 0.0, unit, 1.0)
+        roots, vectors = np.linalg.eigh(q / unit[:, None] / unit)
+        d = _comparable_units(a, (unit[:, None] * vectors * np.sqrt(np.abs(roots))).T)
+        none = np.zeros_like(a)
+        total, multiple = (q / d[:, None] / d, none), (a * d / d[:, None], none)
+        for _ in range(64):
+            step, rest = _pair_product(_pair_product(multiple, total), (multiple[0].T, multiple[1].T))
+            x, lost = _two_sum(total[0], step)
+            total = x, total[1] + lost + rest
+            size = np.sqrt(np.abs(np.diag(x)))
+            if not np.isfinite(size).all() or np.all(np.abs(step) <= 1e-17 * size[:, None] * size):
+                break
+            multiple = _pair_product(multiple, multiple)
+    return 0.5 * (x + x.T) * d[:, None] * d
 
 
 def _covariance_root(sigma: np.ndarray) -> np.ndarray:
@@ -130,13 +198,13 @@ def _state_root(a: np.ndarray, b: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     ``X`` solves ``X = a X a' + b sigma b'``. States that move together, such as a price times
     a stock and the stock, can have transition coefficients in the thousands that offset
     each other. A linear solve then loses every digit, because its matrix holds the squares
-    of those coefficients. The rows of ``R`` are the responses of the states to past shocks.
-    Each step doubles the number of periods in ``R`` and a QR decomposition brings it back to
-    at most ``n`` rows, so nothing is squared before the end, variances cannot be negative,
-    and changing the units of a state only multiplies its column.
+    of those coefficients. The rows of ``R`` are the responses of the states to past shocks,
+    so nothing is squared before the end, variances cannot be negative, and changing the
+    units of a state only multiplies its column (:func:`_past_responses`).
 
-    ``LinAlgError`` is raised if the responses do not die out or the result does not solve the
-    equation (:func:`_lyapunov_error`).
+    ``LinAlgError`` is raised if the responses do not die out, if the result does not solve the
+    equation (:func:`_lyapunov_error`), or if the coefficients are so large that their rounding
+    changes the first digit of a variance. From the fourth digit on, a warning says so.
     """
     n = a.shape[0]
     if n == 0:
@@ -145,11 +213,59 @@ def _state_root(a: np.ndarray, b: np.ndarray, sigma: np.ndarray) -> np.ndarray:
     q = 0.5 * (q + q.T)
     if not np.isfinite(a).all() or not np.isfinite(q).all():
         raise ValueError("the transition and the shock covariance must be finite")
-    responses, power = (b @ _covariance_root(sigma)).T, a.T
-    error = float("inf")
+    impact = (b @ _covariance_root(sigma)).T
+    root, largest = _past_responses(a, impact)
+    size = np.linalg.norm(root, axis=0)
+    rounding = 0.0
+    if not np.all(_offset_rounding(largest, size, 3) <= _SQUARE_ROUNDING):
+        d = _comparable_units(a, impact)
+        root, largest = _past_responses(a * d / d[:, None], impact / d, exact=True)
+        size = np.linalg.norm(root, axis=0)
+        # A constant that is the difference of equal terms is rounding error itself. States
+        # that offset each other move the others by many times what these move in the end.
+        unit = np.where(size > 0.0, size, np.inf)
+        offset = np.max(largest * size / unit[:, None], axis=0) > 1e3
+        rounding = float(np.max(_offset_rounding(largest, size, 2), where=offset, initial=0.0))
+        root, largest = root * d, largest * d[:, None] / d
+    moved = np.abs(b) @ np.sqrt(np.abs(np.diag(sigma)))
+    error = _lyapunov_error(a, q, root.T @ root, moved, largest)
+    if not error <= 1e-8 or not rounding <= 0.1:
+        raise np.linalg.LinAlgError(
+            "the covariance equation of the states has no accurate solution (relative error "
+            f"{np.fmax(error, rounding):.1e}); "
+            "the transition may have a root too close to one, or two states that always move together "
+            "with large coefficients that offset each other; in that case write the model with one of them"
+        )
+    if rounding > 1e-4:
+        warnings.warn(
+            f"the variances carry a relative rounding error of about {rounding:.0e}, because two states "
+            "that always move together have very large coefficients that offset each other. Write the "
+            "model with only one of them.",
+            RuntimeWarning, stacklevel=3,
+        )
+    return root
+
+
+def _past_responses(
+    a: np.ndarray, impact: np.ndarray, *, exact: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Responses of the states to all past shocks, as at most ``n`` rows with the same squares.
+
+    ``impact`` holds the first response to each shock in a row. Each step doubles the number
+    of periods and a QR decomposition brings the matrix back to ``n`` rows. The result is NaN
+    if the responses do not die out. The second matrix holds the largest absolute value of
+    each entry of the powers of ``a``.
+
+    With large coefficients that offset each other, the rounding of a square does not: later
+    products multiply it by the coefficients on both sides. ``exact`` squares in twice the
+    working precision, which leaves the rounding of the coefficients themselves.
+    """
+    n = a.shape[0]
+    responses, power, largest = impact, a, np.abs(a)
+    rest = np.zeros_like(a)
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         for _ in range(64):
-            later = responses @ power
+            later = responses @ power.T
             responses = np.vstack([responses, later])
             size = np.linalg.norm(responses, axis=0)
             if not np.isfinite(size).all():
@@ -158,17 +274,13 @@ def _state_root(a: np.ndarray, b: np.ndarray, sigma: np.ndarray) -> np.ndarray:
             if len(responses) > n:
                 responses = np.linalg.qr(responses, mode="r")
             if settled:
-                moved = np.abs(b) @ np.sqrt(np.abs(np.diag(sigma)))
-                error = _lyapunov_error(a, q, responses.T @ responses, moved)
-                break
-            power = power @ power
-    if not error <= 1e-8:
-        raise np.linalg.LinAlgError(
-            f"the covariance equation of the states has no accurate solution (relative residual {error:.1e}); "
-            "the transition may have a root too close to one, or two states that always move together "
-            "with large coefficients that offset each other; in that case write the model with one of them"
-        )
-    return responses
+                return responses, largest
+            if exact:
+                power, rest = _pair_product((power, rest), (power, rest))
+            else:
+                power = power @ power
+            largest = np.maximum(largest, np.abs(power))
+    return np.full((1, n), np.nan), largest
 
 
 def _long_run(g: np.ndarray, forcing: np.ndarray) -> np.ndarray:
@@ -252,7 +364,7 @@ def _rule_gap(
     """Inverse of the equations solved for the rule, and the residual of the rule in each variable.
 
     A coefficient that is rounding error of the solver, where the exact one is zero, shows up
-    here at its full size, times the size of its state.
+    here at its full size, times the size of its state. There is one column per state and shock.
     """
     n_x = size_x.size
     a_1, a_2 = system.A[:, :n_x], system.A[:, n_x:]
@@ -266,7 +378,7 @@ def _rule_gap(
     inverse = c[:, None] * inverse * r
     gap_x = inverse @ (lhs @ np.vstack([rule_x[:n_x], rule_x]) - system.B[:, :n_x])
     gap_u = inverse @ (lhs @ np.vstack([rule_u[:n_x], rule_u]) - system.C)
-    return inverse, (np.abs(gap_x) @ size_x + np.abs(gap_u) @ size_u)[n_x:]
+    return inverse, np.hstack([gap_x * size_x, gap_u * size_u])[n_x:]
 
 
 def _rule_error(
@@ -302,6 +414,7 @@ def _rule_error(
     abs_x, abs_u = np.abs(rule_x), np.abs(rule_u)
     error = level * (abs_x @ size_x + abs_u @ size_u) + accuracy[0] * higher
     error = np.maximum(error, level * excursion * np.abs(levels))
+    total = _carried(rule_x, np.diag(error))
     if system is not None:
         inverse, gap = _rule_gap(rule_x, rule_u, size_x, size_u, system)
         a_1, a_2 = system.A[:, :n_x], system.A[:, n_x:]
@@ -311,20 +424,27 @@ def _rule_error(
             + np.abs(a_2) @ size_y + np.abs(b_1) @ size_x + np.abs(b_2) @ size_y
             + np.abs(system.C) @ size_u
         )
-        bound = (np.abs(inverse) @ terms)[n_x:]
+        change = (inverse * terms)[n_x:]
         # The solver refuses residuals above 1e-6. A larger one means that the rules were
         # changed after the solution, so the equations say nothing about them.
-        if np.all(gap <= 1e-5 * bound):
-            error = np.maximum(error, level * bound + 10.0 * gap)
-    return _carried(abs_x, error)
+        if np.all(np.abs(gap).sum(axis=1) <= 1e-5 * np.abs(change).sum(axis=1)):
+            total = np.maximum(total, _carried(rule_x, np.hstack([level * change, 10.0 * gap])))
+    return total
 
 
-def _carried(abs_x: np.ndarray, error: np.ndarray) -> np.ndarray:
-    """Noise in a state reaches whatever depends on its lag, possibly through longer chains."""
-    n_x = abs_x.shape[1]
+def _carried(rule_x: np.ndarray, noise: np.ndarray) -> np.ndarray:
+    """Noise in a state reaches whatever depends on its lag, possibly through longer chains.
+
+    ``noise`` has a row per variable, the states first, and a column per source. Neither the
+    rule nor the noise is replaced by absolute values before it moves on: a source that moves
+    two states together would otherwise lose what offsets it, and grow in every period.
+    """
+    n_x = rule_x.shape[1]
+    carried, ahead = np.sum(np.abs(noise), axis=1), noise[:n_x]
     for _ in range(min(n_x, 10)):
-        error = np.maximum(error, np.max(abs_x * error[:n_x], axis=1, initial=0.0))
-    return error
+        carried = np.maximum(carried, np.sum(np.abs(rule_x @ ahead), axis=1))
+        ahead = rule_x[:n_x] @ ahead
+    return carried
 
 
 def _noise_sd(
@@ -376,8 +496,7 @@ def first_order_moments(
 
 def _spectral_units(G: np.ndarray, impact: np.ndarray) -> np.ndarray:
     """Units of the states, as powers of two, in which the resolvent of ``G`` is well scaled."""
-    sizes = _state_sizes(G, impact @ impact.T)
-    return _powers_of_two(np.where((sizes > 0.0) & np.isfinite(sizes), sizes, 1.0))
+    return _comparable_units(G, impact.T)
 
 
 def _spectral_poles(roots: np.ndarray, extra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1164,16 +1283,11 @@ def roundoff_variance_floor(model: Any, names: Sequence[str], cov: np.ndarray) -
     shocks = np.asarray(cov, dtype=float)
     own = np.einsum("ij,jk,ik->i", D, shocks, D)
     if A.shape[0]:
-        term = B @ shocks @ B.T
         if np.max(np.abs(scipy.linalg.eigvals(A))) < 1.0 - 1e-7:
-            state = _state_covariance(A, B, shocks)
+            own = own + np.sum((_state_root(A, B, shocks) @ C.T) ** 2, axis=0)
         else:
             # No unconditional variance: a few periods already give the scale.
-            state = term.copy()
-            for _ in range(32):
-                term = A @ term @ A.T
-                state = state + term
-        own = own + np.einsum("ij,jk,ik->i", C, state, C)
+            own = own + _early_sizes(A, (B @ _covariance_root(shocks)).T, C) ** 2
     largest = np.max(np.where(depends, np.clip(own, 0.0, None), 0.0), axis=1)
     floor = np.where(reached, 1e-24 * largest * unit**2, np.inf)
     order = {v: i for i, v in enumerate(model.variables)}

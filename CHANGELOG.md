@@ -77,12 +77,18 @@ which a result was wrong and the condition under which it stands.
   units.
 - First-order models in which two states move together, such as a stock and its
   value in the credit cycles of Kiyotaki and Moore (1997), have accurate decision
-  rules, responses and variances. The rules then have large coefficients that
-  offset each other, and the variances of version 7.1.1 could be wrong or
-  negative. The same solution of the covariance equation now starts the filters
-  of estimation, the smoother, OccBin and the particle filters. `klein_solve`
-  warns when rounding reaches the fourth digit of a response, and the moments of
-  orders 2 and 3 raise `LinAlgError` when they have no accurate solution.
+  rules, responses, variances and correlations, also with roots close to one. The
+  rules then have large coefficients that offset each other, and the variances of
+  version 7.1.1 could be wrong or negative. The same solution of the covariance
+  equation now starts the filters of estimation, the smoother, OccBin and the
+  particle filters. A warning appears when rounding reaches the fourth digit of a
+  response or a variance, and the moments raise `LinAlgError` when it reaches the
+  first digit, which at order 3 happens with much smaller coefficients.
+- Two results of such models remain inaccurate. The means of second-order
+  solutions can be wrong, and a warning now gives the size of the error in
+  standard deviations. Likelihoods lose digits when the coefficients that offset
+  each other exceed about 1e4: write the model with only one of the two states
+  before you estimate it.
 - `gensys()` returns `eu = (0, 0)` when a shock drives an explosive root that no
   expectation error offsets. It could return `(1, 1)` with coefficients of 1e16.
   Its verdict and its rules no longer depend on the units of the equations and
