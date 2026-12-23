@@ -304,7 +304,8 @@ class DifferentiableOccBinResult:
     binding_periods : int
         Number of periods where w_t >= 0.5.
     converged : bool
-        Whether the fixed-point relaxation iteration reached convergence.
+        Whether the weights reached a fixed point and the constraint no longer
+        binds at the last date. When ``False`` the path does not solve the model.
     iterations : int
         Number of fixed-point iterations.
     reference_model : Any
@@ -1989,6 +1990,9 @@ def solve_differentiable_occbin(
             break
     else:
         sim_X, shadow_vals = simulate_with_weights(weights)
+    # The path assumes the reference regime after the horizon. A constraint that still
+    # binds at the last date contradicts it, as in solve_occbin.
+    converged = converged and bool(weights[-1] < 0.5)
 
     # 5. Build result frames
     period_index = pd.RangeIndex(1, horizon + 1, name="t")
@@ -2761,13 +2765,43 @@ def _bounded_variables(
     return names
 
 
-def _warn_deviations_for_levels(
-    caller: str, names: Sequence[str], y: np.ndarray, constants: np.ndarray, bounded: set[str]
-) -> None:
-    """Flag data centred on zero for observables with a steady state elsewhere.
+def _side(constraint: OccBinConstraint) -> int:
+    """-1 for a floor, 1 for a cap."""
+    return -1 if constraint.operator in ("<", "<=") else 1
 
-    A variable with a bound may well spend most of the sample there, so its
-    level says nothing.
+
+def _bounds_of_variables(
+    ref_mats: tuple, constraint_info: Sequence[tuple[OccBinConstraint, int | None, tuple]]
+) -> list[tuple[str, float, int]]:
+    """``(variable, bound, side)`` of the variables the regimes hold at a bound, for :func:`_side`.
+
+    The constrained variable, or the one its notional value stands for
+    (``i = i_notional``). A constraint that only triggers a regime bounds nothing.
+    """
+    variables = list(ref_mats[6])
+    out = []
+    for c_obj, _, cons_mats in constraint_info:
+        idx_var = variables.index(c_obj.variable)
+        implied = _peg_threshold(ref_mats, cons_mats, idx_var)
+        pegs = _pegs(cons_mats, [int(r) for r in _differing_rows(ref_mats, cons_mats)])
+        direct = any(held == idx_var for _, held, _ in pegs)
+        for row, held, value in pegs:
+            slope = 1.0 if direct else -float(ref_mats[1][row, held]) * float(ref_mats[1][row, idx_var])
+            if implied is not None and slope != 0.0 and (held == idx_var or not direct):
+                out.append((variables[held], value, _side(c_obj) * int(np.sign(slope))))
+    return out
+
+
+def _warn_deviations_for_levels(
+    caller: str, names: Sequence[str], y: np.ndarray, constants: np.ndarray, sd: np.ndarray,
+    bounded: set[str], bounds: Sequence[tuple[str, float, int]],
+) -> None:
+    """Flag data that look like deviations from a steady state other than zero.
+
+    Data centred on zero are, unless the variable has a bound: it may well
+    spend most of the sample there. Such a variable is out of place when many
+    observations lie beyond the bound by more than four standard deviations
+    ``sd`` of the measurement error.
     """
     suspect = []
     for i, v in enumerate(names):
@@ -2784,6 +2818,24 @@ def _warn_deviations_for_levels(
             _SetupWarning,
             stacklevel=_stacklevel_outside_module(),
         )
+        return
+    for v, value, side in bounds:
+        if v not in names:
+            continue
+        i = list(names).index(v)
+        seen = y[np.isfinite(y[:, i]), i]
+        bound = float(constants[i]) + value
+        beyond = int(np.sum(side * (seen - bound) > 4.0 * sd[i] + 1e-6 * max(1.0, abs(value))))
+        if beyond > 0.05 * seen.size:
+            warnings.warn(
+                f"{caller}: {beyond} of the {seen.size} observations of {v} lie "
+                f"{'below' if side < 0 else 'above'} its bound of {round(bound, 10) + 0.0:.4g} by more "
+                f"than the measurement error explains. Data are read in the units of the model, with "
+                f"the steady state in them ({float(constants[i]):.4g} for {v}). If yours are deviations "
+                "from it, pass prefilter=True; up to 7.1.1 data were always read as deviations.",
+                _SetupWarning,
+                stacklevel=_stacklevel_outside_module(),
+            )
 
 
 def _warn_filter_problems(
@@ -2855,11 +2907,15 @@ def piecewise_kalman_filter(
     rule of a conjectured sequence of regimes, a Kalman step under that rule
     estimates the shocks and the state before them, and the path from there has
     to call for the same regimes; the conjecture is updated until it does.
-    Two conjectures are tried at each date, the regimes expected at the date
-    before and no binding constraint, as in Dynare 7.2.
+    Two conjectures are tried at each date, no binding constraint and the
+    regimes expected at the date before when a constraint binds in them, as in
+    Dynare 7.2.
 
-    When different regimes explain the same observations, their likelihoods
-    are added and the most likely one gives the state, also as in Dynare.
+    When different regimes explain the same observations, the likelihoods of
+    those found are added and the most likely one gives the state, also as in
+    Dynare. That happens with measurement error. The search need not find
+    every such regime, nor those Dynare finds: at such a date the two
+    likelihoods can differ by some tenths of a log point without a warning.
 
     The likelihood is exact when the observations reveal the shocks and the
     state. Otherwise the regime is the one of the estimated shocks, which is
@@ -2989,7 +3045,9 @@ def piecewise_kalman_filter(
         constants = _measurement_constants(
             m_unconstrained, obs_vars, [float(ss_0[i]) for i in obs_idx], caller)
         _warn_deviations_for_levels(
-            caller, obs_vars, y_mat, constants, _bounded_variables(ref_matrices, constraint_info))
+            caller, obs_vars, y_mat, constants, np.sqrt(np.diag(H_mat)),
+            _bounded_variables(ref_matrices, constraint_info),
+            _bounds_of_variables(ref_matrices, constraint_info))
         y_mat = y_mat - constants
 
     # Splice every differing row of each constrained model into its regimes;

@@ -201,7 +201,9 @@ def solve_nonlinear_occbin(
     constraint : OccBinConstraint
         Inequality constraint definition (`variable`, `threshold`, `operator`).
     shock_sequence : np.ndarray
-        Shock sequence of shape `(n_shocks,)` or `(horizon, n_shocks)`.
+        Shock sequence of shape `(n_shocks,)` or `(horizon, n_shocks)`, all known at
+        date 1, as in :func:`solve_occbin`. With shocks after the first date the curvature
+        of a nonlinear model is only approximate, and a warning says so.
     order : {1, 2, 3}, default 2
         Perturbation truncation order.
     sigma : float, default 1.0
@@ -299,9 +301,6 @@ def solve_nonlinear_occbin(
     v1_unc, v_ho_unc = _full_pruned_path(
         sol_ho, variables, shocks_mat, order=order, sigma=eff_sigma
     )
-    v_unc_total = v1_unc + v_ho_unc
-    unc_df = pd.DataFrame(v_unc_total, index=lin_occ.simulated_path.index, columns=variables)
-
     # Extract reference first-order transition matrix P_0 in `variables` ordering
     P_0 = np.zeros((n_vars, n_vars), dtype=np.float64)
     dr = reference_model.decision_rules() if hasattr(reference_model, "decision_rules") else None
@@ -316,6 +315,29 @@ def solve_nonlinear_occbin(
         for k_s, col_s in enumerate(s_idx):
             P_0[s_idx, col_s] = sol_ho.H_x[:, k_s]
             P_0[c_idx, col_s] = sol_ho.G_x[:, k_s]
+
+    if np.any(shocks_mat[1:] != 0.0):
+        # The pruned path takes each shock as a surprise. The path that binds and the
+        # linear one know them all at date 1, so this one has to know them too.
+        v1_unc = np.zeros((horizon, n_vars))
+        M_0 = A_0_0 + A_p_0 @ P_0
+        for t in range(horizon - 1, -1, -1):
+            ahead = v1_unc[t + 1] if t + 1 < horizon else np.zeros(n_vars)
+            v1_unc[t] = np.linalg.solve(M_0, -(A_p_0 @ ahead + c_0 + B_u_0 @ shocks_mat[t]))
+        for t in range(1, horizon):
+            v1_unc[t] += P_0 @ v1_unc[t - 1]
+        _, curvature = _full_pruned_path(sol_ho, variables, shocks_mat, order=order, sigma=0.0)
+        if np.max(np.abs(curvature)) > 1e-9 * np.max(np.abs(v1_unc)):
+            warnings.warn(
+                "solve_nonlinear_occbin: shock_sequence has shocks after the first date. They are "
+                "known at date 1, but the second- and third-order terms of the path are those of "
+                "shocks that arrive as surprises, so the curvature is only approximate. For the "
+                "exact path of a nonlinear model with anticipated shocks and a bound use "
+                "solve_perfect_foresight with mcp_bounds.",
+                UserWarning, stacklevel=2,
+            )
+    v_unc_total = v1_unc + v_ho_unc
+    unc_df = pd.DataFrame(v_unc_total, index=lin_occ.simulated_path.index, columns=variables)
 
     # Compute exact structural higher-order innovation forces f_ho[t] such that:
     # A_p_0 v_ho[t+1] + A_0_0 v_ho[t] + A_m_0 v_ho[t-1] + f_ho[t] = 0

@@ -22,7 +22,7 @@ from puremacro.dsge import (
 )
 from puremacro.dsge.build import ModelError
 from puremacro.dsge.estimate import _make_differentiable_occbin_neg_log_posterior, _regime_newton_gains
-from puremacro.dsge.occbin import piecewise_kalman_filter
+from puremacro.dsge.occbin import piecewise_kalman_filter, solve_pruned_occbin
 from puremacro.dsge.occbin_nonlinear import solve_nonlinear_occbin
 from puremacro.dsge.priors import NormalPrior, UniformPrior, log_prior
 
@@ -189,6 +189,55 @@ def test_a_constraint_on_the_notional_rate_gives_the_same_path(solve):
         np.testing.assert_allclose(path[["y", "pi", "i"]].to_numpy()[:20], X[:20, :3], atol=2e-5)
 
 
+@pytest.mark.parametrize("solve", [solve_occbin, solve_pruned_occbin], ids=["occbin", "pruned"])
+def test_a_constraint_on_a_notional_rate_with_smoothing(solve):
+    """inot = 0.7*inot(-1) + ...: up to 7.1.1 the spell was too short and the rate went below its
+    floor, with converged=False. The reference tries every spell on the stacked system."""
+    text = MOD.replace("{sd_r}", "0").replace("{noise}", "").replace("{observed}", "y pi")
+    text = text.replace("inot = phi*pi + er;", "inot = 0.7*inot(-1) + 0.3*phi*pi + er;")
+    a = load_mod(text.replace("{rate}", "i = inot;"))
+    b = load_mod(text.replace("{rate}", "i = -ibar;"), strict=False)
+    T, n = 60, 6                                        # y pi i inot g u
+    shocks = np.zeros((40, 3))
+    shocks[0] = [-2.0, 0.0, 0.0]
+    shocks[3] = [-0.4, 0.1, 0.0]
+
+    def stacked(spell):
+        A, rhs = np.zeros((n * T, n * T)), np.zeros(n * T)
+        for t in range(T):
+            y, pi, i, inot, g, u = range(n * t, n * t + n)
+            e = shocks[t] if t < len(shocks) else np.zeros(3)
+            A[y, [y, i, g]] = 1, 1, -1
+            A[pi, [pi, y, u]] = 1, -KAPPA, -1
+            A[i, i] = 1
+            A[inot, [inot, pi]] = 1, -0.3 * PHI
+            A[g, g], A[u, u], rhs[g], rhs[u] = 1, 1, e[0], e[1]
+            if t + 1 < T:
+                A[y, [y + n, pi + n]] = -1, -1
+                A[pi, pi + n] = -BETA
+            if t:
+                A[inot, inot - n], A[g, g - n], A[u, u - n] = -0.7, -RHO, -RHO_U
+            if spell[0] <= t < sum(spell):
+                rhs[i] = -1.0
+            else:
+                A[i, inot] = -1
+        return np.linalg.solve(A, rhs).reshape(T, n)
+
+    exact = []
+    for spell in [(0, 0)] + [(s, k) for s in range(6) for k in range(1, 15)]:
+        X = stacked(spell)
+        at_floor = np.zeros(T, bool)
+        at_floor[spell[0]:sum(spell)] = True
+        if np.array_equal(X[:, 3] < -1.0, at_floor):
+            exact.append(X)
+    assert len(exact) == 1 and (exact[0][:, 3] < -1.0).sum() >= 3
+    for name in ("i", "inot"):
+        res = solve(a, b, OccBinConstraint(name, -1.0, "<"), shock_sequence=shocks, horizon=40)
+        assert res.converged
+        np.testing.assert_allclose(res.simulated_path[["y", "pi", "i", "inot", "g", "u"]].to_numpy()[:20],
+                                   exact[0][:20], atol=1e-6)
+
+
 @pytest.mark.parametrize("seed, dynare", [(0, -150.3201), (1, -134.5692), (2, -147.8381), (3, -145.7724)])
 def test_the_likelihood_with_measurement_error_is_dynares(seed, dynare):
     """Dynare 7.2, estimation(mode_compute=0) with likelihood_piecewise_kalman_filter and a
@@ -286,6 +335,29 @@ def test_data_are_read_with_the_steady_state_in_them():
         piecewise_kalman_filter(a, {"zlb": b}, deviations, constraints=floor)
 
 
+@pytest.mark.parametrize("sd", [0.0, 0.1], ids=["exact", "with error"])
+def test_a_bounded_rate_in_deviations_is_reported(sd):
+    """y and pi have a steady state of zero, so only the rate can show the unit. The one message
+    sent the user to the constraints and their thresholds, which are right."""
+    text = MOD.replace("{sd_r}", "0.1").replace("{noise}", "").replace("{observed}", "y pi i")
+    text = text.replace("inot = phi*pi + er;", "inot = ibar + phi*pi + er;")
+    text = text.replace("i - pi(+1))", "i - ibar - pi(+1))").replace("shocks;", "initval; y = 0; pi = 0; i = 1; inot = 1; g = 0; u = 0; end;\nshocks;")
+    a, b = load_mod(text.replace("{rate}", "i = inot;")), load_mod(text.replace("{rate}", "i = 0;"), strict=False)
+    assert a.steady_state["i"] == pytest.approx(1.0) and a.steady_state["pi"] == pytest.approx(0.0)
+    deviations = _Reference(1.0).simulate(120, 3, sd_r=0.1)[["y", "pi", "i"]]
+    assert np.isclose(deviations["i"], -1.0).sum() >= 3
+    deviations += sd * np.random.default_rng(0).standard_normal((120, 3))
+    noise = dict(H=sd ** 2 * np.eye(3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=".*no sequence of regimes agrees")
+        levels = piecewise_kalman_filter(a, {"zlb": b}, deviations + [0, 0, 1], **noise)
+        given = piecewise_kalman_filter(a, {"zlb": b}, deviations, prefilter=True, **noise)
+    assert given.log_likelihood == pytest.approx(levels.log_likelihood, abs=1e-8)
+    with pytest.warns(UserWarning, match=r"of the 120 observations of i lie below its bound of 0 .*prefilter=True"):
+        piecewise_kalman_filter(a, {"zlb": b}, deviations, **noise)
+
+
 def test_a_threshold_in_levels_is_reported():
     a, b = _levels()
     data = _levels_data()
@@ -380,6 +452,27 @@ def test_a_floor_that_depends_on_the_parameters_moves_with_them():
         assert got == pytest.approx(want, abs=1e-6)
 
 
+@pytest.mark.parametrize("how", ["estimated", "fixed"])
+@pytest.mark.parametrize("name", ["i", "inot", None], ids=["on i", "on inot", "auto-detected"])
+def test_a_parameter_of_the_constrained_model_alone(how, name):
+    """A lower bound to estimate, declared only in the file that uses it. The answer is that of
+    the model with the bound in both files, and the exact likelihood with the floor there."""
+    data = _Reference(0.6).simulate(160, 0)[["y", "pi"]]
+    text = MOD.replace("{sd_r}", "0").replace("{noise}", "").replace("{observed}", "y pi")
+    elb = text.replace("rho ibar;", "rho ibar elb;").replace("ibar = 1;", "ibar = 1; elb = -1;")
+    both, reference = (load_mod(t.replace("{rate}", "i = inot;")) for t in (elb, text))
+    bound = load_mod(elb.replace("{rate}", "i = elb;"), strict=False)
+    assert "elb" not in reference._params
+    prior = {"rho": UniformPrior(0.5, 0.95)} | ({"elb": NormalPrior(-0.8, 0.2)} if how == "estimated" else {})
+    options = dict(method="piecewise_kalman", priors=prior, m_constrained_dict={"zlb": bound},
+                   constraints={"zlb": OccBinConstraint(name, -1.0, "<")} if name else None)
+    options |= (dict(initial_params={"rho": 0.8, "elb": -0.6}) if how == "estimated"
+                else dict(initial_params={"rho": 0.8}, fixed_params={"elb": -0.6}))
+    want = _Reference(0.6).loglik(data)[0] + log_prior({"rho": 0.8, "elb": -0.6}, prior)
+    assert _log_posterior(both, data, **options) == pytest.approx(want, abs=1e-6)
+    assert _log_posterior(reference, data, **options) == pytest.approx(want, abs=1e-6)
+
+
 def test_estimation_reports_what_the_filter_could_not_verify():
     data = _Reference(0.6).simulate(60, 0)[["y", "pi"]]
     a, b = _models(ibar=0.6)
@@ -395,6 +488,9 @@ def test_estimation_reports_what_the_filter_could_not_verify():
     (dict(method="piecewise_kalman", tolerance=1e-3), TypeError, r"no options \['tolerance'\]; it takes"),
     (dict(method="piecewise_kalman", measurement_error={"i": 0.1}), ValueError, "not among the observables"),
     (dict(method="piecewise_kalman", priors={"SE_nothing": UniformPrior(0.1, 1.0)}), ModelError, "SE_nothing"),
+    (dict(method="piecewise_kalman", priors={"elb": UniformPrior(0.1, 1.0)}), ModelError,
+     r"\['elb'\], which are neither parameters of the reference or the constrained model"),
+    (dict(method="piecewise_kalman", fixed_params={"elb": 0.1}), ValueError, r"fixed_params names \['elb'\]"),
     (dict(method="piecewise_kalman", m_constrained_dict=None), ValueError, "needs the constrained model"),
     (dict(method="piecewise_kalman", m_constrained_dict=None, occbin_regimes=[OccBinConstraint("i", -0.6)]),
      ValueError, "needs the constrained model"),
@@ -428,6 +524,51 @@ def test_the_smooth_likelihood_has_the_constant_and_each_measurement_error():
         assert -f(np.array([0.8, 0.5])) == pytest.approx(want, abs=1e-8)
     with pytest.warns(UserWarning, match="takes the shocks as given and none were"):
         _make_differentiable_occbin_neg_log_posterior(data, a, floor, b, prior, ["rho", "ME_pi"], None, ["y", "pi"])
+
+
+def test_the_smooth_likelihood_with_a_bound_declared_only_in_the_constrained_model():
+    text = MOD.replace("{sd_r}", "0").replace("{noise}", "").replace("{observed}", "y pi")
+    a = load_mod(text.replace("{rate}", "i = inot;"))
+    b = load_mod(text.replace("rho ibar;", "rho ibar elb;").replace("ibar = 1;", "elb = -1;")
+                 .replace("{rate}", "i = elb;"), strict=False)
+    shocks = np.zeros((20, 3))
+    shocks[0] = [-0.9, -0.3, 0.0]
+    X = next(X for X, ok in (_Reference(0.6).path(s, np.zeros(5), shocks[0]) for s in _Reference(0.6).spells) if ok)
+    prior = {"elb": UniformPrior(-2.0, 0.0)}
+    f = _make_differentiable_occbin_neg_log_posterior(
+        pd.DataFrame(X[:20, :2], columns=["y", "pi"]), a, OccBinConstraint("i", -1.0), b, prior, ["elb"], None,
+        ["y", "pi"], shock_sequence=shocks, tau=1e-6)
+    exact = norm.logpdf(np.zeros(40), 0, 0.05).sum() + log_prior({"elb": -0.6}, prior)
+    assert -f(np.array([-0.6])) == pytest.approx(exact, abs=1e-3)
+    assert -f(np.array([-0.7])) < exact - 1
+
+
+@pytest.mark.parametrize("seed, case", [(14, "slack at the end"), (12, "at the floor at the end"), (0, "no path")])
+def test_a_smooth_path_that_does_not_converge_has_no_likelihood(seed, case):
+    """NUTS with constraint= knows every shock from the first date. With shocks at many dates the
+    weights may not settle: in the last case an output of 6e8 went into the likelihood unsaid."""
+    text = MOD.replace("{sd_r}", "0").replace("{noise}", "").replace("{observed}", "y pi")
+    text = text.replace("y = y(+1) - (i - pi(+1)) + g;", "1.4*y = y(+1) + 0.4*y(-1) - 0.6*(i - pi(+1)) + g;")
+    text = text.replace("pi = beta*pi(+1) + kappa*y + u;", "1.3*pi = beta*pi(+1) + 0.3*pi(-1) + kappa*y + u;")
+    text = text.replace("inot = phi*pi + er;", "inot = 0.7*i(-1) + 0.5*pi + er;")
+    a = load_mod(text.replace("{rate}", "i = inot;"), params={"ibar": 1.2})
+    b = load_mod(text.replace("{rate}", "i = -ibar;"), params={"ibar": 1.2}, strict=False)
+    floor = OccBinConstraint("i", -1.2, "<")
+    shocks = np.random.default_rng(seed).standard_normal((60, 3)) * [0.35, SD_U, 0.0]
+    short, long = (solve_differentiable_occbin(a, b, floor, shock_sequence=shocks, horizon=T) for T in (60, 100))
+    data = pd.DataFrame(np.zeros((60, 2)), columns=["y", "pi"])
+    options = dict(method="nuts", constraint=floor, m_constrained_dict=b, priors={"rho": UniformPrior(0.5, 0.95)},
+                   initial_params={"rho": 0.8}, shock_sequence=shocks)
+    if case == "no path":
+        assert not short.converged and not long.converged and short.simulated_path["y"].abs().max() > 1e6
+        with pytest.raises(ValueError, match="no likelihood at the starting point.*did not converge.*piecewise_kalman"):
+            _log_posterior(a, data, **options)
+        return
+    assert short.converged == (case == "slack at the end") and long.converged
+    path = (short if short.converged else long).simulated_path[["y", "pi"]].to_numpy()[:60]
+    want = norm.logpdf(path, 0, 0.05).sum() + log_prior({"rho": 0.8}, options["priors"])
+    assert np.abs(path).max() < 10
+    assert _log_posterior(a, data, **options) == pytest.approx(want, abs=1e-6)
 
 
 def test_the_equation_a_floor_replaces_is_not_guessed():

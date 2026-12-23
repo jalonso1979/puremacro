@@ -499,7 +499,7 @@ $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |
 
 **Measurement error.** $H$ holds the variances the model declares for its observables (`var y; stderr 0.1;` in the `shocks` block). In an estimation, `measurement_error={"y": 0.1}` replaces them and `stderr y` in `estimated_params` estimates one; `piecewise_kalman_filter` takes the whole matrix in `H=`.
 
-**Accuracy.** The likelihood is exact when the observables reveal the shocks: as many observables as shocks and no measurement error. Otherwise each date takes the regime of the estimated shocks, which is the approximation of the paper; with measurement error the likelihood was checked against Dynare 7.2. One case matters in practice: when the policy rate is observed and the model has a policy shock, the data do not show how far below zero that shock would have taken the rate, and the likelihood of the coefficients of the policy rule is only approximate. Check such an estimation on data simulated from the model.
+**Accuracy.** The likelihood is exact when the observables reveal the shocks: as many observables as shocks and no measurement error. Otherwise each date takes the regime of the estimated shocks, which is the approximation of the paper. With measurement error the likelihood of simulated samples usually equals that of Dynare 7.2 to four decimals. At a date that several sequences of regimes explain, the two programs may find different ones, and the values can then differ by some tenths of a log point without a warning. One case matters in practice: when the policy rate is observed and the model has a policy shock, the data do not show how far below zero that shock would have taken the rate, and the likelihood of the coefficients of the policy rule is only approximate. Check such an estimation on data simulated from the model.
 
 **What is reported.** `converged` is `False`, and a warning gives the dates, when no sequence of regimes agrees with its own path or a constraint is still expected to bind at the end of `horizon` (30 periods by default). A few dates of the first kind are usual with measurement error. An observation the model cannot produce, such as a rate below its floor without measurement error, gives a likelihood of zero and a warning that names the series.
 
@@ -573,8 +573,10 @@ print(res_est.summary().round(2)[["mean", "q5", "q95"]])
 
 - **The threshold is a deviation from the steady state of the reference model.** A floor of zero is `-i_ss`, not 0. When it is the value at which the constrained model holds the rate, it moves with the parameters at each draw; a warning gives both numbers when they differ.
 - The constraint can be on `i` or on the notional rate `i_notional`: the results are the same.
+- The bound can be estimated. Declare it as a parameter of the constrained model (`i = elb;`), give `elb` a prior, and use as threshold the value `elb` has in that model minus the steady state of `i`.
 - With several constraints, give each its model and its `OccBinConstraint` under the same key of the two dictionaries.
 - The likelihood jumps where a quarter enters or leaves the bound, in this method as in the exact one, so the mode search may stop at a local maximum. Read the posterior from the draws, and compare the chains.
+- `method="nuts"` with `constraint=` is a different likelihood. It takes the shocks as given and assumes that all of them are known from the first date, so it suits one episode set off by the shocks of its first date. For a sample in which each quarter brings its own surprise, use `method="piecewise_kalman"`.
 
 ---
 

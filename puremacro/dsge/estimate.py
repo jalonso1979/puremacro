@@ -67,6 +67,7 @@ from puremacro.dsge.occbin import (
     _extract_model_matrices,
     _follow_peg,
     _peg_threshold,
+    _side,
     _resolve_user_constraints,
     _warn_deviations_for_levels,
     _warn_threshold_off_peg,
@@ -374,26 +375,40 @@ def _make_neg_log_posterior(
     return neg_log_post
 
 
+def _regime_parameters(regimes: Any) -> set[str]:
+    """The parameters that the constrained model or models of an estimation declare.
+
+    A bound may be declared, and estimated, in the model that uses it alone.
+    Models that cannot be solved again at other values count for nothing.
+    """
+    models = list(regimes.values()) if isinstance(regimes, Mapping) else regimes
+    models = models if isinstance(models, (list, tuple)) else [models]
+    return {str(k) for m in models if getattr(m, "_dynare_equations", None) is not None
+            for k in (getattr(m, "_params", None) or {})}
+
+
 def _occbin_noise(
-    model: Any, names: Sequence[str], fixed: Mapping[str, float], observed_vars: Sequence[str],
-    measurement_error: Mapping[str, float] | None,
+    model: Any, regimes: Any, names: Sequence[str], fixed: Mapping[str, float],
+    observed_vars: Sequence[str], measurement_error: Mapping[str, float] | None,
 ) -> tuple[dict[str, float], dict[str, str]]:
     """Measurement-error standard deviations and the estimated names that replace them.
 
     ``measurement_error`` or, when it is ``None``, what the model declares, as
     in ``method="kalman"``; ``{"ME_y": "y"}`` for each ``stderr`` of an
-    observable among the names. A name the model does not have is an error: its
-    posterior would be its prior.
+    observable among the names. A name that neither the model nor the constrained
+    ones in ``regimes`` have is an error: its posterior would be its prior.
     """
     from puremacro.dsge.dynare import _estimated_kind
 
     kinds = {str(nm): _estimated_kind(model, str(nm)) for nm in [*names, *fixed]}
-    unknown = [nm for nm in names if kinds[str(nm)] is None]
+    own = _regime_parameters(regimes)
+    unknown = [nm for nm in names if kinds[str(nm)] is None and str(nm) not in own]
     if unknown:
         raise ModelError(
             f"estimate_dsge: priors are given for {unknown}, which are neither parameters of the "
-            f"model nor SE_<shock>, CORR_<shock>_<shock> or ME_<variable>, so they could not "
-            f"change the likelihood. Model parameters: {sorted(getattr(model, '_params', None) or {})}."
+            f"reference or the constrained model nor SE_<shock>, CORR_<shock>_<shock> or "
+            f"ME_<variable>, so they could not change the likelihood. Model parameters: "
+            f"{sorted(own | set(getattr(model, '_params', None) or {}))}."
         )
     noise = dict(
         declared_measurement_error(model, observed_vars) if measurement_error is None
@@ -458,7 +473,7 @@ def _make_piecewise_neg_log_posterior(
     follow = {k for k, c in given.items() if _threshold_follows_peg(c, m_unconstrained, regimes[k])}
     _require_resolvable(m_unconstrained, names)
     noise, noise_names = _occbin_noise(
-        m_unconstrained, names, fixed_params or {}, observed_vars, measurement_error)
+        m_unconstrained, regimes, names, fixed_params or {}, observed_vars, measurement_error)
 
     def filter_at(par_dict: Mapping[str, float]) -> PiecewiseKalmanResult:
         """The filter at these values of the estimated and the fixed parameters."""
@@ -651,7 +666,7 @@ def _make_differentiable_occbin_neg_log_posterior(
     _require_resolvable(m_unconstrained, names)
     obs_list = list(observed_vars)
     noise, noise_names = _occbin_noise(
-        m_unconstrained, names, fixed_params or {}, obs_list, measurement_error)
+        m_unconstrained, constrained_model, names, fixed_params or {}, obs_list, measurement_error)
 
     # This likelihood conditions on the shock sequence (Gaussian measurement
     # error around the path it produces), so the shock covariance does not
@@ -695,7 +710,8 @@ def _make_differentiable_occbin_neg_log_posterior(
         _warn_deviations_for_levels(
             "estimate_dsge", obs_list, y_target,
             _measurement_constants(m_unconstrained, obs_list, levels, "estimate_dsge"),
-            {constraint.variable})
+            np.array([{**dict.fromkeys(obs_list, sigma_meas), **noise}[v] for v in obs_list]),
+            {constraint.variable}, [(constraint.variable, float(constraint.threshold), _side(constraint))])
     observed = ~np.isnan(y_target)
     T_data = len(data)
     H = horizon if horizon is not None else max(T_data, 20)
@@ -757,17 +773,21 @@ def _make_differentiable_occbin_neg_log_posterior(
             else:
                 cons_m = _auto_build_pegged_model(ref_m, constraint)
 
+            bound = _follow_peg(constraint, ref_m, cons_m) if follow else constraint
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", _SetupWarning)
-                occ_res = solve_differentiable_occbin(
-                    ref_m,
-                    cons_m,
-                    _follow_peg(constraint, ref_m, cons_m) if follow else constraint,
-                    shock_sequence=sh_seq,
-                    tau=tau,
-                    horizon=H,
-                    max_iter=30,
-                )
+                # A sample that ends at the bound needs the dates at which the spell ends.
+                for periods in (H, H + 40):
+                    occ_res = solve_differentiable_occbin(
+                        ref_m, cons_m, bound, shock_sequence=sh_seq, tau=tau, horizon=periods, max_iter=100)
+                    if occ_res.weights[-1] < 0.5:
+                        break
+            if not occ_res.converged:
+                raise ModelError(
+                    "the smooth path did not converge, so it does not solve the model. This "
+                    "likelihood knows every shock from the first date, and with shocks at many "
+                    "dates such a path may not exist. Use method='piecewise_kalman', in which "
+                    "each shock is a surprise and is estimated, or a shorter sample")
             sim_df = occ_res.simulated_path
             sim_mat = sim_df[obs_list].iloc[:T_data].to_numpy(dtype=float)
             if not prefilter:
@@ -1216,8 +1236,13 @@ def estimate_dsge(
     what the model declares), ``ME_<variable>`` among the priors, ``prefilter=True``
     (data as deviations from the steady state), ``ridge``, ``horizon`` and
     ``max_regime_iter`` are passed to :func:`piecewise_kalman_filter`; other options
-    raise ``TypeError``. ``method="nuts"`` with ``constraint=`` conditions on the shocks,
-    given as columns of ``data`` or in ``shock_sequence=``.
+    raise ``TypeError``. A parameter that only the constrained model declares, such as the
+    bound itself, can be estimated or fixed like any other.
+
+    ``method="nuts"`` with ``constraint=`` conditions on the shocks, given as columns of
+    ``data`` or in ``shock_sequence=``, and its path knows all of them from the first date.
+    That suits an episode set off by the shocks of its first date, not a sample of
+    surprises. Parameter values at which the path does not converge have no likelihood.
 
     The Metropolis proposal and the Laplace marginal likelihood are built from the
     inverse Hessian at the posterior mode. When the search does not move from
@@ -1760,6 +1785,10 @@ def estimate_dsge(
             init_M_inv = np.diag(inv_H).copy()
 
         log_post_mode = _log_post_at(neg_log_post, mode_vec)
+        if log_post_mode is None and failure.vec is not None and np.array_equal(failure.vec, mode_vec):
+            raise ValueError(
+                f"estimate_dsge: there is no likelihood at the starting point {mode_dict}: {failure.exc}."
+            ) from failure.exc
         failure.reset_counts()
 
         def counted_target(v):
@@ -1929,15 +1958,14 @@ def _linear_model_estimate_with_method(
     # (the Kalman route used to be the only one): a fixed value for a name
     # the model does not have changes nothing the solver sees, and silently
     # ignoring it would estimate a different model from the one asked for.
-    unknown_fixed = sorted(
-        str(k) for k in (fixed_params or {}) if k not in (getattr(self, "_params", None) or {})
-    )
+    known = set(getattr(self, "_params", None) or {}) | _regime_parameters(
+        m_constrained_dict or occbin_regimes)
+    unknown_fixed = sorted(str(k) for k in (fixed_params or {}) if k not in known)
     if unknown_fixed:
         raise ValueError(
             f"estimate(): fixed_params names {unknown_fixed}, which are not "
             f"parameters of this model, so holding them fixed could not change "
-            f"the model that is estimated. Model parameters: "
-            f"{sorted(getattr(self, '_params', None) or {})}."
+            f"the model that is estimated. Model parameters: {sorted(known)}."
         )
 
     smooth_constraint = None

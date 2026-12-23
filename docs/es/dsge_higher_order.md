@@ -505,7 +505,7 @@ $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |
 
 **Error de medición.** $H$ contiene las varianzas que el modelo declara para sus observables (`var y; stderr 0.1;` en el bloque `shocks`). En una estimación, `measurement_error={"y": 0.1}` las reemplaza y `stderr y` en `estimated_params` estima una de ellas; `piecewise_kalman_filter` recibe la matriz completa en `H=`.
 
-**Exactitud.** La verosimilitud es exacta cuando los observables revelan los choques: tantos observables como choques y sin error de medición. En los demás casos cada fecha toma el régimen de los choques estimados, que es la aproximación del artículo; con error de medición, la verosimilitud se comprobó contra Dynare 7.2. Un caso importa en la práctica: cuando se observa la tasa de política y el modelo tiene un choque de política, los datos no muestran cuánto por debajo de cero habría llevado ese choque a la tasa, y la verosimilitud de los coeficientes de la regla de política es solo aproximada. Verifique una estimación así con datos simulados del modelo.
+**Exactitud.** La verosimilitud es exacta cuando los observables revelan los choques: tantos observables como choques y sin error de medición. En los demás casos cada fecha toma el régimen de los choques estimados, que es la aproximación del artículo. Con error de medición, la verosimilitud de muestras simuladas suele coincidir con la de Dynare 7.2 en cuatro decimales. En una fecha que varias secuencias de regímenes explican, los dos programas pueden encontrar secuencias distintas, y los valores pueden diferir entonces en algunas décimas de punto logarítmico sin que aparezca una advertencia. Un caso importa en la práctica: cuando se observa la tasa de política y el modelo tiene un choque de política, los datos no muestran cuánto por debajo de cero habría llevado ese choque a la tasa, y la verosimilitud de los coeficientes de la regla de política es solo aproximada. Verifique una estimación así con datos simulados del modelo.
 
 **Qué se reporta.** `converged` es `False`, y una advertencia da las fechas, cuando ninguna secuencia de regímenes concuerda con su propia trayectoria o cuando se espera que una restricción siga activa al final de `horizon` (30 períodos por omisión). Unas cuantas fechas del primer tipo son habituales con error de medición. Una observación que el modelo no puede producir, como una tasa por debajo de su cota sin error de medición, da una verosimilitud de cero y una advertencia que nombra la serie.
 
@@ -579,8 +579,10 @@ print(res_est.summary().round(2)[["mean", "q5", "q95"]])
 
 - **El umbral es una desviación del estado estacionario del modelo de referencia.** Una cota de cero es `-i_ss`, no 0. Cuando coincide con el valor en que el modelo restringido fija la tasa, se mueve con los parámetros en cada extracción; si difieren, una advertencia da los dos números.
 - La restricción puede ponerse sobre `i` o sobre la tasa nocional `i_notional`: los resultados son los mismos.
+- La cota se puede estimar. Declárela como parámetro del modelo restringido (`i = elb;`), dé a `elb` una distribución a priori y use como umbral el valor que `elb` tiene en ese modelo menos el estado estacionario de `i`.
 - Con varias restricciones, dé a cada una su modelo y su `OccBinConstraint` bajo la misma clave de los dos diccionarios.
 - La verosimilitud salta donde un trimestre entra a la cota o sale de ella, en este método igual que en el exacto, así que la búsqueda de la moda puede detenerse en un máximo local. Lea la distribución a posteriori en las extracciones y compare las cadenas.
+- `method="nuts"` con `constraint=` es otra verosimilitud. Toma los choques como dados y supone que todos se conocen desde la primera fecha, así que sirve para un episodio que nace de los choques de su primera fecha. Para una muestra en la que cada trimestre trae su propia sorpresa, use `method="piecewise_kalman"`.
 
 ---
 
