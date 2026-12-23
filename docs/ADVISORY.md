@@ -224,6 +224,29 @@ need to be recomputed because of this advisory.
 
 ---
 
+## 2026-12-22 — `forecast_penalized` depended on the units of the target, versions 1.1.0 to 5.2.0
+
+**Fixed in 5.4.2.** `forecast.forecast_penalized` standardized the predictors
+but not the target, while the ridge part of the elastic net, the adaptive
+weights and the grid of penalties have a fixed scale. The same data in percent
+and in decimals could therefore give a different penalty, a different set of
+predictors and a different forecast. The target is now standardized as well, so
+the result does not depend on its units, and `optimal_lambda` refers to
+standardized data.
+
+Measured on 5.2.0 with 120 observations and 30 simulated predictors, of which
+four matter, multiplying the target by 0.001, 0.01, 1 and 100 and dividing the
+forecast by the same number: the elastic net with `alpha=0.5, adaptive=False`
+kept 9, 6, 16 and 30 predictors and forecast 3.55, 3.54, 3.34 and 2.89; it now
+keeps 9 and forecasts 3.49 in all four cases. With the default arguments the
+forecast went from 3.22 to 3.65; it is now 3.65 in all four.
+
+| Surface | Affected condition | Unaffected when | Guidance |
+|---|---|---|---|
+| `forecast_penalized`: `forecast`, `coefficients`, `selected_features`, `optimal_lambda` | The standard deviation of the target is not close to one, and `0 < alpha < 1` or `adaptive=True`. The default arguments meet the second condition. | The target had a standard deviation of one. In the example above, the plain Lasso (`alpha=1, adaptive=False`) and the plain ridge (`alpha=0, adaptive=False`) gave the same forecast, except the Lasso with a standard deviation of about 0.003; the adaptive Lasso gave the same forecast with a standard deviation of one or more. | Run again with 5.4.2 or later. On an older version, divide the target by its standard deviation before the call and multiply the forecast and the coefficients by it afterwards. |
+
+---
+
 ## 2026-11-12 — Econometric, structural and data-provenance corrections in 6.4.0, versions up to 6.3.0
 
 **Fixed in the published [6.4.0 release](https://pypi.org/project/puremacro/6.4.0/)** (see `CHANGELOG.md` for full details).
