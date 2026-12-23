@@ -86,7 +86,7 @@ def gensys(
     Pi: np.ndarray,
     *,
     div: float = 1.0 + 1e-8,
-    tol: float = 1e-6,
+    tol: float = 1e-12,
     qz_criterium: float | None = None,
 ) -> GensysSolution:
     """Sims (2002) gensys — QZ solution for Γ_0 z = Γ_1 z_{-1} + Ψ ε + Π η.
@@ -102,8 +102,10 @@ def gensys(
     tol    : relative truncation tolerance for the rank decisions inside the
              existence and uniqueness tests (Sims's ``realsmall``, here
              applied relative to the largest singular value rather than
-             absolutely, so the verdict does not depend on the model's units).
-             Values that are only the rounding error of a zero never count.
+             absolutely). Values that are only the rounding error of a zero
+             never count. An expected value that matters little in the units
+             of the model has a small singular value too, so a large ``tol``
+             makes the verdict depend on the units.
     qz_criterium : float, optional
              Alias for div (stability threshold). If provided, overrides div.
 
@@ -121,7 +123,8 @@ def gensys(
       that would otherwise excite an unstable mode.
     * ``eu[1] = 1`` (uniqueness) iff every direction of ``Π`` that shows up in
       the *stable* block is already pinned down by the unstable block; a
-      "loose" direction is a sunspot.
+      "loose" direction is a sunspot. There is none exactly when ``Q2 Π`` has
+      the rank of ``Π``.
 
     The root count ``n_eta == n_unstable`` is necessary but not sufficient
     for either, and its failure does not say which one failed. Before 2.5.0
@@ -130,6 +133,11 @@ def gensys(
     many — as non-existence.
 
     ``G`` and ``Impact`` are returned as zeros unless ``eu == (1, 1)``.
+
+    The equations and variables are first brought to comparable units. Units up to
+    about ``1e5`` times larger or smaller than those then change neither the
+    verdict nor the first five digits of the rule. Write a model with larger
+    differences in other units.
 
     Raises
     ------
@@ -218,14 +226,16 @@ def gensys(
     # A solution EXISTS iff Q2 Psi lies in col(Q2 Pi), so that the expectation
     # errors can absorb every shock. It is UNIQUE iff no direction of Pi that
     # appears in the stable block is left free once the unstable block has
-    # been satisfied — Sims's "loose endogenous errors" test.
+    # been satisfied — Sims's "loose endogenous errors" test. A direction v with
+    # Q2 Pi v = 0 is loose unless Pi v = 0, because Q does not change its length,
+    # so none is loose iff Q2 Pi has the rank of Pi. Comparing ranks needs no
+    # singular vectors, which are inaccurate for small singular values.
     #
     # Both are rank statements, and neither reduces to the Blanchard-Kahn
     # count n_eta == n_unstable: that count can hold while existence fails
     # (a rank-deficient Q2 Pi), and it can fail while a perfectly good — if
     # non-unique — stable solution exists (indeterminacy).
     U_eta, s_eta, V_eta = _truncated_svd(Q2_Pi, tol)
-    _, _, V_eta1 = _truncated_svd(Q1_Pi, tol)
 
     if Q2_Psi.size == 0:
         exists = True
@@ -237,12 +247,7 @@ def gensys(
                            _NO_EFFECT * np.linalg.norm(Psi, axis=0))
         exists = bool(np.all(unabsorbed <= reach))
 
-    if V_eta1.shape[1] == 0:
-        unique = True
-    else:
-        loose = V_eta1 - V_eta @ (V_eta.conj().T @ V_eta1)
-        # V_eta1's columns are orthonormal, so this norm is already unitless.
-        unique = bool(np.linalg.norm(loose) <= tol * np.sqrt(V_eta1.shape[1]))
+    unique = len(s_eta) == len(_truncated_svd(Pi, tol)[1])
 
     eu = (int(exists), int(exists and unique))
 

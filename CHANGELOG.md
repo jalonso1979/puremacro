@@ -92,7 +92,10 @@ which a result was wrong and the condition under which it stands.
 - `gensys()` returns `eu = (0, 0)` when a shock drives an explosive root that no
   expectation error offsets. It could return `(1, 1)` with coefficients of 1e16.
   Its verdict and its rules no longer depend on the units of the equations and
-  variables.
+  variables, up to about 1e5 times larger or smaller than comparable ones. In
+  units about 1e6 apart a coefficient could be half its value, and a model with
+  one stable solution could be reported as having several. The default of `tol`
+  is now 1e-12 instead of 1e-6.
 - Decision rules and theoretical moments at orders 1 to 3 no longer depend on
   the units of the variables. Second- and third-order curvature terms could be
   wrong when variables whose units differ by about 1e4 (order 2) or 1e3 (order

@@ -391,3 +391,99 @@ def test_gensys_verdict_and_rule_on_random_models_in_any_units(kind, eu):
             if eu == (1, 1):
                 np.testing.assert_allclose(sol.G / col[:, None] * col, rule, atol=1e-9, err_msg=str(seed))
                 np.testing.assert_allclose(sol.Impact / col[:, None] / shock, impact, atol=1e-9, err_msg=str(seed))
+
+
+def _sims_form(lead, now, lag, shock):
+    """Sims's form of ``lead E y(+1) + now y + lag y(-1) + shock e = 0`` with z = (y, E y(+1))."""
+    n = len(now)
+    ahead = np.flatnonzero(np.any(lead != 0.0, axis=0))
+    f = len(ahead)
+    g0, g1 = np.zeros((n + f, n + f)), np.zeros((n + f, n + f))
+    g0[:n], g1[:n, :n] = np.hstack([now, lead[:, ahead]]), -lag
+    g0[n + np.arange(f), ahead] = 1.0
+    g1[n:, n:] = np.eye(f)
+    return g0, g1, np.vstack([-shock, np.zeros((f, shock.shape[1]))]), np.vstack([np.zeros((n, f)), np.eye(f)])
+
+
+@pytest.mark.parametrize("units", [(1.0, 1.0), (1e3, 1e-3), (1e6, 1.0), (1e7, 1.0), (1e5, 1e-5), (1e-6, 1e6)])
+def test_gensys_two_expected_values_in_very_different_units(units):
+    # x = 0.5 E x(+1) + 0.4 E z(+1) + e and z = 0.3 E x(+1) + 0.5 E z(+1) + e: both react by one.
+    # 7.1.1 answered 0.5 for z in units 1e6 apart, and "not unique" for 1e3 and 1e-3.
+    u = np.array(units)
+    lead = -np.array([[0.5, 0.4], [0.3, 0.5]])
+    for row in (np.ones(2), u):
+        sol = gensys(*_sims_form(row[:, None] * lead / u, np.diag(row / u), np.zeros((2, 2)), -row[:, None]))
+        assert sol.eu == (1, 1)
+        np.testing.assert_allclose(sol.Impact.ravel() / np.r_[u, u], [1.0, 1.0, 0.0, 0.0], atol=1e-8)
+
+
+def test_gensys_accepts_a_small_unique_model_in_mixed_units():
+    # y1 = 0.1 y2(-1) - 0.2 e1 - 0.9 e2 and y2 = 0.1 e1 - 0.6 e2, with y1 in units of 1e-4 and y2
+    # of 1e4, solved with equations that hold expected values. It was reported as (0, 0).
+    sol = gensys(*_sims_form(
+        np.array([[1e-9, 0.6], [-0.2, 0.0]]), np.array([[-1e-8, 0.49], [0.0, -9.8e7]]),
+        np.array([[0.0, 0.1], [0.0, 0.0]]), np.array([[-2.5e-5, -6e-5], [1e3, -6e3]]),
+    ))
+    assert sol.eu == (1, 1)
+    np.testing.assert_allclose(sol.Impact[:2] / [[1e4], [1e-4]], [[-0.2, -0.9], [0.1, -0.6]], atol=1e-8)
+
+
+def _factored_model(seed: int, spread: int):
+    """``M (I - F L^-1) (I - T L) y = M R e`` with sparse matrices, in units up to ``10**spread``.
+
+    The roots of ``T`` drive the past and those of ``F`` the expected future, so the verdict is
+    known: unique if all are stable, not unique if only those of ``F`` are explosive, and without a
+    solution if a shock reaches an explosive root of ``T``. Returns ``None`` if both have one.
+    """
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(2, 9))
+    p = rng.uniform(0.2, 0.8)
+
+    def sparse(columns: int) -> np.ndarray:
+        return np.where(rng.random((n, columns)) < p, np.round(rng.uniform(-0.9, 0.9, (n, columns)), 1), 0.0)
+
+    T, F, R = sparse(n), sparse(n), sparse(2)
+    for x in (T, F):
+        if rng.random() < 0.5:
+            x[int(rng.integers(n))] = 0.0
+    M = np.eye(n) + 0.3 * sparse(n)
+    roots, left = np.linalg.eig(T.T)
+    past, ahead = np.abs(roots).max(), np.abs(np.linalg.eigvals(F)).max()
+    if min(abs(past - 1), abs(ahead - 1)) < 0.01 or min(past, ahead) > 1 or np.linalg.cond(M) > 100:
+        return None
+    if past > 1:
+        reached = np.abs(left[:, np.abs(roots) > 1].T @ R).max()
+        if reached < 1e-3:
+            return None
+        eu = (0, 0)
+    else:
+        eu = (1, 1) if ahead < 1 else (1, 0)
+    unit, row = (10.0 ** rng.integers(-spread, spread + 1, n) for _ in range(2))
+    k = row[:, None] / unit
+    return (-M @ F * k, (M + M @ F @ T) * k, -M @ T * k, -M @ R * row[:, None]), (T, R, unit), eu
+
+
+@pytest.mark.parametrize("spread", [0, 3, 4, 5])
+def test_gensys_verdict_on_sparse_models_in_any_units(spread):
+    # From 1e4 in both directions it called one unique model in a hundred not unique or without
+    # a solution, because one tolerance decided what counts as zero in any units.
+    seen = {(1, 1): 0, (1, 0): 0, (0, 0): 0}
+    for seed in range(1500):
+        model = _factored_model(seed, spread)
+        if model is None:
+            continue
+        equations, (T, R, unit), eu = model
+        g0, g1, psi, pi = _sims_form(*equations)
+        seen[eu] += 1
+        sol = gensys(g0, g1, psi, pi)
+        assert sol.eu == eu, seed
+        if spread < 5:
+            # The same expectation errors, written as combinations of one more error than needed.
+            mixed = np.random.default_rng(seed).normal(size=(pi.shape[1], pi.shape[1] + 1))
+            assert gensys(g0, g1, psi, pi @ mixed).eu == eu, seed
+        if eu == (1, 1):
+            z, y = sol.Impact, R
+            for _ in range(5):
+                np.testing.assert_allclose(z[:len(unit)] / unit[:, None], y, atol=1e-5, err_msg=str(seed))
+                z, y = sol.G @ z, T @ y
+    assert min(seen.values()) > 40, seen
