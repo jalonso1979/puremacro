@@ -196,6 +196,23 @@ def test_the_default_search_goes_on_where_it_ran_out_of_iterations():
     assert 0.5 * off @ prec @ off < 1e-3
 
 
+@pytest.mark.parametrize("digits", [5, 6, 7])
+def test_the_default_search_goes_on_where_rounding_hid_the_slope(digits):
+    """A likelihood good to 5 to 7 decimals has no derivative over 1e-8: the search reported
+    convergence several log points short. The mode has a closed form."""
+    data, exact_eq, priors, mean, prec = _many_means(3, 0.5)
+
+    def observation_eq(params):
+        return exact_eq({name: round(value, digits) for name, value in params.items()})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=".*accept_rate.*")
+        res = _search(data, observation_eq, priors)
+    off = np.array([res.mode[name] for name in priors]) - mean
+    assert 0.5 * off @ prec @ off < 1e-3
+
+
 def test_a_search_that_spends_its_budget_says_how_to_go_on(monkeypatch):
     monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
     data, observation_eq, priors, *_ = _many_means(15, 2.0)

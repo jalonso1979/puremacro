@@ -261,7 +261,9 @@ which a result was wrong and the condition under which it stands.
   effect, and gives the same result for the same `seed`.
 - The default mode search of `model.estimate` and `estimate_dsge` goes on when it
   runs out of iterations, until it gains less than 0.001 log points. It stopped
-  after 100 iterations and warned. `estimate_sw07()` now reaches the documented mode,
+  after 100 iterations and warned. It also goes on when a step along one parameter
+  would still gain more than 0.01 log points, which happened with a unit root and
+  log data in decimals. `estimate_sw07()` now reaches the documented mode,
   0.3 log points higher, and its search takes about three times as long. Warnings
   about ill-conditioned matrices at the trial points of the search are no longer
   shown; those at the reported mode are.

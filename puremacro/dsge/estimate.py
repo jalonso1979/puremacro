@@ -852,14 +852,20 @@ _STATIONARY_GAIN = 0.01
 
 def _search_mode(
     f: Callable[[np.ndarray], float], start: np.ndarray, method: str, priors: dict,
+    steps: np.ndarray | None = None,
 ) -> Any:
     """One search for the minimum of ``f`` from ``start``, with the bounds of the priors.
+
+    ``steps`` are the difference steps of ``lbfgs`` for each parameter, 1e-8 by default.
 
     ``csminwel`` takes a unit matrix for the first curvature, so it searches in prior
     standard deviations from ``start``: a parameter of order 1e-4 next to one of order 1
     stopped it far from the mode. The other methods search in the parameters themselves.
     """
-    bounds, options = param_bounds(priors), {"maxiter": 100, "maxfun": 500 * len(start)}
+    bounds = param_bounds(priors)
+    options: dict[str, Any] = {"maxiter": 100, "maxfun": 500 * len(start)}
+    if steps is not None:
+        options["eps"] = steps
     if method != "csminwel":
         return _find_mode(f, start, method=method, bounds=bounds, options=options)
     scale = np.array(list(prior_stds(priors).values()), dtype=float)
@@ -875,8 +881,9 @@ def _search_mode(
     return found
 
 
-#: The default mode search starts again from where it ran out of iterations, up to this many
-#: rounds in all, until one of them gains no more than ``_MODE_SEARCH_GAIN`` log points.
+#: The default mode search starts again from where it ran out of iterations, or from where a
+#: step along one parameter still gains more than ``_STATIONARY_GAIN``, up to this many rounds
+#: in all, until one of them gains no more than ``_MODE_SEARCH_GAIN`` log points.
 _MODE_SEARCH_ROUNDS = 5
 _MODE_SEARCH_GAIN = 1e-3
 
@@ -1299,24 +1306,37 @@ def estimate_dsge(
         # parity fixture valid. See puremacro/dsge/mode.py for the menu.
         # A search that runs out of iterations goes on from where it stopped,
         # with a new approximation of the curvature, while that is worth it.
+        # One that reports convergence on a slope took the rounding of the
+        # likelihood for its derivatives: it goes on with longer steps.
         opt: Any = None
         settled = False
-        for _ in range(_MODE_SEARCH_ROUNDS if mode_compute == "lbfgs" else 1):
-            with warnings.catch_warnings():
-                # A trial point says nothing about the mode, which is evaluated
-                # with every warning on below.
-                warnings.simplefilter("ignore", LinAlgWarning)
-                warnings.filterwarnings("ignore", message=".*innovation covariance F_t is singular")
+        longer: np.ndarray | None = None
+        with warnings.catch_warnings():
+            # A trial point says nothing about the mode, which is evaluated
+            # with every warning on below.
+            warnings.simplefilter("ignore", LinAlgWarning)
+            warnings.filterwarnings("ignore", message=".*innovation covariance F_t is singular")
+            for _ in range(_MODE_SEARCH_ROUNDS if mode_compute == "lbfgs" else 1):
                 last = _search_mode(
                     neg_log_post_opt, init_vec if opt is None else np.asarray(opt.x, dtype=float),
-                    mode_compute, priors,
+                    mode_compute, priors, longer,
                 )
-            gain = f_init - float(last.fun) if opt is None else float(opt.fun) - float(last.fun)
-            settled = bool(last.success) or (opt is not None and 0.0 < gain <= _MODE_SEARCH_GAIN)
-            if opt is None or gain > 0.0:
-                opt = last
-            if settled or not gain > 0.0:
-                break
+                first = opt is None
+                gain = f_init - float(last.fun) if first else float(opt.fun) - float(last.fun)
+                if first or gain > 0.0:
+                    opt = last
+                    settled = bool(last.success) or (not first and gain <= _MODE_SEARCH_GAIN)
+                else:
+                    settled = settled or bool(last.success)
+                if not gain > 0.0 and not (first and settled):
+                    break
+                if settled:
+                    if mode_compute != "lbfgs":
+                        break
+                    _, along, longer = _coordinate_newton_gains(
+                        neg_log_post, np.asarray(opt.x, dtype=float))
+                    if not np.any(along[np.isfinite(along)] > _STATIONARY_GAIN):
+                        break
         opt_x = np.asarray(opt.x, dtype=float)
         opt_f = float(opt.fun)
         moved = float(np.max(np.abs(opt_x - init_vec)))
