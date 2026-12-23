@@ -78,6 +78,10 @@ def consensus_disagreement(
     if not series_dict:
         raise ValueError("series_dict is empty")
 
+    # The names "ME", "QE" and "YE" exist only from pandas 2.2 on; the offsets always do.
+    rule = {"ME": pd.offsets.MonthEnd(), "QE": pd.offsets.QuarterEnd(startingMonth=12),
+            "YE": pd.offsets.YearEnd()}.get(freq, freq)
+
     # Step 1: resample each series to the target grid via per-period
     # forward-fill (handles quarterly/annual native frequency).
     aligned: dict[str, pd.Series] = {}
@@ -89,7 +93,7 @@ def consensus_disagreement(
         s2 = s2.sort_index()
         # Forward-fill within native period, then resample to target.
         # Daily-or-finer: take period mean.
-        s2_resampled = s2.resample(freq).mean()
+        s2_resampled = s2.resample(rule).mean()
         # If the series is coarser than freq, gaps in resample will be
         # NaN; forward-fill those within the calendar year as a
         # reasonable proxy for "still in effect".

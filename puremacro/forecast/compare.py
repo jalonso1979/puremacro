@@ -15,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.stats import chi2, norm, t as t_dist
 
+from .._data_helpers import complete_vectors, require_same_rows
 from ._lrv import forecast_long_run_variance
 
 
@@ -47,7 +48,11 @@ def diebold_mariano(e1, e2, h: int = 1, loss: str = "mse", power: float = 2.0,
     With small_sample=True, applies the Harvey-Leybourne-Newbold (1997)
     correction: t* = sqrt((T + 1 - 2h + h(h-1)/T) / T) * t, compared with a t
     distribution with T-1 degrees of freedom.
+
+    ``e1`` and ``e2`` hold the errors of the same periods in the same order. Series
+    with different dates and missing values raise ``ValueError``.
     """
+    e1, e2 = complete_vectors("diebold_mariano", e1=e1, e2=e2)
     d = _loss_diff(e1, e2, loss, power)
     T = len(d)
     d_bar = float(np.mean(d))
@@ -92,7 +97,12 @@ def giacomini_white(e1, e2, h: int = 1, conditioning_vars=None,
     White 2006, multistep tests), so they are equal; if the matrix is not positive
     definite the function warns and uses Bartlett weights. ``kernel="bartlett"``
     reproduces version 7.1.1 and earlier.
+
+    The errors and ``conditioning_vars`` have one row per period, in the same order.
+    Different dates and missing values raise ``ValueError``.
     """
+    require_same_rows("giacomini_white", e1=e1, e2=e2, conditioning_vars=conditioning_vars)
+    e1, e2 = complete_vectors("giacomini_white", e1=e1, e2=e2)
     d = _loss_diff(e1, e2, loss, power)
     T = len(d)
     if conditioning_vars is None or (
@@ -103,6 +113,12 @@ def giacomini_white(e1, e2, h: int = 1, conditioning_vars=None,
         H = np.asarray(conditioning_vars, dtype=float)
         if H.ndim == 1:
             H = H.reshape(-1, 1)
+        if len(H) != T or not np.all(np.isfinite(H)):
+            raise ValueError(
+                f"giacomini_white: conditioning_vars needs {T} complete rows, one per forecast "
+                f"error; it has {len(H)} rows and {int((~np.isfinite(H)).sum())} missing or "
+                "infinite value(s). Drop those periods from the errors as well."
+            )
         # Stack a constant
         H = np.column_stack([np.ones(T), H])
     # Sample moment Z_T = mean(H * d)

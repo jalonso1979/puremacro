@@ -29,6 +29,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from .._combination import inverse_mse_weights, minimum_variance_weights
+from .._data_helpers import require_same_rows
+
 
 def _require_complete(forecasts: np.ndarray, realised: np.ndarray, func: str) -> None:
     """Refuse missing values where a mean squared error decides which models count."""
@@ -88,12 +91,12 @@ def inverse_mse(forecasts: np.ndarray, realised: np.ndarray) -> dict:
     dict
         ``{"combined": (T,), "weights": (M,), "method": "inverse_mse"}``.
     """
+    require_same_rows("inverse_mse", forecasts=forecasts, realised=realised)
     forecasts = np.asarray(forecasts, dtype=float)
     realised = np.asarray(realised, dtype=float).ravel()
     e = _errors(forecasts, realised)
     mse = (e ** 2).mean(axis=0)
-    inv = 1.0 / np.maximum(mse, 1e-12)
-    w = inv / inv.sum()
+    w = inverse_mse_weights(mse)
     return {"combined": forecasts @ w, "weights": w, "method": "inverse_mse"}
 
 
@@ -114,21 +117,21 @@ def bates_granger(
     realised : (T,) ndarray
         Realised values of the target.
     ridge : float, default 1e-10
-        Diagonal loading added to ``Σ_e`` for numerical stability.
+        Diagonal loading for numerical stability, as a fraction of the mean
+        of the diagonal of ``Σ_e``. The weights do not depend on the units of
+        the data. Until version 7.1.1 this number was added as it stands; for
+        that computation pass the old value divided by the mean squared error
+        averaged over models.
 
     Returns
     -------
     dict
         ``{"combined": (T,), "weights": (M,), "method": "bates_granger"}``.
     """
+    require_same_rows("bates_granger", forecasts=forecasts, realised=realised)
     forecasts = np.asarray(forecasts, dtype=float)
     realised = np.asarray(realised, dtype=float).ravel()
-    M = forecasts.shape[1]
-    e = _errors(forecasts, realised)
-    Sigma_e = (e.T @ e) / e.shape[0] + ridge * np.eye(M)
-    ones = np.ones(M)
-    Sinv_ones = np.linalg.solve(Sigma_e, ones)
-    w = Sinv_ones / float(ones @ Sinv_ones)
+    w = minimum_variance_weights(_errors(forecasts, realised), ridge)
     return {"combined": forecasts @ w, "weights": w, "method": "bates_granger"}
 
 
@@ -150,6 +153,7 @@ def rank_weight(forecasts: np.ndarray, realised: np.ndarray) -> dict:
     dict
         ``{"combined": (T,), "weights": (M,), "method": "rank_weight"}``.
     """
+    require_same_rows("rank_weight", forecasts=forecasts, realised=realised)
     forecasts = np.asarray(forecasts, dtype=float)
     realised = np.asarray(realised, dtype=float).ravel()
     _require_complete(forecasts, realised, "rank_weight")
@@ -188,6 +192,7 @@ def model_confidence_set(
         ``{"combined": (T,), "weights": (M,), "method":
         "model_confidence_set", "kept": int}``.
     """
+    require_same_rows("model_confidence_set", forecasts=forecasts, realised=realised)
     forecasts = np.asarray(forecasts, dtype=float)
     realised = np.asarray(realised, dtype=float).ravel()
     _require_complete(forecasts, realised, "model_confidence_set")

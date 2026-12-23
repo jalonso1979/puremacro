@@ -165,7 +165,9 @@ def bekk_fit(U: np.ndarray, *, max_iter: int = 200) -> dict:
     Parameters
     ----------
     U : (T, n) ndarray
-        Mean-zero residuals.
+        Mean-zero residuals, in any units: the search works on each series
+        divided by its standard deviation, and ``C``, ``A`` and ``B`` are
+        mapped back to the units of the data.
     max_iter : int
         Hard cap on L-BFGS-B iterations.
 
@@ -175,7 +177,20 @@ def bekk_fit(U: np.ndarray, *, max_iter: int = 200) -> dict:
     """
     U = np.asarray(U, dtype=float)
     T, n = U.shape
-    Sigma_sample = np.cov(U, rowvar=False)
+    if not np.all(np.isfinite(U)):
+        raise ValueError(
+            f"bekk_fit: U contains {int(np.sum(~np.isfinite(U)))} missing or infinite "
+            "value(s); drop those periods before fitting"
+        )
+    sd = U.std(axis=0)
+    varies = sd > 1e-12 * np.abs(U).max(axis=0)
+    if not varies.all():
+        raise ValueError(
+            f"bekk_fit: series {np.flatnonzero(~varies).tolist()} are constant, so they "
+            "have no volatility to fit; drop them"
+        )
+    Z = U / sd
+    Sigma_sample = np.cov(Z, rowvar=False).reshape(n, n)
     Sigma_sample = (Sigma_sample + Sigma_sample.T) / 2.0
     H0 = Sigma_sample.copy()
 
@@ -194,16 +209,17 @@ def bekk_fit(U: np.ndarray, *, max_iter: int = 200) -> dict:
     theta0[n_C + n * n:] = B0.ravel()
 
     res = minimize(
-        _bekk_neg_loglik, theta0, args=(U, H0),
+        _bekk_neg_loglik, theta0, args=(Z, H0),
         method="L-BFGS-B",
         options={"maxiter": max_iter},
     )
+    # H_t of U is S H_t(Z) S with S = diag(sd), so C = S C_z and A = S^-1 A_z S.
     C, A, B = _bekk_unpack(res.x, n)
-    H = _bekk_filter(U, C, A, B, H0)
+    H = _bekk_filter(Z, C, A, B, H0) * np.outer(sd, sd)
     return {
-        "C": C, "A": A, "B": B,
+        "C": C * sd[:, None], "A": A * sd / sd[:, None], "B": B * sd / sd[:, None],
         "H": H,
-        "loglik": float(-res.fun),
+        "loglik": float(-res.fun) - T * float(np.sum(np.log(sd))),
         "converged": bool(res.success),
         "n_iter": int(res.nit) if hasattr(res, "nit") else None,
     }

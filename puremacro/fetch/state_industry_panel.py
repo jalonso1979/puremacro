@@ -57,7 +57,7 @@ def _monthly_to_quarterly(s: pd.Series) -> dict[pd.Timestamp, float]:
     if s.empty:
         return {}
     s.index = pd.to_datetime(s.index)
-    q = s.resample("QE").mean()
+    q = s.resample(pd.offsets.QuarterEnd(startingMonth=12)).mean()
     return {ts: float(v) for ts, v in q.dropna().items()}
 
 
@@ -452,7 +452,7 @@ def iter_county_urate_q(states: Iterable[str] | None = None) -> Iterator[tuple]:
                 continue
             urate = u.loc[common] / (u.loc[common] + e.loc[common]) * 100.0
             urate.index = pd.to_datetime(urate.index)
-            q = urate.resample("QE").mean()
+            q = urate.resample(pd.offsets.QuarterEnd(startingMonth=12)).mean()
             url = _FRED_BASE + sid_u
             for qdate, val in q.dropna().items():
                 yield (fips, st, qdate, float(val), url, {

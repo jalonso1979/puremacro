@@ -96,7 +96,7 @@ from puremacro.var.bvar_sv import bvar_sv
 # 1. Synthetic quarterly dataset (Output, Inflation, Rate) with a volatility spike
 rng = np.random.default_rng(42)
 T = 180
-dates = pd.date_range("1975-01-01", periods=T, freq="QE")
+dates = pd.date_range("1975-01-01", periods=T, freq=pd.offsets.QuarterEnd())
 
 data = np.zeros((T, 3))
 for t in range(1, T):

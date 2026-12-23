@@ -15,7 +15,10 @@ fast above a threshold, slow below).
 
 Estimation: profile over (β, γ) on a coarse grid, then OLS per regime.
 For pedagogy we treat ``β`` as known (or estimated by Engle-Granger
-in a first stage) and only grid-search the threshold ``γ``.
+in a first stage) and only grid-search the threshold ``γ``. As in Hansen
+and Seo (2002), the threshold minimises the log determinant of the residual
+covariance of both regimes together, which does not depend on the units of
+the variables.
 
 References
 ----------
@@ -31,6 +34,7 @@ from typing import Optional
 import numpy as np
 
 from ..._linalg import scaled_lstsq
+from .threshold import _check_criterion, _log_det, _residual_scale
 
 
 @dataclass
@@ -49,6 +53,7 @@ class TVECMResult:
     n_low: int
     n_high: int
     rss_total: float
+    criterion: str = "logdet"     # rule that chose the threshold
 
 
 def _engle_granger_beta(Y: np.ndarray) -> np.ndarray:
@@ -73,6 +78,7 @@ def tvecm_fit(
     n_threshold_grid: int = 50,
     trim: float = 0.15,
     beta: Optional[np.ndarray] = None,
+    criterion: str = "logdet",
 ) -> TVECMResult:
     """Fit a two-regime threshold VECM by grid search.
 
@@ -80,11 +86,21 @@ def tvecm_fit(
     ----------
     Y : (T, n) ndarray of I(1) cointegrated variables.
     p : VAR lag order (so ECM uses ``p-1`` lags of differences).
-    delay : delay ``d`` for the threshold variable w_{t-d}.
+    delay : delay ``d`` for the threshold variable w_{t-d}, at least 1. With
+        1 the regime of Δy_t depends on β' y_{t-1}, the same value that enters
+        the equation as the error-correction term. Version 7.1.1 and earlier
+        used w_{t-d-1}; pass ``d + 1`` for the threshold variable they used.
     n_threshold_grid : number of candidate γ values.
     trim : minimum fraction of obs in each regime.
     beta : pre-specified cointegrating vector. Defaults to Engle-Granger.
+    criterion : ``"logdet"`` (default) chooses the threshold with the smallest
+        log determinant of the residual covariance; ``"rss"`` uses the sum of
+        squared residuals over equations, as version 7.1.1 and earlier did,
+        which depends on the units of the variables.
     """
+    _check_criterion(criterion, "tvecm_fit")
+    if delay < 1:
+        raise ValueError(f"tvecm_fit: delay must be at least 1, got {delay!r}")
     Y = np.asarray(Y, dtype=float)
     T, n = Y.shape
     if beta is None:
@@ -102,23 +118,20 @@ def tvecm_fit(
         # ⚡ Bolt: Vectorized sliding window gathering avoids loop and np.concatenate allocation overhead
         Z = sliding_window_view(dY, window_shape=k_lags, axis=0)[:-1, :, ::-1].transpose(0, 2, 1).reshape(-1, dY.shape[1] * k_lags)
 
-    start = k_lags + delay  # need w_{t-d} and lagged dY
-    # align: indep variables at index t use ec at t-delay+1 ... let's be careful:
-    # ECM uses ec[t-1] (i.e., lagged level). For row t in dY (which is
-    # diff at calendar position t+1), the ec to use is ec[t]. Threshold
-    # variable is w_{t-d+1} = ec[t-d+1]. We index everything from start.
+    # dY[t] = Y[t+1] - Y[t] is dated t+1: its lagged level is Y[t], so the
+    # error-correction term is ec[t] and the threshold variable w_{(t+1)-d} is
+    # ec[t+1-d]. Every row needs k_lags earlier differences and ec[t+1-d].
+    start = k_lags + delay - 1
     dY_dep = dY[start:]
-    ec_lag = ec[start:-1] if False else ec[start:][:len(dY_dep)]
-    # Simpler: align by position. Use ec at indices matching dY_dep.
-    # dY[t] corresponds to Y[t+1] - Y[t]. Lagged level is Y[t] hence ec[t].
     ec_lag = ec[start:start + len(dY_dep)]
-    threshold_var = ec[start - delay:start - delay + len(dY_dep)]
+    threshold_var = ec[start + 1 - delay:start + 1 - delay + len(dY_dep)]
     Z_use = Z[start - k_lags:start - k_lags + len(dY_dep)] if k_lags > 0 else \
             np.zeros((len(dY_dep), 0))
 
     # Candidate thresholds from quantiles of threshold_var.
     cand = np.quantile(threshold_var, np.linspace(trim, 1 - trim,
                                                    n_threshold_grid))
+    scale = None
     best = None
     for gamma in cand:
         mask_lo = threshold_var <= gamma
@@ -138,8 +151,14 @@ def tvecm_fit(
         B_lo, r_lo = _ols(mask_lo)
         B_hi, r_hi = _ols(~mask_lo)
         rss = float((r_lo ** 2).sum() + (r_hi ** 2).sum())
-        if best is None or rss < best["rss"]:
-            best = {"rss": rss, "gamma": float(gamma),
+        value = rss
+        if criterion == "logdet":
+            if scale is None:
+                X_all = np.column_stack([np.ones(len(dY_dep)), ec_lag, Z_use])
+                scale = _residual_scale(dY_dep, X_all, "tvecm_fit")
+            value = _log_det(r_lo.T @ r_lo + r_hi.T @ r_hi, scale)
+        if best is None or value < best["value"]:
+            best = {"value": value, "rss": rss, "gamma": float(gamma),
                      "mask_lo": mask_lo, "B_lo": B_lo, "r_lo": r_lo,
                      "B_hi": B_hi, "r_hi": r_hi,
                      "n_lo": n_lo, "n_hi": n_hi}
@@ -156,8 +175,9 @@ def tvecm_fit(
 
     int_lo, alpha_lo, Gamma_lo = _unpack(best["B_lo"])
     int_hi, alpha_hi, Gamma_hi = _unpack(best["B_hi"])
-    Sigma_lo = (best["r_lo"].T @ best["r_lo"]) / max(1, best["n_lo"] - 2)
-    Sigma_hi = (best["r_hi"].T @ best["r_hi"]) / max(1, best["n_hi"] - 2)
+    k = best["B_lo"].shape[0]      # coefficients per equation
+    Sigma_lo = (best["r_lo"].T @ best["r_lo"]) / max(1, best["n_lo"] - k)
+    Sigma_hi = (best["r_hi"].T @ best["r_hi"]) / max(1, best["n_hi"] - k)
 
     return TVECMResult(
         beta=beta,
@@ -174,6 +194,7 @@ def tvecm_fit(
         n_low=best["n_lo"],
         n_high=best["n_hi"],
         rss_total=best["rss"],
+        criterion=criterion,
     )
 
 

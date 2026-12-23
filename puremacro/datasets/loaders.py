@@ -4,8 +4,8 @@ Provides clean, zero-external-dependency access to empirical benchmark datasets:
 - Galí (1999, *AER*): Technology shocks, labor productivity, and hours worked.
 - Mertens & Ravn (2013, *AER*): Narrative tax shocks (anticipated & unanticipated).
 - Romer & Romer (2004, 2017): Narrative monetary policy shocks.
-- US Macroeconomic Quarterly Panel (GDP, Consumption, Investment, Inflation, Fed Funds).
-- US Macroeconomic Monthly Panel (IP, CPI, Unemployment, FFR, NFCI, VIX).
+- US Macroeconomic Quarterly Panel (real GDP, its growth, real investment, Fed Funds).
+- US Macroeconomic Monthly Panel (CPI, core CPI, Unemployment, FFR, NFCI).
 - DICE-2016 Climate-Macro Model Calibrations (Nordhaus 2018).
 """
 from __future__ import annotations
@@ -24,6 +24,10 @@ _DATA_DIR = pathlib.Path(__file__).parent / "data"
 # Kept as a fallback so a working tree still resolves files that have not been
 # vendored into the package.
 _REPO_DATA_DIR = pathlib.Path(__file__).parent.parent.parent / "notebooks" / "course" / "data"
+
+
+# Calendar quarters. The name "QE" for this offset exists only from pandas 2.2 on.
+_QUARTER_END = pd.offsets.QuarterEnd(startingMonth=12)
 
 
 def _resolve(filename: str) -> pathlib.Path:
@@ -116,16 +120,20 @@ def load_narrative_tax_shocks() -> pd.DataFrame:
 def load_macro_quarterly() -> pd.DataFrame:
     """Load US quarterly macroeconomic aggregate panel.
 
-    Combines:
-    - Real GDP (GDPC1)
-    - Real Gross Private Domestic Investment (GPDIC1)
-    - GDP Deflator Inflation (A191RL1Q225SBEA)
-    - Effective Federal Funds Rate (FEDFUNDS quarterly average)
+    The panel has no price series. For inflation use the ``cpi`` or
+    ``core_cpi`` index of :func:`load_macro_monthly`.
 
     Returns
     -------
     pd.DataFrame
-        Quarterly macroeconomic series aligned and cleaned.
+        One row per quarter (``PeriodIndex``) without missing values, with columns:
+
+        - ``real_gdp``: real GDP (FRED GDPC1);
+        - ``real_investment``: real gross private domestic investment (GPDIC1);
+        - ``gdp_growth_annualized``: growth of real GDP on the previous quarter,
+          percent at an annual rate (A191RL1Q225SBEA);
+        - ``fed_funds``: effective federal funds rate, quarterly average of the
+          monthly rates, percent (FEDFUNDS).
     """
     series_map = {
         "GDPC1": "real_gdp",
@@ -141,7 +149,7 @@ def load_macro_quarterly() -> pd.DataFrame:
         df_s["date"] = pd.to_datetime(df_s[date_col])
         df_s = df_s.set_index("date")
         df_s[col_name] = pd.to_numeric(df_s[val_col], errors="coerce")
-        df_q = df_s[[col_name]].resample("QE").last()
+        df_q = df_s[[col_name]].resample(_QUARTER_END).last()
         df_q.index = df_q.index.to_period("Q-DEC")
         dfs.append(df_q)
 
@@ -153,7 +161,7 @@ def load_macro_quarterly() -> pd.DataFrame:
     df_ff["date"] = pd.to_datetime(df_ff[date_col])
     df_ff = df_ff.set_index("date")
     df_ff["fed_funds"] = pd.to_numeric(df_ff[val_col], errors="coerce")
-    df_ff_q = df_ff[["fed_funds"]].resample("QE").mean()
+    df_ff_q = df_ff[["fed_funds"]].resample(_QUARTER_END).mean()
     df_ff_q.index = df_ff_q.index.to_period("Q-DEC")
     dfs.append(df_ff_q)
 

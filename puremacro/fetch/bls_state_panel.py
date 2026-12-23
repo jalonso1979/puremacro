@@ -54,7 +54,7 @@ def _monthly_series_to_quarterly(s: pd.Series) -> dict[pd.Timestamp, float]:
     if s.empty:
         return {}
     s.index = pd.to_datetime(s.index)
-    q = s.resample("QE").mean()
+    q = s.resample(pd.offsets.QuarterEnd(startingMonth=12)).mean()
     return {ts: float(v) for ts, v in q.dropna().items()}
 
 

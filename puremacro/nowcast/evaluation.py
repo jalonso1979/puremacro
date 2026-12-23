@@ -30,6 +30,7 @@ import pandas as pd
 from scipy.optimize import minimize
 from scipy.stats import chi2, kstest, norm
 
+from .._data_helpers import require_same_rows
 from .scoring import (
     brier_score,
     crps_ensemble,
@@ -273,6 +274,8 @@ def pit_uniformity_test(
     PITUniformityResult
         Frozen dataclass with test statistics, p-values, parameters, and plots.
     """
+    require_same_rows("pit_uniformity_test", realised=realised,
+                      ensemble_or_pit=ensemble_or_pit, mu=mu, sigma=sigma)
     y = np.asarray(realised, dtype=float).ravel()
     T = len(y)
     if T < 4:

@@ -141,7 +141,7 @@ from puremacro.nowcast import nowcast_gdp
 # quarterly GDP history; the last month of the current quarter is only
 # partly published (a ragged edge)
 rng = np.random.default_rng(1)
-months = pd.date_range("2016-01-31", periods=120, freq="ME")
+months = pd.date_range("2016-01-31", periods=120, freq=pd.offsets.MonthEnd())
 factor = np.cumsum(rng.standard_normal(120)) * 0.3
 monthly_indicators_df = pd.DataFrame(
     np.outer(factor, rng.uniform(0.5, 1.5, 6)) + 0.5 * rng.standard_normal((120, 6)),

@@ -26,6 +26,8 @@ from __future__ import annotations
 import numpy as np
 from scipy.stats import norm
 
+from .._data_helpers import require_same_rows
+
 
 def crps_gaussian(
     realised: np.ndarray, mu: np.ndarray, sigma: np.ndarray,
@@ -50,6 +52,7 @@ def crps_gaussian(
         Per-observation CRPS values (same shape as the broadcast inputs).
         Smaller is better.
     """
+    require_same_rows("crps_gaussian", realised=realised, mu=mu, sigma=sigma)
     realised = np.asarray(realised, dtype=float)
     mu = np.asarray(mu, dtype=float)
     sigma = np.asarray(sigma, dtype=float)
@@ -80,6 +83,7 @@ def crps_ensemble(realised: np.ndarray, ensemble: np.ndarray) -> np.ndarray:
     ndarray
         ``(T,)`` array of per-period CRPS values. Smaller is better.
     """
+    require_same_rows("crps_ensemble", realised=realised, ensemble=ensemble)
     realised = np.asarray(realised, dtype=float).ravel()
     ensemble = np.asarray(ensemble, dtype=float)
     T, M = ensemble.shape
@@ -110,6 +114,7 @@ def log_score_gaussian(
     ndarray
         ``log f(y_t | μ_t, σ_t)`` for each ``t`` (larger is better).
     """
+    require_same_rows("log_score_gaussian", realised=realised, mu=mu, sigma=sigma)
     realised = np.asarray(realised, dtype=float)
     mu = np.asarray(mu, dtype=float)
     sigma = np.asarray(sigma, dtype=float)
@@ -136,6 +141,7 @@ def brier_score(
     ndarray
         ``(T,)`` array of per-period Brier scores. Smaller is better.
     """
+    require_same_rows("brier_score", realised_binary=realised_binary, predicted_prob=predicted_prob)
     y = np.asarray(realised_binary, dtype=float).ravel()
     p = np.asarray(predicted_prob, dtype=float).ravel()
     return (p - y) ** 2
@@ -165,6 +171,7 @@ def pit_histogram(
     dict
         ``{"pit": (T,), "hist": (n_bins,), "edges": (n_bins + 1,)}``.
     """
+    require_same_rows("pit_histogram", realised=realised, ensemble=ensemble)
     realised = np.asarray(realised, dtype=float).ravel()
     ensemble = np.asarray(ensemble, dtype=float)
     T = ensemble.shape[0]

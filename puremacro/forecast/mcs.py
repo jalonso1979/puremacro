@@ -39,7 +39,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from .._data_helpers import require_same_rows
+
 __all__ = ["model_confidence_set", "losses_from_forecasts"]
+
+# Bootstrap standard deviation of a loss difference, relative to the mean losses,
+# below which two models are tied.
+_TIE = 1e-12
 
 
 # --------------------------------------------------------------------------- #
@@ -55,6 +61,7 @@ def losses_from_forecasts(
     :mod:`puremacro.forecast.compare`: ``"mse"`` (squared error), ``"mae"``
     (absolute error), ``"lp"`` (|error|**power).
     """
+    require_same_rows("losses_from_forecasts", forecasts=forecasts, realized=realized)
     F = np.asarray(forecasts, dtype=float)
     if F.ndim == 1:
         F = F[:, None]
@@ -127,7 +134,9 @@ def _equivalence_test(
     d_dot_star = ls - ls.mean(axis=1, keepdims=True)         # (B, k)
     dev_dot = d_dot_star - d_dot                             # recentered
     scale_dot = np.sqrt((dev_dot ** 2).mean(axis=0))        # bootstrap sd
-    good = scale_dot > 1e-12
+    # Below this the difference between two mean losses is rounding error.
+    size = np.maximum(np.abs(ls).max(axis=0), np.abs(lb))    # (k,)
+    good = scale_dot > _TIE * size.max()
     t_dot = np.where(good, d_dot / np.where(good, scale_dot, 1.0), 0.0)
     tstar_dot = np.where(good, dev_dot / np.where(good, scale_dot, 1.0), 0.0)
 
@@ -144,7 +153,7 @@ def _equivalence_test(
         d_ij_star = ls[:, :, None] - ls[:, None, :]         # (B, k, k)
         dev_ij = d_ij_star - d_ij
         scale_ij = np.sqrt((dev_ij ** 2).mean(axis=0))      # (k, k)
-        gij = scale_ij > 1e-12
+        gij = scale_ij > _TIE * np.maximum(size[:, None], size[None, :])
         t_ij = np.where(gij, d_ij / np.where(gij, scale_ij, 1.0), 0.0)
         tstar_ij = np.where(gij, dev_ij / np.where(gij, scale_ij, 1.0), 0.0)
         iu = np.triu_indices(k, k=1)

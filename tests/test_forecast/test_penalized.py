@@ -245,3 +245,33 @@ def test_forecast_penalized_ridge_alpha_zero_is_consistent():
         assert res.coefficients.iloc[0] == pytest.approx(3.0, rel=0.05)
         assert res.in_sample_r2 > 0.9
 
+
+
+@pytest.mark.parametrize("k", [1.0, 1e-6, 1e6])
+def test_selected_features_do_not_depend_on_the_units(k):
+    """Growth in decimals on regressors in thousands has coefficients near 1e-6."""
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(1000 + 100 * rng.normal(size=(160, 10)), columns=[f"x{i}" for i in range(10)])
+    signal = 0.6 * X["x0"] + 0.3 * X["x1"] - 900.0
+    y = k * (1e-5 * signal.shift(1).fillna(0.0) + 3e-4 * rng.normal(size=160))
+    res = forecast_penalized(X, y, horizon=1)
+    base = forecast_penalized(X / X.std(), y / y.std(), horizon=1)
+    assert res.selected_features == base.selected_features == ["x0", "x1"]
+    assert res.in_sample_r2 == pytest.approx(base.in_sample_r2, abs=1e-9)
+    # every table reads the same list
+    frame = res.to_frame()
+    selected = frame[frame["selected"]]
+    np.testing.assert_allclose(selected["coef"], res.coefficients[["x0", "x1"]], rtol=1e-12)
+    assert (selected["coef"] != 0).all()
+    assert "Selected Predictors             : 2 / 10" in res.summary()
+    top = res.summary().split("Coefficients:")[1]
+    assert "x0" in top and "x1" in top and "x2" not in top
+
+
+def test_predictors_without_names_have_a_summary(synthetic_sparse_macro):
+    """A table built from an array numbers its columns."""
+    X, y = synthetic_sparse_macro
+    named = forecast_penalized(X, y).summary()
+    numbered = forecast_penalized(pd.DataFrame(X.to_numpy()), y).summary()
+    assert "Pred_1  " in named and "\n  0  " in numbered
+    assert numbered.splitlines()[:9] == named.splitlines()[:9]

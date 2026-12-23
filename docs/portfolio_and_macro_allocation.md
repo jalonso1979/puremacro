@@ -47,7 +47,7 @@ from puremacro.portfolio import (
 )
 
 rng = np.random.default_rng(42)
-dates = pd.date_range("2015-01-31", periods=120, freq="ME")
+dates = pd.date_range("2015-01-31", periods=120, freq=pd.offsets.MonthEnd())
 returns = pd.DataFrame(
     rng.normal([0.008, 0.004, 0.005, 0.003], [0.045, 0.020, 0.035, 0.015], size=(120, 4)),
     index=dates,

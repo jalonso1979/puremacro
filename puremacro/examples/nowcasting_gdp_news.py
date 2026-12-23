@@ -49,7 +49,7 @@ def main():
 
     # Quarterly GDP series
     dates_q = pd.date_range("2018-01-01", periods=n_months // 3, freq="QS")
-    F_q = df_X.resample("QE").mean().to_numpy().mean(axis=1)[:len(dates_q)]
+    F_q = df_X.resample(pd.offsets.QuarterEnd(startingMonth=12)).mean().to_numpy().mean(axis=1)[:len(dates_q)]
     gdp = 2.2 + 1.4 * F_q + rng.normal(scale=0.3, size=len(dates_q))
     s_gdp = pd.Series(gdp, index=dates_q.to_period("Q").astype(str), name="GDP Growth")
 

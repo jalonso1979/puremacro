@@ -136,10 +136,9 @@ BIC(λ) = T_eff · log(MSE(λ))  +  df(λ) · log(T_eff),   df = #{|β_j| > 1e-5
 
 over `n_lambdas` points spaced geometrically from `λ_max` down to
 `λ_max · lambda_min_ratio`. The `df` count is taken on the *standardized*
-coefficients, while `selected_features` thresholds the un-standardized ones, so
-on a panel with wildly different column scales the two counts can differ by one
-or two. For `alpha > 0`, `λ_max` is the standard closed form — the smallest
-penalty that drives every coefficient to zero, `max_j |x_j'(y-ȳ)| / (T α w_j)`
+coefficients, and `selected_features` lists the same predictors, so neither
+depends on the units of the data. For `alpha > 0`, `λ_max` is the standard closed form — the smallest
+penalty that drives every coefficient to zero, `max_j |x_j'(y-ȳ)| / (T α w_j)` with `y` in standard deviations
 — verified: at `λ_max` exactly 0 coefficients survive and one appears at
 `0.999 λ_max`. Ties go to the largest λ, i.e. to the sparser model. Each λ is
 fitted from a cold start; there is no warm-starting down the path.
@@ -156,7 +155,7 @@ from one SVD, and the BIC's `df` is the trace of the hat matrix,
 adaptive=False` spans `[0.024, 24.3]` and reaches R² 0.967 against 0.968 for
 OLS — at the low edge of the grid, because with `T = 159 ≫ P = 30` the BIC has
 no reason to shrink — while `alpha=0.0, adaptive=True` finds an interior
-optimum at λ\* = 2.03 with R² 0.964. Ridge never selects: `selected_features`
+optimum at λ\* = 1.94 with R² 0.964. Ridge never selects: `selected_features`
 lists all `P` names.
 
 **There is no cross-validation anywhere in this function, or anywhere in
@@ -172,16 +171,14 @@ Two consequences to plan around:
 
 - **`optimal_lambda` is not comparable across calls.** The grid is built from
   `α` and the adaptive weights, so λ means a different amount of shrinkage in
-  each configuration. On the shipped example, `λ_max` is 1.57 at
-  `alpha=1.0, adaptive=False` and 73.55 at `alpha=1.0, adaptive=True`. Compare
+  each configuration. On the shipped example, `λ_max` is 0.62 at
+  `alpha=1.0, adaptive=False` and 27.75 at `alpha=1.0, adaptive=True`. Compare
   selected sets and losses, not λ.
 - **Check the chosen λ is interior.** If it lands on either end of the grid,
   the grid did not bracket the BIC minimum and the answer is an artefact of
-  `lambda_min_ratio`. It happens for real. At `alpha=0.02, adaptive=True` on
-  the shipped example the default grid pins to `λ_min = 3.68` and returns 11
-  predictors with R² 0.956; `lambda_min_ratio=1e-5` moves the optimum into the
-  interior at λ\* = 2.29 (13 predictors, R² 0.961), and adding `n_lambdas=60`
-  refines it to λ\* = 1.01 (16 predictors, R² 0.966).
+  `lambda_min_ratio`. It happens for real. At `alpha=0.02, adaptive=False` on
+  the shipped example the default grid stops at `λ_min = 0.031`;
+  `lambda_min_ratio=1e-4` moves the optimum into the interior at λ\* = 0.026.
 
 ```python
 edges = (res.bic_path.index[0], res.bic_path.index[-1])
@@ -198,8 +195,10 @@ to 1, which leaves it demeaned to all zeros — a constant column you leave in
 in `selected_features`. Do not add your own intercept column; the intercept is
 fitted separately and is never penalized.
 
-The target is **not** standardized. It is only demeaned implicitly, through the
-intercept, which is re-estimated as `mean(y - Xβ)` on every sweep.
+The target is divided by its own population standard deviation on the training
+rows, so its units change neither λ nor the selected predictors. It is demeaned
+implicitly, through the intercept, which is re-estimated as `mean(y - Xβ)` on
+every sweep.
 
 This matters for reading the output, because the penalty applies to the
 standardized coefficients — so it is scale-free, and rescaling a predictor from
@@ -207,7 +206,7 @@ percent to basis points does not change which predictors are selected — but th
 coefficients that come *back* are un-standardized:
 
 ```
-β_returned = β̂_std / σ_x        β₀_returned = β̂₀ - Σ_j β_returned,j · μ_x,j
+β_returned = σ_y · β̂_std / σ_x        β₀_returned = σ_y · β̂₀ - Σ_j β_returned,j · μ_x,j
 ```
 
 So `res.coefficients["unemployment"]` is the effect on `y` of **one unit** of
@@ -225,7 +224,7 @@ A frozen `PenalizedForecastResult` dataclass:
 | field | type | contents |
 |---|---|---|
 | `forecast` | `float` | `ŷ_{T+h}` — one number, not a path and not an interval |
-| `selected_features` | `list[str]` | names whose coefficient exceeds `1e-5` in absolute value, in column order |
+| `selected_features` | `list[str]` | names whose coefficient on standardized data exceeds `1e-5` in absolute value, in column order |
 | `coefficients` | `pd.Series`, length `P` | **all** candidates, zeros included, original units |
 | `intercept` | `float` | un-standardized constant |
 | `optimal_lambda` | `float` | the BIC-minimising λ |
@@ -250,16 +249,16 @@ step this module does not implement, and none is pretended.
   filter: a NaN or an infinite value anywhere in `X_panel` or `y_target` raises
   `ValueError` with the number of bad values. Drop or interpolate before you
   call.
-- **Alignment is positional; the index is ignored.** `y_target` is converted
-  with `.to_numpy()` and never joined on `X_panel`'s index. Shifting the
-  target's DatetimeIndex by five years produces a bit-identical result. Line the
-  two up yourself. Mismatched *lengths* raise
+- **Rows are paired by position, never joined.** If both inputs are labelled
+  and their dates differ, the call raises `ValueError`; put them in one table
+  first. Arrays carry no dates, so line them up yourself. Mismatched *lengths*
+  raise
   `ValueError: y_target has 155 rows but X_panel has 160; alignment is positional`.
 - **`T - horizon` must be at least 10.** Below that it raises
   `ValueError: forecast_penalized: effective training sample too small (9 rows)`.
 - **`in_sample_r2` is in-sample and BIC-selected.** With `P > T` it goes to
   1.0 by interpolation — on a `(40, 200)` panel of pure noise the fit selects
-  more predictors than it has training rows (40–45 across six seeds, against 39
+  as many predictors as it has training rows or more (39–45 across six seeds, against 39
   rows) and reports R² 1.000. It is a diagnostic of the fit, never evidence
   about the forecast.
 - **`horizon` is not validated.** `horizon=0` returns the in-sample fit at the

@@ -329,9 +329,9 @@ class TestTVARFitProperties:
     def test_larger_grid_rss_leq_smaller_grid(self):
         """A finer threshold grid can only find a split as good or better."""
         Y = _make_tvar_data(T=200, n=2, p=1, seed=12)
-        res_coarse = tvar_fit(Y, threshold_var_idx=0, p=1,
+        res_coarse = tvar_fit(Y, threshold_var_idx=0, p=1, criterion="rss",
                               delay_grid=(1,), n_threshold_grid=10)
-        res_fine = tvar_fit(Y, threshold_var_idx=0, p=1,
+        res_fine = tvar_fit(Y, threshold_var_idx=0, p=1, criterion="rss",
                             delay_grid=(1,), n_threshold_grid=100)
         assert res_fine.rss_total <= res_coarse.rss_total + 1e-10
 
@@ -567,12 +567,18 @@ class TestTVARFitKnownValue:
             assert entry["rss"] > 0.0
 
     def test_best_rss_equals_min_in_grid_log(self):
-        """The stored rss_total must equal the minimum RSS in the grid log."""
+        """With criterion="rss", rss_total is the minimum RSS in the grid log."""
         Y = _make_tvar_data(T=200, n=2, p=1, seed=102)
-        res = tvar_fit(Y, threshold_var_idx=0, p=1,
+        res = tvar_fit(Y, threshold_var_idx=0, p=1, criterion="rss",
                        delay_grid=(1,), n_threshold_grid=25)
         min_rss = min(e["rss"] for e in res.grid["log"])
         assert abs(res.rss_total - min_rss) < 1e-10
+
+    def test_threshold_has_the_smallest_log_determinant_in_grid_log(self):
+        Y = _make_tvar_data(T=200, n=2, p=2, seed=102)
+        res = tvar_fit(Y, threshold_var_idx=0, p=2, delay_grid=(1, 2), n_threshold_grid=25)
+        best = min(res.grid["log"], key=lambda e: e["logdet"])
+        assert (res.threshold, res.delay, res.rss_total) == (best["c"], best["d"], best["rss"])
 
     def test_grid_log_delay_values_leq_p(self):
         """Grid log entries must only have delay values <= p (d > p are skipped)."""
@@ -614,3 +620,65 @@ class TestTVARFitTrivariate:
         res = tvar_fit(Y, threshold_var_idx=0, p=1,
                        delay_grid=(1,), n_threshold_grid=20)
         assert res.rss_total > 0.0
+
+
+# ---------------------------------------------------------------------------
+# tvar_fit — the choice of the threshold and the units of the variables
+# ---------------------------------------------------------------------------
+
+def _brute_force_tvar(Y, z_col, p, delays, n_grid, trim, rule):
+    """Smallest value of ``rule`` over the grid, with one regression per regime."""
+    T, n = Y.shape
+    X = np.column_stack([np.ones(T - p)] + [Y[p - j: T - j] for j in range(1, p + 1)])
+    best = (np.inf, None, None)
+    for d in delays:
+        z = Y[p - d: T - d, z_col]
+        for c in np.quantile(z, np.linspace(trim, 1 - trim, n_grid)):
+            resid = np.zeros((T - p, n))
+            for m in (z <= c, z > c):
+                if m.sum() < max(10, int(trim * (T - p))):
+                    break
+                resid[m] = Y[p:][m] - X[m] @ np.linalg.lstsq(X[m], Y[p:][m], rcond=None)[0]
+            else:
+                value = rule(resid.T @ resid / (T - p))
+                if value < best[0]:
+                    best = (value, c, d)
+    return best[1:]
+
+
+class TestTVARCriterion:
+    @pytest.mark.parametrize("criterion, rule", [
+        ("logdet", lambda S: np.linalg.slogdet(S)[1]), ("rss", np.trace)])
+    @pytest.mark.parametrize("seed", [201, 202, 203])
+    def test_matches_a_direct_search(self, criterion, rule, seed):
+        Y = _make_tvar_data(T=250, n=3, p=2, seed=seed)
+        res = tvar_fit(Y, threshold_var_idx=0, p=2, delay_grid=(1, 2),
+                       n_threshold_grid=20, criterion=criterion)
+        c, d = _brute_force_tvar(Y, 0, 2, (1, 2), 20, 0.15, rule)
+        assert res.delay == d
+        assert res.threshold == pytest.approx(c, abs=1e-12)
+        assert res.criterion == criterion
+
+    @pytest.mark.parametrize("seed", [211, 212, 213, 214])
+    def test_units_do_not_change_the_threshold(self, seed):
+        Y = _make_tvar_data(T=200, n=2, p=1, seed=seed)
+        base = tvar_fit(Y, threshold_var_idx=0, p=1, n_threshold_grid=40)
+        for units in ([1.0, 1e-3], [1.0, 1e6], [1e4, 1e-4]):
+            res = tvar_fit(Y * units, threshold_var_idx=0, p=1, n_threshold_grid=40)
+            assert res.threshold == pytest.approx(base.threshold * units[0], rel=1e-9)
+            assert (res.delay, res.n_low) == (base.delay, base.n_low)
+            np.testing.assert_allclose(
+                res.A_low * units / np.asarray(units)[:, None], base.A_low, atol=1e-8)
+
+    def test_one_variable_gives_the_same_split_with_both_criteria(self):
+        Y = _make_tvar_data(T=200, n=1, p=1, seed=215)
+        a, b = (tvar_fit(Y, threshold_var_idx=0, p=1, criterion=c) for c in ("logdet", "rss"))
+        assert (a.threshold, a.delay) == (b.threshold, b.delay)
+
+    def test_unknown_criterion_and_singular_system_raise(self):
+        Y = _make_tvar_data(T=200, n=2, p=1, seed=216)
+        with pytest.raises(ValueError, match="criterion must be 'logdet' or 'rss'"):
+            tvar_fit(Y, threshold_var_idx=0, p=1, criterion="aic")
+        total = np.column_stack([Y, Y.sum(axis=1)])
+        with pytest.raises(ValueError, match="residual covariance is singular"):
+            tvar_fit(total, threshold_var_idx=0, p=1)

@@ -210,3 +210,15 @@ def test_connecticut_is_the_2023_planning_region_vintage():
     assert len(ct) == 9
     assert set(ct.index) == {f"091{n}0" for n in range(1, 10)}
     assert ct["county_name"].str.endswith("Planning Region").all()
+
+
+def test_macro_quarterly_documents_every_column():
+    """The growth column is real GDP growth, not inflation, and prices are elsewhere."""
+    from puremacro.datasets import load_macro_monthly, load_macro_quarterly
+
+    doc, df = load_macro_quarterly.__doc__, load_macro_quarterly()
+    assert all(f"``{c}``" in doc for c in df.columns)
+    assert "Deflator" not in doc
+    growth = 100 * ((df["real_gdp"] / df["real_gdp"].shift()) ** 4 - 1)
+    assert (growth - df["gdp_growth_annualized"]).abs().loc["1960":].median() < 0.06
+    assert {"cpi", "core_cpi"} <= set(load_macro_monthly().columns)
