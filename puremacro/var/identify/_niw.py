@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..._linalg import safe_cholesky
+from ..._linalg import safe_cholesky, scaled_lstsq
 
 
 class NIWPosterior(NamedTuple):
@@ -61,7 +61,7 @@ def niw_posterior(X: np.ndarray, Y_dep: np.ndarray, *, p: int, name: str) -> NIW
             f"{k} regressors per equation and {n} variables (T - p - k = {df} < n). "
             "Use fewer lags or more observations."
         )
-    B_hat = np.linalg.lstsq(X, Y_dep, rcond=None)[0]
+    B_hat = scaled_lstsq(X, Y_dep)
     U = Y_dep - X @ B_hat
     return NIWPosterior(
         B_hat=B_hat,

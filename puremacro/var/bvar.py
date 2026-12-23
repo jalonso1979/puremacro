@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import gammaln
 
-from .._linalg import inv_xtx, safe_cholesky
+from .._linalg import inv_xtx, safe_cholesky, scaled_lstsq
 
 
 _JITTER_REL_LEVELS: tuple[float, ...] = (1e-12, 1e-10, 1e-8, 1e-6, 1e-4)
@@ -156,7 +156,7 @@ def _univariate_sigma(y: np.ndarray, p: int) -> float:
     Y_lag = np.column_stack([y[p - k - 1: T - k - 1] for k in range(p)])
     X = np.column_stack([np.ones(len(Y_lag)), Y_lag])
     y_dep = y[p:]
-    beta, *_ = np.linalg.lstsq(X, y_dep, rcond=None)
+    beta = scaled_lstsq(X, y_dep)
     resid = y_dep - X @ beta
     return float(np.std(resid, ddof=0)) or 1.0
 
@@ -300,7 +300,7 @@ def minnesota_posterior(
         X_eq = np.vstack([X, Xd_eq, Xd_sigma_eq, Xd_intercept])
 
         # OLS on augmented system: β = (X'X)^{-1} X'y
-        beta_eq, *_ = np.linalg.lstsq(X_eq, y_eq, rcond=None)
+        beta_eq = scaled_lstsq(X_eq, y_eq)
         intercept[eq_idx] = beta_eq[0]
         for k in range(p):
             # beta_eq[1 + k*n : 1 + (k+1)*n] are coefficients on y_{t-k-1}

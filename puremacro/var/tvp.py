@@ -36,7 +36,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .._linalg import safe_cholesky
+from .._linalg import safe_cholesky, scaled_lstsq
 
 
 @dataclass
@@ -124,7 +124,7 @@ def _inv_wishart(S, df, rng):
 
 def _residual_variances(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """OLS residual variance of each equation: the scale of its squared innovations."""
-    coef, *_ = np.linalg.lstsq(x, y, rcond=None)
+    coef = scaled_lstsq(x, y)
     var = np.mean((y - x @ coef) ** 2, axis=0)
     return np.where(var > 0.0, var, 1.0)
 
@@ -211,7 +211,7 @@ def tvp_var_fit(
         # Run per-equation OLS on first n_pre periods.
         beta0 = np.zeros(k_state)
         for i in range(n):
-            B_i, *_ = np.linalg.lstsq(x[:n_pre], Y_dep[:n_pre, i], rcond=None)
+            B_i = scaled_lstsq(x[:n_pre], Y_dep[:n_pre, i])
             beta0[i * k_x:(i + 1) * k_x] = B_i
     else:
         beta0 = np.zeros(k_state)
@@ -459,7 +459,7 @@ def tvp_var_sv_fit(
     if n_pre >= k_x + 1:
         beta0 = np.zeros(k_state)
         for i in range(n):
-            B_i, *_ = np.linalg.lstsq(x[:n_pre], Y_dep[:n_pre, i], rcond=None)
+            B_i = scaled_lstsq(x[:n_pre], Y_dep[:n_pre, i])
             beta0[i * k_x:(i + 1) * k_x] = B_i
     else:
         beta0 = np.zeros(k_state)

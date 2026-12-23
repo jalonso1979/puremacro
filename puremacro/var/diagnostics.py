@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import f as _f_dist
 
+from .._linalg import scaled_lstsq
 from .estimate import estimate_var
 
 
@@ -55,7 +56,7 @@ def granger_causality(
     y_eq = Y_dep[:, target_idx]
 
     # Unrestricted: all lag coefficients on all variables
-    beta_u, *_ = np.linalg.lstsq(X, y_eq, rcond=None)
+    beta_u = scaled_lstsq(X, y_eq)
     rss_u = float(np.sum((y_eq - X @ beta_u) ** 2))
     df_u = X.shape[0] - X.shape[1]
 
@@ -63,7 +64,7 @@ def granger_causality(
     drop_cols = [1 + k * n + source_idx for k in range(p)]  # const at col 0
     keep = [j for j in range(X.shape[1]) if j not in drop_cols]
     X_r = X[:, keep]
-    beta_r, *_ = np.linalg.lstsq(X_r, y_eq, rcond=None)
+    beta_r = scaled_lstsq(X_r, y_eq)
     rss_r = float(np.sum((y_eq - X_r @ beta_r) ** 2))
 
     df_num = p
@@ -110,9 +111,9 @@ def block_exogeneity(
     X_r = X[:, keep_cols]
     for eq in tgt_idx:
         y_eq = Y_dep[:, eq]
-        beta_u, *_ = np.linalg.lstsq(X, y_eq, rcond=None)
+        beta_u = scaled_lstsq(X, y_eq)
         rss_u_total += float(np.sum((y_eq - X @ beta_u) ** 2))
-        beta_r, *_ = np.linalg.lstsq(X_r, y_eq, rcond=None)
+        beta_r = scaled_lstsq(X_r, y_eq)
         rss_r_total += float(np.sum((y_eq - X_r @ beta_r) ** 2))
 
     # Degrees of freedom (system-wide)

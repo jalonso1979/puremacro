@@ -123,7 +123,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from ..._linalg import safe_cholesky
+from ..._linalg import safe_cholesky, scaled_lstsq
 
 # Falls in the log-likelihood smaller than this multiple of max(1, |ll|)
 # are attributed to rounding and do not count as decreases.
@@ -460,7 +460,7 @@ def _pooled_residual_scale(Y: np.ndarray, p: int):
     Yd = Yr[p:]
     if p > 0:
         X = _lag_matrix(Yr, p)
-        beta = np.linalg.lstsq(X, Yd, rcond=None)[0]
+        beta = scaled_lstsq(X, Yd)
         r = Yd - X @ beta
     else:
         r = Yd - Yd.mean(axis=0)

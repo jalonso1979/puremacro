@@ -30,6 +30,8 @@ from typing import Optional
 
 import numpy as np
 
+from ..._linalg import scaled_lstsq
+
 
 @dataclass
 class TVECMResult:
@@ -57,7 +59,7 @@ def _engle_granger_beta(Y: np.ndarray) -> np.ndarray:
     y0 = Y[:, 0]
     Y_rest = Y[:, 1:]
     X = np.column_stack([np.ones(len(y0)), Y_rest])
-    coefs, *_ = np.linalg.lstsq(X, y0, rcond=None)
+    coefs = scaled_lstsq(X, y0)
     beta = np.r_[1.0, -coefs[1:]]
     # No constant in beta — store separately if needed.
     return beta
@@ -130,7 +132,7 @@ def tvecm_fit(
             X = np.column_stack([np.ones(mask.sum()), ec_lag[mask],
                                   Z_use[mask] if k_lags > 0
                                   else np.zeros((mask.sum(), 0))])
-            B = np.linalg.lstsq(X, dY_dep[mask], rcond=None)[0]
+            B = scaled_lstsq(X, dY_dep[mask])
             r = dY_dep[mask] - X @ B
             return B, r
         B_lo, r_lo = _ols(mask_lo)

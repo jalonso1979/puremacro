@@ -24,6 +24,8 @@ from typing import Optional
 
 import numpy as np
 
+from ..._linalg import scaled_lstsq
+
 
 @dataclass
 class TVARResult:
@@ -49,7 +51,7 @@ def _ols_segment(Y_dep, X):
         return None
     X1 = np.column_stack([np.ones(n_obs), X])
     try:
-        B = np.linalg.lstsq(X1, Y_dep, rcond=None)[0]
+        B = scaled_lstsq(X1, Y_dep)
     except np.linalg.LinAlgError:
         return None
     resid = Y_dep - X1 @ B

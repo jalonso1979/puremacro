@@ -101,7 +101,7 @@ def _adf_residual_test(u: np.ndarray, max_lag: int = 4) -> dict:
         m = min(X.shape[0], y.shape[0])
         X = X[:m]
         y = y[:m]
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    beta = scaled_lstsq(X, y)
     resid = y - X @ beta
     rss = float(np.sum(resid ** 2))
     df = X.shape[0] - X.shape[1]

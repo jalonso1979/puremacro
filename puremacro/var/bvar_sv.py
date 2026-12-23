@@ -69,7 +69,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import logsumexp
 
-from .._linalg import safe_cholesky
+from .._linalg import safe_cholesky, scaled_lstsq
 from ..mcmc import gelman_rubin
 from ..reports import _df_to_latex, _df_to_markdown, _df_to_typst
 from .bvar import _univariate_sigma
@@ -1157,7 +1157,7 @@ def bvar_sv(
     n_stuck_iterations = 0
 
     # Offset of the log-squared residuals, relative to the scale of each equation.
-    _ols, *_ = np.linalg.lstsq(X, Y_dep, rcond=None)
+    _ols = scaled_lstsq(X, Y_dep)
     ols_resid_var = np.mean((Y_dep - X @ _ols) ** 2, axis=0)
     offset = 1e-8 * np.where(ols_resid_var > 0.0, ols_resid_var, 1.0)
 
@@ -1170,7 +1170,7 @@ def bvar_sv(
 
     # OLS starting point for B (shared by all chains)
     try:
-        B_init, *_ = np.linalg.lstsq(X, Y_dep, rcond=None)
+        B_init = scaled_lstsq(X, Y_dep)
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         B_init = np.zeros((k, n))
     # The sampler truncates the coefficient posterior to the stationary region,

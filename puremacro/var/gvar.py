@@ -176,7 +176,7 @@ import pandas as pd
 from scipy import linalg as sla
 from scipy import stats
 
-from .._linalg import inv_xtx
+from .._linalg import inv_xtx, scaled_lstsq
 from .estimate import companion
 
 __all__ = [
@@ -373,7 +373,7 @@ def _multivariate_ols(
             f"order, or restrict the star block. (underlying: {exc})"
         ) from exc
     XtX_inv = XtX_inv_s / np.outer(scale, scale)
-    coef_s = np.linalg.lstsq(Zs, Y, rcond=None)[0]
+    coef_s = scaled_lstsq(Zs, Y)
     coef = coef_s / scale[:, None]
     fitted = Z @ coef
     resid = Y - fitted
@@ -2927,7 +2927,7 @@ def _select_orders(X, spec_base, c, max_p, max_q, ic, exog, q_d_fixed, trend, ca
             if best_feasible is None or (p, q) > best_feasible:
                 best_feasible = (p, q)
             try:
-                coef = np.linalg.lstsq(Z, Xi[s_grid:T], rcond=None)[0]
+                coef = scaled_lstsq(Z, Xi[s_grid:T])
             except np.linalg.LinAlgError:
                 continue
             U = Xi[s_grid:T] - Z @ coef
@@ -3041,8 +3041,8 @@ def _weak_exogeneity_test(result_blocks, spec, X, we_lags, transform, alpha, cal
                         "the tested residual restrictions are not estimable") from exc
         for b in range(kstar):
             y = dXs[tt, b]
-            resu = y - Zu @ np.linalg.lstsq(Zu, y, rcond=None)[0]
-            resr = y - Zr @ np.linalg.lstsq(Zr, y, rcond=None)[0]
+            resu = y - Zu @ scaled_lstsq(Zu, y)
+            resr = y - Zr @ scaled_lstsq(Zr, y)
             rss_u = float(resu @ resu)
             rss_r = float(resr @ resr)
             df_den = T_e - m

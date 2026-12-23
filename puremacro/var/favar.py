@@ -15,6 +15,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
+from puremacro._linalg import scaled_lstsq
 from puremacro.var.estimate import estimate_var
 from puremacro.var.irf import irf
 from puremacro.var.identify.cholesky import safe_cholesky
@@ -229,7 +230,7 @@ def favar(
     m_k = Z.shape[1]
 
     # Regress X_norm on Z to get factor loadings: X_norm = Z @ Lambda.T + e
-    Lambda = np.linalg.lstsq(Z, X_norm, rcond=None)[0].T  # (N, 1 + K)
+    Lambda = scaled_lstsq(Z, X_norm).T  # (N, 1 + K)
 
     # 5. Estimate VAR on Z_t
     A_list, c, Sigma, resid, X_design = estimate_var(Z, p=p)
