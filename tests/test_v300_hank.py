@@ -87,6 +87,10 @@ def test_load_hank_mod_missing_block_raises():
     """
     with pytest.raises(ValueError, match="does not contain a hetagent_block"):
         load_hank_mod(plain_mod)
+    # A one-line text longer than a file name can be is still read as text.
+    one_line = " ".join(plain_mod.split()) + " /* " + "a long description of the model " * 40 + "*/"
+    with pytest.raises(ValueError, match="does not contain a hetagent_block"):
+        load_hank_mod(one_line)
 
 
 # ---------------------------------------------------------------------------

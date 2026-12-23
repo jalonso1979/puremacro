@@ -3,10 +3,15 @@
 Implements the first-order Minimal State Variable (MSV) perturbation solution
 for Markov-switching rational expectations (MSRE) DSGE models following:
 - Foerster, Rubio-Ramírez, Waggoner & Zha (2016), "Perturbation Methods for
-  Markov-Switching DSGE Models", Quantitative Economics 7(2), 637-685.
+  Markov-Switching DSGE Models", Quantitative Economics 7(2), 637-669.
 - Farmer, Waggoner & Zha (2011), "Minimal State Variable Solutions to
   Markov-Switching Rational Expectations Models", Journal of Economic Dynamics
   and Control 35(12), 2150-2170.
+- Farmer, Waggoner & Zha (2009), "Understanding Markov-switching rational
+  expectations models", Journal of Economic Theory 144(5), 1849-1867, and
+  Cho (2021), "Determinacy and classification of Markov-switching rational
+  expectations models", Journal of Economic Dynamics and Control 127, 104115,
+  for the uniqueness check.
 - Costa, Fragoso & Marques (2005), "Discrete-Time Markov Jump Linear Systems",
   Springer Probability and Its Applications.
 - Davig & Leeper (2007), "Generalizing the Taylor Principle", American
@@ -30,6 +35,8 @@ satisfying the coupled quadratic matrix equations:
 from __future__ import annotations
 
 import copy
+import os
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -45,6 +52,13 @@ from puremacro.dsge._parser import ParsedModelDAG, parse_mod_to_dag
 # ==============================================================================
 # Presentation & Result Data Structure
 # ==============================================================================
+
+_DETERMINACY_TEXT = {
+    "determinate": "determinate, the only mean-square-stable solution",
+    "indeterminate": "INDETERMINATE, one of several mean-square-stable solutions",
+    "no stable solution": "NO mean-square-stable solution exists",
+    "not verified": "uniqueness not verified",
+}
 
 class _RegimeDict(dict):
     """Dictionary holding regime matrices indexed primarily by regime index (0..S-1).
@@ -112,7 +126,9 @@ class MSDSGEResult:
     ergodic_mean : pd.Series
         Unconditional ergodic mean state vector bar{y}.
     ergodic_cov : pd.DataFrame
-        Unconditional ergodic covariance matrix Var(y) from Lyapunov equation.
+        Unconditional ergodic covariance matrix Var(y), including the part that
+        comes from switching intercepts c(s_t). NaN when the solution is not
+        mean-square stable.
     variables : tuple[str, ...]
         Names of endogenous variables.
     shocks : tuple[str, ...]
@@ -149,6 +165,29 @@ class MSDSGEResult:
         Spectral radius rho(M_1) of the first-moment operator M_1.
     solver_method : str
         Algorithm utilized ('newton' or 'functional_iteration').
+    determinacy : str
+        How many mean-square-stable solutions the model has, as far as the
+        returned one settles it:
+
+        * ``"determinate"``: this is the only one;
+        * ``"indeterminate"``: there are several, so the returned rules are one
+          choice among them (``solve_ms_dsge`` also warns);
+        * ``"no stable solution"``: none exists;
+        * ``"not verified"``: undecided, because the solver did not converge, the
+          returned solution is not mean-square stable and another one could be, or
+          a spectral radius is within 1e-8 of one.
+    spectral_radius_forward : float
+        Spectral radius behind that verdict, of the second-moment operator of
+        ``w_t = F(s_t) E_t w_{t+1}`` with
+        ``F_i = -(A_i sum_j p_ij T_j + B_i)^{-1} A_i``: solutions other than the
+        returned one exist when it exceeds one.
+
+        Both refer to mean-square stability. A model with several mean-square
+        stable solutions can still have a unique bounded one, the concept of
+        Davig and Leeper (2007).
+    shock_cov : np.ndarray or None
+        Innovation covariance behind ``ergodic_cov``; :meth:`simulate` draws
+        from it by default.
     M1 : np.ndarray
         Sn x Sn first-moment operator matrix M_1.
     M2 : np.ndarray
@@ -175,6 +214,14 @@ class MSDSGEResult:
     M1: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
     M2: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
     relative_residual: float = float("nan")
+    determinacy: str = "not verified"
+    spectral_radius_forward: float = float("nan")
+    shock_cov: np.ndarray | None = None
+
+    @property
+    def is_determinate(self) -> bool:
+        """True when the solution was shown to be the only mean-square-stable one."""
+        return self.determinacy == "determinate"
 
     def _resolve_regime_idx(self, regime: int | str) -> int:
         """Resolve integer index from regime name or integer."""
@@ -344,7 +391,9 @@ class MSDSGEResult:
         seed : int or None, default None
             Random seed for reproducibility.
         shock_cov : np.ndarray or None, default None
-            Innovation covariance matrix Sigma_eps. Defaults to identity.
+            Innovation covariance matrix Sigma_eps. Defaults to the one the
+            model was solved with (``self.shock_cov``), so that the sample has
+            the reported ergodic moments; pass ``np.eye(k)`` for unit shocks.
 
         Returns
         -------
@@ -360,7 +409,7 @@ class MSDSGEResult:
         s_curr = self._resolve_regime_idx(initial_regime)
 
         if shock_cov is None:
-            shock_cov = np.eye(n_shk)
+            shock_cov = self.shock_cov if self.shock_cov is not None else np.eye(n_shk)
 
         regimes = np.zeros(periods, dtype=int)
         y_mat = np.zeros((periods, n))
@@ -424,6 +473,8 @@ class MSDSGEResult:
             f"  Second-Moment Stability (MSS)      : {'PASS' if self.mean_square_stable else 'FAIL'} "
             f"(rho(M2) = {self.spectral_radius_mss:.6f} {'<' if self.mean_square_stable else '>='} 1.0)",
             f"  Mean-Square Stable (MSS)           : {self.mean_square_stable}",
+            f"  Uniqueness                         : {_DETERMINACY_TEXT.get(self.determinacy, self.determinacy)} "
+            f"(rho(forward) = {self.spectral_radius_forward:.6f})",
             "",
             "ERGODIC REGIME DISTRIBUTION:",
         ]
@@ -626,73 +677,92 @@ def markov_stationary(P: np.ndarray) -> np.ndarray:
 def _compute_mss_operators(
     T_list: Sequence[np.ndarray],
     P: np.ndarray,
-    A_list: Sequence[np.ndarray] | None = None,
-    B_list: Sequence[np.ndarray] | None = None,
-    C_list: Sequence[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """Compute first-moment operator M_1 and second-moment operator M_2.
+    """First-moment operator M_1, second-moment operator M_2 and their spectral radii.
 
     M_1 = diag(T_1, ..., T_S) (P^T (x) I_n)
     M_2 = diag(T_1 (x) T_1, ..., T_S (x) T_S) (P^T (x) I_{n^2})
     """
     S = len(T_list)
     n = T_list[0].shape[0]
+    M1 = scipy.linalg.block_diag(*T_list) @ np.kron(P.T, np.eye(n))
+    M2 = scipy.linalg.block_diag(*(np.kron(Ti, Ti) for Ti in T_list)) @ np.kron(P.T, np.eye(n**2))
+    assert M1.shape == (S * n, S * n)
+    return M1, M2, _spectral_radius(M1), _spectral_radius(M2)
 
-    # M_1: Sn x Sn
-    blk_T = np.zeros((S * n, S * n))
+
+def _spectral_radius(M: np.ndarray) -> float:
+    return float(np.max(np.abs(np.linalg.eigvals(M)))) if M.size > 0 else 0.0
+
+
+#: Distance from one within which a spectral radius decides nothing.
+_BOUNDARY_TOL = 1e-8
+
+
+def _determinacy(
+    A: Sequence[np.ndarray],
+    B: Sequence[np.ndarray],
+    T: Sequence[np.ndarray],
+    P: np.ndarray,
+    rho_M2: float,
+) -> tuple[str, float]:
+    """Number of mean-square-stable solutions, from one solution T.
+
+    Any solution y of the model differs from the one with decision rules T by
+    ``w_t = y_t - c(s_t) - T(s_t) y_{t-1} - R(s_t) eps_t``, and substituting it in
+    the structural equations gives ``w_t = F(s_t) E_t w_{t+1}`` with
+    ``F_i = -(A_i sum_j p_ij T_j + B_i)^{-1} A_i``. A mean-square-stable w other than
+    zero exists if and only if the operator ``S_i -> F_i (sum_j p_ij S_j) F_i'`` has
+    spectral radius above one (Farmer, Waggoner and Zha 2009, for the
+    forward-looking system w). Hence, writing rho_F for that radius:
+
+    * rho(M_2) < 1 and rho_F < 1: T is the only mean-square-stable solution;
+    * rho(M_2) < 1 and rho_F > 1: there are several;
+    * rho(M_2) >= 1 and rho(M_2) rho_F < 1: there is none, because every other
+      solution T' has rho(M_2') >= 1/rho_F (Cho 2021);
+    * otherwise T does not settle the question.
+
+    With one regime these are the Blanchard-Kahn cases: the eigenvalues of T are the
+    stable roots used, and those of F the inverses of the remaining ones.
+    """
+    S, n = len(A), A[0].shape[0]
+    blocks = []
     for i in range(S):
-        blk_T[i * n : (i + 1) * n, i * n : (i + 1) * n] = T_list[i]
-    M1 = blk_T @ np.kron(P.T, np.eye(n))
-    eigs1 = np.linalg.eigvals(M1)
-    rho_M1 = float(np.max(np.abs(eigs1))) if eigs1.size > 0 else 0.0
-
-    # M_2: Sn^2 x Sn^2
-    blk_TT = np.zeros((S * n**2, S * n**2))
-    for i in range(S):
-        blk_TT[i * n**2 : (i + 1) * n**2, i * n**2 : (i + 1) * n**2] = np.kron(T_list[i], T_list[i])
-    M2 = blk_TT @ np.kron(P.T, np.eye(n**2))
-    eigs2 = np.linalg.eigvals(M2)
-    rho_M2 = float(np.max(np.abs(eigs2))) if eigs2.size > 0 else 0.0
-
-    rho_mss = rho_M2
-
-    # Forward expectation operator stability for autonomous jump subsystems without endogenous lags
-    # (Farmer, Waggoner & Zha 2009, Davig & Leeper 2007)
-    if A_list is not None and B_list is not None and C_list is not None:
-        max_C = max(float(np.max(np.abs(Ci))) for Ci in C_list)
-        if max_C > 1e-12:
-            try:
-                # Identify exogenous shock equations (A[k,:] == 0 and B[k, j] == 0 for j != k)
-                is_exog = [
-                    all(
-                        np.all(np.abs(Ai[k, :]) < 1e-12) and
-                        np.all(np.abs(Bi[k, :k]) < 1e-12) and
-                        np.all(np.abs(Bi[k, k + 1 :]) < 1e-12)
-                        for Ai, Bi in zip(A_list, B_list)
-                    )
-                    for k in range(n)
-                ]
-                endog_idx = [k for k in range(n) if not is_exog[k]]
-                has_endog_lags = any(np.max(np.abs(Ci[np.ix_(endog_idx, endog_idx)])) > 1e-12 for Ci in C_list)
-                if not has_endog_lags and len(endog_idx) >= 2:
-                    G_blocks = []
-                    for i in range(S):
-                        G_i = -scipy.linalg.solve(B_list[i], A_list[i])
-                        G_jump = G_i[np.ix_(endog_idx, endog_idx)]
-                        G_blocks.append(G_jump)
-
-                    blk_G = scipy.linalg.block_diag(*G_blocks)
-                    M1_fwd = np.kron(P, np.eye(len(endog_idx))) @ blk_G
-                    eigs_fwd = np.linalg.eigvals(M1_fwd)
-                    rho_fwd = float(np.max(np.abs(eigs_fwd))) if eigs_fwd.size > 0 else 0.0
-                    if rho_fwd > 1.0:
-                        rho_mss = max(rho_M2, rho_fwd)
-            except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-                pass
-
-    return M1, M2, rho_M1, rho_mss
+        Omega = A[i] @ sum(P[i, k] * T[k] for k in range(S)) + B[i]
+        if not np.linalg.cond(Omega) < 1e14:
+            return "not verified", float("nan")
+        F = -np.linalg.solve(Omega, A[i])
+        blocks.append(np.kron(F, F))
+    rho_F = _spectral_radius(scipy.linalg.block_diag(*blocks) @ np.kron(P, np.eye(n**2)))
+    if rho_M2 < 1.0 - _BOUNDARY_TOL:
+        if rho_F < 1.0 - _BOUNDARY_TOL:
+            return "determinate", rho_F
+        if rho_F > 1.0 + _BOUNDARY_TOL:
+            return "indeterminate", rho_F
+    elif rho_M2 >= 1.0 + _BOUNDARY_TOL and rho_M2 * rho_F < 1.0 - _BOUNDARY_TOL:
+        return "no stable solution", rho_F
+    return "not verified", rho_F
 
 
+def _constant_parameter_solution(A: np.ndarray, B: np.ndarray, C: np.ndarray) -> np.ndarray | None:
+    """Solution of A T^2 + B T + C = 0 with the n smallest roots, or None."""
+    from puremacro.dsge._qz import ordqz_sorted
+
+    n = A.shape[0]
+    lead = np.block([[A, np.zeros((n, n))], [np.zeros((n, n)), np.eye(n)]])
+    lag = np.block([[-B, -C], [np.eye(n), np.zeros((n, n))]])
+    try:
+        roots = np.sort(np.abs(scipy.linalg.eigvals(lag, lead)))
+        roots = np.where(np.isfinite(roots), roots, np.inf)
+        cut = 0.5 * (roots[n - 1] + min(roots[n], 2.0 * roots[n - 1] + 2.0))
+        if not roots[n - 1] < cut:
+            return None
+        *_, Z = ordqz_sorted(lead, lag, lambda a, b: np.abs(b) < cut * np.abs(a))
+        if not np.linalg.cond(Z[n:, :n]) < 1e12:
+            return None
+        return np.real(np.linalg.solve(Z[n:, :n].T, Z[:n, :n].T).T)
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        return None
 
 
 def _compute_ergodic_moments(
@@ -707,48 +777,54 @@ def _compute_ergodic_moments(
     rho_M2: float,
     Sigma_eps: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compute unconditional ergodic mean bar{y} and covariance Var(y) via Lyapunov equation."""
+    """Compute unconditional ergodic mean bar{y} and covariance Var(y).
+
+    Both come from the joint moments with the regime indicator,
+    ``mu_j = E[y_t 1{s_t = j}]`` and ``S_j = E[y_t y_t' 1{s_t = j}]``. With
+    ``m_j = sum_i p_ij mu_i`` (the mean of y_{t-1} on arrival in regime j) and
+    ``pi`` the stationary regime distribution,
+
+        mu_j = T_j m_j + pi_j c_j
+        S_j  = T_j (sum_i p_ij S_i) T_j' + pi_j (R_j Sigma R_j' + c_j c_j')
+               + c_j (T_j m_j)' + (T_j m_j) c_j'
+
+    and ``Var(y) = sum_j S_j - bar_y bar_y'``.
+    """
     S = len(T_list)
     n = T_list[0].shape[0]
 
     # 1. Ergodic mean: (I - M_1) mu = c_stacked
-    eig_M1 = float(np.max(np.abs(np.linalg.eigvals(M1)))) if M1.size > 0 else 0.0
-    if eig_M1 < 1.0 - 1e-10:
+    mu = np.full((S, n), np.nan)
+    if rho_M1 < 1.0 - 1e-10:
         c_stacked = np.concatenate([pi_infty[i] * c_list[i] for i in range(S)])
-        if np.max(np.abs(c_stacked)) < 1e-12:
-            bar_y = np.zeros(n)
+        if not np.any(c_stacked):
+            mu = np.zeros((S, n))
         else:
             try:
-                mu_infty = scipy.linalg.solve(np.eye(S * n) - M1, c_stacked)
-                bar_y = np.sum([mu_infty[i * n : (i + 1) * n] for i in range(S)], axis=0)
+                mu = scipy.linalg.solve(np.eye(S * n) - M1, c_stacked).reshape(S, n)
             except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-                bar_y = np.full(n, np.nan)
-    else:
-        bar_y = np.full(n, np.nan)
+                pass
+    bar_y = mu.sum(axis=0)
 
-    # 2. Ergodic covariance: (I - M_2) v = q
-    eig_M2 = float(np.max(np.abs(np.linalg.eigvals(M2)))) if M2.size > 0 else 0.0
-    if eig_M2 < 1.0 - 1e-10:
+    # 2. Ergodic covariance: (I - M_2) vec(S) = q
+    if rho_M2 < 1.0 - 1e-10 and np.all(np.isfinite(mu)):
+        m_arrival = P.T @ mu
         q_blocks = []
-        for i in range(S):
-            Qi = R_list[i] @ Sigma_eps @ R_list[i].T
-            qi = pi_infty[i] * Qi.flatten("F")
-            q_blocks.append(qi)
-        q = np.concatenate(q_blocks)
+        for j in range(S):
+            drift = T_list[j] @ m_arrival[j]
+            Qj = pi_infty[j] * (R_list[j] @ Sigma_eps @ R_list[j].T + np.outer(c_list[j], c_list[j]))
+            Qj = Qj + np.outer(c_list[j], drift) + np.outer(drift, c_list[j])
+            q_blocks.append(Qj.flatten("F"))
 
         try:
-            v = scipy.linalg.solve(np.eye(S * n**2) - M2, q)
+            v = scipy.linalg.solve(np.eye(S * n**2) - M2, np.concatenate(q_blocks))
             sigma_total = np.zeros((n, n))
             for i in range(S):
                 vi = v[i * n**2 : (i + 1) * n**2]
                 sigma_total += vi.reshape((n, n), order="F")
+            var_y = sigma_total - np.outer(bar_y, bar_y)
 
-            if not np.isnan(bar_y).any():
-                var_y = sigma_total - np.outer(bar_y, bar_y)
-            else:
-                var_y = sigma_total
-
-            # Symmetrize
+            # Symmetrize; the clip only removes rounding of a variance that is zero.
             var_y = 0.5 * (var_y + var_y.T)
             np.fill_diagonal(var_y, np.maximum(np.diag(var_y), 0.0))
         except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
@@ -1143,27 +1219,78 @@ def _solve_intercepts(
 # Model / Parser Extraction Helper
 # ==============================================================================
 
+def _regime_parameters(
+    config: Mapping[str, Any], base: Mapping[str, float], S: int
+) -> tuple[list[dict[str, float]], list[str]]:
+    """Parameter values and label of each regime declared in a ``markov_switching`` block."""
+    values = [dict(base) for _ in range(S)]
+    names = [f"Regime {i + 1}" for i in range(S)]
+
+    def check(key: str) -> None:
+        if key not in base:
+            raise ValueError(
+                f"the markov_switching block gives values to '{key}', which is not a parameter of the "
+                f"model, so nothing would switch. Parameters: {sorted(base)}."
+            )
+
+    for key, entry in (config.get("parameters") or {}).items():
+        check(key)
+        entries = np.atleast_1d(np.asarray(entry, dtype=float)).ravel()
+        if len(entries) != S:
+            raise ValueError(f"'{key}' has {len(entries)} value(s) in the markov_switching block for {S} regimes.")
+        for s in range(S):
+            values[s][key] = float(entries[s])
+
+    blocks = config.get("regimes") or {}
+    numbered = [k for k in blocks if isinstance(k, (int, np.integer))]
+    offset = 0 if 0 in numbered else 1
+    labels = [k for k in blocks if k not in numbered]
+    free = [i for i in range(S) if i + offset not in numbered]
+    for key, block in blocks.items():
+        if key in numbered:
+            index = int(key) - offset
+        else:  # named regimes take the remaining positions in the order they are declared
+            position = labels.index(key)
+            index = free[position] if position < len(free) else S
+            if index < S:
+                names[index] = str(key)
+        if not 0 <= index < S:
+            raise ValueError(f"the markov_switching block declares regime '{key}', but there are only {S} regimes.")
+        for name, value in block.items():
+            check(name)
+            values[index][name] = float(value)
+    return values, names
+
+
 def _extract_from_mod_or_dag(
     source: Any,
-) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray], list[np.ndarray], np.ndarray, list[str], list[str], list[str]]:
-    """Extract A, B, C, D, P, variables, shocks, regime_names from .mod text or DAG."""
-    from puremacro.dsge.dynare import parse_mod
+) -> tuple[
+    list[np.ndarray], list[np.ndarray], list[np.ndarray], list[np.ndarray], list[np.ndarray],
+    np.ndarray, list[str], list[str], list[str], np.ndarray | None,
+]:
+    """Linearise a model file with a ``markov_switching`` block, regime by regime.
 
-    dag: ParsedModelDAG | None = None
-    clean_text: str = ""
+    Returns A, B, C, D, K, P, variables, shocks, regime names and the declared shock
+    covariance. All regimes are linearised at the same point y*, and
+    ``K(s) = f(y*; theta(s)) - [A(s) + B(s) + C(s)] y*`` keeps the constants, so that
+    the system holds for the levels of the variables. A model that is linear in
+    its variables gives the same system for any y*. Otherwise y* is the steady
+    state at the ergodic mean of the parameters, the point used by Foerster,
+    Rubio-Ramirez, Waggoner and Zha (2016).
+    """
+    from puremacro.dsge._symbolic import compile_derivatives
+    from puremacro.dsge.build import ModelError, SteadyStateError
+    from puremacro.dsge.steady import steady
 
     if isinstance(source, Path):
-        clean_text = source.read_text(encoding="utf-8")
-        dag = parse_mod_to_dag(clean_text)
+        dag = parse_mod_to_dag(source.read_text(encoding="utf-8"))
     elif isinstance(source, str):
-        if "\n" not in source and len(source) < 260 and Path(source).exists() and Path(source).is_file():
-            clean_text = Path(source).read_text(encoding="utf-8")
-        else:
-            clean_text = source
-        dag = parse_mod_to_dag(clean_text)
+        if "\n" not in source and os.path.isfile(source):  # False, not an error, for a long text
+            source = Path(source).read_text(encoding="utf-8")
+        dag = parse_mod_to_dag(source)
     elif isinstance(source, ParsedModelDAG):
         dag = source
-    elif hasattr(source, "markov_switching_config") and source.markov_switching_config is not None:
+    elif getattr(source, "markov_switching_config", None) is not None:
         dag = source
     else:
         raise TypeError(f"Expected .mod text, Path, or ParsedModelDAG, got {type(source)}")
@@ -1175,54 +1302,83 @@ def _extract_from_mod_or_dag(
     P = config.get("transition_matrix")
     if P is None:
         raise ValueError("Markov switching configuration requires a transition matrix P.")
-    P = np.asarray(P, dtype=float)
+    P = _validate_transition_matrix(P, name="transition_matrix", atol=1e-5)
     S = int(P.shape[0])
 
-    parsed = parse_mod(clean_text if clean_text else "")
-    compiled = parsed["_compiled"]
-    variables = list(parsed["variables"])
-    shocks = list(parsed["shocks"])
-    base_params = dict(parsed.get("params", {}))
-
-    n_vars = len(variables)
-    n_shk = len(shocks)
-    ss_arr = np.zeros(n_vars)
-    shk_arr = np.zeros(n_shk)
-
-    A_list = []
-    B_list = []
-    C_list = []
-    D_list = []
-    regime_names = [f"Regime {i + 1}" for i in range(S)]
-
-    for s in range(S):
-        p_s = dict(base_params)
-
-        # Apply parameters dict
-        if "parameters" in config:
-            for k, val_list in config["parameters"].items():
-                if isinstance(val_list, (list, tuple, np.ndarray)) and s < len(val_list):
-                    p_s[k] = float(val_list[s])
-
-        # Apply regime sub-block if declared
-        if "regimes" in config:
-            reg_dict = config["regimes"].get(s + 1, config["regimes"].get(s, {}))
-            for k, v in reg_dict.items():
-                p_s[k] = float(v)
-
-        As, Bs, Cs, Ds = compiled.eval_first_order(
-            lead=ss_arr,
-            curr=ss_arr,
-            lag=ss_arr,
-            shocks=shk_arr,
-            params=p_s,
+    variables, shocks = list(dag.variables), list(dag.shocks)
+    n_vars, n_shk = len(variables), len(shocks)
+    if len(dag.equations) != n_vars:
+        raise ModelError(f"the model has {len(dag.equations)} equations for {n_vars} variables.")
+    regime_params, regime_names = _regime_parameters(config, dag.parameter_values, S)
+    in_equations = set().union(*(equation.parameters() for equation in dag.equations))
+    idle = [k for k in dag.parameter_values if k not in in_equations and len({p[k] for p in regime_params}) > 1]
+    if idle:
+        warnings.warn(
+            f"solve_ms_dsge(): {', '.join(map(repr, idle))} is in no equation of the model, so its switching has "
+            "no effect. Parameters that the file computes from it keep one value; list those in the "
+            f"markov_switching block instead. Parameters in the equations: {sorted(in_equations)}.",
+            RuntimeWarning,
+            stacklevel=3,
         )
-        A_list.append(As)
-        B_list.append(Bs)
-        C_list.append(Cs)
-        D_list.append(Ds)
+    compiled = compile_derivatives(dag)
 
-    return A_list, B_list, C_list, D_list, P, variables, shocks, regime_names
+    def residual(y: np.ndarray, params: Mapping[str, float]) -> np.ndarray:
+        point: dict[tuple[str, int] | str, float] = dict.fromkeys(shocks, 0.0)
+        point.update({v: float(x) for v, x in zip(variables, y)})
+        out = np.full(n_vars, np.nan)
+        for i, equation in enumerate(dag.equations):
+            try:
+                out[i] = float(equation.eval(point, params))
+            except (ArithmeticError, ValueError, TypeError):
+                pass
+        return out
+
+    if dag.is_linear or compiled.is_linear:
+        center = np.zeros(n_vars)
+    else:
+        weights = markov_stationary(P)
+        mean_params = {
+            k: float(sum(w * p[k] for w, p in zip(weights, regime_params))) for k in dag.parameter_values
+        }
+        declared = dag.evaluate_steady_state(mean_params)
+        start = declared or dag.evaluate_initval(mean_params) or {}
+        center = np.array([float(start.get(v, 0.0)) for v in variables])
+        if declared is None or not np.max(np.abs(residual(center, mean_params))) <= 1e-8:
+            try:
+                with np.errstate(all="ignore"):
+                    center = np.asarray(
+                        steady(dag.compile_equations(), variables, center, mean_params, shocks=shocks)[0], dtype=float
+                    )
+            except (ArithmeticError, ValueError, TypeError) as exc:
+                raise SteadyStateError(
+                    "solve_ms_dsge(): the model is nonlinear and its steady state at the ergodic mean of the "
+                    f"parameters was not found ({type(exc).__name__}: {str(exc)[:200]}). Add a "
+                    "steady_state_model block, or an initval block with a starting point."
+                ) from exc
+
+    A_list: list[np.ndarray] = []
+    B_list: list[np.ndarray] = []
+    C_list: list[np.ndarray] = []
+    D_list: list[np.ndarray] = []
+    K_list: list[np.ndarray] = []
+    for name, params in zip(regime_names, regime_params):
+        with np.errstate(all="ignore"):
+            blocks = [
+                np.asarray(M, dtype=float)
+                for M in compiled.eval_first_order(
+                    lead=center, curr=center, lag=center, shocks=np.zeros(n_shk), params=params
+                )
+            ]
+        constant = residual(center, params) - (blocks[0] + blocks[1] + blocks[2]) @ center
+        if not all(np.all(np.isfinite(M)) for M in (*blocks, constant)):
+            raise ModelError(
+                f"solve_ms_dsge(): the equations of '{name}' cannot be linearised at "
+                f"{ {v: round(float(x), 6) for v, x in zip(variables, center)} }."
+            )
+        for out, M in zip((A_list, B_list, C_list, D_list, K_list), (*blocks, constant)):
+            out.append(M)
+
+    return A_list, B_list, C_list, D_list, K_list, P, variables, shocks, regime_names, dag.shock_cov
 
 
 # ==============================================================================
@@ -1260,10 +1416,18 @@ def solve_ms_dsge(
     A, B, C, D : Sequence[np.ndarray] or Mapping[Any, np.ndarray], or .mod string/DAG
         Structural system matrices per regime. If B is None, A is parsed as a
         Dynare .mod file or ParsedModelDAG containing a markov_switching block.
+        The result then refers to the levels of the variables: constants, such
+        as a switching inflation target, enter ``c`` and the ergodic mean. A
+        model that is linear in its variables is solved exactly. A nonlinear one
+        is linearised, in every regime, at the steady state for the ergodic
+        mean of the parameters (from ``steady_state_model`` or solved from
+        ``initval``), so effects of second order in the size of the switches
+        are not captured.
     transition_matrix : np.ndarray or Sequence[Sequence[float]], optional
         S x S row-stochastic Markov transition probability matrix P = [p_ij].
     K : Sequence[np.ndarray] or Mapping[Any, np.ndarray], optional
-        Regime constants / intercepts K(s_t). Defaults to zeros.
+        Regime constants / intercepts K(s_t). Defaults to zeros, or to the
+        constants of the model file.
     regime_names : Sequence[str], optional
         Human-readable labels for regimes. Defaults to ("Regime 1", ...).
     variable_names : Sequence[str], optional
@@ -1312,7 +1476,8 @@ def solve_ms_dsge(
     initial_T : Sequence[np.ndarray] or Mapping[Any, np.ndarray], optional
         Warm-start matrices for T(s_t).
     shock_cov : np.ndarray, optional
-        Innovation covariance matrix Sigma_eps. Defaults to identity.
+        Innovation covariance matrix Sigma_eps. Defaults to the ``shocks`` block
+        of the model file, if there is one, and to the identity otherwise.
 
     Returns
     -------
@@ -1322,10 +1487,25 @@ def solve_ms_dsge(
         False, ``R``, ``c``, ``M1``, ``M2``, the spectral radii and the ergodic
         moments are NaN and ``mean_square_stable`` is False, because a
         non-solution has no equilibrium stability or moments.
+
+    Warns
+    -----
+    RuntimeWarning
+        When the model has several mean-square-stable solutions.
+        ``MSDSGEResult.determinacy`` holds the verdict in every case;
+        ``mean_square_stable`` alone says only that the returned solution is
+        stable, not that it is unique.
     """
     # 1. Parse .mod text or DAG if passed as single source
     if B is None and C is None and D is None:
-        A_list, B_list, C_list, D_list, P, vars_parsed, shocks_parsed, reg_parsed = _extract_from_mod_or_dag(A)
+        (
+            A_list, B_list, C_list, D_list, K_parsed, P,
+            vars_parsed, shocks_parsed, reg_parsed, cov_parsed,
+        ) = _extract_from_mod_or_dag(A)
+        if K is None:
+            K = K_parsed
+        if shock_cov is None:
+            shock_cov = cov_parsed
         if transition_matrix is None:
             transition_matrix = P
         if variable_names is None:
@@ -1359,6 +1539,10 @@ def solve_ms_dsge(
 
     n = A_list[0].shape[0]
     n_shk = D_list[0].shape[1]
+    for label, matrices in (("A", A_list), ("B", B_list), ("C", C_list), ("D", D_list)):
+        for i, M in enumerate(matrices):
+            if not np.all(np.isfinite(M)):
+                raise ValueError(f"{label} of regime {i} contains NaN or infinite entries.")
 
     # Label fallbacks
     if regime_names is None:
@@ -1417,6 +1601,26 @@ def solve_ms_dsge(
     else:
         raise ValueError(f"Unknown method '{method}'; expected 'newton' or 'functional_iteration'.")
 
+    operators = _compute_mss_operators(T_list, P) if converged else None
+    if used_method == "newton" and init_T_list is None and not (operators is not None and operators[3] < 1.0):
+        # The default starting points missed a stable solution. Try the regimes'
+        # own constant-parameter solutions before concluding anything.
+        own = [_constant_parameter_solution(A_list[i], B_list[i], C_list[i]) for i in range(S)]
+        starts = [[Ti] * S for Ti in own if Ti is not None]
+        if all(Ti is not None for Ti in own):
+            starts.append([Ti for Ti in own if Ti is not None])
+        best = operators[3] if operators is not None else np.inf
+        for start in starts:
+            T_new, ok, extra_iters, diff_new = _solve_coupled_quadratic_newton(
+                A_list, B_list, C_list, P, tol=tol, max_iter=max_iter, initial_T=start, rtol=rtol
+            )
+            if not ok:
+                continue
+            operators_new = _compute_mss_operators(T_new, P)
+            if operators_new[3] < best:
+                T_list, converged, iters, diff = T_new, ok, extra_iters, diff_new
+                operators, best = operators_new, operators_new[3]
+
     F_final = _ms_residuals(A_list, B_list, C_list, P, T_list)
     diff = max(float(np.max(np.abs(Fi))) for Fi in F_final)
     converged = _ms_converged(A_list, B_list, C_list, P, T_list, F_final, diff, tol, rtol)
@@ -1424,6 +1628,7 @@ def solve_ms_dsge(
         F_final, _ms_term_magnitudes(A_list, B_list, C_list, P, T_list), tol
     )
     pi_infty = markov_stationary(P)
+    determinacy, rho_forward = "not verified", float("nan")
     if converged:
         # 3. Compute shock impact matrices R_1, ..., R_S
         # R_i = - [A_i (sum_k P[i, k] T_k) + B_i]^{-1} D_i
@@ -1441,8 +1646,17 @@ def solve_ms_dsge(
         c_list = _solve_intercepts(A_list, B_list, T_list, K_list, P)
 
         # 5. Stability operators (M1, M2)
-        M1, M2, rho_M1, rho_M2 = _compute_mss_operators(T_list, P, A_list, B_list, C_list)
+        M1, M2, rho_M1, rho_M2 = operators if operators is not None else _compute_mss_operators(T_list, P)
         mean_square_stable = bool(rho_M2 < 1.0)
+        determinacy, rho_forward = _determinacy(A_list, B_list, T_list, P, rho_M2)
+        if determinacy == "indeterminate":
+            warnings.warn(
+                "solve_ms_dsge(): the model is indeterminate. The returned solution is mean-square stable, but "
+                f"so are others (spectral radius {rho_forward:.4g} > 1 for deviations from it), so its impulse "
+                "responses and moments are one arbitrary choice. See MSDSGEResult.determinacy.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         # 6. Ergodic distribution and unconditional moments
         bar_y, var_y = _compute_ergodic_moments(
@@ -1489,4 +1703,7 @@ def solve_ms_dsge(
         M1=M1,
         M2=M2,
         relative_residual=relative_residual,
+        determinacy=determinacy,
+        spectral_radius_forward=rho_forward,
+        shock_cov=Sigma_eps,
     )

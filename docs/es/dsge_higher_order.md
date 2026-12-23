@@ -24,7 +24,7 @@ El módulo Tier 2 proporciona un conjunto unificado y riguroso de métodos para 
 | `puremacro.dsge.perfect_foresight` | Transiciones deterministas y MCP | Newton semisuave con complementariedad de Fischer-Burmeister | Boucekkine (1995); Juillard (1996) |
 | `puremacro.dsge.occbin` | Lineal por tramos multirrestricción | Relajación de regímenes duales y Filtro de Kalman por tramos | Guerrieri e Iacoviello (2015); Giovannini et al. (2021) |
 | `puremacro.dsge.smc` | Monte Carlo Secuencial y partículas | SMC con templado adaptativo y filtro de partículas bootstrap | Herbst y Schorfheide (2014, 2015) |
-| `puremacro.dsge.ramsey` | Política óptima de Ramsey (lineal-cuadrática) y BGP | Compromiso LQ con restricciones linealizadas y el hessiano del objetivo, QZ de Klein; CPO simbólicas solo para mostrarlas | Dennis (2007); Clarida, Galí y Gertler (1999) |
+| `puremacro.dsge.ramsey` | Política óptima de Ramsey y BGP | Condiciones de primer orden del planificador linealizadas en su estado estacionario, QZ de Klein | Dennis (2007); Clarida, Galí y Gertler (1999) |
 
 ---
 
@@ -599,19 +599,19 @@ Bajo compromiso (*commitment*), un planificador social benevolente maximiza el b
 
 $$\max_{\{y_t\}_{t=0}^\infty} \mathbb{E}_0 \sum_{t=0}^\infty \beta^t U(y_t) \quad \text{s.a.} \quad \mathbb{E}_t f(y_{t+1}, y_t, y_{t-1}, u_t) = 0$$
 
-La función `ramsey_model` de puremacro (`puremacro.dsge.ramsey`) plantea este problema a partir de una cadena objetivo y resuelve su aproximación lineal-cuadrática:
+La función `ramsey_model` de puremacro (`puremacro.dsge.ramsey`) plantea este problema a partir de una cadena objetivo y lo resuelve a primer orden, igual que `ramsey_model` seguido de `stoch_simul(order=1)` en Dynare:
 1. Construye el lagrangiano del planificador:
 
 $$\mathcal{L} = \mathbb{E}_0 \sum_{t=0}^\infty \beta^t \left[ U(y_t) + \lambda_t^\top f(y_{t+1}, y_t, y_{t-1}, u_t) \right]$$
 
-2. Deriva simbólicamente las Condiciones de Primer Orden (CPO) sobre el DAG de expresiones, respecto a cada variable endógena $y_{i,t}$ y cada multiplicador de Lagrange $\lambda_{j,t}$. Son **solo para mostrarlas**: `focs` las guarda como ecuaciones legibles en sintaxis de Dynare y `foc_nodes` como árboles de expresiones.
+2. Deriva simbólicamente las Condiciones de Primer Orden (CPO) sobre el DAG de expresiones, respecto a cada variable endógena $y_{i,t}$ y cada multiplicador de Lagrange $\lambda_{j,t}$. `focs` las guarda como ecuaciones legibles en sintaxis de Dynare y `foc_nodes` como árboles de expresiones. Si el objetivo tiene un adelanto o un rezago, como el término de suavizamiento $(i_t - i_{t-1})^2$, sus periodos contiguos entran del mismo modo que los de $f$.
 
 $$\frac{\partial U(y_t)}{\partial y_{i,t}} + \left[ \frac{\partial f(y_{t+1}, y_t, y_{t-1}, u_t)}{\partial y_{i,t}} \right]^\top \lambda_t + \beta^{-1} \left[ \frac{\partial f(y_t, y_{t-1}, y_{t-2}, u_{t-1})}{\partial y_{i,t}} \right]^\top \lambda_{t-1} + \beta \mathbb{E}_t \left[ \frac{\partial f(y_{t+2}, y_{t+1}, y_t, u_{t+1})}{\partial y_{i,t}} \right]^\top \lambda_{t+1} = 0$$
 
-3. Arma numéricamente el sistema que de verdad resuelve, que es lineal-cuadrático: las restricciones linealizadas en el estado estacionario (las matrices lineales del modelo, o las ecuaciones del `.mod` derivadas en el estado estacionario) y el hessiano del objetivo en el estado estacionario, con los multiplicadores de estado estacionario iguales a cero. El vector de estado se amplía con los multiplicadores $\lambda_t$.
+3. Resuelve estas condiciones para hallar el estado estacionario $(\bar y, \bar\lambda)$ de la política óptima y las linealiza en ese punto. Los multiplicadores no suelen ser cero, así que la curvatura de las restricciones entra en las condiciones linealizadas. El vector de estado se amplía con los multiplicadores $\lambda_t$ y, en algunos modelos no lineales, con variables auxiliares para los segundos adelantos y rezagos.
 4. Resuelve el equilibrio sobre la senda de silla (*saddle-path*) mediante la descomposición QZ de Klein. La ley de movimiento es la misma para el plan de Ramsey elegido en $t_0$ y para la regla de perspectiva atemporal (*timeless perspective*, Woodford 2003); las respuestas al impulso parten del estado estacionario con $\lambda_{-1} = 0$, donde ambos coinciden (véase [Frontera DSGE, §1.3](dsge_phase_c.md)).
 
-La solución es exacta cuando el objetivo es una pérdida cuadrática centrada en el estado estacionario, como en el ejemplo de abajo. Para un objetivo de bienestar no lineal cuyos multiplicadores de estado estacionario no son cero, es solo una aproximación lineal-cuadrática, sin los términos de segundo orden de una linealización de Ramsey completa. Sobre un modelo lineal, `ramsey_model` comparte las matrices y el solver QZ con `lq_commitment`.
+Los problemas no lineales requieren las ecuaciones mismas: pase el texto del `.mod` o un modelo cargado a partir de él. Un modelo construido con funciones de Python solo guarda su linealización, que basta si el modelo es lineal o si el objetivo es estacionario en el estado estacionario del modelo (una pérdida cuadrática centrada en él, como en el ejemplo de abajo); en los demás casos `ramsey_model` lanza un error. La búsqueda del estado estacionario parte de `steady_state_model`, de `initval` o de `guess={...}`, y si no converge lanza un `SteadyStateError` en lugar de linealizar en un punto arbitrario. Sobre un modelo lineal con pérdida cuadrática la solución es la de `lq_commitment`.
 
 El modelo de abajo tiene dos ecuaciones para tres variables: el tipo de interés `i` es el instrumento y no tiene regla. `load_mod` necesita tantas ecuaciones como variables, así que el texto del `.mod` se pasa directamente a `ramsey_model`, indicando el instrumento.
 
@@ -640,7 +640,7 @@ ramsey_res = ramsey_model(
     instruments=["i"],
 )
 
-print("CPO de Ramsey (solo para mostrarlas):")
+print("CPO de Ramsey:")
 for eq in ramsey_res.focs:
     print(" ", eq)
 
@@ -674,7 +674,7 @@ Puremacro provee un motor de desestacionalización BGP automático:
 | **Filtro de Kalman por tramos** | `puremacro.dsge.estimate` | `LinearModel` + Diccionario | `PiecewiseKalmanResult` | Verosimilitud de Giovannini-Pfeiffer-Ratto |
 | **Monte Carlo Secuencial** | `puremacro.dsge.smc` | `LinearModel` + Datos | `SMCResult` | Templado adaptativo de Herbst-Schorfheide |
 | **Filtro de partículas** | `puremacro.dsge.smc` | `Order3PrunedSolution` | `tuple[float, np.ndarray]` | Remuestreo sistemático bootstrap |
-| **Política óptima de Ramsey** | `puremacro.dsge.ramsey` | `LinearModel` / `.mod` + Objetivo | `RamseyResult` | Compromiso LQ (restricciones linealizadas + hessiano del objetivo) + Klein QZ; CPO simbólicas solo para mostrarlas |
+| **Política óptima de Ramsey** | `puremacro.dsge.ramsey` | `LinearModel` / `.mod` + Objetivo | `RamseyResult` | Condiciones de primer orden linealizadas en el estado estacionario de la política óptima + Klein QZ |
 | **Desestacionalización BGP** | `puremacro.dsge._parser` | `.mod` con `deflator` | `ParsedModelDAG` | Transformación algebraica estacionaria |
 
 ---

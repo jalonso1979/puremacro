@@ -24,7 +24,7 @@ Tier 2 provides a unified suite of methods to overcome these limitations:
 | `puremacro.dsge.perfect_foresight` | Deterministic Transitions & MCP | Semismooth Newton with Fischer-Burmeister complementarity | Boucekkine (1995); Juillard (1996) |
 | `puremacro.dsge.occbin` | Multi-Constraint Piecewise Linear | Dual-regime relaxation & Piecewise Kalman Filter | Guerrieri & Iacoviello (2015); Giovannini et al. (2021) |
 | `puremacro.dsge.smc` | Sequential Monte Carlo & Particle Filtering | Adaptive tempering SMC & Nonlinear bootstrap particle filter | Herbst & Schorfheide (2014, 2015) |
-| `puremacro.dsge.ramsey` | Ramsey Optimal Policy (linear-quadratic) & BGP | LQ commitment from linearized constraints and the objective Hessian, Klein QZ; symbolic FOCs for display | Dennis (2007); Clarida, Galí & Gertler (1999) |
+| `puremacro.dsge.ramsey` | Ramsey Optimal Policy & BGP | Planner's first-order conditions linearized at their own steady state, Klein QZ | Dennis (2007); Clarida, Galí & Gertler (1999) |
 
 ---
 
@@ -593,19 +593,19 @@ Under commitment, a benevolent policymaker maximizes intertemporal household wel
 
 $$\max_{\{y_t\}_{t=0}^\infty} \mathbb{E}_0 \sum_{t=0}^\infty \beta^t U(y_t) \quad \text{s.t.} \quad \mathbb{E}_t f(y_{t+1}, y_t, y_{t-1}, u_t) = 0$$
 
-Puremacro's `ramsey_model` (`puremacro.dsge.ramsey`) sets this problem up from an objective string and solves its linear-quadratic approximation:
+Puremacro's `ramsey_model` (`puremacro.dsge.ramsey`) sets this problem up from an objective string and solves it to first order, as Dynare's `ramsey_model` followed by `stoch_simul(order=1)` does:
 1. Forms the planner's Lagrangian:
 
 $$\mathcal{L} = \mathbb{E}_0 \sum_{t=0}^\infty \beta^t \left[ U(y_t) + \lambda_t^\top f(y_{t+1}, y_t, y_{t-1}, u_t) \right]$$
 
-2. Derives the First-Order Conditions (FOCs) symbolically over the expression DAG, with respect to every endogenous variable $y_{i,t}$ and Lagrange multiplier $\lambda_{j,t}$. They are **for display only**: `focs` holds them as readable equations in Dynare syntax and `foc_nodes` as expression trees.
+2. Derives the First-Order Conditions (FOCs) symbolically over the expression DAG, with respect to every endogenous variable $y_{i,t}$ and Lagrange multiplier $\lambda_{j,t}$. `focs` holds them as readable equations in Dynare syntax and `foc_nodes` as expression trees. If the objective has a lead or a lag, as in the smoothing term $(i_t - i_{t-1})^2$, its neighbouring periods enter in the same way as those of $f$.
 
 $$\frac{\partial U(y_t)}{\partial y_{i,t}} + \left[ \frac{\partial f(y_{t+1}, y_t, y_{t-1}, u_t)}{\partial y_{i,t}} \right]^\top \lambda_t + \beta^{-1} \left[ \frac{\partial f(y_t, y_{t-1}, y_{t-2}, u_{t-1})}{\partial y_{i,t}} \right]^\top \lambda_{t-1} + \beta \mathbb{E}_t \left[ \frac{\partial f(y_{t+2}, y_{t+1}, y_t, u_{t+1})}{\partial y_{i,t}} \right]^\top \lambda_{t+1} = 0$$
 
-3. Assembles the system it actually solves numerically, a linear-quadratic one: the constraints linearized at the steady state (the model's linear matrices, or the `.mod` equations differentiated at the steady state) and the Hessian of the objective at the steady state, with the steady-state multipliers set to zero. The state vector is augmented with the multipliers $\lambda_t$.
+3. Solves these conditions for the steady state $(\bar y, \bar\lambda)$ of the optimal policy and linearizes them there. The multipliers are generally not zero, so the curvature of the constraints enters the linearized conditions. The state vector is augmented with the multipliers $\lambda_t$ and, for some nonlinear models, with auxiliary variables for second leads and lags.
 4. Solves the saddle-path equilibrium with Klein QZ. The law of motion is the same for the Ramsey plan chosen at $t_0$ and for the timeless-perspective rule (Woodford 2003); impulse responses start from the steady state with $\lambda_{-1} = 0$, where the two coincide (see [DSGE Frontier, §1.3](dsge_phase_c.md)).
 
-The solution is exact when the objective is a quadratic loss centred on the steady state, as in the example below. For a nonlinear welfare objective whose steady-state multipliers are not zero, it is only a linear-quadratic approximation, without the second-order terms of a full Ramsey linearization. On a linear model, `ramsey_model` shares the matrices and the QZ solver with `lq_commitment`.
+Nonlinear problems need the equations themselves: pass `.mod` text, or a model loaded from it. A model built from Python functions carries only its linearization, which is enough when the model is linear or when the objective is stationary at the model's steady state (a quadratic loss centred on it, as in the example below); otherwise `ramsey_model` raises an error. The search for the steady state starts from `steady_state_model`, `initval` or `guess={...}`, and fails with a `SteadyStateError` rather than linearizing at an arbitrary point. On a linear model with a quadratic loss the solution is that of `lq_commitment`.
 
 The model below has two equations for three variables: the interest rate `i` is the instrument and has no rule. `load_mod` needs as many equations as variables, so the `.mod` text goes to `ramsey_model` directly, with the instrument named.
 
@@ -634,7 +634,7 @@ ramsey_res = ramsey_model(
     instruments=["i"],
 )
 
-print("Ramsey FOCs (for display):")
+print("Ramsey FOCs:")
 for eq in ramsey_res.focs:
     print(" ", eq)
 
@@ -668,7 +668,7 @@ Puremacro provides automated Balanced Growth Path (BGP) stationarization:
 | **Piecewise Kalman Filter** | `puremacro.dsge.estimate` | `LinearModel` + Dict | `PiecewiseKalmanResult` | Giovannini-Pfeiffer-Ratto likelihood |
 | **Sequential Monte Carlo** | `puremacro.dsge.smc` | `LinearModel` + Data | `SMCResult` | Herbst-Schorfheide adaptive tempering |
 | **Particle Filter** | `puremacro.dsge.smc` | `Order3PrunedSolution` | `tuple[float, np.ndarray]` | Bootstrap sequential importance resampling |
-| **Ramsey Optimal Policy** | `puremacro.dsge.ramsey` | `LinearModel` / `.mod` + Obj | `RamseyResult` | LQ commitment (linearized constraints + objective Hessian) + Klein QZ; symbolic FOCs for display |
+| **Ramsey Optimal Policy** | `puremacro.dsge.ramsey` | `LinearModel` / `.mod` + Obj | `RamseyResult` | First-order conditions linearized at the optimal policy's steady state + Klein QZ |
 | **BGP Detrending** | `puremacro.dsge._parser` | `.mod` with `deflator` | `ParsedModelDAG` | Automated algebraic stationarization |
 
 ---

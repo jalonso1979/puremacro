@@ -2288,7 +2288,9 @@ class OSRResult:
     variance_table : pd.DataFrame
         DataFrame detailing variances, weights, and weighted losses initially and at optimum.
     converged : bool
-        True if the optimizer reported successful convergence.
+        True if the optimizer reported successful convergence and the loss has a
+        finite minimiser. False, with a RuntimeWarning from ``osr``, when the loss
+        does not rise as the coefficients move away from their initial values.
     message : str
         Termination status message from optimizer.
     n_evaluations : int
@@ -2440,12 +2442,11 @@ class PolicyResult:
     loss : float
         Expected unconditional quadratic loss sum_i w_i Var(y_i), the average over
         the stationary distribution. Under commitment this evaluates the
-        timeless-perspective rule on average. NaN when the closed-loop transition
-        has a root on or outside the unit circle (no stationary distribution),
-        with a RuntimeWarning. The test uses the spectral radius of the whole
-        transition (roots within 1e-10 of the unit circle count), so a unit root
-        confined to a variable with zero weight, such as a price level, also
-        gives NaN even though the weighted loss would exist.
+        timeless-perspective rule on average. NaN, with a RuntimeWarning, when a
+        variable with a weight depends on a root of the closed-loop transition on
+        or outside the unit circle, because its variance does not exist. A unit
+        root confined to variables without a weight, such as a price level, does
+        not affect the loss.
     policy_rules : pd.DataFrame
         Reaction function coefficients expressing instrument(s) in terms of states.
     transition_matrix : np.ndarray
@@ -2606,7 +2607,12 @@ class DiscretionaryPolicyResult(PolicyResult):
     impact_matrix : pd.DataFrame
         Closed-loop shock loading matrix N.
     inflation_bias : float
-        Quantified inflation bias E[pi^disc] - E[pi^comm].
+        Average inflation under the discretionary policy, from the steady state,
+        when the policymaker aims at the output gap ``y_star``; 0.0 without a
+        target. With a standard Phillips curve, commitment keeps it at zero when
+        the planner uses the curve's discount factor. NaN, with a RuntimeWarning, when the model does not
+        identify the inflation or output-gap variable, or inflation has no
+        finite average.
     stabilization_bias : float
         Loss^disc - Loss^comm under ``loss_criterion``. The unconditional
         difference can be negative: for a small enough discount factor,
@@ -2686,7 +2692,7 @@ class DiscretionaryPolicyResult(PolicyResult):
             f"Convergence status          : {'Converged' if self.converged else 'Did not converge'} in {self.iterations} iterations (diff={self.diff:.2e})",
         ])
         if self.inflation_bias != 0.0:
-            lines.append(f"Inflation bias (E[pi^disc] - E[pi^comm]): {self.inflation_bias:.6e}")
+            lines.append(f"Inflation bias (average inflation under discretion): {self.inflation_bias:.6e}")
         bias_label = f"Stabilization bias (Loss^disc - Loss^comm, {self.loss_criterion})"
         if np.isfinite(self.stabilization_bias):
             lines.append(f"{bias_label}: {self.stabilization_bias:.6e}")

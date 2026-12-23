@@ -127,15 +127,24 @@ Standard eigenvalues of individual $T_i$ matrices do not determine equilibrium s
    $$M_2 = (P^\top \otimes I_{n^2}) \operatorname{diag}(T_1 \otimes T_1, \dots, T_S \otimes T_S)$$
    The system is Mean-Square Stable if and only if $\rho(M_2) < 1$. Mean-square stability implies first-moment stability and guarantees finite asymptotic unconditional variances.
 
+These two say that the returned solution is stable, not that it is the only stable one. Any other solution differs from it by a process that satisfies $w_t = F(s_t)\, \mathbb{E}_t w_{t+1}$ with $F_i = -\left[ A_i \sum_{j} p_{ij} T_j + B_i \right]^{-1} A_i$, so uniqueness is a third condition:
+
+3. **Uniqueness (determinacy)**:
+   $$\Psi_F = \operatorname{diag}(F_1 \otimes F_1, \dots, F_S \otimes F_S)\, (P \otimes I_{n^2})$$
+   When $\rho(M_2) < 1$, the solution is the only mean-square-stable one if $\rho(\Psi_F) < 1$, and there are several if $\rho(\Psi_F) > 1$ (Farmer, Waggoner & Zha 2009; Cho 2021). With identical regimes this is the Blanchard-Kahn condition. `MSDSGEResult.determinacy` reports `"determinate"`, `"indeterminate"` (with a `RuntimeWarning`), `"no stable solution"`, or `"not verified"` when the returned solution does not settle the question, and `spectral_radius_forward` holds $\rho(\Psi_F)$.
+
+The verdict concerns mean-square stability. A model can have several mean-square-stable solutions and a unique bounded one, which is the concept of Davig & Leeper (2007).
+
 ### 2.5 Ergodic Moments & Discrete Lyapunov Covariance
 
 Let $\pi_\infty$ be the unique stationary distribution of the Markov chain:
 $$\pi_\infty P = \pi_\infty, \quad \sum_{i=1}^S \pi_{\infty, i} = 1$$
-The unconditional ergodic mean is:
-$$\bar{y} = \sum_{i=1}^S \pi_{\infty, i} c_i$$
-The unconditional covariance matrix $\operatorname{Var}(y) = \sum_{i=1}^S \pi_{\infty, i} \Sigma_{y, i}$ satisfies the coupled discrete Lyapunov equation:
-$$\Sigma_{y, i} = T_i \left( \sum_{j=1}^S p_{ji} \frac{\pi_{\infty, j}}{\pi_{\infty, i}} \Sigma_{y, j} \right) T_i^\top + R_i \Sigma_\varepsilon R_i^\top$$
-solved in vectorized form via $(I_{Sn^2} - M_2)^{-1}$.
+The unconditional moments come from the joint moments with the regime, $\mu_j = \mathbb{E}[y_t \mathbf{1}\{s_t = j\}]$ and $\Sigma_j = \mathbb{E}[y_t y_t^\top \mathbf{1}\{s_t = j\}]$:
+$$\mu_j = T_j m_j + \pi_{\infty, j} c_j, \qquad m_j = \sum_{i=1}^S p_{ij} \mu_i$$
+$$\Sigma_j = T_j \left( \sum_{i=1}^S p_{ij} \Sigma_i \right) T_j^\top + \pi_{\infty, j} \left( R_j \Sigma_\varepsilon R_j^\top + c_j c_j^\top \right) + c_j (T_j m_j)^\top + (T_j m_j) c_j^\top$$
+Both systems are linear and are solved in vectorized form via $(I_{Sn} - M_1)^{-1}$ and $(I_{Sn^2} - M_2)^{-1}$. Then
+$$\bar{y} = \sum_{j=1}^S \mu_j, \qquad \operatorname{Var}(y) = \sum_{j=1}^S \Sigma_j - \bar{y} \bar{y}^\top$$
+The intercept terms matter: with $y_t = c(s_t) + 0.8\, y_{t-1} + 0.5\, \varepsilon_t$, $c = (0, 2)$ and $p_{11} = 0.95$, $p_{22} = 0.90$, the variance is 13.66, of which the shocks contribute 0.69.
 
 ### 2.6 Closed-Form Analytical Generalized Impulse Response (GIRF)
 
@@ -236,6 +245,7 @@ ms_res = solve_ms_dsge(
 # 4. Check stability and ergodic moments
 print(f"Converged: {ms_res.converged} in {ms_res.iterations} iterations")
 print(f"Mean-Square Stable (MSS): {ms_res.mean_square_stable} (rho(M2) = {ms_res.spectral_radius_mss:.4f})")
+print(f"Uniqueness: {ms_res.determinacy} (rho(forward) = {ms_res.spectral_radius_forward:.4f})")
 print("Ergodic Distribution:", ms_res.ergodic_distribution.to_dict())
 
 # 5. Evaluate exact analytical GIRF
@@ -263,10 +273,12 @@ In adherence to puremacro's unified presentation architecture, both `ParticleFil
 ## Academic References
 
 - **Costa, O. L., Fragoso, M. D., & Marques, R. P. (2005).** *Discrete-Time Markov Jump Linear Systems*. Springer Science & Business Media.
+- **Cho, S. (2021).** Determinacy and classification of Markov-switching rational expectations models. *Journal of Economic Dynamics and Control*, 127, 104115.
 - **Davig, T., & Leeper, E. M. (2007).** Generalizing the Taylor principle. *American Economic Review*, 97(3), 607–635.
+- **Farmer, R. E., Waggoner, D. F., & Zha, T. (2009).** Understanding Markov-switching rational expectations models. *Journal of Economic Theory*, 144(5), 1849–1867.
 - **Farmer, R. E., Waggoner, D. F., & Zha, T. (2011).** Minimal state variable solutions to Markov-switching rational expectations models. *Journal of Economic Dynamics and Control*, 35(12), 2150–2166.
 - **Fernández-Villaverde, J., & Rubio-Ramírez, J. F. (2007).** Estimating macroeconomics models: A likelihood approach. *Review of Economic Studies*, 74(4), 1059–1087.
-- **Foerster, A. T., Rubio-Ramírez, J. F., Waggoner, D. F., & Zha, T. (2016).** Perturbation methods for Markov-switching dynamic stochastic general equilibrium models. *Econometrica*, 84(6), 2219–2270.
+- **Foerster, A. T., Rubio-Ramírez, J. F., Waggoner, D. F., & Zha, T. (2016).** Perturbation methods for Markov-switching dynamic stochastic general equilibrium models. *Quantitative Economics*, 7(2), 637–669.
 - **Gordon, N. J., Salmond, D. J., & Smith, A. F. (1993).** Novel approach to nonlinear/non-Gaussian Bayesian state estimation. *IEE Proceedings F (Radar and Signal Processing)*, 140(2), 107–113.
 - **Kim, J., Kim, S., Schaumburg, E., & Sims, C. A. (2008).** Calculating and using second-order accurate solutions of discrete time dynamic equilibrium models. *Journal of Economic Dynamics and Control*, 32(11), 3397–3414.
 - **Koop, G., Pesaran, M. H., & Potter, S. M. (1996).** Impulse response analysis in nonlinear multivariate models. *Journal of Econometrics*, 74(1), 119–147.

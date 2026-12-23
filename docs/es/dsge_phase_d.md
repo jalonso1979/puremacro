@@ -127,15 +127,24 @@ Los autovalores individuales de las matrices $T_i$ no determinan la estabilidad 
    $$M_2 = (P^\top \otimes I_{n^2}) \operatorname{diag}(T_1 \otimes T_1, \dots, T_S \otimes T_S)$$
    El sistema es estable en media cuadrática si y solo si $\rho(M_2) < 1$. La estabilidad en media cuadrática garantiza varianzas incondicionales asintóticas finitas.
 
+Ambas condiciones dicen que la solución devuelta es estable, no que sea la única estable. Cualquier otra solución difiere de ella en un proceso que cumple $w_t = F(s_t)\, \mathbb{E}_t w_{t+1}$ con $F_i = -\left[ A_i \sum_{j} p_{ij} T_j + B_i \right]^{-1} A_i$, de modo que la unicidad es una tercera condición:
+
+3. **Unicidad (determinación)**:
+   $$\Psi_F = \operatorname{diag}(F_1 \otimes F_1, \dots, F_S \otimes F_S)\, (P \otimes I_{n^2})$$
+   Cuando $\rho(M_2) < 1$, la solución es la única estable en media cuadrática si $\rho(\Psi_F) < 1$, y hay varias si $\rho(\Psi_F) > 1$ (Farmer, Waggoner & Zha 2009; Cho 2021). Con regímenes idénticos, esta es la condición de Blanchard-Kahn. `MSDSGEResult.determinacy` informa `"determinate"` (solución única), `"indeterminate"` (varias, con un `RuntimeWarning`), `"no stable solution"` (ninguna) o `"not verified"` cuando la solución devuelta no permite decidirlo, y `spectral_radius_forward` contiene $\rho(\Psi_F)$.
+
+El veredicto se refiere a la estabilidad en media cuadrática. Un modelo puede tener varias soluciones estables en media cuadrática y una sola acotada, que es el concepto de Davig & Leeper (2007).
+
 ### 2.5 Momentos Ergódicos y Covarianza Discreta de Lyapunov
 
 Sea $\pi_\infty$ la distribución estacionaria unívoca de la cadena de Markov:
 $$\pi_\infty P = \pi_\infty, \quad \sum_{i=1}^S \pi_{\infty, i} = 1$$
-La media ergódica incondicional es:
-$$\bar{y} = \sum_{i=1}^S \pi_{\infty, i} c_i$$
-La matriz de covarianza incondicional $\operatorname{Var}(y) = \sum_{i=1}^S \pi_{\infty, i} \Sigma_{y, i}$ satisface la ecuación discreta acoplada de Lyapunov:
-$$\Sigma_{y, i} = T_i \left( \sum_{j=1}^S p_{ji} \frac{\pi_{\infty, j}}{\pi_{\infty, i}} \Sigma_{y, j} \right) T_i^\top + R_i \Sigma_\varepsilon R_i^\top$$
-resuelta de forma vectorizada mediante $(I_{Sn^2} - M_2)^{-1}$.
+Los momentos incondicionales se obtienen de los momentos conjuntos con el régimen, $\mu_j = \mathbb{E}[y_t \mathbf{1}\{s_t = j\}]$ y $\Sigma_j = \mathbb{E}[y_t y_t^\top \mathbf{1}\{s_t = j\}]$:
+$$\mu_j = T_j m_j + \pi_{\infty, j} c_j, \qquad m_j = \sum_{i=1}^S p_{ij} \mu_i$$
+$$\Sigma_j = T_j \left( \sum_{i=1}^S p_{ij} \Sigma_i \right) T_j^\top + \pi_{\infty, j} \left( R_j \Sigma_\varepsilon R_j^\top + c_j c_j^\top \right) + c_j (T_j m_j)^\top + (T_j m_j) c_j^\top$$
+Ambos sistemas son lineales y se resuelven de forma vectorizada mediante $(I_{Sn} - M_1)^{-1}$ y $(I_{Sn^2} - M_2)^{-1}$. Entonces
+$$\bar{y} = \sum_{j=1}^S \mu_j, \qquad \operatorname{Var}(y) = \sum_{j=1}^S \Sigma_j - \bar{y} \bar{y}^\top$$
+Los términos de las constantes importan: con $y_t = c(s_t) + 0.8\, y_{t-1} + 0.5\, \varepsilon_t$, $c = (0, 2)$ y $p_{11} = 0.95$, $p_{22} = 0.90$, la varianza es 13.66, de la cual las perturbaciones aportan 0.69.
 
 ### 2.6 Función de Impulso-Respuesta Generalizada (GIRF) Analítica Cerrada
 
@@ -236,6 +245,7 @@ ms_res = solve_ms_dsge(
 # 4. Verificar estabilidad y momentos ergódicos
 print(f"Convergencia: {ms_res.converged} en {ms_res.iterations} iteraciones")
 print(f"Estable en Media Cuadrática (MSS): {ms_res.mean_square_stable} (rho(M2) = {ms_res.spectral_radius_mss:.4f})")
+print(f"Unicidad: {ms_res.determinacy} (rho(forward) = {ms_res.spectral_radius_forward:.4f})")
 print("Distribución Ergódica:", ms_res.ergodic_distribution.to_dict())
 
 # 5. Evaluar GIRF analítica exacta
@@ -263,10 +273,12 @@ En conformidad con la arquitectura de presentación unificada de puremacro, tant
 ## Referencias Académicas
 
 - **Costa, O. L., Fragoso, M. D., & Marques, R. P. (2005).** *Discrete-Time Markov Jump Linear Systems*. Springer Science & Business Media.
+- **Cho, S. (2021).** Determinacy and classification of Markov-switching rational expectations models. *Journal of Economic Dynamics and Control*, 127, 104115.
 - **Davig, T., & Leeper, E. M. (2007).** Generalizing the Taylor principle. *American Economic Review*, 97(3), 607–635.
+- **Farmer, R. E., Waggoner, D. F., & Zha, T. (2009).** Understanding Markov-switching rational expectations models. *Journal of Economic Theory*, 144(5), 1849–1867.
 - **Farmer, R. E., Waggoner, D. F., & Zha, T. (2011).** Minimal state variable solutions to Markov-switching rational expectations models. *Journal of Economic Dynamics and Control*, 35(12), 2150–2166.
 - **Fernández-Villaverde, J., & Rubio-Ramírez, J. F. (2007).** Estimating macroeconomics models: A likelihood approach. *Review of Economic Studies*, 74(4), 1059–1087.
-- **Foerster, A. T., Rubio-Ramírez, J. F., Waggoner, D. F., & Zha, T. (2016).** Perturbation methods for Markov-switching dynamic stochastic general equilibrium models. *Econometrica*, 84(6), 2219–2270.
+- **Foerster, A. T., Rubio-Ramírez, J. F., Waggoner, D. F., & Zha, T. (2016).** Perturbation methods for Markov-switching dynamic stochastic general equilibrium models. *Quantitative Economics*, 7(2), 637–669.
 - **Gordon, N. J., Salmond, D. J., & Smith, A. F. (1993).** Novel approach to nonlinear/non-Gaussian Bayesian state estimation. *IEE Proceedings F (Radar and Signal Processing)*, 140(2), 107–113.
 - **Kim, J., Kim, S., Schaumburg, E., & Sims, C. A. (2008).** Calculating and using second-order accurate solutions of discrete time dynamic equilibrium models. *Journal of Economic Dynamics and Control*, 32(11), 3397–3414.
 - **Koop, G., Pesaran, M. H., & Potter, S. M. (1996).** Impulse response analysis in nonlinear multivariate models. *Journal of Econometrics*, 74(1), 119–147.

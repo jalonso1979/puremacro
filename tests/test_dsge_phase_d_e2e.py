@@ -1247,18 +1247,31 @@ class TestTier1FeatureCoverage:
         assert res.mean_square_stable is True
         assert res.spectral_radius_mss < 1.0
 
-    def test_t1_f08_mss_unstable_system_detection(self):
-        """Prolonged dwell time in explosive regime flags MSS instability."""
-        solve_ms_dsge, _ = _require_ms_dsge()
-        # High persistence in deeply dovish regime
-        spec = _make_3eq_nk_ms_matrices(phi_pi=(1.05, 0.2), p11=0.1, p22=0.99)
+    def test_t1_f08_persistent_passive_regime_is_flagged_as_indeterminate(self):
+        """Prolonged dwell time in a passive regime leaves the equilibrium undetermined.
 
-        res = solve_ms_dsge(
-            A=spec["A"], B=spec["B"], C=spec["C"], D=spec["D"],
-            transition_matrix=spec["transition_matrix"],
-        )
-        # Spectral radius should exceed 1.0 or flag unstable
-        assert res.spectral_radius_mss > 0.95
+        The model has no endogenous lag, so its fundamental solution depends on the past only
+        through the two AR(1) shocks with persistence 0.5 and rho(M_2) = 0.5^2: it is stable.
+        What fails is uniqueness. In the passive regime (x, pi) solves z_t = F E_t z_{t+1};
+        if F v = lam v, then z_t = v q_t with q_{t+1} = q_t/(lam p22) while the regime lasts and
+        q = 0 after it ends is a further solution, and E q^2 stays bounded when lam^2 p22 > 1.
+        """
+        solve_ms_dsge, _ = _require_ms_dsge()
+        phi_pi, kappa, beta, p22 = 0.2, 0.1, 0.99, 0.99
+        spec = _make_3eq_nk_ms_matrices(phi_pi=(1.05, phi_pi), p11=0.1, p22=p22)
+        F = np.linalg.solve(np.array([[1.0, phi_pi], [-kappa, 1.0]]), np.array([[1.0, 1.0], [0.0, beta]]))
+        lam = float(np.max(np.linalg.eigvals(F).real))
+        assert lam**2 * p22 > 1.0
+
+        with pytest.warns(RuntimeWarning, match="the model is indeterminate"):
+            res = solve_ms_dsge(
+                A=spec["A"], B=spec["B"], C=spec["C"], D=spec["D"],
+                transition_matrix=spec["transition_matrix"],
+            )
+        assert res.determinacy == "indeterminate"
+        assert res.spectral_radius_forward >= lam**2 * p22
+        assert res.spectral_radius_mss == pytest.approx(0.25, rel=1e-10)
+        assert res.mean_square_stable is True
 
     # -----------------------------------------------------------------------
     # Feature 9: Ergodic Distribution & Moments
@@ -1758,7 +1771,7 @@ class TestTier4RealWorldScenarios:
         """Scenario 2: Davig-Leeper (2007) / Farmer-Waggoner-Zha (2011) monetary regime switching.
 
         Demonstrates that an economy with an isolated non-determinate Dovish regime
-        achieves determinacy and MSS stability under Markov switching.
+        has a mean-square-stable solution under Markov switching.
         """
         solve_ms_dsge, _ = _require_ms_dsge()
         spec = _make_3eq_nk_ms_matrices(

@@ -78,6 +78,7 @@ from puremacro.dsge.smc import (
     smc_estimate,
 )
 from puremacro.dsge.ramsey import (
+    _planner_discount,
     ramsey_model,
     RamseyResult,
     detrend_bgp,
@@ -3232,16 +3233,13 @@ def load_mod(
         and len(dag.equations) < len(dag.variables)
     ):
         ramsey_opts = dict(getattr(dag, "ramsey_policy_options", {}) or {})
-        raw_beta = ramsey_opts.get("planner_discount", 0.99)
-        if isinstance(raw_beta, str):
-            eff_beta = float(merged_params.get(raw_beta, 0.99))
-        else:
-            eff_beta = float(raw_beta)
+        eff_beta = _planner_discount(ramsey_opts.get("planner_discount", 0.99), merged_params)
         eff_inst = ramsey_opts.get("instruments")
         dag_eff = dataclasses.replace(
             dag,
             parameter_values=merged_params,
             steady_state=final_ss if isinstance(final_ss, Mapping) else dag.steady_state,
+            guess=file_guess,
             shock_cov=eff_shock_cov if eff_shock_cov is not None else dag.shock_cov,
         )
         ramsey_res = ramsey_model(
@@ -3250,6 +3248,7 @@ def load_mod(
             planner_discount=eff_beta,
             instruments=eff_inst,
             strict=strict,
+            guess=guess if isinstance(guess, Mapping) else None,
         )
         model: Any = ramsey_res.augmented_model
     else:

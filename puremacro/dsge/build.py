@@ -2127,20 +2127,26 @@ class LinearModel(SolutionQuality):
         instruments: Sequence[str] | str | None = None,
         strict: bool = False,
         multiplier_prefix: str = "mult_",
+        policy_eq: int | str | Sequence[int | str] | None = None,
+        guess: Mapping[str, float] | None = None,
     ):
-        """Solve the linear-quadratic Ramsey optimal commitment policy problem.
+        """Solve the Ramsey optimal commitment policy problem to first order.
 
         Defaults ``objective``, ``planner_discount``, and ``instruments`` from
         the ``planner_objective`` and ``ramsey_policy`` declarations of the
-        ``.mod`` file when present.
+        ``.mod`` file when present. ``policy_eq`` names the policy rule that the
+        planner replaces and ``guess`` starts the search for the steady state of
+        the optimal policy; see :func:`puremacro.dsge.ramsey.ramsey_model`.
         """
-        from puremacro.dsge.ramsey import ramsey_model
+        from puremacro.dsge.ramsey import _planner_discount, ramsey_model
 
         dag = getattr(self, "_dag", None)
         if (
             objective is None
             and planner_discount is None
             and instruments is None
+            and policy_eq is None
+            and guess is None
             and getattr(self, "_ramsey_result", None) is not None
         ):
             return getattr(self, "_ramsey_result")
@@ -2163,11 +2169,7 @@ class LinearModel(SolutionQuality):
 
         eff_beta = planner_discount
         if eff_beta is None:
-            raw_beta = ramsey_opts.get("planner_discount", 0.99)
-            if isinstance(raw_beta, str):
-                eff_beta = float((self._params or {}).get(raw_beta, 0.99))
-            else:
-                eff_beta = float(raw_beta)
+            eff_beta = _planner_discount(ramsey_opts.get("planner_discount", 0.99), self._params or {})
 
         eff_inst = instruments
         if eff_inst is None:
@@ -2193,6 +2195,8 @@ class LinearModel(SolutionQuality):
             instruments=eff_inst,
             strict=strict,
             multiplier_prefix=multiplier_prefix,
+            policy_eq=policy_eq,
+            guess=guess,
         )
 
     def execute_mod_commands(
@@ -2291,6 +2295,11 @@ class LinearModel(SolutionQuality):
                     weights_clean[k] = float(v)
                 elif isinstance(k, tuple) and len(k) == 2 and k[0] == k[1]:
                     weights_clean[str(k[0])] = float(v)
+                elif float(v) != 0.0:
+                    raise ModelError(
+                        f"optim_weights gives a weight to the covariance {k}; osr minimises a weighted sum of "
+                        "variances only. Define a combination of the variables in the model and weight its variance."
+                    )
             optimizer = str(osr_opts.get("optimizer", "Nelder-Mead"))
             maxiter = int(osr_opts.get("maxiter", 1000))
             osr_res = self.osr(

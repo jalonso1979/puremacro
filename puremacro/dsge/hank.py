@@ -25,6 +25,7 @@ Key Features
 """
 from __future__ import annotations
 
+import os
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
@@ -672,7 +673,8 @@ def load_hank_mod(
     **param_overrides: Any,
 ) -> HANKModel:
     """Load and parse a Dynare .mod file containing a hetagent_block."""
-    if isinstance(source, Path) or (isinstance(source, str) and "\n" not in source and Path(source).exists()):
+    # os.path.exists is False, where Path.exists raises, for a text longer than a file name can be.
+    if isinstance(source, Path) or (isinstance(source, str) and "\n" not in source and os.path.exists(source)):
         text = Path(source).read_text(encoding="utf-8")
     else:
         text = str(source)

@@ -1,20 +1,20 @@
-"""Linear-quadratic Ramsey optimal policy engine and Balanced Growth Path (BGP) detrending.
+"""Ramsey optimal policy engine and Balanced Growth Path (BGP) detrending.
 
 Implements:
-1. Optimal policy under commitment (Ramsey), linear-quadratic:
+1. Optimal policy under commitment (Ramsey), to first order:
    - Automated formation of the planner's Lagrangian:
      L = E_0 sum_{t=0}^infty beta^t [ U(y_t) + lambda_t^T f(y_{t+1}, y_t, y_{t-1}, u_t) ]
    - Symbolic derivation of the first-order conditions (FOCs) w.r.t
      all endogenous variables and Lagrange multipliers over the AST DAG, for
-     display (``RamseyResult.focs``, ``RamseyResult.foc_nodes``):
+     display (``RamseyResult.focs``, ``RamseyResult.foc_nodes``). With U a
+     function of y_t only:
      d L / d y_t = d U / d y_t + lambda_t^T (d f_t / d y_t)
                    + beta^(-1) lambda_{t-1}^T (d f_{t-1} / d y_{t+1})
                    + beta E_t [ lambda_{t+1}^T (d f_{t+1} / d y_{t-1}) ] = 0
      and d L / d lambda_t = f_t = 0.
-   - The (N+M)-dimensional augmented saddle-path system in (y_t, lambda_t),
-     assembled numerically from the linearised constraint matrices and the
-     Hessian of the objective at the steady state, solved by Klein (2000) QZ.
-     Its law of motion is shared by the Ramsey plan and the timeless-perspective
+   - The steady state of those conditions, multipliers included, and their
+     linearisation there: the augmented saddle-path system in (y_t, lambda_t),
+     solved by Klein (2000) QZ (:mod:`puremacro.dsge._ramsey_system`). Its law of motion is shared by the Ramsey plan and the timeless-perspective
      rule; impulse responses start from lambda_{-1} = 0 at the steady state,
      where the two coincide.
    - RamseyResult presentation contract (.summary(), .irf(), .simulate(),
@@ -38,10 +38,12 @@ Klein, P. (2000). Using the generalized Schur form to solve a multivariate linea
 from __future__ import annotations
 
 import math
+import os
 import re
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -51,6 +53,12 @@ import scipy.linalg
 from puremacro.dsge._ast import BinOp, Call, Const, Node, Param, UnaryOp, Var
 from puremacro.dsge.build import LinearModel, ModelError, SteadyStateError
 from puremacro.dsge.klein import BlanchardKahnError, KleinSolution, klein_solve
+from puremacro.dsge._policy_rule import (
+    InstrumentWithoutEffectError, equation_owner, identify_policy_equations,
+)
+from puremacro.dsge._ramsey_system import (
+    _Constraints, _LinearConstraints, _PlannerProblem, _SymbolicFunctions, repeated_unit_root_threshold,
+)
 from puremacro.dsge._parser import (
     DynareParseError,
     ParsedModelDAG,
@@ -68,6 +76,7 @@ def _solve_lead_lag_system(
     state_idx: Sequence[int],
     *,
     strict: bool,
+    qz_criterium: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, KleinSolution, np.ndarray, np.ndarray]:
     """Solve A_+ E_t y_{t+1} + A_0 y_t + A_- y_{t-1} + B_u u_t = 0 by Klein QZ."""
     n = A_0.shape[0]
@@ -87,7 +96,7 @@ def _solve_lead_lag_system(
     A_klein[n:, :n_s] = np.eye(n_s)
     B_klein[n:, n_s:] = P_s
 
-    sol_full = klein_solve(A_klein, B_klein, n_pre=n_s, C=C_klein, strict=strict)
+    sol_full = klein_solve(A_klein, B_klein, n_pre=n_s, C=C_klein, strict=strict, qz_criterium=qz_criterium)
     F_full = np.asarray(sol_full.F, dtype=float)
     L_full = np.asarray(sol_full.L, dtype=float)
     return A_klein, B_klein, C_klein, sol_full, F_full, L_full
@@ -98,66 +107,8 @@ def _identify_policy_equations(
     instruments: Sequence[str],
     policy_eq: int | str | Sequence[int | str] | None = None,
 ) -> list[int]:
-    """Identify which equation row index/indices correspond to the policy instrument(s)."""
-    tags = getattr(model, "_equation_tags", None)
-    variables = list(model.variables)
-    N = len(variables)
-
-    if policy_eq is not None:
-        if isinstance(policy_eq, (int, str)):
-            policy_eq = [policy_eq]
-        indices = []
-        for eq in policy_eq:
-            if isinstance(eq, int):
-                indices.append(eq)
-            elif isinstance(eq, str):
-                if tags and eq in tags:
-                    indices.append(tags.index(eq))
-                elif eq in variables:
-                    indices.append(variables.index(eq))
-                else:
-                    raise ValueError(f"Unknown policy equation identifier: {eq}")
-            else:
-                raise TypeError(f"Invalid policy equation identifier type: {type(eq)}")
-        return indices
-
-    A_0 = getattr(model, "A_0", None)
-    if A_0 is None:
-        A_0 = getattr(model, "_A_0", None)
-    A_plus = getattr(model, "A_plus", None)
-    if A_plus is None:
-        A_plus = getattr(model, "_A_plus", None)
-
-    chosen: list[int] = []
-    for inst in instruments:
-        if inst not in variables:
-            raise ValueError(f"Instrument '{inst}' not found in model variables: {variables}")
-        inst_col = variables.index(inst)
-        scores = np.zeros(N)
-
-        for r in range(N):
-            if tags and r < len(tags):
-                t = str(tags[r]).lower()
-                if inst.lower() == t:
-                    scores[r] += 25
-                elif inst.lower() in t:
-                    scores[r] += 12
-                if any(k in t for k in ("taylor", "policy", "monetary", "rule", "instrument")):
-                    scores[r] += 10
-
-            if A_0 is not None and abs(A_0[r, inst_col]) > 1e-6:
-                scores[r] += 8
-                if abs(A_0[r, inst_col]) == np.max(np.abs(A_0[r, :])):
-                    scores[r] += 5
-
-            if A_plus is not None and np.all(np.abs(A_plus[r, :]) < 1e-6):
-                scores[r] += 6
-
-        for c in chosen:
-            scores[c] = -1e9
-        best_row = int(np.argmax(scores))
-        chosen.append(best_row)
-    return chosen
+    """Row index of each instrument's policy rule; see :mod:`puremacro.dsge._policy_rule`."""
+    return identify_policy_equations(model, instruments, policy_eq)
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +457,8 @@ def derive_ramsey_focs(
     with respect to y_{k,t} collects f_t, f_{t+1} (where y_{k,t} appears as a
     lag) and f_{t-1} (where it appears as a lead), divided by beta^t:
     dU/dy_{k,t} + lambda_t' df_t/dy_{k,t} + beta^{-1} lambda_{t-1}' df_{t-1}/dy_{k,t}
-    + beta E_t[lambda_{t+1}' df_{t+1}/dy_{k,t}].
+    + beta E_t[lambda_{t+1}' df_{t+1}/dy_{k,t}]. An objective with leads or lags, such
+    as a smoothing term (i - i(-1))^2, adds its own neighbouring periods in the same way.
     """
     M = len(constraints)
     mult_names = [f"{multiplier_prefix}{i}" for i in range(M)]
@@ -521,9 +473,14 @@ def derive_ramsey_focs(
 
     # FOC w.r.t each endogenous variable y_k
     for y_k in variables:
-        # Term 1: dU / dy_k(0)
-        dU_dy = U.diff(y_k, 0)
-        term: Node = dU_dy
+        # Term 1: dU / dy_k(0), plus the periods in which y_k is a lead or a lag of U
+        term: Node = U.diff(y_k, 0)
+        dU_lead = U.diff(y_k, 1)
+        if not _is_zero(dU_lead):
+            term = term + Const(beta_inv) * dU_lead.shift(-1)
+        dU_lag = U.diff(y_k, -1)
+        if not _is_zero(dU_lag):
+            term = term + Const(beta) * dU_lag.shift(1)
 
         for i, f_i in enumerate(constraints):
             # Term 2: lambda_{i, t} * df_i / dy_k(0)
@@ -556,7 +513,7 @@ def derive_ramsey_focs(
 
 @dataclass
 class RamseyResult:
-    """A solved linear-quadratic optimal commitment (Ramsey) policy.
+    """A solved optimal commitment (Ramsey) policy, linear around its own steady state.
 
     The augmented model's law of motion is shared by the Ramsey plan chosen at
     t0 and by the timeless-perspective rule; the two differ only in the initial
@@ -573,13 +530,14 @@ class RamseyResult:
         printed to ten significant digits.
     augmented_model : LinearModel
         The solved augmented saddle-path linear DSGE model containing both endogenous
-        variables and policy multipliers as accessible state-space variables. It is
-        assembled from the linear constraint matrices and the Hessian of the
-        objective, not from ``foc_nodes``.
+        variables and policy multipliers as accessible state-space variables. A
+        nonlinear problem can add auxiliary variables (``AUX_LAG_*``,
+        ``AUX_LEAD_*``, ``AUX_EXO_LAG_*``) for second leads and lags.
     multipliers : list[str]
         Names of the policy Lagrange multipliers (mult_*).
     steady_state : pd.Series
-        Deterministic steady-state vector across all variables and multipliers.
+        Steady state of the planner's first-order conditions: the endogenous
+        variables at the optimal policy and the multipliers.
     policy_solution : KleinSolution or Any
         The underlying Klein QZ solution (G, F, N, L, eigenvalues).
     objective : str or Node, optional
@@ -596,8 +554,7 @@ class RamseyResult:
     foc_nodes : list[Node], optional
         AST nodes of d L / d y_k, one per model variable in model order, for
         display and inspection (e.g. ``node.diff("mult_0", -1)``). They are the
-        symbolic form of the rows the solver assembles numerically, but the
-        solution is not computed from them.
+        symbolic form of the conditions whose linearisation is solved.
     """
 
     focs: list[str]
@@ -854,6 +811,135 @@ class RamseyResult:
         return pd.DataFrame(rows)
 
 
+# Names under which a policy instrument is recognised when instruments= is omitted.
+_INSTRUMENT_NAMES = ("r", "i", "int", "rate", "tau", "g")
+
+
+def _incidence_model(dag: ParsedModelDAG) -> Any:
+    """Zero-one lead-lag matrices of the DAG, all that identifying the policy rule needs."""
+    M, N = len(dag.equations), len(dag.variables)
+    column = {v: j for j, v in enumerate(dag.variables)}
+    shock_column = {e: j for j, e in enumerate(dag.shocks)}
+    dated = {1: np.zeros((M, N)), 0: np.zeros((M, N)), -1: np.zeros((M, N))}
+    B_u = np.zeros((M, len(dag.shocks)))
+    for i, eq in enumerate(dag.equations):
+        for name, lead in eq.variables():
+            if name in column and lead in dated:
+                dated[lead][i, column[name]] = 1.0
+            elif name in shock_column:
+                B_u[i, shock_column[name]] = 1.0
+    return SimpleNamespace(
+        variables=tuple(dag.variables), shocks=tuple(dag.shocks), _dag=dag,
+        _A_plus=dated[1], _A_0=dated[0], _A_minus=dated[-1], _B_u=B_u,
+    )
+
+
+def _detect_instrument(model: Any, objective: Node) -> tuple[str, int] | None:
+    """Instrument and rule row when the caller names neither; None if nothing looks like a rule.
+
+    A variable with a conventional instrument name is taken first, whether or not
+    the objective penalises it. Otherwise exactly one variable outside the
+    objective must be set by an equation without expectations that responds to
+    other variables of the same date; when the model comes from a .mod file, that
+    variable must also be alone on the equation's left-hand side, so that a
+    resource constraint is not taken for a rule. Exogenous processes are not
+    policy rules.
+    """
+    variables = list(model.variables)
+    in_objective = {name for name, _ in objective.variables()}
+    named = [v for v in variables if v.lower() in _INSTRUMENT_NAMES]
+    others = [v for v in variables if v not in in_objective and v not in named]
+    now = np.abs(np.asarray(getattr(model, "_A_0"))) > 1e-12
+    ahead = np.abs(np.asarray(getattr(model, "_A_plus"))) > 1e-12
+    has_source = any(equation_owner(model, r) is not None for r in range(now.shape[0]))
+    failures: list[ValueError] = []
+
+    def rules(names: Sequence[str]) -> list[tuple[str, int]]:
+        scored = []
+        for name in names:
+            try:
+                row = _identify_policy_equations(model, [name])[0]
+            except InstrumentWithoutEffectError:
+                continue  # a variable that is only reported, not the instrument
+            except ValueError as exc:
+                failures.append(exc)
+                continue
+            owner = equation_owner(model, row)
+            reacts_to = int(now[row].sum()) - 1
+            if ahead[row].any() or reacts_to == 0:
+                # Usable only when the .mod file says that this equation sets the variable.
+                if owner != name or reacts_to == 0 and not ahead[row].any():
+                    continue
+                scored.append((0, name, row))
+            elif owner == name or (owner is None and (name in named or not has_source)):
+                scored.append((1, name, row))
+        best = max((s[0] for s in scored), default=0)
+        return [(name, row) for score, name, row in scored if score == best]
+
+    for group in (named, others):
+        found = rules(group)
+        if len(found) > 1:
+            raise ValueError(
+                "ramsey_model() cannot tell which variable is the policy instrument: "
+                f"{[name for name, _ in found]} all qualify. Pass instruments=."
+            )
+        if found:
+            return found[0]
+        if group is named and failures:
+            raise failures[0]
+    return None
+
+
+def _planner_discount(raw: Any, params: Mapping[str, float]) -> float:
+    """Value of ``planner_discount=`` in a .mod file, which can name a parameter."""
+    if isinstance(raw, str):
+        if raw not in params:
+            raise ModelError(
+                f"planner_discount={raw} in the .mod file is not a parameter of the model: {sorted(params)}."
+            )
+        raw = params[raw]
+    return float(raw)
+
+
+def _is_affine(model: Any, variables: Sequence[str], shocks: Sequence[str], params: Mapping[str, float]) -> bool:
+    """Whether the residual functions behind a LinearModel are linear in all variables.
+
+    A model assembled directly from matrices has no residual functions and is linear.
+    """
+    declared = getattr(model, "_is_linear", None)
+    if declared:
+        return True
+    equations = getattr(model, "_dynare_equations", None)
+    if equations is None:
+        return True
+    from puremacro.dsge.build import _Vec
+
+    names, values = list(params), [float(v) for v in params.values()]
+    center = np.array([float(model.steady_state[v]) for v in variables])
+    n, n_u = len(variables), len(shocks)
+
+    def residual(x: np.ndarray) -> np.ndarray:
+        blocks = [_Vec(list(variables), center + x[k * n:(k + 1) * n], what="variable") for k in range(3)]
+        with np.errstate(all="ignore"):
+            return np.asarray(
+                equations(*blocks, _Vec(list(shocks), x[3 * n:], what="shock"), _Vec(names, values, what="parameter")),
+                dtype=float,
+            )
+
+    try:
+        rng = np.random.default_rng(0)
+        base = residual(np.zeros(3 * n + n_u))
+        for size in (1e-2, 0.3):
+            x, z = size * rng.normal(size=(2, 3 * n + n_u))
+            fx, fz, fxz = residual(x) - base, residual(z) - base, residual(x + z) - base
+            scale = np.max(np.abs(np.concatenate([fx, fz, fxz])), initial=1e-300)
+            if not np.max(np.abs(fxz - fx - fz)) <= 1e-9 * scale:
+                return False
+    except Exception:
+        return False
+    return True
+
+
 def ramsey_model(
     model_or_dag: Any,
     objective: str | Node,
@@ -863,43 +949,46 @@ def ramsey_model(
     strict: bool = False,
     multiplier_prefix: str = "mult_",
     timeless: bool | None = None,
+    policy_eq: int | str | Sequence[int | str] | None = None,
+    guess: Mapping[str, float] | None = None,
 ) -> RamseyResult:
-    """Solve the planner's linear-quadratic optimal commitment (Ramsey) problem.
+    """Solve the planner's optimal commitment (Ramsey) problem to first order.
 
     Forms the planner's Lagrangian
-        L = E_0 sum_{t=0}^infty beta^t [ U(y_t) + lambda_t^T f(y_{t+1}, y_t, y_{t-1}, u_t) ]
-    and returns its first-order conditions twice: symbolically, for display
-    (``focs`` and ``foc_nodes``, see :func:`derive_ramsey_focs`), and
-    numerically, as the augmented (N + M)-dimensional system in (y_t, lambda_t)
-    that is actually solved by Klein (2000) QZ:
-
-        [constraints]  A_+ E_t y_{t+1} + A_0 y_t + A_- y_{t-1} + B_u u_t = 0
-        [planner FOCs] W y_t + A_0' lambda_t + beta^{-1} A_+' lambda_{t-1}
-                       + beta A_-' E_t lambda_{t+1} = 0
+        L = E_0 sum_{t=0}^infty beta^t [ U(y_t) + lambda_t^T f(y_{t+1}, y_t, y_{t-1}, u_t) ],
+    solves its first-order conditions for the steady state (y, lambda), and
+    solves their linearisation there by Klein (2000) QZ. This is what Dynare's
+    ``ramsey_model`` followed by ``stoch_simul(order=1)`` computes. The
+    conditions are also returned in symbolic form for display (``focs`` and
+    ``foc_nodes``, see :func:`derive_ramsey_focs`).
 
     How the system is built:
 
-    * The constraint matrices A_+, A_0, A_-, B_u are the model's linear
-      matrices with the instrument's policy-rule row removed (a LinearModel),
-      or the derivatives of each DAG equation evaluated at the steady state
-      (a ParsedModelDAG or .mod text). Constraints are therefore always
-      linearised at the model's steady state.
-    * W is the Hessian of the objective evaluated at the steady state, and the
-      steady-state multipliers are set to zero. This is the exact solution when
-      the objective is a quadratic loss centred on the steady state (e.g.
-      ``"pi^2 + 0.25*x^2"`` around a zero-inflation steady state). For a
-      general nonlinear welfare objective with non-zero steady-state
-      multipliers it is only a linear-quadratic approximation, without the
-      second-order correction terms of a full Ramsey linearisation.
-    * ``foc_nodes`` and ``focs`` are not used to build or solve the system;
-      they are for display. They are the symbolic form of the same rows (their
-      derivatives at the steady state equal the assembled FOC rows), so the
-      solution coincides with :func:`puremacro.dsge.policy.lq_commitment` on
-      the same model: the two routes share the matrices and the QZ solver and
-      differ only in how the objective is read. Here W is the Hessian of
-      ``objective``; there it is the weights, with a 1/2 in front of the loss.
-      For ``objective = sum_i w_i y_i^2`` the Hessian is 2 x weights, which
-      doubles the multipliers and leaves the allocation unchanged.
+    * The constraints f are the model's equations without the policy rule of
+      each instrument. For .mod text, a ParsedModelDAG or a LinearModel loaded
+      from a nonlinear .mod file they are the equations themselves, so their
+      curvature, weighted by the steady-state multipliers, enters the
+      linearised conditions.
+    * A LinearModel built from Python functions carries only its linearised
+      constraints. That is exact when the model is linear, and also when the
+      objective is stationary at the model's steady state, because the
+      multipliers are then zero (a quadratic loss such as
+      ``"pi^2 + 0.25*x^2"`` around zero inflation). Otherwise a ``ValueError``
+      asks for the .mod text.
+    * The steady state is that of the optimal policy, which generally differs
+      from the steady state of the model with its policy rule. It is searched
+      from the model's own steady state, ``steady_state_model``, ``initval`` or
+      ``guess``; a ``SteadyStateError`` is raised when it is not found.
+    * The objective may contain one lead and one lag of the variables, as in the
+      smoothing term ``0.5*(i - i(-1))^2``. Whether it is a loss or a utility
+      does not matter: both have the same first-order conditions. The
+      second-order conditions are not checked.
+
+    On a linear model with a quadratic loss this is the problem that
+    :func:`puremacro.dsge.policy.lq_commitment` solves from a dictionary of
+    weights, which puts a factor 1/2 in front of the loss. For
+    ``objective = sum_i w_i y_i^2`` the multipliers are therefore twice as large
+    here and the allocation is the same.
 
     Ramsey versus timeless perspective. The returned law of motion is the same
     for both; they differ only in the initial multiplier lambda_{-1}. The
@@ -915,14 +1004,22 @@ def ramsey_model(
     Parameters
     ----------
     model_or_dag : LinearModel, ParsedModelDAG, or str
-        The baseline DSGE model, expression DAG, or .mod text/filepath.
+        The baseline DSGE model, expression DAG, or .mod text/filepath. It can
+        contain the policy rule, which is then replaced, or omit it.
     objective : str or Node
         Social planner's utility / loss objective function (e.g. "y^2 + 1.5 * pi^2").
     planner_discount : float, default 0.99
         Policymaker discount factor beta in (0, 1).
     instruments : Sequence[str] or str, optional
-        Names of the policy instrument(s) whose original private policy rule(s)
-        are removed from the constraint set. If None, automatically detected.
+        Names of the policy instrument(s) whose policy rule(s) are removed from
+        the constraint set. If None and the model has as many equations as
+        variables, a variable called r, i, int, rate, tau or g is assumed to be
+        the instrument when its equation responds to other variables; failing
+        that, the only variable outside the objective that an equation without
+        expectations sets. ``result.instruments`` shows the choice. Pass
+        ``instruments=`` when such a name means something else: a return defined
+        as ``r = (1 - tk)*mpk`` would be taken for the instrument and its
+        definition dropped.
     strict : bool, default False
         If True, raises BlanchardKahnError on saddle-path determinacy failures.
     multiplier_prefix : str, default "mult_"
@@ -932,6 +1029,14 @@ def ramsey_model(
         emits a FutureWarning. The solved law of motion is common to the Ramsey
         plan and the timeless-perspective rule (see above), and impulse
         responses start from the steady state, where they coincide.
+    policy_eq : int, str, or sequence, optional
+        The policy rule equation(s) to replace, by 0-based row number or by the
+        ``[name='...']`` tag in the .mod file; see
+        :func:`puremacro.dsge.policy.lq_commitment`. Needed only when the rule
+        cannot be identified, which raises a ``ValueError`` listing the candidates.
+    guess : Mapping[str, float], optional
+        Starting values for the steady state at the optimal policy. Variables
+        left out start from the model's steady state or ``initval``.
 
     Returns
     -------
@@ -965,9 +1070,9 @@ def ramsey_model(
     linear_model: LinearModel | None = None
 
     if isinstance(model_or_dag, str):
-        p = Path(model_or_dag)
-        text = p.read_text(encoding="utf-8") if p.exists() and p.is_file() else model_or_dag
-        dag = parse_mod_to_dag(text)
+        # os.path.isfile is False, where Path.exists raises, for a text longer than a file name can be.
+        is_path = os.path.isfile(model_or_dag)
+        dag = parse_mod_to_dag(Path(model_or_dag).read_text(encoding="utf-8") if is_path else model_or_dag)
     elif isinstance(model_or_dag, ParsedModelDAG):
         dag = model_or_dag
     elif isinstance(model_or_dag, LinearModel):
@@ -981,41 +1086,50 @@ def ramsey_model(
         )
 
     # 2. Extract model variables, shocks, params, steady states
+    matrices: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
     if linear_model is not None:
         variables = list(linear_model.variables)
         shocks = list(linear_model.shocks)
-        params = dict(getattr(linear_model, "_params", {}) or {})
-        steady_state_dict = {
-            v: float(linear_model.steady_state[v])
-            for v in variables
-            if v in linear_model.steady_state.index
-        }
-        A_plus = getattr(linear_model, "A_plus", None)
-        if A_plus is None:
-            A_plus = getattr(linear_model, "_A_plus", None)
-        A_0 = getattr(linear_model, "A_0", None)
-        if A_0 is None:
-            A_0 = getattr(linear_model, "_A_0", None)
-        A_minus = getattr(linear_model, "A_minus", None)
-        if A_minus is None:
-            A_minus = getattr(linear_model, "_A_minus", None)
-        B_u = getattr(linear_model, "B_u", None)
-        if B_u is None:
-            B_u = getattr(linear_model, "_B_u", None)
+        params = dict(getattr(linear_model, "_params", None) or {})
+        start = {v: float(linear_model.steady_state.get(v, 0.0)) for v in variables}
         sigma_u = getattr(linear_model, "_shock_cov", None)
+        blocks: list[np.ndarray] = []
+        for name in ("A_plus", "A_0", "A_minus", "B_u"):
+            block = getattr(linear_model, name, None)
+            block = block if block is not None else getattr(linear_model, f"_{name}", None)
+            if block is not None:
+                blocks.append(np.asarray(block, dtype=float))
+        if len(blocks) < 4:
+            raise ValueError(
+                "ramsey_model requires model to carry lead-lag companion matrices "
+                "(A_plus, A_0, A_minus, B_u), typically from build_dynare() or load_mod()."
+            )
+        matrices = (blocks[0], blocks[1], blocks[2], blocks[3])
+        own_dag = getattr(linear_model, "_dag", None)
+        if (
+            own_dag is not None
+            and list(own_dag.variables) == variables
+            and len(own_dag.equations) == matrices[1].shape[0]
+            and not _is_affine(linear_model, variables, shocks, params)
+        ):
+            # A nonlinear model file: its equations, not their linearisation at the
+            # steady state of the replaced rule, are the planner's constraints.
+            dag = own_dag
+            params = {**dag.parameter_values, **params}
     else:
         assert dag is not None
         variables = list(dag.variables)
         shocks = list(dag.shocks)
         params = dict(dag.parameter_values)
-        steady_state_dict = {v: 0.0 for v in variables}
-        if dag.steady_state:
-            steady_state_dict.update(dag.steady_state)
+        start = {v: 0.0 for v in variables}
+        start.update({v: float(x) for v, x in (dag.guess or {}).items() if v in start})
+        start.update({v: float(x) for v, x in (dag.steady_state or {}).items() if v in start})
         sigma_u = dag.shock_cov
-        A_plus = None
-        A_0 = None
-        A_minus = None
-        B_u = None
+    if guess is not None:
+        unknown_guess = [v for v in guess if v not in start]
+        if unknown_guess:
+            raise ValueError(f"guess names {unknown_guess}, which are not model variables: {variables}")
+        start.update({v: float(x) for v, x in guess.items()})
 
     N = len(variables)
     n_u = len(shocks)
@@ -1024,127 +1138,83 @@ def ramsey_model(
 
     # 3. Parse planner objective function into AST Node
     if isinstance(objective, str):
-        toks = Tokenizer(objective.strip() + ";").tokenize()
-        parser = Parser(toks, objective.strip() + ";")
+        text = objective.strip().rstrip(";").replace("**", "^") + ";"
+        parser = Parser(Tokenizer(text).tokenize(), text)
         parser.variables = list(variables)
         parser.parameters = list(params.keys())
         U = parser.parse_expression()
+        parser._expect("SEMI")
     elif isinstance(objective, Node):
         U = objective
     else:
         raise TypeError(f"objective must be str or Node, got {type(objective)}")
+    unknown = sorted({v for v, _ in U.variables() if v not in variables} | (U.parameters() - set(params)))
+    if unknown:
+        raise ValueError(
+            f"the objective uses {unknown}, which is neither a variable nor a parameter of the model. "
+            f"Variables: {variables}; parameters: {sorted(params)}."
+        )
 
-    # 4. Identify private sector constraints and policy instrument
-    # If companion matrices exist:
-    if A_0 is not None and A_plus is not None and A_minus is not None and B_u is not None:
-        n_eqs = A_0.shape[0]
-        # Identify policy instruments if equations match total variables
-        if instruments is not None:
-            if isinstance(instruments, str):
-                inst_list = [instruments]
-            else:
-                inst_list = list(instruments)
-            pol_eq_indices = _identify_policy_equations(
-                linear_model or LinearModel(
-                    variables=tuple(variables),
-                    states=(),
-                    controls=(),
-                    shocks=tuple(shocks),
-                    steady_state=pd.Series(steady_state_dict),
-                    units={v: "level" for v in variables},
-                    solution=KleinSolution(np.eye(1), np.eye(1), np.eye(1), np.eye(1), (1, 1), np.array([])),
-                    A=np.eye(1), B=np.eye(1), C=np.eye(1), method="complex", residual_norm=0.0,
-                    _A_0=A_0, _A_plus=A_plus, _A_minus=A_minus, _B_u=B_u,
-                ),
-                inst_list,
-            )
-            priv_eq_indices = [r for r in range(n_eqs) if r not in pol_eq_indices]
-        elif n_eqs == N:
-            # Automatic policy equation detection
-            # Check variables that do NOT appear in the objective
-            obj_vars = {v for (v, _) in U.variables()}
-            non_obj_vars = [v for v in variables if v not in obj_vars]
-
-            # Look for standard policy instrument names first
-            pref_inst = [v for v in non_obj_vars if v.lower() in ("r", "i", "int", "rate", "tau", "g")]
-            candidates = pref_inst if pref_inst else non_obj_vars
-
-            best_cand = None
-            best_cand_eq = None
-            best_score = -1e9
-
-            mod_for_id = linear_model or LinearModel(
-                variables=tuple(variables),
-                states=(),
-                controls=(),
-                shocks=tuple(shocks),
-                steady_state=pd.Series(steady_state_dict),
-                units={v: "level" for v in variables},
-                solution=KleinSolution(np.eye(1), np.eye(1), np.eye(1), np.eye(1), (1, 1), np.array([])),
-                A=np.eye(1), B=np.eye(1), C=np.eye(1), method="complex", residual_norm=0.0,
-                _A_0=A_0, _A_plus=A_plus, _A_minus=A_minus, _B_u=B_u,
-            )
-
-            for cand in candidates:
-                eqs = _identify_policy_equations(mod_for_id, [cand])
-                if eqs:
-                    eq_idx = eqs[0]
-                    score = 0
-                    if np.all(np.abs(A_plus[eq_idx, :]) < 1e-6):
-                        score += 50
-                    c_idx = variables.index(cand)
-                    other_endog = [j for j in range(N) if j != c_idx and abs(A_0[eq_idx, j]) > 1e-4]
-                    score += len(other_endog) * 10
-                    if score > best_score:
-                        best_score = score
-                        best_cand = cand
-                        best_cand_eq = eq_idx
-
-            if best_cand is not None and best_cand_eq is not None:
-                inst_list = [best_cand]
-                priv_eq_indices = [r for r in range(n_eqs) if r != best_cand_eq]
-            else:
-                inst_list = []
-                priv_eq_indices = list(range(n_eqs))
-        else:
-            inst_list = []
-            priv_eq_indices = list(range(n_eqs))
-
-        A_plus_priv = A_plus[priv_eq_indices, :]
-        A_0_priv = A_0[priv_eq_indices, :]
-        A_minus_priv = A_minus[priv_eq_indices, :]
-        B_u_priv = B_u[priv_eq_indices, :]
-        M = len(priv_eq_indices)
-
-        # Convert private constraints into AST Nodes for symbolic FOC derivation
-        constraint_nodes: list[Node] = []
-        for r in priv_eq_indices:
-            constraint_nodes.append(
-                _row_to_ast_node(A_plus, A_0, A_minus, B_u, variables, shocks, r)
-            )
-
+    # 4. Private sector constraints: every equation except the instruments' policy rules
+    inst_list = [instruments] if isinstance(instruments, str) else list(instruments or [])
+    missing = [v for v in inst_list if v not in variables]
+    if missing:
+        raise ValueError(f"instruments {missing} not found in model variables: {variables}")
+    if dag is not None:
+        n_eqs = len(dag.equations)
     else:
-        assert dag is not None
-        inst_list = []
-        priv_eq_indices = list(range(len(dag.equations)))
-        constraint_nodes = [eq for eq in dag.equations]
-        M = len(constraint_nodes)
+        assert matrices is not None
+        n_eqs = matrices[1].shape[0]
+    if n_eqs > N:
+        raise ValueError(f"the model has {n_eqs} equations for {N} variables, so there is nothing to optimise over.")
+    pol_eq_indices: list[int] = []
+    assumption = ""
+    if n_eqs == N:
+        for_rule = _incidence_model(dag) if dag is not None else linear_model
+        if inst_list or policy_eq is not None:
+            pol_eq_indices = _identify_policy_equations(for_rule, inst_list, policy_eq)
+        else:
+            detected = _detect_instrument(for_rule, U)
+            if detected is not None:
+                inst_list, pol_eq_indices = [detected[0]], [detected[1]]
+                assumption = (
+                    f" '{detected[0]}' was taken as the policy instrument because of its name or its equation "
+                    f"(row {detected[1]}), which the planner replaces; pass instruments= if it is not."
+                )
+            elif linear_model is not None:
+                raise ValueError(
+                    "ramsey_model() found no policy instrument. The model has as many equations as variables, "
+                    "so one of them has to be the policy rule that the planner replaces: pass instruments= "
+                    "(and policy_eq= if the rule cannot be identified)."
+                )
+            else:
+                warnings.warn(
+                    "ramsey_model(): the model has as many equations as variables and no policy instrument "
+                    "was found, so no equation is replaced and the planner has nothing to choose: the "
+                    "allocation is the model's own equilibrium and only the multipliers are new. Pass "
+                    "instruments= to replace a policy rule.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+    elif policy_eq is not None:
+        raise ValueError(
+            f"policy_eq={policy_eq!r} was given, but the model has {n_eqs} equations for {N} variables, "
+            "so it has no policy rule to replace."
+        )
+    priv_eq_indices = [r for r in range(n_eqs) if r not in pol_eq_indices]
+    M = len(priv_eq_indices)
 
-        # Build companion matrices by symbolic differentiation at steady state
-        A_plus_priv = np.zeros((M, N))
-        A_0_priv = np.zeros((M, N))
-        A_minus_priv = np.zeros((M, N))
-        B_u_priv = np.zeros((M, n_u))
-
-        # Shocks are zero at the steady state (they may appear inside nonlinear terms).
-        ss_point = {**{shk: 0.0 for shk in shocks}, **steady_state_dict}
-        for i, eq in enumerate(constraint_nodes):
-            for j, v in enumerate(variables):
-                A_plus_priv[i, j] = eq.diff(v, 1).eval(ss_point, params)
-                A_0_priv[i, j] = eq.diff(v, 0).eval(ss_point, params)
-                A_minus_priv[i, j] = eq.diff(v, -1).eval(ss_point, params)
-            for s, shk in enumerate(shocks):
-                B_u_priv[i, s] = eq.diff(shk, 0).eval(ss_point, params)
+    constraints: _Constraints
+    if dag is not None:
+        constraint_nodes: list[Node] = [dag.equations[r] for r in priv_eq_indices]
+        constraints = _SymbolicFunctions(constraint_nodes, variables, shocks, params)
+    else:
+        assert matrices is not None and linear_model is not None
+        constraint_nodes = [_row_to_ast_node(*matrices, variables, shocks, r) for r in priv_eq_indices]
+        center = np.array([float(linear_model.steady_state.get(v, 0.0)) for v in variables])
+        A_p, A_c, A_m, B_s = (block[priv_eq_indices, :] for block in matrices)
+        constraints = _LinearConstraints(A_plus=A_p, A_0=A_c, A_minus=A_m, B_u=B_s, center=center)
+    problem = _PlannerProblem(_SymbolicFunctions([U], variables, shocks, params), constraints, beta)
 
     # 5. Symbolic derivation of FOCs over Expression DAG
     foc_nodes, foc_strings, mult_names = derive_ramsey_focs(
@@ -1155,36 +1225,87 @@ def ramsey_model(
         beta=beta,
     )
 
-    # 6. Evaluate Objective Hessian W = d^2 U / (d y_i d y_j) at steady state
-    W = np.zeros((N, N))
-    ss_point_obj = {**{shk: 0.0 for shk in shocks}, **steady_state_dict}
-    for i, v1 in enumerate(variables):
-        dU_dv1 = U.diff(v1, 0)
-        for j, v2 in enumerate(variables):
-            W[i, j] = dU_dv1.diff(v2, 0).eval(ss_point_obj, params)
+    # 6. Ramsey steady state: f(y) = 0 and g(y) + J(y)' lambda = 0
+    y_start = np.array([start[v] for v in variables])
+    if (
+        dag is None
+        and np.any(np.abs(problem.gradient_at(y_start)) > 1e-10)
+        and not _is_affine(linear_model, variables, shocks, params)
+    ):
+        raise ValueError(
+            "ramsey_model() cannot solve this problem from a LinearModel built with Python functions: the "
+            "objective is not stationary at the model's steady state, so the multipliers are not zero there "
+            "and the curvature of the constraints matters, but only their linearisation is available. Pass "
+            "the model as .mod text (or load it with load_mod()), whose equations can be differentiated."
+        )
+    solved = None
+    for fill in (None, 1.0, 0.1):
+        # Zero is the usual default guess and often outside the domain (log, powers).
+        trial = y_start if fill is None else np.where(y_start == 0.0, fill, y_start)
+        solved = problem.steady_state(trial)
+        if solved is not None:
+            break
+    if solved is None:
+        raise SteadyStateError(
+            "ramsey_model(): the steady state of the planner's first-order conditions was not found from "
+            f"{ {v: round(float(x), 6) for v, x in zip(variables, y_start)} }. Give a starting point with "
+            "guess={...}, an initval block or a steady_state_model block (values at the optimal policy)."
+        )
+    y_ss, lam_ss = solved
+    linear = problem.linearise(y_ss, lam_ss)
 
-    # 7. Assemble the augmented (N + M)-dimensional companion matrices
+    # 7. Assemble the augmented companion matrices
     # cal_A_+ E_t X_{t+1} + cal_A_0 X_t + cal_A_- X_{t-1} + cal_B_u u_t = 0
-    # X_t = [y_t; lambda_t]
+    # X_t = [y_t; lambda_t; auxiliary variables]
     # Block 1 (M constraints): A_+ E_t y_{t+1} + A_0 y_t + A_- y_{t-1} + B_u u_t = 0
-    # Block 2 (N FOCs): W y_t + A_0^T lambda_t + beta^{-1} A_+^T lambda_{t-1} + beta A_-^T E_t lambda_{t+1} = 0
-    total_vars = N + M
+    # Block 2 (N FOCs): sum_s Q_s y_{t+s} + A_0^T lambda_t + beta^{-1} A_+^T lambda_{t-1}
+    #                   + beta A_-^T E_t lambda_{t+1} + shocks = 0
+    # Q_{-2}, Q_{+2} and the lagged shock are zero unless the constraints are
+    # nonlinear; auxiliary variables carry them when they are not.
+    lag2 = [j for j in range(N) if np.any(linear.Q[-2][:, j])]
+    lead2 = [j for j in range(N) if np.any(linear.Q[2][:, j])]
+    lag_shock = [s for s in range(n_u) if np.any(linear.Q_shock_lag[:, s])]
+    aux_names = (
+        [f"AUX_LAG_{variables[j]}" for j in lag2]
+        + [f"AUX_LEAD_{variables[j]}" for j in lead2]
+        + [f"AUX_EXO_LAG_{shocks[s]}" for s in lag_shock]
+    )
+    total_vars = N + M + len(aux_names)
     cal_A_plus = np.zeros((total_vars, total_vars))
     cal_A_0 = np.zeros((total_vars, total_vars))
     cal_A_minus = np.zeros((total_vars, total_vars))
     cal_B_u = np.zeros((total_vars, n_u))
 
     # Constraints block (rows 0 to M-1)
-    cal_A_plus[:M, :N] = A_plus_priv
-    cal_A_0[:M, :N] = A_0_priv
-    cal_A_minus[:M, :N] = A_minus_priv
-    cal_B_u[:M, :] = B_u_priv
+    cal_A_plus[:M, :N] = linear.A_plus
+    cal_A_0[:M, :N] = linear.A_0
+    cal_A_minus[:M, :N] = linear.A_minus
+    cal_B_u[:M, :] = linear.B_u
 
-    # Planner FOCs block (rows M to total_vars-1)
-    cal_A_plus[M:, N:] = beta * A_minus_priv.T
-    cal_A_0[M:, :N] = W
-    cal_A_0[M:, N:] = A_0_priv.T
-    cal_A_minus[M:, N:] = (1.0 / beta) * A_plus_priv.T
+    # Planner FOCs block (rows M to M+N-1)
+    foc = slice(M, M + N)
+    cal_A_plus[foc, :N] = linear.Q[1]
+    cal_A_0[foc, :N] = linear.Q[0]
+    cal_A_minus[foc, :N] = linear.Q[-1]
+    cal_B_u[foc, :] = linear.Q_shock_now
+    cal_A_plus[foc, N:N + M] = beta * linear.A_minus.T
+    cal_A_0[foc, N:N + M] = linear.A_0.T
+    cal_A_minus[foc, N:N + M] = (1.0 / beta) * linear.A_plus.T
+
+    # Auxiliary block: y(-1), y(+1) and u, whose own lag or lead completes two periods
+    col = N + M
+    for j in lag2:
+        cal_A_0[col, col], cal_A_minus[col, j] = 1.0, -1.0
+        cal_A_minus[foc, col] = linear.Q[-2][:, j]
+        col += 1
+    for j in lead2:
+        cal_A_0[col, col], cal_A_plus[col, j] = 1.0, -1.0
+        cal_A_plus[foc, col] = linear.Q[2][:, j]
+        col += 1
+    for s in lag_shock:
+        cal_A_0[col, col], cal_B_u[col, s] = 1.0, -1.0
+        cal_A_minus[foc, col] = linear.Q_shock_lag[:, s]
+        col += 1
 
     # Identify state variables (variables entering with a lag in cal_A_minus)
     state_idx = [
@@ -1194,19 +1315,28 @@ def ramsey_model(
     if len(state_idx) == 0:
         state_idx = list(range(N, total_vars))
 
-    aug_variables = variables + mult_names
+    aug_variables = variables + mult_names + aux_names
     state_names = [aug_variables[j] for j in state_idx]
     ctrl_names = [aug_variables[j] for j in range(total_vars) if j not in state_idx]
 
     # 8. Solve lead-lag system via Klein QZ
-    A_k, B_k, C_k, sol_full, F_full, L_full = _solve_lead_lag_system(
-        cal_A_plus,
-        cal_A_0,
-        cal_A_minus,
-        cal_B_u,
-        state_idx,
-        strict=strict,
-    )
+    system = (cal_A_plus, cal_A_0, cal_A_minus, cal_B_u, state_idx)
+    A_k, B_k, C_k, sol_full, F_full, L_full = _solve_lead_lag_system(*system, strict=False)
+    threshold = repeated_unit_root_threshold(sol_full)
+    if threshold is not None:
+        A_k, B_k, C_k, sol_full, F_full, L_full = _solve_lead_lag_system(
+            *system, strict=False, qz_criterium=threshold
+        )
+    if strict and tuple(sol_full.eu) != (1, 1):
+        _solve_lead_lag_system(*system, strict=True, qz_criterium=threshold)  # raises BlanchardKahnError
+    if tuple(sol_full.eu) != (1, 1):
+        warnings.warn(
+            f"ramsey_model(): the planner's first-order conditions have no unique stable solution "
+            f"(eu = {tuple(sol_full.eu)}), so the returned decision rules are not an equilibrium.{assumption} Pass "
+            "strict=True to raise instead.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     ctrl_idx = [j for j in range(total_vars) if j not in state_idx]
     G = F_full[state_idx, :]
@@ -1216,9 +1346,8 @@ def ramsey_model(
 
     # Policy reaction rules if instruments identified
     if inst_list:
-        inst_indices = [variables.index(inst) for inst in inst_list if inst in variables]
         df_policy_rules = pd.DataFrame(
-            F_full[inst_indices, :],
+            F_full[[variables.index(inst) for inst in inst_list], :],
             index=inst_list,
             columns=state_names,
         )
@@ -1226,10 +1355,10 @@ def ramsey_model(
         df_policy_rules = None
 
     # Augmented steady state
-    ss_dict_full = {v: steady_state_dict.get(v, 0.0) for v in variables}
-    for m in mult_names:
-        ss_dict_full[m] = 0.0
-    ss_series = pd.Series(ss_dict_full)[aug_variables]
+    ss_values = np.concatenate([
+        y_ss, lam_ss, y_ss[lag2], y_ss[lead2], np.zeros(len(lag_shock))
+    ])
+    ss_series = pd.Series(ss_values, index=aug_variables)
 
     sol_comm = KleinSolution(
         G=G,

@@ -26,6 +26,7 @@ Sauer, S. (2010). Discretion rather than rules? When is discretionary
 from __future__ import annotations
 
 import dataclasses
+import re
 import warnings
 from typing import Any, Callable, Mapping, Sequence
 
@@ -37,6 +38,8 @@ import scipy.optimize
 from puremacro.dsge.klein import BlanchardKahnError, KleinSolution, klein_solve
 from puremacro.dsge.dynare import _solve_lead_lag_system
 from puremacro.dsge._moments import first_order_moments
+from puremacro.dsge._policy_rule import identify_policy_equations
+from puremacro.dsge._ramsey_system import REPEATED_UNIT_ROOT_SPREAD, repeated_unit_root_threshold
 from puremacro.dsge._results import OSRResult, PolicyResult, DiscretionaryPolicyResult
 from puremacro.dsge.build import LinearModel, ModelError
 
@@ -97,8 +100,89 @@ def _solve_with_params(model: LinearModel, new_params: dict[str, float]) -> Line
 
 
 # ==============================================================================
+# Helper: Second moments when part of the model has a unit root
+# ==============================================================================
+
+# Roots at least this close to the unit circle are treated as non-stationary when
+# the stationary part of a model is separated from the rest (the threshold that
+# LinearModel.theoretical_moments() applies to the whole model).
+_NONSTATIONARY_ROOT = 1.0 - 1e-7
+
+def _split_stationary(G: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Separate x_{t+1} = G x_t + v_t into a stationary part a and the rest b, x = Z_1 a + U b.
+
+    Returns (T_11, Z_1, U, to_a, to_b): a = to_a x follows a_{t+1} = T_11 a_t + to_a v_t,
+    b = to_b x carries the roots on or outside the unit circle, and U spans their
+    invariant subspace, so that whatever does not load on U is stationary.
+    """
+    moduli = np.abs(np.linalg.eigvals(G))
+    repeated = np.count_nonzero(np.abs(moduli - 1.0) < REPEATED_UNIT_ROOT_SPREAD) > 1
+    limit = 1.0 - REPEATED_UNIT_ROOT_SPREAD if repeated else _NONSTATIONARY_ROOT
+    T, Z, k = scipy.linalg.schur(G, output="real", sort=lambda re, im: np.hypot(re, im) < limit)
+    Y = scipy.linalg.solve_sylvester(T[:k, :k], -T[k:, k:], -T[:k, k:]) if k else np.zeros((0, G.shape[0]))
+    to_b = Z[:, k:].T
+    return T[:k, :k], Z[:, :k], Z[:, :k] @ Y + Z[:, k:], Z[:, :k].T - Y @ to_b, to_b
+
+
+def _loads_on(M: np.ndarray, U: np.ndarray) -> np.ndarray:
+    """Rows of M that depend on the directions in the columns of U."""
+    if U.shape[1] == 0:
+        return np.zeros(M.shape[0], dtype=bool)
+    loading = np.max(np.abs(M @ (U / np.linalg.norm(U, axis=0))), axis=1)
+    return loading > 1e-9 * np.maximum(1.0, np.max(np.abs(M), axis=1, initial=0.0))
+
+
+def _stationary_covariance(
+    G: np.ndarray, N: np.ndarray, M_x: np.ndarray, M_u: np.ndarray, sigma_u: np.ndarray
+) -> np.ndarray:
+    """Covariance of v_t = M_x x_t + M_u u_t with x_{t+1} = G x_t + N u_t, NaN where it does not exist.
+
+    With every root of G inside the unit circle this is the usual Lyapunov
+    solution. Otherwise only the stationary part of x is used: elements of v that
+    do not load on the rest (inflation, say, in a model that also tracks the price
+    level) have an ordinary variance.
+    """
+    G, N = np.asarray(G, dtype=float), np.asarray(N, dtype=float)
+    M_x, M_u = np.asarray(M_x, dtype=float), np.asarray(M_u, dtype=float)
+    sigma_u = np.asarray(sigma_u, dtype=float)
+    if _spectral_radius(G) < _NONSTATIONARY_ROOT:
+        return first_order_moments(G, N, M_x, M_u, sigma_u, 0)[1]
+
+    T_11, Z_1, U, to_a, to_b = _split_stationary(G)
+    cov = first_order_moments(T_11, to_a @ N, M_x @ Z_1, M_u, sigma_u, 0)[1]
+    if np.any(np.abs(to_b @ N @ sigma_u) > 1e-12 * max(1.0, float(np.max(np.abs(N), initial=0.0)))):
+        loads = _loads_on(M_x, U)
+        cov[loads, :] = np.nan
+        cov[:, loads] = np.nan
+    return cov
+
+
+def _model_variances(model: LinearModel) -> dict[str, float]:
+    """Unconditional variance of each variable, NaN for those that follow a unit root."""
+    M_x, M_u = model._reported_loadings()
+    cov = _stationary_covariance(model.solution.G, model.solution.N, M_x, M_u, model._shock_covariance(None))
+    return dict(zip([*model.states, *model.controls], (float(v) for v in np.diag(cov))))
+
+
+# ==============================================================================
 # 1. Optimal Simple Rules (OSR)
 # ==============================================================================
+
+def _target_variances(model: LinearModel, targets: Sequence[str]) -> dict[str, float]:
+    try:
+        cov = model.theoretical_moments().covariance
+    except ValueError:
+        # Some variable has a unit root; the targets may still be stationary.
+        if _spectral_radius(model.solution.G) < _NONSTATIONARY_ROOT:
+            raise
+        variances = _model_variances(model)
+        return {v: variances[v] for v in targets}
+    return {v: float(cov.loc[v, v]) for v in targets}
+
+
+def _format_params(params: Mapping[str, float]) -> str:
+    return ", ".join(f"{k} = {v:.6g}" for k, v in params.items())
+
 
 def osr(
     model: LinearModel,
@@ -198,7 +282,10 @@ def osr(
     OSRResult
         Frozen dataclass containing optimal coefficients, initial and optimal loss,
         variance breakdown table, and standard presentation methods.
-        ``converged`` is the optimizer's own success flag.
+        ``converged`` is the optimizer's own success flag, except that it is
+        False when the loss has no finite minimiser (see Warns). When a search
+        runs out of iterations it is False and ``message`` is the optimizer's
+        own; raise ``maxiter``.
 
     Warns
     -----
@@ -206,7 +293,9 @@ def osr(
         When the baseline loss at the initial coefficients cannot be computed
         (``loss_initial`` is NaN), or when re-solving the model at the returned
         coefficients fails or gives an indeterminate rule (``loss_opt`` is NaN
-        and ``optimal_model`` is None). The optimizer's own objective value is
+        and ``optimal_model`` is None), or when the loss does not rise however far
+        the coefficients move from their initial values, so that the best rule is
+        a limit and no finite coefficients attain it. The optimizer's own objective value is
         never reported as the loss, because it may be the penalty. The
         ``variance_reduction_pct`` column is NaN wherever a variance is missing
         or the initial variance is zero.
@@ -230,17 +319,18 @@ def osr(
     if missing_params:
         raise ValueError(f"Rule parameters {missing_params} not found in model._params.")
 
+    unknown = [v for v in dict.fromkeys([*weights_dict, *targets]) if v not in model.variables]
+    if unknown:
+        raise ValueError(
+            f"loss variable(s) {unknown} are not in the model. Model variables: {list(model.variables)}."
+        )
+
     gamma_0 = np.array([float(model_params[p]) for p in rule_params], dtype=float)
 
     # Evaluate baseline loss and variances. A baseline that cannot be computed is
     # NaN (with a warning), never a placeholder number.
     try:
-        tm_init = model.theoretical_moments()
-        cov_init = tm_init.covariance
-        var_init = {
-            v: float(cov_init.loc[v, v]) if v in cov_init.index else np.nan
-            for v in targets
-        }
+        var_init = _target_variances(model, targets)
         loss_initial = float(sum(weights_dict.get(v, 0.0) * var_init[v] for v in targets))
     except Exception as exc:
         warnings.warn(
@@ -295,13 +385,12 @@ def osr(
                 m_trial = _solve_with_params(model, trial_params)
                 if not m_trial.is_determinate:
                     return _penalty(gamma)
-                tm = m_trial.theoretical_moments()
-                cov = tm.covariance
+                # Only the variances: the tables of theoretical_moments() cost
+                # several times the re-solve.
+                variances = _model_variances(m_trial)
                 loss = 0.0
                 for v in targets:
-                    if v not in cov.index:
-                        return _penalty(gamma)
-                    v_var = float(cov.loc[v, v])
+                    v_var = variances[v]
                     if np.isnan(v_var) or np.isinf(v_var) or v_var < 0:
                         return _penalty(gamma)
                     loss += weights_dict.get(v, 0.0) * v_var
@@ -327,18 +416,37 @@ def osr(
         opt_options.update(dict(options))
 
     # Run optimizer
-    opt_res = scipy.optimize.minimize(
-        _objective,
-        gamma_0,
-        method=optimizer,
-        bounds=scipy_bounds if optimizer in ("Nelder-Mead", "Powell", "L-BFGS-B") else None,
-        options=opt_options,
-    )
+    def _search(start: np.ndarray) -> Any:
+        return scipy.optimize.minimize(
+            _objective,
+            start,
+            method=optimizer,
+            bounds=scipy_bounds if optimizer in ("Nelder-Mead", "Powell", "L-BFGS-B") else None,
+            options=opt_options,
+        )
+
+    opt_res = _search(gamma_0)
+    n_evals = int(getattr(opt_res, "nfev", eval_counter[0]))
+    if scipy_bounds is not None and str(optimizer).strip().lower().replace("_", "-") == "nelder-mead":
+        # Trial points beyond a bound are moved onto it, which can flatten the
+        # simplex against a corner that is not a minimum. A new simplex started
+        # there finds the way out; keep going while the loss improves.
+        for _ in range(5):
+            at_bound = any(
+                (low is not None and x <= low) or (high is not None and x >= high)
+                for x, (low, high) in zip(opt_res.x, scipy_bounds)
+            )
+            if not (opt_res.success and at_bound):
+                break
+            again = _search(np.asarray(opt_res.x, dtype=float))
+            n_evals += int(again.nfev)
+            if not again.fun < opt_res.fun - 1e-10 * abs(opt_res.fun):
+                break
+            opt_res = again
 
     opt_gamma = np.asarray(opt_res.x, dtype=float)
     converged = bool(opt_res.success)
     message = str(opt_res.message)
-    n_evals = int(getattr(opt_res, "nfev", eval_counter[0]))
 
     opt_params = {p: float(opt_gamma[idx]) for idx, p in enumerate(rule_params)}
     initial_params = {p: float(gamma_0[idx]) for idx, p in enumerate(rule_params)}
@@ -352,12 +460,7 @@ def osr(
             raise RuntimeError(
                 f"the rule at the returned coefficients is not determinate (eu = {tuple(m_opt.solution.eu)})"
             )
-        tm_opt = m_opt.theoretical_moments()
-        cov_opt = tm_opt.covariance
-        var_optimal = {
-            v: float(cov_opt.loc[v, v]) if v in cov_opt.index else np.nan
-            for v in targets
-        }
+        var_optimal = _target_variances(m_opt, targets)
         loss_opt = float(sum(weights_dict.get(v, 0.0) * var_optimal[v] for v in targets))
     except Exception as exc:
         m_opt = None
@@ -378,6 +481,53 @@ def osr(
                 stacklevel=2,
             )
             loss_opt = float("nan")
+
+    # A loss that keeps falling, or is flat, however far the coefficients are
+    # pushed has no minimiser: the best rule is a limit (typically a targeting
+    # rule), and the coefficients returned only say where the search stopped. A
+    # search that ran out of iterations is evidence of this only if it had already
+    # reached the plateau, and one whose coefficients are all bounded in the
+    # direction they moved never is.
+    step = opt_gamma - gamma_0
+    limits = scipy_bounds if scipy_bounds is not None else [(None, None)] * len(step)
+    can_diverge = any(d != 0.0 and (low if d < 0.0 else high) is None for d, (low, high) in zip(step, limits))
+    if can_diverge and np.isfinite(loss_opt):
+        distance = float(np.max(np.abs(step), initial=0.0))
+        far = 1e3 * max(1.0, float(np.max(np.abs(gamma_0))))
+        noise = 1e-12 * abs(loss_initial) if initial_loss_ok else 0.0
+        flat = 1e-6 * abs(loss_opt) + noise
+
+        def _loss_at(multiple: float) -> float:
+            point = gamma_0 + multiple * step
+            return _objective(np.array([
+                np.clip(x, -np.inf if low is None else low, np.inf if high is None else high)
+                for x, (low, high) in zip(point, limits)
+            ]))
+
+        previous = _loss_at(2.0)
+        no_minimum = converged and previous < loss_opt * (1.0 - 1e-10) - noise
+        if distance > far:
+            no_minimum = no_minimum or max(abs(previous - loss_opt), abs(_loss_at(0.5) - loss_opt)) <= flat
+        multiple = 4.0
+        while no_minimum and 0.5 * multiple * distance < far:
+            # An early stop on the way to an interior optimum also has a lower loss further out.
+            current = _loss_at(multiple)
+            no_minimum = current <= previous + flat
+            previous, multiple = current, 2.0 * multiple
+        if no_minimum:
+            converged = False
+            message = (
+                "No finite optimum: the loss does not rise as the coefficients move away from their "
+                f"initial values. Optimizer: {message}"
+            )
+            warnings.warn(
+                f"osr(): no finite optimum. The search stopped at {_format_params(opt_params)} with loss "
+                f"{loss_opt:.6g}, but the loss does not rise as the coefficients move further from their initial "
+                "values, so these coefficients only mark where it stopped. The best rule of this form is a "
+                "limiting case (a targeting rule). Set bounds= for the range that can be implemented.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     # Construct variance table (NaN wherever a variance, or the reduction, is undefined)
     rows = []
@@ -424,73 +574,8 @@ def _identify_policy_equations(
     instruments: Sequence[str],
     policy_eq: int | str | Sequence[int | str] | None = None,
 ) -> list[int]:
-    """Identify which equation row index/indices correspond to the policy instrument(s)."""
-    tags = getattr(model, "_equation_tags", None)
-    variables = list(model.variables)
-    N = len(variables)
-
-    if policy_eq is not None:
-        if isinstance(policy_eq, (int, str)):
-            policy_eq = [policy_eq]
-        indices = []
-        for eq in policy_eq:
-            if isinstance(eq, int):
-                indices.append(eq)
-            elif isinstance(eq, str):
-                if tags and eq in tags:
-                    indices.append(tags.index(eq))
-                elif eq in variables:
-                    indices.append(variables.index(eq))
-                else:
-                    raise ValueError(f"Unknown policy equation identifier: {eq}")
-            else:
-                raise TypeError(f"Invalid policy equation identifier type: {type(eq)}")
-        return indices
-
-    A_0 = getattr(model, "A_0", None)
-    if A_0 is None:
-        A_0 = getattr(model, "_A_0", None)
-    A_plus = getattr(model, "A_plus", None)
-    if A_plus is None:
-        A_plus = getattr(model, "_A_plus", None)
-
-    chosen: list[int] = []
-    for inst in instruments:
-        if inst not in variables:
-            raise ValueError(f"Instrument '{inst}' not found in model variables: {variables}")
-        inst_col = variables.index(inst)
-        scores = np.zeros(N)
-
-        for r in range(N):
-            # Equation tag score
-            if tags and r < len(tags):
-                t = str(tags[r]).lower()
-                if inst.lower() == t:
-                    scores[r] += 25
-                elif inst.lower() in t:
-                    scores[r] += 12
-                if any(k in t for k in ("taylor", "policy", "monetary", "rule", "instrument")):
-                    scores[r] += 10
-
-            # Presence in A_0
-            if A_0 is not None and abs(A_0[r, inst_col]) > 1e-6:
-                scores[r] += 8
-                # If instrument is dominant in row r
-                if abs(A_0[r, inst_col]) == np.max(np.abs(A_0[r, :])):
-                    scores[r] += 5
-
-            # Absence of forward expectations in A_plus
-            if A_plus is not None and np.all(np.abs(A_plus[r, :]) < 1e-6):
-                scores[r] += 6
-
-        # Avoid choosing already picked rows
-        for c in chosen:
-            scores[c] = -1e9
-
-        best_r = int(np.argmax(scores))
-        chosen.append(best_r)
-
-    return chosen
+    """Row index of each instrument's policy rule; see :mod:`puremacro.dsge._policy_rule`."""
+    return identify_policy_equations(model, instruments, policy_eq)
 
 
 # ==============================================================================
@@ -504,6 +589,30 @@ _LOSS_CRITERIA = ("unconditional", "conditional")
 _UNIT_ROOT_TOL = 1e-10
 
 
+def _loss_weights(
+    model: LinearModel,
+    target_vars: Sequence[str],
+    weights: Mapping[str, float] | Sequence[float] | pd.Series,
+) -> dict[str, float]:
+    """Weight of each loss variable; every name has to be a model variable."""
+    if isinstance(weights, (Mapping, pd.Series)):
+        out = {str(k): float(v) for k, v in weights.items()}
+    else:
+        values = [float(w) for w in weights]
+        if len(values) != len(target_vars):
+            raise ValueError(
+                f"weights has {len(values)} entries for {len(target_vars)} target variable(s) {list(target_vars)}."
+            )
+        out = dict(zip(target_vars, values))
+    unknown = [v for v in dict.fromkeys([*out, *target_vars]) if v not in model.variables]
+    if unknown:
+        raise ValueError(
+            f"loss variable(s) {unknown} are not in the model, so their weight would be ignored. "
+            f"Model variables: {list(model.variables)}."
+        )
+    return out
+
+
 def _spectral_radius(transition: np.ndarray) -> float:
     A = np.asarray(transition, dtype=float)
     if A.size == 0:
@@ -511,10 +620,16 @@ def _spectral_radius(transition: np.ndarray) -> float:
     return float(np.max(np.abs(np.linalg.eigvals(A))))
 
 
+def _nonstationary_loss(W: np.ndarray, cov: np.ndarray) -> float:
+    """trace(W cov) over the variables with a weight, NaN if one of them has no variance."""
+    weighted = np.flatnonzero(np.any(W != 0.0, axis=1))
+    return float(np.sum(W[np.ix_(weighted, weighted)] * cov[np.ix_(weighted, weighted)]))
+
+
 def _nonstationary_warning(caller: str, radius: float) -> None:
     warnings.warn(
-        f"{caller}: the closed-loop transition has spectral radius {radius:.10g} >= 1, so the "
-        "stationary distribution does not exist and the unconditional loss is NaN.",
+        f"{caller}: the closed-loop transition has spectral radius {radius:.10g} >= 1 and the loss "
+        "variables depend on that root, so their variances do not exist and the unconditional loss is NaN.",
         RuntimeWarning,
         stacklevel=3,
     )
@@ -536,6 +651,93 @@ def _discounted_second_moment(
     return 0.5 * (X + X.T)
 
 
+_INFLATION_NAMES = ("pi", "inflation", "infl", "pfe")
+_OUTPUT_GAP_NAMES = ("y", "y_gap", "output", "x", "gap")
+
+
+def _bias_variables(
+    variables: Sequence[str],
+    weights: Mapping[str, float],
+    instruments: Sequence[str],
+    A_plus: np.ndarray,
+    A_0: np.ndarray,
+    inflation_var: str | None,
+    output_var: str | None,
+) -> tuple[str | None, str | None]:
+    """Inflation and output-gap variables of the inflation bias, None for what the model does not settle.
+
+    Names come from the caller, then from the conventional ones, then from the
+    only private-sector equation shaped like a Phillips curve (inflation with its
+    own expected value and the output gap of the same date) between two variables
+    of the loss.
+    """
+    def pick(given: str | None, conventional: Sequence[str]) -> str | None:
+        if given is not None:
+            return given
+        return next((n for pool in (weights, variables) for n in conventional if n in pool), None)
+
+    pi_name, gap_name = pick(inflation_var, _INFLATION_NAMES), pick(output_var, _OUTPUT_GAP_NAMES)
+    if pi_name is not None and gap_name is not None:
+        return pi_name, gap_name
+    now, ahead = np.abs(A_0) > 1e-12, np.abs(A_plus) > 1e-12
+    weighted = [v for v, w in weights.items() if w != 0.0 and v not in instruments]
+    pairs = []
+    for a in [pi_name] if pi_name else weighted:
+        for b in [gap_name] if gap_name else weighted:
+            i, j = variables.index(a), variables.index(b)
+            if a != b and np.any(now[:, i] & ahead[:, i] & now[:, j] & ~ahead[:, j]):
+                pairs.append((a, b))
+    return pairs[0] if len(pairs) == 1 else (pi_name, gap_name)
+
+
+def _average_under_discretion(
+    transition: np.ndarray, value: np.ndarray, weights: np.ndarray, targets: np.ndarray, beta: float,
+    lead_inverse: np.ndarray, lead_loading: np.ndarray, instrument_effect: np.ndarray,
+) -> np.ndarray:
+    """Average of each variable when the policy maker aims at ``targets``, NaN if it has none.
+
+    The state s = (y, i) follows s_t = M s_{t-1} + m + shocks. The targets change
+    only the constant m = (d, f) and the linear term of the value function,
+    s'Vs + 2 v's, so both solve a linear system given the converged M and V.
+    Expected constants shift the private sector's y by h = lead_inverse
+    lead_loading m for a given instrument, and J = (instrument_effect, I) is the
+    effect of the instrument on s. The first-order condition and the envelope
+    condition are, with W_c = W + beta V,
+
+        J' [W_c ((h, 0) + J f) - W t + beta v] = 0,
+        v = M' [W_c m - W t + beta v].
+
+    The policy is the limit of a finite horizon that grows. If repeating these
+    conditions backwards diverges, their solution is not that limit and every
+    average is NaN.
+    """
+    n_x, n_i = transition.shape[0], instrument_effect.shape[1]
+    effect = np.vstack([instrument_effect, np.eye(n_i)])
+    continuation = weights + beta * value
+    shift = np.vstack([lead_inverse @ lead_loading, np.zeros((n_i, n_x))])
+    react = effect @ np.linalg.solve(effect.T @ continuation @ effect, effect.T)
+    identity, aim = np.eye(n_x), weights @ targets
+    # (m, v) one period earlier, given (m, v): m from the first-order condition, then v.
+    step = np.block([[shift - react @ continuation @ shift, -beta * react]])
+    backwards = np.vstack([
+        step, transition.T @ (continuation @ step + np.hstack([np.zeros((n_x, n_x)), beta * identity]))
+    ])
+    if _spectral_radius(backwards) >= 1.0:
+        return np.full(n_x, np.nan)
+    first = react @ aim
+    source = np.concatenate([first, transition.T @ (continuation @ first - aim)])
+    constant = np.linalg.solve(np.eye(2 * n_x) - backwards, source)[:n_x]
+
+    if _spectral_radius(transition) < _NONSTATIONARY_ROOT:
+        return np.linalg.solve(identity - transition, constant)
+    T_11, Z_1, U, to_a, to_b = _split_stationary(transition)
+    average = Z_1 @ np.linalg.solve(np.eye(T_11.shape[0]) - T_11, to_a @ constant)
+    drift = to_b @ constant
+    if np.any(np.abs(drift) > 1e-9 * max(1.0, float(np.max(np.abs(constant))))):
+        average[_loads_on(identity, U)] = np.nan
+    return average
+
+
 def discretionary_policy(
     model: LinearModel,
     target_vars: Sequence[str],
@@ -553,6 +755,8 @@ def discretionary_policy(
     kappa: float | None = None,
     slope_pc: float | None = None,
     loss_criterion: str = "unconditional",
+    inflation_var: str | None = None,
+    output_var: str | None = None,
     **kwargs: Any,
 ) -> DiscretionaryPolicyResult:
     """Solve optimal discretionary policy using Dennis (2007) policy iteration.
@@ -582,11 +786,27 @@ def discretionary_policy(
     tol : float, default 1e-9
         Convergence tolerance on feedback matrices ||F_{k+1} - F_k||_infty.
     policy_eq : int, str, or sequence, optional
-        Explicit index or tag name of the policy rule equation(s) to remove.
+        The policy rule equation(s) to replace: a 0-based row number, the
+        ``[name='...']`` tag of an equation in the .mod file, or an instrument
+        name (the equation that sets it). By default the rule is identified
+        from its tag (``Taylor rule``, ``Monetary policy``), from the left-hand
+        side in the .mod file (``i = ...``) and from timing. When these
+        disagree, or fit another equation as well, a ``ValueError`` lists the
+        candidates. That is the usual outcome when a model built from Python
+        functions, which have neither tags nor left-hand sides, contains an
+        identity such as ``rl = i``. Pass ``policy_eq`` whenever such an
+        identity coexists with a rule that reacts to expected variables: not
+        every such case can be detected.
     targets : Mapping[str, float], optional
         Target values for loss variables (e.g. {"y": 0.05}).
     y_star : float, optional
-        Target output gap y* > 0 to quantify inflation bias.
+        Target output gap y*, measured from the model's steady state. It is
+        used for ``inflation_bias``, the average of inflation (also from the
+        steady state) under the solved discretionary policy when the output-gap
+        term of the loss is ``w_y (y - y*)^2``. With the Phillips curve
+        ``pi = beta E pi(+1) + kappa y`` and nothing else in the loss this is
+        ``kappa w_y / (w_y (1 - beta) + kappa^2 w_pi) y*``. The target changes
+        only averages; it does not enter the solved dynamics or the losses.
     target_output : float, optional
         Alias for y_star.
     compare_commitment : bool, default True
@@ -594,8 +814,9 @@ def discretionary_policy(
         ``stabilization_bias`` is NaN (not computed) and ``commitment_result``
         is None.
     kappa : float, optional
-        Phillips curve slope parameter for computing theoretical inflation bias.
-        If None, resolved dynamically from model parameters, kwargs, or dynamic Jacobian.
+        Phillips curve slope. If given, ``inflation_bias`` is the closed form
+        above evaluated at this slope instead of the average of the solved
+        policy; parameters of the model are not looked up by name.
     slope_pc : float, optional
         Alias for kappa.
     loss_criterion : {"unconditional", "conditional"}, default "unconditional"
@@ -614,6 +835,11 @@ def discretionary_policy(
         state (the ``conditional_loss`` field), the planner's own criterion,
         under which commitment is the Ramsey optimum and the bias is
         non-negative.
+    inflation_var, output_var : str, optional
+        Variables that play the roles of inflation and the output gap in the
+        inflation bias. By default those with a conventional name (pi,
+        inflation, infl, pfe; y, y_gap, output, x, gap), else the two loss
+        variables that the Phillips curve relates.
     **kwargs : Any
         Additional options passed to solver or parameter overrides.
 
@@ -628,7 +854,10 @@ def discretionary_policy(
     Warns
     -----
     RuntimeWarning
-        When the commitment comparison cannot be computed: ``lq_commitment``
+        When ``y_star`` is given but the model does not identify the inflation
+        or output-gap variable, or inflation has no finite average
+        (``inflation_bias`` is then NaN), and
+        when the commitment comparison cannot be computed: ``lq_commitment``
         raises (``commitment_result`` is then None), or the discretion or
         commitment loss under ``loss_criterion`` is NaN (for instance when the
         closed-loop transition has a unit root, so the unconditional loss does
@@ -644,12 +873,7 @@ def discretionary_policy(
     instruments = list(instruments)
     target_vars = list(target_vars)
 
-    if isinstance(weights, Mapping):
-        weights_dict = {k: float(v) for k, v in weights.items()}
-    elif isinstance(weights, pd.Series):
-        weights_dict = {str(k): float(v) for k, v in weights.items()}
-    else:
-        weights_dict = {k: float(v) for k, v in zip(target_vars, weights)}
+    weights_dict = _loss_weights(model, target_vars, weights)
 
     # Extract first-order companion matrices
     A_plus = getattr(model, "A_plus", None)
@@ -677,6 +901,11 @@ def discretionary_policy(
 
     # Identify and remove policy equation(s)
     pol_eq_indices = _identify_policy_equations(model, instruments, policy_eq=policy_eq)
+    if len(pol_eq_indices) != n_i:
+        raise ValueError(
+            f"discretionary_policy() replaces one equation per instrument, but policy_eq names "
+            f"{len(pol_eq_indices)} equation(s) for {n_i} instrument(s)."
+        )
     priv_eq_indices = [r for r in range(N) if r not in pol_eq_indices]
 
     # Partition variables into non-instruments (y) and instruments (i)
@@ -841,14 +1070,15 @@ def discretionary_policy(
 
     radius_G = _spectral_radius(G)
     if radius_G >= 1.0 - _UNIT_ROOT_TOL:
-        _nonstationary_warning("discretionary_policy()", radius_G)
-        sigma_x = np.zeros((N, N))
-        loss = np.nan
+        # A unit root confined to variables outside the loss, such as the price
+        # level, leaves the variances that enter the loss well defined.
+        loss = _nonstationary_loss(W_full, _stationary_covariance(G, N_mat, G, N_mat, sigma_u))
+        if np.isnan(loss):
+            _nonstationary_warning("discretionary_policy()", radius_G)
     else:
         try:
             sigma_x = scipy.linalg.solve_discrete_lyapunov(G, N_mat @ sigma_u @ N_mat.T)
-            sigma_x = 0.5 * (sigma_x + sigma_x.T)
-            loss = float(np.trace(W_full @ sigma_x))
+            loss = float(np.trace(W_full @ (0.5 * (sigma_x + sigma_x.T))))
         except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
             warnings.warn(
                 f"discretionary_policy(): the unconditional loss is NaN because the Lyapunov "
@@ -856,7 +1086,6 @@ def discretionary_policy(
                 RuntimeWarning,
                 stacklevel=2,
             )
-            sigma_x = np.zeros((N, N))
             loss = np.nan
 
     # Conditional loss from the steady state: trace(W X), X = beta G X G' + N Sigma N'
@@ -875,112 +1104,61 @@ def discretionary_policy(
     df_impact = pd.DataFrame(N_mat, index=variables, columns=list(model.shocks))
     weights_series = pd.Series(weights_dict, name="weight")
 
-    # Formal bias quantification
+    # Inflation bias: average inflation when the policy maker aims at the target gap.
+    for role, name in (("inflation_var", inflation_var), ("output_var", output_var)):
+        if name is not None and name not in variables:
+            raise ValueError(f"{role}={name!r} is not a model variable: {variables}")
+    pi_name, gap_name = _bias_variables(
+        variables, weights_dict, instruments, A_plus_priv, A_0_priv, inflation_var, output_var
+    )
     y_star_val = 0.0
     if y_star is not None:
         y_star_val = float(y_star)
     elif target_output is not None:
         y_star_val = float(target_output)
-    elif targets is not None:
-        for y_cand in ("y", "y_gap", "output", "x", "gap"):
-            if y_cand in targets:
-                y_star_val = float(targets[y_cand])
-                break
-        if y_star_val == 0.0 and len(targets) > 0:
-            for k, v in targets.items():
-                if k not in ("pi", "pfe", "inflation", "infl"):
-                    y_star_val = float(v)
-                    break
+    elif targets:
+        gap_targets = [k for k in targets if k == gap_name] or [
+            k for k in targets if k != pi_name and k not in _INFLATION_NAMES and k not in instruments
+        ]
+        if gap_targets:
+            y_star_val = float(targets[gap_targets[0]])
+    slope = next(
+        (float(v) for v in (kappa, slope_pc, kwargs.get("kap"), kwargs.get("pc_slope")) if v is not None), None
+    )
 
-    # Dynamic parameter resolution for Phillips curve slope kappa:
-    # 1. Check explicit kappa, slope_pc arguments and kwargs ("kappa", "slope_pc", "kap", "pc_slope")
-    kappa_val = None
-    if kappa is not None:
-        kappa_val = float(kappa)
-    elif slope_pc is not None:
-        kappa_val = float(slope_pc)
-    else:
-        for k_kw in ("kappa", "slope_pc", "kap", "pc_slope"):
-            if k_kw in kwargs and kwargs[k_kw] is not None:
-                try:
-                    kappa_val = float(kwargs[k_kw])
-                    break
-                except (TypeError, ValueError, Exception):
-                    pass
-
-    # 2. Check model._params and model.parameters mappings
-    if kappa_val is None:
-        param_sources: list[Mapping[str, Any]] = []
-        _p = getattr(model, "_params", None)
-        if isinstance(_p, Mapping):
-            param_sources.append(_p)
-        _p2 = getattr(model, "parameters", None)
-        if isinstance(_p2, Mapping):
-            param_sources.append(_p2)
-
-        for p_map in param_sources:
-            for k_name in ("kappa", "slope_pc", "kap", "pc_slope"):
-                if k_name in p_map and p_map[k_name] is not None:
-                    try:
-                        kappa_val = float(p_map[k_name])
-                        break
-                    except (TypeError, ValueError, Exception):
-                        pass
-            if kappa_val is not None:
-                break
-
-    # 3. Check structural Phillips curve row from dynamic Jacobian if parameters are unassigned
-    if kappa_val is None and A_0 is not None:
-        pi_idx = None
-        for pi_name in ("pi", "inflation", "infl", "pfe"):
-            if pi_name in variables:
-                pi_idx = variables.index(pi_name)
-                break
-        y_idx = None
-        for y_name in ("y", "y_gap", "output", "x", "gap"):
-            if y_name in variables:
-                y_idx = variables.index(y_name)
-                break
-        if pi_idx is not None and y_idx is not None:
-            candidates: list[tuple[bool, float]] = []
-            for row in priv_eq_indices:
-                c_pi = A_0[row, pi_idx]
-                c_y = A_0[row, y_idx]
-                if abs(c_pi) > 1e-12 and abs(c_y) > 1e-12:
-                    has_pi_lead = A_plus is not None and abs(A_plus[row, pi_idx]) > 1e-12
-                    slope = abs(c_y / c_pi)
-                    candidates.append((has_pi_lead, slope))
-            if candidates:
-                candidates.sort(key=lambda item: item[0], reverse=True)
-                kappa_val = float(candidates[0][1])
-
-    # 4. Fall back to 0.5 only if completely undetermined
-    if kappa_val is None:
-        kappa_val = 0.5
-
-    w_pi = None
-    for pi_name in ("pi", "inflation", "infl", "pfe"):
-        if pi_name in weights_dict:
-            w_pi = float(weights_dict[pi_name])
-            break
-    if w_pi is None or w_pi == 0.0:
-        w_pi = 1.0
-
-    w_y = None
-    for y_name in ("y", "y_gap", "output", "x", "gap"):
-        if y_name in weights_dict:
-            w_y = float(weights_dict[y_name])
-            break
-    if w_y is None:
-        w_y = 0.25
-
-    lambda_y = float(w_y / w_pi)
-
-    if y_star_val > 0.0:
-        denom = lambda_y * (1.0 - beta) + (kappa_val ** 2)
-        inflation_bias = float((kappa_val * lambda_y / denom) * y_star_val)
-    else:
-        inflation_bias = 0.0
+    inflation_bias = 0.0
+    if y_star_val != 0.0:
+        reason = ""
+        if pi_name is None or gap_name is None:
+            inflation_bias = float("nan")
+            missing = [what for what, value in (
+                ("the inflation variable (inflation_var=)", pi_name), ("the output-gap variable (output_var=)", gap_name)
+            ) if value is None]
+            reason = f"the model does not identify {' or '.join(missing)}. Pass the argument in parentheses."
+        elif slope is not None:
+            w_pi, w_y = weights_dict.get(pi_name, 0.0), weights_dict.get(gap_name, 0.0)
+            denom = w_y * (1.0 - beta) + slope**2 * w_pi
+            inflation_bias = float(slope * w_y / denom * y_star_val) if denom != 0.0 else float("nan")
+            reason = "neither inflation nor the output gap has a weight."
+        elif weights_dict.get(gap_name, 0.0) != 0.0:  # a target without a weight changes nothing
+            H = np.linalg.pinv(A_0_dennis - A_2_dennis @ D[:, :n_y] - B_2_dennis @ F[:, :n_y])
+            aims = np.zeros(N)
+            aims[perm.index(variables.index(gap_name))] = y_star_val
+            try:
+                average = _average_under_discretion(
+                    G_perm, V_model[np.ix_(perm, perm)], W_perm, aims, beta, H,
+                    np.hstack([A_2_dennis, B_2_dennis]),
+                    H @ (B_0_dennis + A_2_dennis @ D[:, n_y:] + B_2_dennis @ F[:, n_y:]),
+                )
+                inflation_bias = float(average[perm.index(variables.index(pi_name))])
+            except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+                inflation_bias = float("nan")
+            reason = f"'{pi_name}' has no finite average under this policy."
+        if not np.isfinite(inflation_bias):
+            inflation_bias = float("nan")
+            warnings.warn(
+                f"discretionary_policy(): inflation_bias is NaN because {reason}", RuntimeWarning, stacklevel=2
+            )
 
     # Stabilization bias: NaN whenever it is not computed (compare_commitment=False)
     # or cannot be computed (the commitment solve fails, or either loss is NaN);
@@ -1127,8 +1305,10 @@ def lq_commitment(
     * ``loss`` is the unconditional expectation over the stationary
       distribution of (z_t, lambda_t): the timeless rule evaluated on average,
       the criterion of the literature reviewed by Jensen and McCallum (2002).
-      It is NaN, with a RuntimeWarning, when the closed-loop transition has a
-      root on or outside the unit circle.
+      It is NaN, with a RuntimeWarning, when a variable with a weight depends
+      on a root of the closed-loop transition on or outside the unit circle.
+      Both losses are NaN, with a RuntimeWarning, when the planner's
+      conditions have no unique stable solution.
 
     Parameters
     ----------
@@ -1149,7 +1329,17 @@ def lq_commitment(
         emits a FutureWarning. See "Ramsey versus timeless perspective" above
         for what the outputs are.
     policy_eq : int, str, or sequence, optional
-        Explicit index or tag name of the policy rule equation(s) to remove.
+        The policy rule equation(s) to replace: a 0-based row number, the
+        ``[name='...']`` tag of an equation in the .mod file, or an instrument
+        name (the equation that sets it). By default the rule is identified
+        from its tag (``Taylor rule``, ``Monetary policy``), from the left-hand
+        side in the .mod file (``i = ...``) and from timing. When these
+        disagree, or fit another equation as well, a ``ValueError`` lists the
+        candidates. That is the usual outcome when a model built from Python
+        functions, which have neither tags nor left-hand sides, contains an
+        identity such as ``rl = i``. Pass ``policy_eq`` whenever such an
+        identity coexists with a rule that reacts to expected variables: not
+        every such case can be detected.
 
     Returns
     -------
@@ -1182,10 +1372,7 @@ def lq_commitment(
     instruments = list(instruments)
     target_vars = list(target_vars)
 
-    if isinstance(weights, Mapping):
-        weights_dict = {k: float(v) for k, v in weights.items()}
-    else:
-        weights_dict = {k: float(v) for k, v in zip(target_vars, weights)}
+    weights_dict = _loss_weights(model, target_vars, weights)
 
     # Extract first-order companion matrices
     A_plus = getattr(model, "A_plus", None)
@@ -1285,6 +1472,11 @@ def lq_commitment(
         state_idx,
         strict=False,
     )
+    threshold = repeated_unit_root_threshold(sol_full)
+    if threshold is not None:
+        A_klein, B_klein, C_klein, sol_full, F_full, L_full = _solve_lead_lag_system(
+            cal_A_plus, cal_A_0, cal_A_minus, cal_B_u, state_idx, strict=False, qz_criterium=threshold,
+        )
 
     ctrl_idx = [j for j in range(total_vars) if j not in state_idx]
     n_s = len(state_idx)
@@ -1310,9 +1502,9 @@ def lq_commitment(
 
     radius_G = _spectral_radius(G)
     if radius_G >= 1.0 - _UNIT_ROOT_TOL:
-        _nonstationary_warning("lq_commitment()", radius_G)
-        cov_X = np.zeros((total_vars, total_vars))
-        loss = np.nan
+        loss = _nonstationary_loss(W, _stationary_covariance(G, N_state, F_full[:N, :], L_full[:N, :], sigma_u))
+        if np.isnan(loss):
+            _nonstationary_warning("lq_commitment()", radius_G)
     else:
         try:
             sigma_s = scipy.linalg.solve_discrete_lyapunov(G, N_state @ sigma_u @ N_state.T)
@@ -1326,7 +1518,6 @@ def lq_commitment(
                 RuntimeWarning,
                 stacklevel=2,
             )
-            cov_X = np.zeros((total_vars, total_vars))
             loss = np.nan
 
     # Conditional loss from the steady state (zero lagged multipliers, so the
@@ -1340,6 +1531,18 @@ def lq_commitment(
             conditional_loss = float(np.trace(W @ cov_cond[:N, :N]))
     except (ValueError, ArithmeticError, np.linalg.LinAlgError):
         conditional_loss = np.nan
+
+    if tuple(sol_full.eu) != (1, 1):
+        # klein_solve returns zero rules here; they are not a policy, so they have no loss.
+        loss = conditional_loss = np.nan
+        warnings.warn(
+            f"lq_commitment(): the planner's first-order conditions have no unique stable solution "
+            f"(eu = {tuple(sol_full.eu)}), so no policy rule is returned and the losses are NaN. This happens "
+            "when the loss leaves part of the economy undetermined, for example when it only weights the "
+            "instrument.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     # Build steady state series (original model steady state for z, 0.0 for multipliers)
     ss_dict = {v: float(model.steady_state[v]) for v in variables if v in model.steady_state.index}
@@ -1401,6 +1604,105 @@ def lq_commitment(
 # 4. Optimal Policy Top-Level Dispatch
 # ==============================================================================
 
+# ``0.25x^2`` and ``2(x - 1)^2``, which the .mod syntax does not allow. The atomic group keeps
+# the exponent of ``2.5e-1*x`` with its number.
+_FACTOR_WITHOUT_ASTERISK = re.compile(
+    r"(?<![\w.])((?>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?))\s*(?=[A-Za-z_(])"
+)
+
+
+def _quadratic_loss_weights(
+    expression: str, model: LinearModel
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Weights and targets of a loss written as text, ``sum_i w_i (y_i - t_i)^2``.
+
+    The text goes through the .mod expression parser, so parameters of the model,
+    scientific notation, ``^`` or ``**``, common factors and divisions mean what
+    they mean in a model file. The coefficients are read off exactly from the
+    second and first derivatives; anything that is not a weighted sum of squared
+    deviations of current variables raises instead of being dropped.
+    """
+    from puremacro.dsge._parser import DynareParseError, Parser, Tokenizer
+
+    variables = list(model.variables)
+    params = {str(k): float(v) for k, v in (getattr(model, "_params", None) or {}).items()}
+    source = _FACTOR_WITHOUT_ASTERISK.sub(r"\1*", expression.strip().rstrip(";").replace("**", "^")) + ";"
+    try:
+        parser = Parser(Tokenizer(source).tokenize(), source)
+        parser.variables, parser.parameters = variables, list(params)
+        node = parser.parse_expression()
+        parser._expect("SEMI")
+    except DynareParseError as exc:
+        raise ValueError(f"Could not parse quadratic loss from expression: '{expression}' ({exc})") from exc
+
+    coords = sorted(node.variables())
+    unknown = sorted({n for n, _ in coords if n not in variables} | (node.parameters() - set(params)))
+    if unknown:
+        raise ValueError(
+            f"loss '{expression}' uses {unknown}, which is neither a variable nor a parameter of the "
+            f"model. Variables: {variables}; parameters: {sorted(params)}."
+        )
+    dated = [f"{n}({lead:+d})" for n, lead in coords if lead != 0]
+    if dated:
+        raise ValueError(
+            f"loss '{expression}' contains {dated}: only variables dated t can be weighted. For a "
+            "smoothing term, define the change as a model variable (for example 'di = i - i(-1);') and "
+            "weight that, or use ramsey_model(), whose objective accepts leads and lags."
+        )
+    names = [n for n, _ in coords]
+    if not names:
+        raise ValueError(f"loss '{expression}' contains no model variable.")
+
+    def value(point: Mapping[str, float]) -> float:
+        return float(node.eval({n: float(point.get(n, 0.0)) for n in names}, params))
+
+    try:
+        first = {n: node.diff(n, 0) for n in names}
+        zero: dict[tuple[str, int] | str, float] = dict.fromkeys(names, 0.0)
+        hessian = np.array([[float(first[a].diff(b, 0).eval(zero, params)) for b in names] for a in names])
+        gradient = np.array([float(first[a].eval(zero, params)) for a in names])
+        level = value({})
+        rng = np.random.default_rng(0)
+        for _ in range(4):
+            x = rng.uniform(-2.0, 2.0, len(names))
+            terms = np.array([level, gradient @ x, 0.5 * x @ hessian @ x])
+            if not abs(value(dict(zip(names, x))) - terms.sum()) <= 1e-9 * max(1e-300, float(np.abs(terms).sum())):
+                raise ValueError("it is not quadratic")
+        if not np.all(np.isfinite(hessian)):
+            raise ValueError("a coefficient is not finite")
+    except (ArithmeticError, KeyError, NotImplementedError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"loss '{expression}' is not a weighted sum of squares of model variables ({exc}). "
+            "ramsey_model() accepts general objectives."
+        ) from exc
+
+    scale = float(np.max(np.abs(hessian)))
+    off_diagonal = np.abs(np.triu(hessian, 1)) > 1e-12 * scale
+    if np.any(off_diagonal):
+        i, j = np.argwhere(off_diagonal)[0]
+        raise ValueError(
+            f"loss '{expression}' has a cross term in {names[i]} and {names[j]}; only squares can be "
+            "weighted here. ramsey_model() accepts cross terms under commitment."
+        )
+    weights: dict[str, float] = {}
+    targets: dict[str, float] = {}
+    for k, name in enumerate(names):
+        weight = 0.5 * float(hessian[k, k])
+        if weight < 0.0:
+            raise ValueError(
+                f"loss '{expression}' gives {name}^2 the weight {weight:g}; the loss is minimised, so "
+                "weights cannot be negative."
+            )
+        if weight == 0.0 and gradient[k] != 0.0:
+            raise ValueError(f"loss '{expression}' is linear in {name}; only squared terms can be weighted.")
+        weights[name] = weight
+        if gradient[k] != 0.0:
+            targets[name] = -float(gradient[k]) / (2.0 * weight)
+    # Keep the order in which the variables appear in the text.
+    order = sorted(names, key=lambda n: re.search(rf"\b{re.escape(n)}\b", source).start())  # type: ignore[union-attr]
+    return {n: weights[n] for n in order}, {n: targets[n] for n in order if n in targets}
+
+
 def optimal_policy(
     model: LinearModel,
     loss: Mapping[str, Any] | Sequence[float] | str,
@@ -1432,8 +1734,11 @@ def optimal_policy(
         Loss specification:
         - dict: e.g. ``{"pi": 1.0, "y": 0.25}``, or with keys
           ``"weights"``, ``"targets"``, ``"instruments"``, ``"target_vars"``.
-        - str: quadratic loss string expression like ``"pi^2 + 0.25 * y^2"``
-          or ``"pi^2 + 0.25 * (y - 0.05)^2"``.
+        - str: a sum of squares like ``"pi^2 + 0.25 * y^2"`` or
+          ``"pi^2 + lam * (y - 0.05)^2"``, read by the .mod expression parser:
+          parameters of the model, common factors, ``2.5e-1``, ``^`` or ``**``
+          and ``0.25x^2`` without the asterisk are understood. A ``ValueError`` is raised for unknown names,
+          leads and lags, cross products and terms that are not quadratic.
         - sequence: loss weights matching ``target_vars``.
     rule : {"discretion", "commitment"}, default "discretion"
         Policy regime to solve. "ramsey" and "timeless" are accepted aliases of
@@ -1457,7 +1762,8 @@ def optimal_policy(
     tol : float, default 1e-9
         Convergence tolerance on policy feedback matrix F.
     policy_eq : int, str, or sequence, optional
-        Equation(s) in model corresponding to policy rule to remove.
+        The policy rule equation(s) to replace, by row number or equation tag;
+        see :func:`lq_commitment`. Needed only when the rule cannot be identified.
     compare_commitment : bool, default True
         Under discretion, whether to solve commitment and compute stabilization bias.
     loss_criterion : {"unconditional", "conditional"}, default "unconditional"
@@ -1476,27 +1782,9 @@ def optimal_policy(
     extracted_targets: dict[str, float] = {}
 
     if isinstance(loss, str):
-        import re
-
-        s = loss.replace(" ", "")
-        pattern = re.compile(r"([+-]?[0-9.]*)\*?\(?([a-zA-Z_]\w*)(?:-([0-9.]+))?\)?\^2")
-        parsed_weights: dict[str, float] = {}
-        for match in pattern.finditer(s):
-            w_str, var, tgt_str = match.groups()
-            if not w_str or w_str == "+":
-                w = 1.0
-            elif w_str == "-":
-                w = -1.0
-            else:
-                w = float(w_str)
-            parsed_weights[var] = w
-            if tgt_str:
-                extracted_targets[var] = float(tgt_str)
-        if not parsed_weights:
-            raise ValueError(f"Could not parse quadratic loss from expression: '{loss}'")
-        weights = parsed_weights
+        weights, extracted_targets = _quadratic_loss_weights(loss, model)
         if target_vars is None:
-            target_vars = list(parsed_weights.keys())
+            target_vars = list(weights.keys())
 
     elif isinstance(loss, Mapping):
         if "weights" in loss:
