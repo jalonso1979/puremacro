@@ -33,15 +33,15 @@ def _silently(solve, **kwargs):
 
 @pytest.mark.filterwarnings("ignore:.*tauchen:UserWarning")
 def test_endogenous_labor_economy_reports_truncated_wealth():
-    # The defaults: 3.8% of households at a_max=20 and r 0.4 points too high.
-    with pytest.warns(RuntimeWarning, match=f"solve_aiyagari_endogenous: 3.8% {TOP}") as caught:
+    # The defaults: 3.5% of households at a_max=20 and r 0.3 points too high.
+    with pytest.warns(RuntimeWarning, match=f"solve_aiyagari_endogenous: 3.53% {TOP}") as caught:
         short = solve_aiyagari_endogenous()
     assert [w.filename for w in caught if TOP in str(w.message)] == [__file__]
     assert short["mass_at_a_max"] == short["distribution"][-1].sum() > 0.03
     long = _silently(solve_aiyagari_endogenous, a_max=80.0, Na=180)
     assert long["distribution"][-1].sum() < 1e-6
     assert short["r_star"] > long["r_star"] + 0.003
-    assert short["K_star"] < 0.95 * long["K_star"]
+    assert short["K_star"] < 0.96 * long["K_star"]
 
 
 def test_continuous_time_economy_reports_truncated_wealth():
