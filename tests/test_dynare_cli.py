@@ -1,6 +1,7 @@
 """Tests for puremacro-dynare CLI runner."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 import numpy as np
@@ -355,7 +356,7 @@ def test_cli_decomposition_table_with_a_label_that_is_already_a_column(tmp_path:
 
 
 def test_cli_decomposition_table_of_a_shock_called_variable(tmp_path: Path):
-    text = _TWO_SHOCKS.replace("ea", "variable").replace("eb", "period")
+    text = re.sub(r"\beb\b", "period", re.sub(r"\bea\b", "variable", _TWO_SHOCKS))
     assert _decompose(tmp_path, _OBSERVED.rename_axis("variable"), "--shock-decomp", text=text) == 0
     lines = (tmp_path / "out" / "shock_decomposition.md").read_text(encoding="utf-8").splitlines()
     assert [name.strip() for name in lines[0].strip("|").split("|")][:4] == ["series", "date", "variable", "period"]
