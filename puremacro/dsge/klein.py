@@ -77,6 +77,13 @@ anywhere in the system lets a badly scaled row hide a 33%-of-row-scale
 violation, which is exactly how a LAPACK accuracy loss on an
 ill-conditioned pencil used to be returned as a confident answer.
 
+Units
+~~~~~
+A pencil whose variables are in very different units is decomposed in comparable
+units, where the residual is also measured. One Newton step on ``(G, F)`` in the
+model's own units follows every decomposition, so the accuracy of a rule does not
+depend on the units of its variables.
+
 Reference
 ---------
 Klein, P. (2000). Using the generalised Schur form to solve a
@@ -91,8 +98,8 @@ from typing import Optional
 import numpy as np
 
 from ._qz import (
-    DEFAULT_QZ_CRITERIUM, UNIT_ROOT_TOL, _PENCIL_RATIO, _check_regular, _equilibration,
-    ordqz_sorted,
+    DEFAULT_QZ_CRITERIUM, UNIT_ROOT_TOL, _check_regular, _equilibration,
+    _largest_coefficient_scales, ordqz_sorted,
 )
 
 # Row-scaled equilibrium-residual thresholds. Measured margins: SW07 at the
@@ -125,7 +132,8 @@ class KleinSolution:
     residual : float — largest row-scaled violation of the equilibrium
         conditions ``(A1 + A2 F) G = B1 + B2 F`` and
         ``(A1 + A2 F) N - B2 L = C`` by the returned matrices, each equation
-        divided by its own scale ``max|A row| + max|B row|``. 0.0 when no
+        divided by its own scale ``max|A row| + max|B row|`` in the units of the
+        decomposition and each innovation by its largest effect. 0.0 when no
         solution was computed (``eu != (1, 1)``). For a model in Dynare
         timing it refers to the stacked system the decision rules were read
         from. Callers that need a
@@ -241,6 +249,46 @@ def _solve_F_sylvester(
     f_vec, *_ = np.linalg.lstsq(M, rhs, rcond=None)
     F = f_vec.reshape(n_fwd, n_pre, order="F")
     return F
+
+
+def _newton_step(
+    A: np.ndarray, B: np.ndarray, G: np.ndarray, F: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One Newton step on ``(A1 + A2 F) G = B1 + B2 F`` from an accurate pair ``(G, F)``.
+
+    The rounding of a decomposition in scaled units is small in those units, and
+    translating the rules back can enlarge it: between two variables whose only link
+    is a coefficient of 1e-12, by as much as 1e12. The errors of this step are
+    proportional to the terms of each equation and do not depend on the units of the
+    variables, because neither the residual nor the pivots of the LU factors do.
+
+    With ``M = [A1 + A2 F, -B2]`` the step solves ``M X + [0, A2] X G = -R`` for
+    ``X = [dG; dF]``. The series ``X = sum W^k X0 G^k`` converges, since the roots of
+    ``W`` are the inverses of the unstable roots, and doubling sums it.
+    """
+    n_pre = G.shape[0]
+    if n_pre == 0:
+        return G, F
+    A2, B2 = A[:, n_pre:], B[:, n_pre:]
+    impact = np.hstack([A[:, :n_pre] + A2 @ F, -B2])
+    residual = impact[:, :n_pre] @ G - B[:, :n_pre] - B2 @ F
+    try:
+        solved = np.linalg.solve(impact, np.hstack([residual, A2]))
+    except np.linalg.LinAlgError:
+        return G, F
+    step = -solved[:, :n_pre]
+    ahead = np.hstack([np.zeros_like(A[:, :n_pre]), -solved[:, n_pre:]])
+    back = G
+    with np.errstate(over="ignore", invalid="ignore"):
+        for _ in range(40):
+            more = ahead @ step @ back
+            step = step + more
+            if np.all(np.abs(more) <= 1e-3 * np.abs(step)):
+                break
+            ahead, back = ahead @ ahead, back @ back
+    if not np.all(np.isfinite(step)):
+        return G, F
+    return G + step[:n_pre], F + step[n_pre:]
 
 
 _DYNARE_QZ_CRITERIUM = 1.0 + 1e-6
@@ -384,21 +432,39 @@ def klein_solve(
 
     A = np.asarray(A, dtype=float)
     B = np.asarray(B, dtype=float)
-    n = A.shape[0]
-    n_fwd = n - n_pre
-    if C is None:
-        C = np.zeros((n, 0))
-    C = np.asarray(C, dtype=float)
-    n_u = C.shape[1]
+    C = np.zeros((A.shape[0], 0)) if C is None else np.asarray(C, dtype=float)
 
-    # Units a few hundred apart are enough for LAPACK to refuse the reordering
-    # below, or to accept it at a loss of several digits. Decompose the pencil
-    # in comparable units; G and F are translated back further down. The roots
-    # have no units.
-    rows, cols = _equilibration(A, B, ratio=_PENCIL_RATIO)
+    # Units a few hundred apart are enough for LAPACK to refuse the reordering, or
+    # to accept it at a loss of several digits, so the pencil is decomposed in
+    # comparable units. The matrices cannot say whether a tiny coefficient is the
+    # rounding of a zero or belongs to a variable in enormous units. The first
+    # reading ignores it; the second gives it the same weight as the others, and is
+    # tried when the first finds no solution of the equations.
+    refused = None
+    for scales in (_largest_coefficient_scales(A, B), None):
+        try:
+            return _solve_in_units(A, B, C, n_pre, scales or _equilibration(A, B, ratio=1.0),
+                                   strict=strict, div=div)
+        except (np.linalg.LinAlgError, KleinResidualError) as exc:
+            refused = refused or exc
+    assert refused is not None
+    raise refused
+
+
+def _solve_in_units(
+    A: np.ndarray, B: np.ndarray, C: np.ndarray, n_pre: int,
+    scales: tuple[np.ndarray | None, np.ndarray | None], *, strict: bool, div: float,
+) -> KleinSolution:
+    """:func:`klein_solve` with the pencil decomposed as ``rows * (A, B) * cols``."""
+    n, n_u = C.shape
+    n_fwd = n - n_pre
+    rows, cols = scales
     scaled_A, scaled_B = A, B
     if rows is not None and cols is not None:
-        scaled_A, scaled_B = rows[:, None] * A * cols, rows[:, None] * B * cols
+        # The size of an equation has no meaning; the units of the variables do, and
+        # G and F are translated back to them further down.
+        A, B, C = rows[:, None] * A, rows[:, None] * B, rows[:, None] * C
+        scaled_A, scaled_B = A * cols, B * cols
 
     # Generalised Schur (QZ): A = Q S Z',  B = Q T Z'
     # We want stable eigenvalues at the top-left. The predicate handed to
@@ -483,6 +549,7 @@ def klein_solve(
             if cols is not None:
                 G = cols[:n_pre, None] * G / cols[:n_pre]
                 F = cols[n_pre:, None] * F / cols[:n_pre]
+            G, F = _newton_step(A, B, G, F)
 
             # Verify the PAIR (G, F) against the condition every solution
             # must satisfy, collecting the x_t terms of A E_t z_{t+1} = B z_t
@@ -510,7 +577,10 @@ def klein_solve(
             A2 = A[:, n_pre:]
             B1 = B[:, :n_pre]
             B2 = B[:, n_pre:]
-            rowscale = np.abs(A).max(axis=1) + np.abs(B).max(axis=1)
+            # Both are read in the units of the decomposition: in units far apart,
+            # rounding in a variable measured in billions looks like a violation
+            # in the equation of a rate.
+            rowscale = np.abs(scaled_A).max(axis=1) + np.abs(scaled_B).max(axis=1)
             rowscale = np.where(rowscale > 0.0, rowscale, 1.0)[:, None]
 
             def _scaled(r: np.ndarray) -> tuple[float, int]:
@@ -524,7 +594,8 @@ def klein_solve(
             def _state_resid(F_: np.ndarray) -> tuple[float, int]:
                 if n_pre == 0:
                     return 0.0, 0
-                return _scaled((A1 + A2 @ F_) @ G - B1 - B2 @ F_)
+                gap = (A1 + A2 @ F_) @ G - B1 - B2 @ F_
+                return _scaled(gap if cols is None else gap * cols[:n_pre])
 
             residual, worst_row = _state_resid(F)
             worst_what = "(A1 + A2 F) G - B1 - B2 F"
@@ -560,8 +631,10 @@ def klein_solve(
                 L = np.asarray(NL[n_pre:]).real
                 # ...and it is only informative if it solves the system,
                 # which lstsq does not promise. Check it too.
+                # Each innovation is measured by its largest effect on an equation.
+                impact = (np.abs(C) / rowscale).max(axis=0)
                 r_shock, row_shock = _scaled(
-                    (A1 + A2 @ F) @ N - B2 @ L - C
+                    ((A1 + A2 @ F) @ N - B2 @ L - C) / np.where(impact > 0.0, impact, 1.0)
                 )
                 if r_shock > residual:
                     residual, worst_row = r_shock, row_shock
@@ -583,7 +656,7 @@ def klein_solve(
                     f"pencil achieves. The decision rules are probably "
                     f"accurate to only a few digits. Check the scaling of the "
                     f"model's variables and equations.",
-                    RuntimeWarning, stacklevel=2,
+                    RuntimeWarning, stacklevel=3,
                 )
 
             # An admitted unit root means G is not stationary: unconditional
@@ -604,7 +677,7 @@ def klein_solve(
                     f"unconditional variance decomposition and the Lyapunov "
                     f"variance do not exist for it. Pass div=1.0 to refuse "
                     f"such models instead.",
-                    RuntimeWarning, stacklevel=2,
+                    RuntimeWarning, stacklevel=3,
                 )
         else:
             # Z22 rank-deficient: the count is right but the stable subspace

@@ -58,7 +58,9 @@ from puremacro.dsge._estimated_params import (
     parse_estimated_params_bounds,
     parse_estimated_params_init,
 )
-from puremacro.dsge._qz import _equilibration, solver_threshold
+from puremacro.dsge._qz import (  # noqa: F401  (_equilibration is imported from here)
+    _equilibration, solver_threshold,
+)
 from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
 from puremacro.dsge._macro import preprocess_macro, DynareMacroError
@@ -289,39 +291,16 @@ def _solve_balanced_lead_lag(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, KleinSolution, np.ndarray, np.ndarray, float]:
     """:func:`_solve_lead_lag_system` plus the relative residual of the solved rule.
 
-    The residual is measured in the units the system was solved in. In the
-    model's own units, rounding in the equation of a variable measured in
-    billions would swamp the equations of the rates, or be taken for a failure.
+    :func:`klein_solve` chooses the units and measures the residual in them. In the
+    model's own units, rounding in the equation of a variable measured in billions
+    would swamp the equations of the rates, or be taken for a failure.
     """
     idx = list(state_idx)
-    pencil = _lead_lag_pencil(A_plus, A_0, A_minus, B_u, idx)
-    blocks = (A_plus, A_0, A_minus, B_u)
-    rows, cols = _equilibration(A_plus, A_0, A_minus)
-    if rows is not None and cols is not None:
-        blocks = (
-            rows[:, None] * A_plus * cols, rows[:, None] * A_0 * cols,
-            rows[:, None] * A_minus * cols, rows[:, None] * B_u,
-        )
-    # Each innovation has its own unit too; another power of two.
-    impact = np.max(np.abs(blocks[3]), axis=0, initial=0.0)
-    usable = np.isfinite(impact) & (impact > 0.0)
-    sizes = np.exp2(np.round(np.log2(np.where(usable, impact, 1.0))))
-    blocks = (*blocks[:3], blocks[3] / sizes)
-    solved = _lead_lag_pencil(*blocks, idx)
-    sol_full = klein_solve(
-        solved[0], solved[1], n_pre=len(idx), C=solved[2], strict=strict, div=qz_criterium,
-    )
+    A, B, C = _lead_lag_pencil(A_plus, A_0, A_minus, B_u, idx)
+    sol_full = klein_solve(A, B, n_pre=len(idx), C=C, strict=strict, div=qz_criterium)
     F_full = np.asarray(sol_full.F, dtype=float)
     L_full = np.asarray(sol_full.L, dtype=float)
-    residual = _check_lead_lag_residual(
-        blocks[0], blocks[1], blocks[2][:, idx], blocks[3],
-        F_full, L_full, F_full[idx], L_full[idx],
-    ) / max(1.0, *(float(np.max(np.abs(b))) for b in blocks if b.size))
-    L_full = L_full * sizes
-    if cols is not None:
-        F_full = cols[:, None] * F_full / cols[idx]
-        L_full = cols[:, None] * L_full
-    return (*pencil, sol_full, F_full, L_full, residual)
+    return A, B, C, sol_full, F_full, L_full, sol_full.residual
 
 
 def _lead_lag_pencil(
@@ -346,23 +325,6 @@ def _lead_lag_pencil(
     A_klein[n:, :n_s] = np.eye(n_s)
     B_klein[n:, n_s:] = P_s
     return A_klein, B_klein, C_klein
-
-
-def _check_lead_lag_residual(
-    A_plus: np.ndarray, A_0: np.ndarray, A_minus_s: np.ndarray, B_u: np.ndarray,
-    F_full: np.ndarray, L_full: np.ndarray, G: np.ndarray, N: np.ndarray,
-) -> float:
-    """Max residual of the equilibrium conditions under the solved rule.
-
-    Substituting ``y_t = F s_{t-1} + L u_t`` and ``s_t = G s_{t-1} + N u_t``
-    into ``A_+ E_t y_{t+1} + A_0 y_t + A_- s_{t-1} + B_u u_t = 0`` gives
-    ``A_+ F G + A_0 F + A_- = 0`` (state terms) and ``A_+ F N + A_0 L + B_u
-    = 0`` (shock terms).
-    """
-    r_x = A_plus @ F_full @ G + A_0 @ F_full + A_minus_s
-    r_u = A_plus @ F_full @ N + A_0 @ L_full + B_u
-    return max(float(np.max(np.abs(r_x))) if r_x.size else 0.0,
-               float(np.max(np.abs(r_u))) if r_u.size else 0.0)
 
 
 def build_dynare(

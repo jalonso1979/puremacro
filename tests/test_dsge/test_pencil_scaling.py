@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import scipy.linalg
 
-from puremacro.dsge import load_mod
+from puremacro.dsge import load_mod, read_mod
 from puremacro.dsge._qz import ordqz_sorted
 from puremacro.dsge.klein import klein_solve
 
@@ -50,6 +50,58 @@ def test_backward_model_in_mixed_units_solves_and_has_the_moments_of_its_law_of_
     names = list(model.variables)
     got = model.theoretical_moments().covariance.loc[names, names].to_numpy()
     np.testing.assert_allclose(got / np.outer(UNITS, UNITS), variance, atol=1e-10)
+
+
+# A coefficient that is zero on paper and rounding in the file, 0.3 - 0.1 - 0.2, says nothing
+# about units. Neither does a small coefficient between variables in comparable units.
+SMALL = {
+    "two": ("""var x z; varexo ex ez; parameters s; s = %s; model(linear);
+        x = -0.5*x(-1) + ex; z = 0.5*z(-1) + s*x(-1) + ez; end;
+        shocks; var ex; stderr 1; var ez; stderr 1; end;""",
+            lambda s: [[-0.5, 0.0], [s, 0.5]], [2 / np.sqrt(3), 2 / np.sqrt(3)]),
+    "three": ("""var x w z; varexo ex ew ez; parameters s; s = %s; model(linear);
+        x = -0.8*x(-1) + ex; w = 0.7*x(-1) + ew; z = 0.8*w(-1) + 0.9*z(-1) + s*x(-1) + ez; end;
+        shocks; var ex; stderr 1; var ew; stderr 1; var ez; stderr 1; end;""",
+              # Dynare 7.2 prints 1.6667, 1.5366 and 3.0623.
+              lambda s: [[-0.8, 0.0, 0.0], [0.7, 0.0, 0.0], [s, 0.8, 0.9]],
+              [5 / 3, 1.5365907428821477, 3.0623424002668655]),
+}
+
+
+@pytest.mark.parametrize("size", ["0.3-0.1-0.2", *(f"1.234e-{k}" for k in range(4, 19))])
+@pytest.mark.parametrize("name", SMALL)
+def test_small_coefficient_leaves_the_other_rules_alone(name, size):
+    text, law, deviations = SMALL[name]
+    model = load_mod(text % size)
+    order = list(model.variables)
+    rule = model.decision_rules().ghx.loc[order].to_numpy()
+    want = np.array(law(eval(size)))[:, [order.index(v) for v in model.states]]
+    np.testing.assert_allclose(rule, want, rtol=1e-9, atol=1e-14)
+    if eval(size) < 1e-6:
+        moments = model.theoretical_moments().moments["Std.Dev."]
+        np.testing.assert_allclose(moments.loc[order], deviations, rtol=1e-5)
+
+
+def test_backward_models_with_rounding_level_coefficients():
+    """The law of motion is written down, so the rules are known before the model is solved."""
+    solved = 0
+    for seed in range(400):
+        rng = np.random.default_rng([seed, 5])
+        n = int(rng.integers(2, 5))
+        law = np.where(rng.random((n, n)) < 0.4, np.round(rng.uniform(-0.9, 0.9, (n, n)), 1), 0.0)
+        if np.max(np.abs(np.linalg.eigvals(law))) > 0.97:
+            continue
+        written = np.where((law == 0) & (rng.random((n, n)) < 0.3), 0.3 - 0.1 - 0.2, law)
+        states = np.flatnonzero(np.any(written != 0.0, axis=0))
+        k = states.size
+        a = np.zeros((n + k, n + k))
+        b = np.zeros((n + k, n + k))
+        b[:n, :k], b[:n, k:] = written[:, states], -np.eye(n)
+        a[n:, :k], b[n:, k:] = np.eye(k), np.eye(n)[states]
+        sol = klein_solve(a, b, n_pre=k, strict=True)
+        np.testing.assert_allclose(sol.F, law[:, states], atol=1e-13, err_msg=str(seed))
+        solved += 1
+    assert solved > 200
 
 
 def _factored(seed: int, largest_power: int):
@@ -90,7 +142,7 @@ def _factored(seed: int, largest_power: int):
     return a, b, c, k, rules, impact * units[:, None], units, states, radii
 
 
-@pytest.mark.parametrize("largest_power", [1, 2, 3])
+@pytest.mark.parametrize("largest_power", [1, 2, 3, 6])
 def test_solution_and_verdict_match_the_known_factorisation(largest_power):
     solved = 0
     for seed in range(600):
@@ -111,6 +163,31 @@ def test_solution_and_verdict_match_the_known_factorisation(largest_power):
                                        (rules / units[:, None] * units[states])[states],
                                        atol=1e-10, err_msg=str(seed))
     assert solved > 300
+
+
+def test_units_1e16_apart_are_read_a_second_time():
+    """A coefficient of 1e-16 is then a unit and not the rounding of a zero."""
+    from puremacro.dsge import klein
+
+    a, b, c, k, rules, impact, units, states, _ = _factored(1997, 8)
+    with pytest.raises((np.linalg.LinAlgError, klein.KleinResidualError)):
+        klein._solve_in_units(a, b, c, k, klein._largest_coefficient_scales(a, b),
+                              strict=True, div=1 + 1e-8)
+    sol = klein_solve(a, b, n_pre=k, C=c, strict=True)
+    np.testing.assert_allclose(sol.F / units[:, None] * units[states],
+                               rules / units[:, None] * units[states], atol=1e-6)
+
+
+def test_check_command_ignores_the_rounding_of_a_zero():
+    """v0 follows itself and v3; v1, v2 and v3 a cycle whose roots have modulus 0.28 ** (1/3)."""
+    model = read_mod("""var v0 v1 v2 v3; varexo e; parameters s; s = 0.3 - 0.1 - 0.2;
+        model(linear);
+        v0 = 0.3*v0(-1) + 0.3*v3(-1) + s*v1(-1) + s*v2(-1) + e;
+        v1 = -0.7*v3(-1) + s*v0(-1) + s*v1(-1) + s*v2(-1);
+        v2 = 0.8*v1(-1) + s*v2(-1); v3 = -0.5*v2(-1) + s*v3(-1);
+        end; shocks; var e; stderr 1; end; steady; check;""")
+    roots = np.sort(np.abs(model.execute_mod_commands().check.eigenvalues))
+    np.testing.assert_allclose(roots, [0.3, *[0.28 ** (1 / 3)] * 3], atol=1e-10)
 
 
 def test_balanced_pencil_keeps_its_arithmetic(monkeypatch):

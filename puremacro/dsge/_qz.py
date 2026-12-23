@@ -30,8 +30,10 @@ of those blocks. In a pencil whose variables are measured in units a few hundred
 apart, one large coupling between a finite and an infinite root is enough to
 exceed the bound, although the roots themselves are well separated. The same
 large couplings cost accuracy when the exchange is accepted. ``klein_solve``
-therefore brings such a pencil to comparable units first
-(:func:`_equilibration`); the roots do not depend on units.
+therefore brings such a pencil to comparable units first; the roots do not
+depend on units. The scales come from the largest coefficients
+(:func:`_largest_coefficient_scales`), because a tiny one can be the rounding of a
+zero, or from all of them (:func:`_equilibration`) when that reading fails.
 """
 from __future__ import annotations
 
@@ -121,10 +123,8 @@ def ordqz_sorted(A, B, sort_ab, *, output: str = "real"):
 # are in comparable units; beyond it the QZ decomposition loses the small ones.
 _BALANCE_RATIO = 1e5
 
-# The stacked pencil of a first-order solve is balanced from here on. In random models with
-# known rules and units up to 1e8 apart, the largest error of the solved rules was 1e-8
-# with this at 1e5, 1e-11 at 1e3 and 1e-12 at 1e2. Models that spread less keep their
-# arithmetic.
+# The stacked pencil of a first-order solve is balanced from here on. Models that spread
+# less keep their arithmetic.
 _PENCIL_RATIO = 1e2
 
 # A scaled coefficient this many powers of two below the largest of its row and of its
@@ -169,7 +169,9 @@ def _equilibration(
     # A coefficient that is zero in exact arithmetic can come out of the derivatives as
     # rounding (1e-14 in an ordinary model). Its logarithm would weigh as much as any other,
     # so entries far below both their row and their column, once scaled, leave the fit.
-    counted = used
+    # Started with rounding in it, the fit can instead stretch the units until 1e-17 looks
+    # ordinary, so what is below 1e-14 of both to begin with waits for the second pass.
+    counted = used & (size >= 1e-14 * np.minimum(size.max(axis=1)[:, None], size.max(axis=0)))
     for _ in range(10):
         row, col = _log_scales(logs, counted)
         scaled = np.where(used, logs + row[:, None] + col, -np.inf)
@@ -181,6 +183,35 @@ def _equilibration(
     # Equations next to the identities s_t = P_s y_t, whose coefficients are 1.
     height = np.abs(row + col.mean())
     if max(np.ptp(col), np.ptp(row), height.max()) <= np.log2(ratio):
+        return None, None
+    return np.exp2(np.round(row)), np.exp2(np.round(col))
+
+
+def _largest_coefficient_scales(
+    A: np.ndarray, B: np.ndarray, ratio: float = _PENCIL_RATIO,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Row and column scales, powers of two, that bring every largest coefficient to 1.
+
+    The scaling of Ruiz (2001). Unlike :func:`_equilibration` it does not read the small
+    coefficients, so one that is the rounding of a zero cannot stretch the units of the
+    others. ``(None, None)`` when no two entries would be scaled by factors further
+    apart than ``ratio``.
+    """
+    size = np.maximum(np.abs(A), np.abs(B))
+    used = size > 0.0
+    if not np.any(used) or not np.all(np.isfinite(size)):
+        return None, None
+    logs = np.where(used, np.log2(np.where(used, size, 1.0)), -np.inf)
+    row, col = np.zeros(size.shape[0]), np.zeros(size.shape[1])
+    for _ in range(20):                         # each pass halves the distance to 1
+        scaled = logs + row[:, None] + col
+        high, wide = scaled.max(axis=1), scaled.max(axis=0)
+        high, wide = np.where(np.isfinite(high), high, 0.0), np.where(np.isfinite(wide), wide, 0.0)
+        if max(np.abs(high).max(), np.abs(wide).max()) < 0.1:
+            break
+        row -= 0.5 * high
+        col -= 0.5 * wide
+    if np.ptp(row) + np.ptp(col) <= np.log2(ratio):
         return None, None
     return np.exp2(np.round(row)), np.exp2(np.round(col))
 

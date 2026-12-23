@@ -150,7 +150,11 @@ def test_klein_refuses_a_solution_that_does_not_solve_the_model(monkeypatch):
     from puremacro.dsge import klein
     from puremacro.dsge.klein import KleinResidualError
 
-    monkeypatch.setattr(klein, "_equilibration", lambda *blocks, ratio: (None, None))
+    # Comparable units avoid the loss, and a Newton step repairs it. Without both the
+    # equations have to catch it.
+    for scaling in ("_largest_coefficient_scales", "_equilibration"):
+        monkeypatch.setattr(klein, scaling, lambda *blocks, **options: (None, None))
+    monkeypatch.setattr(klein, "_newton_step", lambda A, B, G, F: (G, F))
     A, B = _billion_unit_model()
 
     with pytest.raises(KleinResidualError) as exc:
@@ -198,9 +202,8 @@ def test_klein_residual_is_scaled_row_by_row_not_by_the_whole_system():
     shock = (A1 + A2 @ sol.F) @ sol.N - B2 @ sol.L - scaled_C
     expected = max(float(np.max(np.abs(state) / rowscale)),
                    float(np.max(np.abs(shock) / rowscale)))
-    np.testing.assert_allclose(sol.residual, expected, rtol=1e-12, atol=0.0)
-
-    assert sol.residual < 1e-8
+    # Both are rounding; the raw violation of equation 1 is 1e9 times larger.
+    np.testing.assert_allclose(sol.residual, expected, rtol=0.0, atol=1e-14)
 
     # And the point of the change: the old global scale, and therefore the old
     # tolerance, is inflated by the rescaled equation even for equations that
