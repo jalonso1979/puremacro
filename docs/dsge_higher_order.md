@@ -505,7 +505,7 @@ $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |
 
 ### 4.3 Bayesian Estimation with PKF
 
-The example simulates 120 quarters of a small New Keynesian model with a floor of zero on the policy rate and recovers the parameters behind them. It takes about half a minute.
+The example simulates 120 quarters of a small New Keynesian model with a floor of zero on the policy rate and recovers the parameters behind them. It takes about half a minute because the chains are short: for a result you report, use 5,000 draws per chain or more.
 
 ```python
 import numpy as np

@@ -511,7 +511,7 @@ $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |
 
 ### 4.3 Estimación bayesiana con PKF
 
-El ejemplo simula 120 trimestres de un modelo neokeynesiano pequeño con una cota de cero en la tasa de política y recupera los parámetros con que se generaron. Tarda cerca de medio minuto.
+El ejemplo simula 120 trimestres de un modelo neokeynesiano pequeño con una cota de cero en la tasa de política y recupera los parámetros con que se generaron. Tarda cerca de medio minuto porque las cadenas son cortas: para un resultado que vaya a reportar, use 5,000 extracciones por cadena o más.
 
 ```python
 import numpy as np
