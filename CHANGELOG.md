@@ -207,6 +207,12 @@ which a result was wrong and the condition under which it stands.
   every method. It was ignored with `method="kalman"`, and with `method="nuts"`
   without constraints. A name that is not a parameter of the estimation raises
   `ValueError`.
+- `model.estimate`, `puremacro.dsge.estimate` and `estimate_dsge` refuse a
+  `method=` they do not have and list the valid names. `method="ml"` or a
+  misspelled name used to run the Bayesian estimation without a message.
+- `model.estimate(observed_vars=[...])` uses those observables with every method.
+  `method="kalman"`, and `method="nuts"` without a constraint, used the `varobs`
+  of the file.
 - The Laplace marginal likelihood is right when you supply the mode with
   `mode_compute="none"` and `initial_params`, and no longer depends on whether
   the data are in percent or decimals. `log_mdd("laplace")` and

@@ -980,6 +980,11 @@ def estimate_dsge(
     range(n_chains)]`` is the rule of 7.1.1 and earlier, under which chain 1 of one
     master seed was chain 0 of the next.
     """
+    if method not in ("kalman", "nuts", "piecewise_kalman", "particle_smc"):
+        raise ValueError(
+            f"estimate: method={method!r} is not one of 'kalman' (random-walk Metropolis), 'nuts', "
+            "'piecewise_kalman' or 'particle_smc'."
+        )
     # 1. Validate data.
     missing = set(observed_vars) - set(data.columns)
     if missing:
@@ -1731,7 +1736,7 @@ def _linear_model_estimate_with_method(
         self,
         data,
         priors=priors,
-        varobs=varobs,
+        varobs=observed_vars if varobs is None else varobs,
         fixed_params=fixed_params,
         measurement_error=measurement_error,
         prefilter=prefilter,

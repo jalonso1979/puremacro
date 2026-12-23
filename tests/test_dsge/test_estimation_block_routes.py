@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from puremacro.dsge import SMCSampler, load_mod, read_mod
+from puremacro.dsge import SMCSampler, estimate, load_mod, read_mod
 
 MODEL = """
     var y z; varexo e u; parameters rho th scale; rho = 0.6; th = 0.3; scale = 1;
@@ -83,6 +83,25 @@ def test_estimate_and_smc_use_the_block(route, data):
     fit = model.estimate(data, n_draws=20, burn_in=10, n_chains=1, seed=0)
     assert set(fit.param_names) == {"rho", "SE_e", "CORR_e_u"}
     assert set(SMCSampler(model, data, ["y", "z"])._priors) == {"rho", "SE_e", "CORR_e_u"}
+
+
+@pytest.mark.parametrize("method", ["mle", "ML", "smc", None])
+def test_an_unknown_method_is_refused_and_not_replaced_by_metropolis(route, data, method):
+    model, options = route(MODEL + BLOCK), dict(method=method, n_draws=20, burn_in=10, n_chains=1)
+    for call in (model.estimate, lambda data, **options: estimate(model, data, **options)):
+        with pytest.raises(ValueError, match=f"method={method!r}.*'kalman'.*'nuts'.*'piecewise_kalman'.*'particle_smc'"):
+            call(data, **options)
+
+
+def test_observed_vars_selects_the_observables_with_every_method(route, data):
+    """The mode search used the varobs of the file, whatever observed_vars said."""
+    block = "estimated_params; rho, beta_pdf, 0.6, 0.1; stderr e, inv_gamma_pdf, 0.5, 0.1; end;"
+    options = dict(n_draws=20, burn_in=10, n_chains=1, seed=0)
+    model = route(MODEL + block)
+    fit, same = (model.estimate(data, **{name: ["y"]}, **options) for name in ("observed_vars", "varobs"))
+    assert fit.log_post_mode == same.log_post_mode
+    # y and z are independent, so the likelihood of z is what separates the two samples.
+    assert fit.log_post_mode != pytest.approx(model.estimate(data, **options).log_post_mode, abs=1)
 
 
 def test_the_estimate_does_not_depend_on_the_reader(data):
