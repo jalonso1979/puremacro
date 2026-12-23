@@ -37,7 +37,8 @@ from scipy.optimize import brentq, minimize_scalar, root
 
 from puremacro import _backend as _bk
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
-from puremacro.vfi.collocation import _crra_curvature, _crra_utility
+from puremacro.vfi._scale import crra_constant, crra_net, settled, value_unit
+from puremacro.vfi.collocation import _crra_curvature
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +486,7 @@ class SchumakerSpline:
                 else:
                     alpha_i = (dx[i - 1] + 2.0 * dx[i]) / (3.0 * (dx[i - 1] + dx[i]))
                     denom = alpha_i * s[i] + (1.0 - alpha_i) * s[i - 1]
-                    d[i] = (s[i - 1] * s[i]) / denom if abs(denom) > 1e-15 else 0.0
+                    d[i] = s[i - 1] * (s[i] / denom)      # same signs, so denom is not zero
                     # Clamp between adjacent secant slopes to guarantee shape preservation
                     d[i] = np.clip(d[i], min(s[i - 1], s[i]), max(s[i - 1], s[i]))
 
@@ -510,8 +511,10 @@ class SchumakerSpline:
         for i in range(n - 1):
             delta_i = d[i] + d[i + 1] - 2.0 * s[i]
             h = dx[i]
+            # Slopes of y may be tiny in the units of y: compare them with their own size.
+            size = min(1.0, max(abs(d[i]), abs(d[i + 1]), abs(s[i])))
 
-            if abs(delta_i) < 1e-12:
+            if abs(delta_i) <= 1e-12 * size:
                 # Case A: Single quadratic polynomial satisfies C^1 boundary conditions
                 sub_x_L.append(x[i])
                 sub_x_R.append(x[i + 1])
@@ -523,7 +526,7 @@ class SchumakerSpline:
                 # Case B: Insert auxiliary sub-knot \bar{\xi}_i \in (x_i, x_{i+1})
                 if (d[i] - s[i]) * (d[i + 1] - s[i]) >= 0.0:
                     diff_d = d[i] - d[i + 1]
-                    if abs(diff_d) > 1e-15:
+                    if abs(diff_d) > 1e-15 * size:
                         if abs(d[i] - s[i]) > abs(d[i + 1] - s[i]):
                             xi_bar = x[i] + (2.0 * (s[i] - d[i + 1]) / diff_d) * h
                         else:
@@ -1257,11 +1260,12 @@ def _solve_spline_bellman(
         nodes = np.linspace(a, b, problem.n_knots)
         basis = None
 
-    # Initial guess for value function
+    # Initial guess: hold capital constant forever. The floor is a share of
+    # output so that the guess has the right order of magnitude in any unit.
     v_curr = np.zeros(len(nodes))
     for i, ki in enumerate(nodes):
-        c0 = max(z * (ki**alpha) - ki, 1e-4)
-        v_curr[i] = _crra_utility(c0, sigma) / (1.0 - problem.beta)
+        c0 = max(z * (ki**alpha) - delta * ki, 1e-4 * z * (ki**alpha))
+        v_curr[i] = crra_net(c0, sigma) / (1.0 - problem.beta)
 
     policy_vals = np.zeros(len(nodes))
     converged = False
@@ -1286,19 +1290,22 @@ def _solve_spline_bellman(
 
             def obj(kp):
                 c = max(f_ki - kp, 1e-12)
-                u = _crra_utility(c, sigma)
+                u = crra_net(c, sigma)
                 val_next = float(np.atleast_1d(v_func(np.array([kp])))[0])
                 return -(u + problem.beta * val_next)
 
-            res = minimize_scalar(obj, bounds=(low, high), method="bounded")
+            res = minimize_scalar(obj, bounds=(low, high), method="bounded",
+                                  options={"xatol": 1e-5 * min(1.0, high - low)})
             policy_vals[i] = res.x
             v_next[i] = -res.fun
 
-        diff = np.max(np.abs(v_next - v_curr))
+        diff, converged = settled(v_next, v_curr, tol, value_unit)
         v_curr = v_next
-        if diff < tol:
-            converged = True
+        if converged:
             break
+
+    # The search used utility net of its additive constant; report V with it.
+    v_curr = v_curr + crra_constant(sigma) / (1.0 - problem.beta)
 
     if problem.spline_type == "cubic":
         assert basis is not None

@@ -40,6 +40,7 @@
   "generation": "Exact development probe generators retained verbatim; run from repository root, then run the lowrisk accounts script. Outputs are named under /tmp. Budgets use POSIX SIGALRM.",
   "timing_scope": "Concurrent host work; probes did not set BLASSetThreading directly, so times are not a controlled performance comparison",
   "source_snapshots": {
-    "puremacro/models/hank_reduction.py": "tests/fixtures/hank_scaling/sources/puremacro/models/hank_reduction.py.txt"
+    "puremacro/models/hank_reduction.py": "tests/fixtures/hank_scaling/sources/puremacro/models/hank_reduction.py.txt",
+    "puremacro/models/hank_sequence_space.py": "tests/fixtures/hank_recursive/prior_variance_only/sources/puremacro/models/hank_sequence_space.py.txt"
   }
 }

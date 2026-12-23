@@ -33,6 +33,7 @@ import pandas as pd
 
 from puremacro import _backend as _bk
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
+from puremacro.vfi._scale import quantity_unit, settled
 
 
 # ---------------------------------------------------------------------------
@@ -990,20 +991,20 @@ class DCEGMProblem:
                 )
 
             # Check convergence (policy sup-norm, standard in EGM algorithms)
-            sup_norm = float(np.max(np.abs(c_new - c_curr)))
+            sup_norm, settled_now = settled(c_new, c_curr, tol, quantity_unit)
             c_curr = c_new
             v_curr = v_new
             v_inc_curr = v_inc_new
             probs_curr = probs_new
 
-            if not is_finite and sup_norm < tol:
+            if not is_finite and settled_now:
                 converged = True
                 break
         else:
             if is_finite:
                 converged = True
             else:
-                converged = sup_norm < tol
+                converged = settled_now
 
         elapsed = time.perf_counter() - t0
 

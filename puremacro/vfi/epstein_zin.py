@@ -20,6 +20,7 @@ from typing import Callable
 
 import numpy as np
 
+from puremacro.vfi._scale import quantity_unit, settled
 from puremacro.vfi.returnfn import build_return_tensor
 
 
@@ -90,9 +91,10 @@ class EpsteinZinProblem:
                     "EpsteinZin: a state has no feasible action (felicity must be "
                     "positive somewhere for every (a, z))"
                 )
-            sup = float(np.max(np.abs(V_new - V)))
+            # V is a certainty equivalent, in units of consumption.
+            sup, converged = settled(V_new, V, tol, quantity_unit)
             V = V_new
-            if sup < tol:
+            if converged:
                 break
         else:
             raise RuntimeError(

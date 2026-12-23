@@ -22,6 +22,8 @@ from typing import Callable
 
 import numpy as np
 
+from puremacro.vfi._scale import settled, value_unit
+
 
 @dataclass(frozen=True)
 class Case2Solution:
@@ -106,7 +108,7 @@ class Case2Problem:
             Q = R + self.beta * EV[flat]             # (n_d, n_a, n_z)
             V_new = Q.max(axis=0)
             pol_d = Q.argmax(axis=0)
-            sup = float(np.max(np.abs(V_new - V)))
+            sup, converged = settled(V_new, V, tol, value_unit)
             V = V_new
             if howard and n_howard:
                 # gather R and a' at the greedy decision, hold fixed
@@ -116,7 +118,7 @@ class Case2Problem:
                 for _ in range(n_howard):
                     EVh = V @ PzT
                     V = R_pol + self.beta * EVh[ap_pol, zz]
-            if sup < tol:
+            if converged:
                 return Case2Solution(V=V, policy_d=pol_d.astype(np.int64),
                                      n_iter=it, sup_norm=sup)
         raise RuntimeError(

@@ -14,7 +14,7 @@ Example (Aiyagari 1994)::
     m = dp.Model("aiyagari")
     m.parameters(beta=0.96, gamma=1.0, alpha=0.36, delta=0.08)
     m.prices(r=(0.005, 0.0396))
-    m.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5))
+    m.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5, method="rouwenhorst"))
     m.state("a", np.linspace(1e-4, 80.0, 150))
     m.local("w = (1 - alpha)*(alpha/(r + delta))^(alpha/(1 - alpha))")
     m.local("c = w*exp(z) + (1 + r)*a - a(+1)")
@@ -33,18 +33,23 @@ finite-horizon models).
 from __future__ import annotations
 
 import time
+import warnings
 from typing import Any
 
 import numpy as np
 
 from puremacro import _backend as _bk
+from puremacro._warnings import _caller_stacklevel
 from puremacro.dp._expr import (
     ModelSpecError,
+    calls,
     compile_function,
     emit,
     is_relational,
     parse,
     split_assignment,
+    split_crra_constant,
+    substitute,
     symbols,
 )
 from puremacro.dp._results import DPSolution
@@ -351,11 +356,18 @@ class Model:
         grid search) for one-asset models whose budget is
         ``c + a(+1) = R*a + y(z)``; the compiler checks that and raises
         ModelSpecError otherwise. ``tol`` is the EGM consumption tolerance and
-        ``howard``/``backend`` do not apply. With prices and a ``clear``
+        ``howard``/``backend`` do not apply. For every method ``tol`` is absolute
+        while the interquartile range of ``V`` (or median consumption under EGM)
+        lies between 1 and 100, and is scaled in proportion outside, so policies
+        do not depend on the unit of account. With prices and a ``clear``
         condition the household solve is wrapped in a brentq root-find (``xtol``).
         ``method="hjb"``: the implicit upwind scheme for continuous-time models
         (one state with a ``drift`` linear in one ``control``); ``tol`` and
         ``max_iter`` go to the HJB iteration.
+
+        A ``RuntimeWarning`` names any state with more than 0.1% of households
+        on its last grid node: the grid then truncates their choice. With an
+        ``aggregate_state`` the share is the mean over the simulated path.
 
         When ``max_iter`` is exhausted the outcome depends on the engine: the
         one-asset ``"vfi"`` and ``"egm"`` engines (discrete-choice EGM included)
@@ -392,6 +404,7 @@ class Model:
         sol._provenance = {"settings": dict(
             method=method, backend=backend, tol=tol, howard=howard, max_iter=max_iter,
             distribution=distribution, xtol=xtol, max_evals=max_evals, ks=ks)}
+        _warn_if_truncated(sol)
         return sol
 
     def _check_grid_solver(self, method, backend):
@@ -418,6 +431,27 @@ class Model:
     def __repr__(self) -> str:
         return (f"Model({self.name!r}, states={[s for s, _ in self._states]}, "
                 f"shocks={[s for s, _ in self._shocks]}, prices={list(self._prices)})")
+
+
+def _warn_if_truncated(sol: DPSolution) -> None:
+    """Warn when the top of a grid, and not the household, limits accumulation."""
+    from puremacro._solution_checks import TOP_MASS_LIMIT, top_shares
+
+    for name, share in (top_shares(sol) or {}).items():
+        if not share > TOP_MASS_LIMIT:
+            continue
+        from puremacro.dp._preflight import _stationarity
+
+        reason = _stationarity(sol._c, None, sol.prices or None)
+        cure = ("Raise the top of the grid." if reason is None else
+                f"Households save without bound because {reason}, so no grid is long enough: "
+                "lower the return or raise the rate of time preference.")
+        warnings.warn(
+            f"{100 * share:.3g}% of households are at the top of the asset grid for {name} "
+            f"({name} = {sol.grids[name][-1]:g}). The grid acts as an upper bound on {name}, so its mean, "
+            f"inequality and any market-clearing price depend on it. {cure}",
+            RuntimeWarning, stacklevel=_caller_stacklevel(),
+        )
 
 
 def _check_distinct_kinds(m: Model) -> None:
@@ -448,6 +482,7 @@ class _Compiled:
     locals: list[tuple[str, Any]]
     local_names: list[str]
     reward: Any
+    reward_net: Any
     constraints: list[Any]
     aggregates: dict[str, Any]
     household: Any
@@ -611,7 +646,9 @@ class _Compiled:
                                          for s, t in self._deps(rhs)):
                 raise ModelSpecError(f"transition for {state!r} requires a level determined by current values or chosen next states")
             self.transition_laws[state] = rhs
-        self.household = self._household_function("_dp_reward", self.reward, mask=True)
+        self.reward_net, constant = self._split_reward()
+        self._reward_constant_fn = None if constant is None else self._constant_function(constant)
+        self.household = self._household_function("_dp_reward", self.reward_net, mask=True)
         self._agg_fns = {k: self._household_function(f"_dp_agg_{k}", n) for k, n in self.aggregates.items()}
         self._agg_exogenous = {k: not (self._deps(n) & self._endogenous_syms()) for k, n in self.aggregates.items()}
         self._clear_fn = self._clear_function() if m._clear is not None else None
@@ -646,6 +683,69 @@ class _Compiled:
             else:
                 acc.add(sym)
         return acc
+
+    def _split_reward(self):
+        """The payoff the solvers maximize and the constant they leave out.
+
+        ``crra(c, gamma)`` carries the additive constant -1/(1-gamma). Kept in
+        the objective, it swamps the utility of consumption once c^(1-gamma)
+        falls below its rounding error, and choices become arbitrary. Locals
+        that hold a ``crra`` term are written into the payoff to reach it.
+        """
+        if "crra" in self.model._functions:
+            return self.reward, None
+        holders: dict[str, Any] = {}
+        for name, node in self.locals:
+            full = substitute(node, holders)
+            if calls(full, "crra"):
+                holders[name] = full
+        decided = self._endogenous_syms()
+        net, constant = split_crra_constant(
+            substitute(self.reward, holders), lambda node: not (self._deps(node) & decided))
+        return (self.reward, None) if constant is None else (net, constant)
+
+    def _constant_function(self, node):
+        """Compile a payoff term that depends on shocks, age and parameters only."""
+        expanded: dict[str, Any] = {}
+        for name, local in self.locals:
+            expanded[name] = substitute(local, expanded)
+        ages = [f"p_{k} = p_{k}[age]" for k, v in self.model._params.items() if np.ndim(v)]
+        args = [f"x_{s}" for s in self.shock_names] or ["_x_none"]
+        args += (["age"] if self.finite else []) + [f"p_{p}" for p in self.param_names]
+        fns = self.model._functions
+        return compile_function("_dp_reward_constant", args, ages,
+                                emit(substitute(node, expanded), self._resolver("reward"), functions=fns),
+                                functions=fns)
+
+    def value_offset(self, params: dict) -> np.ndarray | None:
+        """Present value of the payoff constant the solvers leave out of ``V``.
+
+        Shape (n_z,), or (T, 1, n_z) over a finite horizon, so that it
+        broadcasts against the value function; None when nothing was left out.
+        """
+        if self._reward_constant_fn is None:
+            return None
+        n_z = self.P.shape[0]
+        zs = [z.ravel() for z in np.meshgrid(*self.z_grids, indexing="ij")] or [np.zeros(1)]
+
+        def flow(*age):
+            value = self._reward_constant_fn(*zs, *age, *params.values(), xp=np)
+            return np.broadcast_to(np.asarray(value, dtype=float), (n_z,))
+
+        if not self.finite:
+            k = flow()
+            if not k.any():
+                return None
+            if np.ptp(k) == 0.0:
+                return k / (1.0 - self.beta)
+            return np.linalg.solve(np.eye(n_z) - self.beta * self.P, k)
+        T = int(self.model._horizon or 0)
+        survival = np.ones(T) if self.model._survival is None else np.asarray(self.model._survival, dtype=float)
+        out, later = np.empty((T, 1, n_z)), np.zeros(n_z)
+        for age in range(T - 1, -1, -1):
+            later = flow(age) + self.beta * survival[age] * (self.P @ later)
+            out[age, 0] = later
+        return out if out.any() else None
 
     def _resolver(self, where: str, *, allow_aggregates: bool = False):
         m = self.model

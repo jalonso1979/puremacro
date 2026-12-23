@@ -32,6 +32,7 @@ from puremacro.models.hank_sequence_space import (
     _two_asset_step,
     _TwoAssetHouseholdBlock,
 )
+from puremacro.vfi._scale import crra_net, quantity_unit
 
 
 @dataclass
@@ -183,8 +184,7 @@ class TwoAssetEGMPlan:
                                  "- a(+1) - b(+1) - chi with the supported convex adjustment cost")
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             u = np.broadcast_to(self._call(self.comp.household, ap, bp, a, b, s, params), expected_c.shape)
-            expected_u = (np.log(expected_c) if p["gamma"] == 1 else
-                          (expected_c ** (1 - p["gamma"]) - 1) / (1 - p["gamma"]))
+            expected_u = crra_net(expected_c, p["gamma"])
         feasible = expected_c > 0
         if not np.array_equal(np.isfinite(u), feasible):
             raise ModelSpecError("two-asset EGM supports exactly the consumption > 0 constraint")
@@ -246,7 +246,7 @@ class TwoAssetEGMPlan:
                 d_new,
                 chi_new,
             )
-            if resid < tol:
+            if resid < tol * quantity_unit(c):
                 converged = True
                 break
 

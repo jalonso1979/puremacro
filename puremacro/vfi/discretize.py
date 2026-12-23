@@ -5,8 +5,15 @@ and return ``(grid, P)`` with ``grid`` shape (n,) symmetric about 0 and ``P`` th
 (n,n) row-stochastic transition. numpy-only (one-time setup, never a GPU/hot
 path). ``rouwenhorst`` is a verbatim copy of the nested DMP model's kernel; a
 test asserts the two stay identical.
+
+A chain on few states reproduces a persistent process only if the method is
+built for it. ``rouwenhorst`` matches the variance and the persistence of the
+AR(1) exactly for every ``n``. ``tauchen`` does not, and warns when the implied
+moments are materially off.
 """
 from __future__ import annotations
+
+import warnings
 
 import numpy as np
 from scipy.optimize import minimize
@@ -14,19 +21,60 @@ from scipy.special import logsumexp
 from scipy.stats import norm
 
 from puremacro._linalg import markov_stationary_gth
+from puremacro._warnings import _caller_stacklevel
+
+
+def _check_ar1(n, rho, sigma):
+    if n < 2:
+        raise ValueError(f"n must be >= 2; got {n}")
+    if not (0.0 <= abs(rho) < 1.0):
+        raise ValueError(f"|rho| must be < 1; got {rho}")
+    if not (0.0 < sigma < np.inf):
+        raise ValueError(f"sigma must be > 0 and finite; got {sigma}")
+
+
+# Relative error in the stationary standard deviation, and error in the
+# persistence as a share of 1 - |rho|, above which a chain is reported.
+_SD_ERROR, _PERSISTENCE_ERROR = 0.05, 0.10
+
+
+def _warn_if_distorted(name, grid, P, rho, sigma):
+    """Warn when the chain is not a fair stand-in for the AR(1) it was built from."""
+    target = sigma / np.sqrt(1.0 - rho**2)
+    try:
+        pi = markov_stationary(P)
+    except ValueError:
+        sd, persistence = 0.0, 1.0        # the states do not communicate
+    else:
+        dev = grid - pi @ grid
+        variance = float(pi @ dev**2)
+        sd = float(np.sqrt(variance))
+        persistence = float((pi * dev) @ (P @ dev)) / variance if variance > 0.0 else 1.0
+    if (abs(sd / target - 1.0) <= _SD_ERROR
+            and abs(persistence - rho) <= _PERSISTENCE_ERROR * (1.0 - abs(rho))):
+        return
+    error = 100.0 * (sd / target - 1.0)
+    warnings.warn(
+        f"{name} with n={len(grid)} states does not reproduce the AR(1) with rho={rho:g}: the chain has "
+        f"persistence {persistence:.4f} and a stationary standard deviation {abs(error):.0f}% too "
+        f"{'high' if error > 0 else 'low'}, so saving, inequality and equilibrium prices are those of another income "
+        "process. Use the Rouwenhorst method, which matches both moments for any n "
+        "(dp.AR1(..., method='rouwenhorst'), rouwenhorst(...) in a .mod file, vfi.rouwenhorst), or more states.",
+        UserWarning, stacklevel=_caller_stacklevel(),
+    )
 
 
 def tauchen(n: int, rho: float, sigma: float, m: float = 3.0):
     """Tauchen (1986) discretization of x' = rho*x + eps, eps~N(0,sigma^2).
 
     ``m`` sets the grid half-width in unconditional standard deviations.
+    With few states and high persistence the chain is more volatile and more
+    persistent than the AR(1) (at n = 5 and rho = 0.9 its standard deviation is
+    27% too high); a ``UserWarning`` reports the implied moments when the
+    standard deviation is off by more than 5% or the persistence by more than
+    10% of ``1 - |rho|``. ``rouwenhorst`` has no such error.
     """
-    if n < 2:
-        raise ValueError(f"n must be >= 2; got {n}")
-    if not (0.0 <= abs(rho) < 1.0):
-        raise ValueError(f"|rho| must be < 1; got {rho}")
-    if sigma <= 0.0:
-        raise ValueError(f"sigma must be > 0; got {sigma}")
+    _check_ar1(n, rho, sigma)
     sigma_z = sigma / np.sqrt(1.0 - rho ** 2)
     z_max = m * sigma_z
     grid = np.linspace(-z_max, z_max, n)
@@ -40,6 +88,7 @@ def tauchen(n: int, rho: float, sigma: float, m: float = 3.0):
             hi = norm.cdf((grid[j] - mu_i + step / 2.0) / sigma)
             lo = norm.cdf((grid[j] - mu_i - step / 2.0) / sigma)
             P[i, j] = hi - lo
+    _warn_if_distorted("Tauchen discretization", grid, P, rho, sigma)
     return grid, P
 
 
@@ -47,10 +96,11 @@ def rouwenhorst(n: int, rho: float, sigma_eps: float):
     """Rouwenhorst (1995) discretization of x' = rho*x + eps, eps~N(0,sigma_eps^2).
 
     Returns ``(grid, P)`` with ``grid`` shape (n,) symmetric about 0 and ``P``
-    the (n,n) row-stochastic transition matrix.
+    the (n,n) row-stochastic transition matrix. The chain has the variance
+    ``sigma_eps^2/(1-rho^2)`` and the persistence ``rho`` of the AR(1) for every
+    ``n``. Raises ``ValueError`` unless ``|rho| < 1`` and ``sigma_eps > 0``.
     """
-    if n < 2:
-        raise ValueError(f"n must be >= 2; got {n}")
+    _check_ar1(n, rho, sigma_eps)
     p = (1.0 + rho) / 2.0
     P = np.array([[p, 1.0 - p], [1.0 - p, p]])
     for k in range(3, n + 1):
@@ -108,14 +158,10 @@ def farmer_toda(n: int, rho: float, sigma: float, m: float = 3.0):
     transition row is the maximum-entropy tilt of the discretized Gaussian that
     matches the conditional mean and variance exactly (falling back to mean-only,
     then the base, at grid edges where the variance match is infeasible).
-    Returns (grid, P). More accurate than Tauchen at high persistence.
+    Returns (grid, P). More accurate than Tauchen at high persistence. Warns like
+    ``tauchen`` when so few states are used that the moments are off.
     """
-    if n < 2:
-        raise ValueError(f"n must be >= 2; got {n}")
-    if not (0.0 <= abs(rho) < 1.0):
-        raise ValueError(f"|rho| must be < 1; got {rho}")
-    if sigma <= 0.0:
-        raise ValueError(f"sigma must be > 0; got {sigma}")
+    _check_ar1(n, rho, sigma)
     sigma_z = sigma / np.sqrt(1.0 - rho ** 2)
     grid = np.linspace(-m * sigma_z, m * sigma_z, n)
     P = np.zeros((n, n))
@@ -130,6 +176,7 @@ def farmer_toda(n: int, rho: float, sigma: float, m: float = 3.0):
             p1, ok1 = _maxent_weights(dev[:, None], log_q)
             p = p1 if ok1 else np.exp(log_q)
         P[i] = p
+    _warn_if_distorted("Farmer-Toda discretization", grid, P, rho, sigma)
     return grid, P
 
 

@@ -337,7 +337,7 @@ Los modelos de Agentes Heterogéneos Nuevo-Keynesianos (HANK) rompen el supuesto
 ```mermaid
 flowchart TD
     subgraph Archivo .mod
-        HB["hetagent_block;<br/>model = one_asset_hank;<br/>n_a = 50; a_max = 30.0;<br/>end;"]
+        HB["hetagent_block;<br/>model = one_asset_hank;<br/>n_a = 200; a_max = 30.0;<br/>end;"]
         MB["model;<br/>Y = C;<br/>pi = beta*pi(+1) + kappa*Y;<br/>i = r_ss + phi_pi*pi + eps_m;<br/>r = i - pi(+1);<br/>end;"]
     end
 
@@ -375,7 +375,7 @@ kappa = 0.1;
 
 hetagent_block;
   model = one_asset_hank;
-  n_a = 50;
+  n_a = 200;
   a_max = 30.0;
   borrowing_limit = 0.0;
   grid = hyperbolic;
@@ -391,11 +391,13 @@ end;
 
 El bloque `model;` se analiza y se conserva en `HANKModel.dag` para inspección, pero no se resuelve: todos los backends de hogares se cierran con la curva de Phillips neokeynesiana $\pi_t = \beta \pi_{t+1} + \kappa Y_t$ y la regla de Taylor $i_t = \phi_\pi \pi_t + \varepsilon_{m,t}$ integradas (tasa real ex ante $r_t = i_t - \pi_{t+1}$; con dos activos se añade $dr^a_t = \alpha_{ab}\, dr^b_t$) evaluadas sobre los parámetros declarados `beta`, `kappa`, `phi_pi` (y `alpha_ab`), y el único choque es la trayectoria monetaria `magnitude * rho**t`; el argumento `shock` solo etiqueta el resultado (`shock_name`, más una columna de `transition_paths` con la trayectoria monetaria cuando el nombre es un `varexo` declarado); nunca selecciona otro choque. Para cambiar el cierre, cambie los parámetros, no las ecuaciones.
 
+Las variables declaradas que este cierre no determina (horas, salarios, capital) no tienen trayectoria: valen `NaN` en `transition_paths` y en `steady_state`, y `simulate` emite un `UserWarning` que las nombra. El mismo aviso enumera las ecuaciones afines del bloque `model;` que incumplen las trayectorias devueltas, por ejemplo una curva de Phillips escrita con otra pendiente. Para resolver las ecuaciones del archivo use `closure="model"` ([cierre editable](hank_model_closure.md)).
+
 #### Parámetros de configuración en `hetagent_block`
 
 - `model`: Tipo de bloque microeconómico heterogéneo (`one_asset_hank`, `two_asset_hank`).
-- `n_a`: Número de nodos en la grilla de activos (por defecto, 50 o 100).
-- `a_max`: Límite superior de acumulación de activos financieros.
+- `n_a`: Número de nodos en la grilla de activos (por defecto, `100`).
+- `a_max`: Límite superior de acumulación de activos financieros (por defecto, `50.0`). El estado estacionario, los jacobianos y la transición usan esta misma grilla.
 - `borrowing_limit`: Restricción exógena de crédito o límite de endeudamiento (generalmente 0.0).
 - `grid`: Distribución de puntos de la grilla (`hyperbolic` o `uniform`), concentrando mayor resolución en las zonas cercanas a la restricción financiera donde la curvatura de la función de valor es máxima.
 

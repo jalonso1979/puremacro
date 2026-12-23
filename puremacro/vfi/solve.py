@@ -6,6 +6,7 @@ from typing import Callable, Dict, Any, Tuple
 import numpy as np
 
 from puremacro import _backend as _bk
+from puremacro.vfi._scale import _ROUNDOFF, settled, value_unit
 from puremacro.vfi.kernels import bellman_step
 
 
@@ -22,7 +23,12 @@ def solve_vfi(
 ) -> Tuple[np.ndarray, np.ndarray, int, int, float]:
     """Low-level VFI solver operating on return tensor R (n_d, n_ap, n_a, n_z).
 
-    Returns (V, flat_policy, n_ap, n_iter, sup_norm).
+    Iteration stops once no value changes by more than ``tol`` times the unit
+    of ``V`` (:func:`puremacro.vfi._scale.value_unit`): one when the
+    interquartile range of ``V`` lies between 1 and 100, proportional to that
+    range outside. Rescaling payoffs therefore leaves the policy unchanged.
+    Returns (V, flat_policy, n_ap, n_iter, sup_norm), with the last absolute
+    change as ``sup_norm``.
     """
     R_arr = xp.asarray(R)
     P_arr = xp.asarray(P)
@@ -40,8 +46,9 @@ def solve_vfi(
 
     n_iter = 0
     sup_norm = np.inf
+    converged = False
 
-    while sup_norm > tol and n_iter < max_iter:
+    while not converged and n_iter < max_iter:
         n_iter += 1
         V_old = xp.array(V)
 
@@ -69,10 +76,13 @@ def solve_vfi(
                 EV_h = V[:n_ap] @ P_arr.T
                 V = rewards + beta * EV_h[ap_idx, shocks]
 
-        sup_norm = float(xp.max(xp.abs(V - V_old)))
+        sup_norm, converged = settled(V, V_old, tol, value_unit, xp)
 
-    if sup_norm > tol:
-        raise RuntimeError(f"VFI did not converge in {max_iter} iterations (sup_norm={sup_norm:.3e} > tol={tol:.3e})")
+    if not converged:
+        raise RuntimeError(
+            f"VFI did not converge in {max_iter} iterations (sup_norm={sup_norm:.3e} > tol={tol:.3e} "
+            f"times the unit of the value function, {value_unit(_bk.to_numpy(V)):.3g})"
+        )
 
     return V, flat_policy, n_ap, n_iter, sup_norm
 
@@ -163,13 +173,13 @@ def _solve_policy_iteration(R, P, beta, tol, max_iter):
         noise = 16. * np.finfo(float).eps * np.maximum(magnitude, np.abs(reward))
         greedy = np.where(improved - incumbent > noise, greedy, policy)
         if np.array_equal(policy, greedy):
-            residual = _bellman_residual(R, V, P, beta, policy=policy, tol=tol)
-            if residual <= tol:
-                return V, policy, n_ap, iteration, residual
-            raise RuntimeError(
-                f"policy iteration reached a stable policy but the Bellman residual "
-                f"{residual:.3e} exceeds tol={tol:.3e}; check numerical precision"
-            )
+            # The residual is formed from flows, not from value levels, so its
+            # own rounding error is a multiple of the flow payoff. A linear
+            # solve cannot deliver a relative accuracy much below 1e-12.
+            limit = np.maximum(max(tol, 1e-12) * value_unit(V),
+                               4 * _ROUNDOFF * np.finfo(float).eps * np.abs(reward))
+            residual = _bellman_residual(R, V, P, beta, policy=policy, limit=limit)
+            return V, policy, n_ap, iteration, residual
         policy = greedy
     residual = _bellman_residual(R, V, P, beta)
     raise RuntimeError(
@@ -178,8 +188,12 @@ def _solve_policy_iteration(R, P, beta, tol, max_iter):
     )
 
 
-def _bellman_residual(R, V, P, beta, *, policy=None, tol=None):
-    """Full maximization at the returned value, with bounded temporary memory."""
+def _bellman_residual(R, V, P, beta, *, policy=None, limit=None):
+    """Full maximization at the returned value, with bounded temporary memory.
+
+    With a ``policy``, raise unless both the value of that policy and the best
+    action reproduce ``V`` within ``limit``, an array over states.
+    """
     n_d, n_ap, n_a, n_z = R.shape
     V = np.asarray(V, dtype=float)
     # Form the gap as flow - (1-beta)*V + beta*E[V' - V]. Center
@@ -200,19 +214,22 @@ def _bellman_residual(R, V, P, beta, *, policy=None, tol=None):
         payoffs = _bk.to_numpy(R[:, :, block, :])
         drift = change[:, None, :] + mass * (reference[:, None, :] - V[None, block, :])
         gaps = (payoffs - discount * V[block]) + beta * drift
-        error = float(np.max(np.abs(gaps.max(axis=(0, 1)))))
+        errors = np.abs(gaps.max(axis=(0, 1)))
+        error = float(np.max(errors))
         if not np.isfinite(error):
             raise RuntimeError("nonfinite Bellman residual: check payoffs and feasible actions")
         if policy is not None:
             selected = np.take_along_axis(
                 gaps.reshape(n_d * n_ap, -1, n_z), policy[None, block, :], axis=0
             )
-            evaluation_error = float(np.max(np.abs(selected)))
-            if evaluation_error > tol:
-                raise RuntimeError(
-                    f"policy evaluation residual {evaluation_error:.3e} exceeds "
-                    f"tol={tol:.3e}; check numerical precision"
-                )
+            for what, size in (("policy evaluation", np.abs(selected[0])), ("Bellman", errors)):
+                over = size > limit[block]
+                if np.any(over):
+                    worst = np.unravel_index(np.argmax(np.where(over, size, 0.0)), size.shape)
+                    raise RuntimeError(
+                        f"policy iteration reached a stable policy but the {what} residual "
+                        f"{size[worst]:.3e} exceeds {limit[block][worst]:.3e}; check numerical precision"
+                    )
         residual = max(residual, error)
     return residual
 
@@ -248,9 +265,9 @@ def solve_vfi_howard(
     V = np.zeros((Na, Nz))
     policy_idx = np.zeros((Na, Nz), dtype=int)
     iter_count = 0
-    dist = 1.0
+    converged = False
 
-    while dist > tol and iter_count < max_iter:
+    while not converged and iter_count < max_iter:
         iter_count += 1
         V_old = V.copy()
 
@@ -275,7 +292,7 @@ def solve_vfi_howard(
                     for i in range(Na):
                         V[i, k] = u_policy[i, k] + beta * EV_h[policy_idx[i, k], k]
 
-        dist = float(np.max(np.abs(V - V_old)))
+        _, converged = settled(V, V_old, tol, value_unit)
 
     policy_a = np.zeros((Na, Nz))
     for k in range(Nz):

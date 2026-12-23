@@ -26,6 +26,7 @@ from scipy.optimize import brentq, minimize_scalar, root
 
 from puremacro import _backend as _bk
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
+from puremacro.vfi._scale import crra_constant, crra_net, settled, value_unit
 
 
 # ---------------------------------------------------------------------------
@@ -1032,12 +1033,13 @@ def _solve_collocation_bellman(
                 else:
                     z = float(problem.params.get("z", problem.params.get("A", 1.0)))
                     c = max(z * (ki**alpha) + (1.0 - delta) * ki - kp, 1e-12)
-                    u_val = _crra_utility(c, sigma)
+                    u_val = crra_net(c, sigma)
                 v_cont = val_fn(c_v_old, kp)
                 return -(u_val + problem.beta * v_cont)
 
             res = minimize_scalar(
-                objective, bounds=(a_bound, b_bound), method="bounded", options={"xatol": 1e-8}
+                objective, bounds=(a_bound, b_bound), method="bounded",
+                options={"xatol": 1e-8 * min(1.0, b_bound - a_bound)},
             )
             kp_opt[i] = res.x
             V_new[i] = -res.fun
@@ -1049,7 +1051,7 @@ def _solve_collocation_bellman(
             else:
                 z = float(problem.params.get("z", problem.params.get("A", 1.0)))
                 c_howard = np.maximum(z * (s**alpha) + (1.0 - delta) * s - kp_opt, 1e-12)
-                u_howard = _crra_utility(c_howard, sigma)
+                u_howard = crra_net(c_howard, sigma)
 
             kp_clamped = np.clip(kp_opt, basis.domain[0][0], basis.domain[0][1])
             Phi_kp = basis.evaluate(kp_clamped, backend=backend)
@@ -1057,11 +1059,13 @@ def _solve_collocation_bellman(
                 V_new = u_howard + problem.beta * (Phi_kp @ (Phi_inv @ V_new))
 
         c_v = Phi_inv @ V_new
-        sup_diff = float(np.max(np.abs(c_v - c_v_old)))
-        if sup_diff < tol * (1.0 - problem.beta) / max(problem.beta, 1e-3) or sup_diff < tol:
-            converged = True
+        sup_diff, converged = settled(c_v, c_v_old, tol, lambda _: value_unit(V_new))
+        if converged:
             break
 
+    if problem.return_fn is None:
+        # The search used utility net of its additive constant; report V with it.
+        c_v = Phi_inv @ (V_new + crra_constant(sigma) / (1.0 - problem.beta))
     residual_norm = sup_diff
     policy_coefficients = basis.fit(kp_opt, backend=backend)
 

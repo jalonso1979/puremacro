@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from puremacro.dp._expr import ModelSpecError, compile_function, diff, emit, symbols
+from puremacro.dp._expr import (
+    ModelSpecError, compile_function, diff, emit, split_crra_constant, symbols,
+)
 from puremacro.dsge._ast import BinOp, Call, Param
 
 
@@ -37,7 +39,13 @@ class Felicity:
 
         args = ["c", "dv"] + [f"p_{p}" for p in param_names]
         du_node = diff(u_node, cname)
-        self._u = compile_function("_dp_u", args, [], emit(u_node, resolve, functions=fns), functions=fns)
+        # A crra constant weighted by the discrete choice ranks the options, so
+        # it stays in u; any other constant is left out (see ``constant``).
+        net, constant = (u_node, None) if "crra" in fns else split_crra_constant(
+            u_node, lambda node: not (symbols(node) & {(cname, 0), (dname, 0)}))
+        self._u = compile_function("_dp_u", args, [], emit(net, resolve, functions=fns), functions=fns)
+        self._constant = None if constant is None else compile_function(
+            "_dp_u_constant", args, [], emit(constant, resolve, functions=fns), functions=fns)
         self._u_prime = compile_function("_dp_u_prime", args, [], emit(du_node, resolve, functions=fns), functions=fns)
         self._inv_kind, self._inv_fn = "numeric", None
         core = self._c_part(u_node)
@@ -62,9 +70,16 @@ class Felicity:
                 return self._c_part(node.right)
         return node
 
+    def constant(self, params: dict) -> float:
+        """The additive ``crra`` constant that ``u`` leaves out, at scalar parameter values."""
+        if self._constant is None:
+            return 0.0
+        return float(self._constant(0.0, 0.0, *params.values(), xp=np))
+
     def funcs(self, params: dict, c_max: float, d: float = 0.0):
         """(u, u', u'^-1) at scalar parameter values and discrete choice ``d``.
 
+        ``u`` is net of the additive constant of ``crra`` (see :meth:`constant`).
         Raises ModelSpecError unless u' is positive and decreasing on
         [1e-3 * min(1, c_max), c_max].
         """

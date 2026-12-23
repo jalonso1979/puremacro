@@ -35,7 +35,7 @@ from puremacro import dp
 m = dp.Model("aiyagari")
 m.parameters(beta=0.96, gamma=1.0, alpha=0.36, delta=0.08)
 m.prices(r=(0.005, 0.0396))                       # bracket for the root-find
-m.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5)) # Tauchen; method="rouwenhorst"
+m.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5, method="rouwenhorst"))
 m.state("a", np.linspace(1e-4, 80.0, 150))
 m.local("w = (1 - alpha)*(alpha/(r + delta))^(alpha/(1 - alpha))")
 m.local("c = w*exp(z) + (1 + r)*a - a(+1)")
@@ -45,7 +45,7 @@ m.aggregate(K="a", L="exp(z)")
 m.clear("K - L*(alpha/(r + delta))^(1/(1 - alpha))")
 
 sol = m.solve("egm")
-print(sol.prices["r"], sol.aggregates["K"])       # about 0.0305 and 7.49
+print(sol.prices["r"], sol.aggregates["K"])       # about 0.0340 and 6.69
 print(sol.summary())
 ```
 
@@ -57,7 +57,28 @@ order, to a local, a parameter, a price, an aggregate (only inside `clear`) and
 felicity can be written out as an expression: EGM takes its marginal utility
 from the symbolic derivative and inverts it numerically.
 
-The same model solves by discrete VFI with `m.solve()` (r about 0.0303 on this
+**Discretizing income.** `method="rouwenhorst"` builds a chain with the
+persistence and the stationary variance of the declared AR(1), whatever the
+number of states. The default, Tauchen's method, does not at this size: with
+five states and `rho=0.9` its standard deviation is 27% too high and its
+persistence is 0.93. The same economy then has `r` near 0.0305, capital near 7.5
+and a wealth Gini of 0.62. `dp.AR1`, `ar1(...)` in a `.mod` file and
+`vfi.tauchen` raise a `UserWarning` with the implied moments when the standard
+deviation is off by more than 5% or the persistence by more than 10% of
+`1 - rho`. Tauchen needs about 15 states at `rho=0.9` and 30 at `rho=0.98`.
+
+**Units of account.** Policies do not depend on whether income is written in
+units of one, in dollars or in millions. The additive constant `-1/(1-gamma)` of
+`crra` is much larger than utility itself when consumption is large (at
+`gamma=4` and `c=50000`, `c^(1-gamma)` is about 1e-14), so the solvers maximize
+utility without it and add its present value to `sol.V`, which keeps the level
+of the declared reward. To compare values across solutions at such scales,
+declare the reward as `c^(1-gamma)/(1-gamma)`: the consumption equivalent is then
+`(V1/V0)^(1/(1-gamma)) - 1`. `tol` is an absolute tolerance when the
+interquartile range of `V` (VFI, HJB) or median consumption (EGM) lies between 1
+and 100, and is scaled in proportion to it otherwise.
+
+The same model solves by discrete VFI with `m.solve()` (r about 0.0341 on this
 grid, in about 8 s against about 1 s for EGM). The two differ because VFI puts
 `a(+1)` on grid nodes and EGM does not.
 
@@ -110,6 +131,18 @@ emit a `RuntimeWarning` and return the last iterate with
 policy: `dp_sequence_jacobian` and `dp_nonlinear_transition` refuse an
 unconverged two-asset household with `RuntimeError`.
 
+**When the asset grid is too short.** The last node of a grid is an upper bound
+on what households can hold. `solve()` raises a `RuntimeWarning` when more than
+0.1% of them are there, whatever the engine, and `sol.validate()` then fails on
+`upper_mass`. Under aggregate risk there is no stationary distribution, and the
+share is the mean over the simulated path (`sol.equilibrium.mass_at_a_max`).
+Mean wealth, inequality and equilibrium prices depend on the grid in that case,
+so raise its top. If `beta*(1 + r) >= 1` no grid is long enough, because assets
+have no stationary distribution: for budgets of the form
+`c + a(+1) = R*a + y` the warning says so, and `diagnose()` reports it before the
+solve for a model file. With `distribution=False` nothing is known about the top
+of the grid, and the report marks `upper_mass` as unavailable.
+
 ## Life cycles
 
 `horizon(T, survival=..., terminal=..., newborns=...)` makes the problem finite.
@@ -123,7 +156,7 @@ Finite-horizon VFI and `stationary_age_weights` accept conditional survival prob
 T = 60
 lc = dp.Model("life cycle")
 lc.parameters(beta=0.96, gamma=2.0, r=0.03, T_ret=45)
-lc.exogenous("z", dp.AR1(rho=0.95, sigma=0.1, n=5))
+lc.exogenous("z", dp.AR1(rho=0.95, sigma=0.1, n=5, method="rouwenhorst"))
 lc.state("a", np.linspace(0.0, 30.0, 120))
 lc.local("y = (age < T_ret)*exp(z + 0.04*age - 0.0008*age^2) + (age >= T_ret)*0.6")
 lc.local("c = (1 + r)*a + y - a(+1)")
@@ -156,7 +189,7 @@ value shocks: values become log-sums, choices logit probabilities, and
 ```python
 w = dp.Model("work or not")
 w.parameters(beta=0.95, gamma=2.0, r=0.03, chi=0.5, b=0.3, sig=0.05)
-w.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5))
+w.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5, method="rouwenhorst"))
 w.state("a", np.linspace(0.0, 60.0, 200))
 w.discrete("h", [0.0, 1.0])
 w.local("c = (1 + r)*a + h*exp(z) + (1 - h)*b - a(+1)")
@@ -166,7 +199,7 @@ w.taste_shocks("sig")
 w.aggregate(H="h", A="a")
 
 work = w.solve("egm")
-print(work.aggregates["H"])         # participation rate, about 0.63
+print(work.aggregates["H"])         # participation rate, about 0.72
 ```
 
 The reward and income may depend on the option; the return on assets may not.
@@ -216,7 +249,7 @@ ks = dp.Model("krusell-smith")
 ks.parameters(beta=0.99, gamma=1.0, alpha=0.36, delta=0.025, L=0.9)
 ks.exogenous("e", dp.Markov([0.5, 1.1], [[0.6, 0.4], [0.2, 0.8]]))
 ks.aggregate_shock("Z", dp.Markov([0.99, 1.01], [[0.875, 0.125], [0.125, 0.875]]))
-ks.state("a", np.linspace(0.0, 150.0, 100))
+ks.state("a", 150*np.linspace(0.0, 1.0, 150)**1.5)       # denser near the borrowing limit
 ks.aggregate_state("K", np.linspace(25.0, 45.0, 5), mean="a")
 ks.local("r = alpha*Z*(K/L)^(alpha - 1) - delta", "w = (1 - alpha)*Z*(K/L)^alpha")
 ks.local("c = (1 + r)*a + w*e - a(+1)")
@@ -225,7 +258,7 @@ ks.subject_to("c > 0")
 
 agg = ks.solve("egm", ks=dict(T=1000, burn_in=200, max_outer=60))
 rule = agg.equilibrium                 # log K' = b0 + b1 log K, one rule per Z
-print(rule.b1, rule.r_squared, rule.converged)   # b1 about 0.96; converges in 8 rounds
+print(rule.b1, rule.r_squared, rule.converged)   # b1 about 0.96; converges in 6 rounds
 ```
 
 `L` is the mean of the idiosyncratic chain `e` (its stationary distribution is
@@ -250,8 +283,8 @@ positive. `sol.top_share(expr, p)`, `sol.quantile(expr, q)` and
 `sol.lorenz(expr)` complete the picture.
 
 ```python
-print(sol.gini("a"), sol.top_share("a", 0.10))   # about 0.62 and 0.41
-print(sol.quantile("a", 0.5))                    # median wealth, about 3.76
+print(sol.gini("a"), sol.top_share("a", 0.10))   # about 0.54 and 0.34
+print(sol.quantile("a", 0.5))                    # median wealth, about 4.30
 curve = sol.lorenz("a")                          # columns pop_share, value_share
 ```
 
@@ -273,7 +306,7 @@ shocks and the controls (`record=` takes any model expression, such as
 panel = sol.simulate(n_agents=10_000, periods=200, seed=1)
 print(panel)                        # Panel(n_agents=10000, periods=200, columns=['a', 'z', 'c'])
 gini_t = panel.gini("a", by="t")    # one cross-sectional Gini per period
-print(gini_t.iloc[-1])              # about 0.62, the exact value up to sampling noise
+print(gini_t.iloc[-1])              # about 0.54, the exact value up to sampling noise
 df = panel.to_frame()               # long format: id, t, a, z, c
 ```
 
@@ -292,11 +325,11 @@ rows but are left out of every statistic. The exact statistics pool ages with
 
 ```python
 shares = life.population_shares()   # survival 0.99: 0.022 at age 0, 0.012 at age 59
-print(life.gini("a"))               # all ages pooled, about 0.73
-print(life.gini("a", age=30))       # the 30-year-old cohort, about 0.50
+print(life.gini("a"))               # all ages pooled, about 0.68
+print(life.gini("a", age=30))       # the 30-year-old cohort, about 0.48
 lp = life.simulate(n_agents=5000, seed=0)
 print(lp.alive[:, -1].mean())       # about 0.55 reach age 59
-print(lp.mean("a", by="age")[45])   # about 7.7; life.mean("a")[45] is 7.68
+print(lp.mean("a", by="age")[45])   # about 7.6; life.mean("a")[45] is 7.52
 ```
 
 Continuous-time (HJB) and Krusell–Smith solutions are simulated with the same
@@ -456,7 +489,7 @@ and as a `dp` model:
 ```python
 pm = dp.Model("Precautionary Savings Model")
 pm.parameters(beta=0.96, gamma=2.0, alpha=0.36, delta=0.10)
-pm.exogenous("z", dp.AR1(rho=0.90, sigma=0.15, n=5))   # Tauchen, as add_shock
+pm.exogenous("z", dp.AR1(rho=0.90, sigma=0.15, n=5))   # Tauchen, as add_shock; warns
 pm.state("a", np.linspace(0.1, 15.0, 60))
 pm.local("c = exp(z)*a^alpha + (1 - delta)*a - a(+1)")
 pm.reward("c^(1 - gamma)/(1 - gamma)")

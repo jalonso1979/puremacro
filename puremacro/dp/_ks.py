@@ -6,7 +6,7 @@ Z, K). Agents perceive ``log K(+1) = b0[Z] + b1[Z]*log K``; the K-transition
 puts that forecast on the K-grid by linear lottery weights
 (``vfi.krusell_smith.ks_exog_transition``). The loop solves the household,
 simulates the wealth distribution along one drawn path of Z
-(``ks_simulate``, policies interpolated in K at the realised mean of ``a``),
+(as ``vfi.ks_simulate``, policies interpolated in K at the realised mean of ``a``),
 regresses log K(+1) on log K per Z state, and damps the update. Prices and the
 firm are whatever the model's equations say, so any technology and any reward
 the VFI compiler accepts work.
@@ -22,32 +22,15 @@ from __future__ import annotations
 import numpy as np
 
 from puremacro.dp._expr import ModelSpecError
-from puremacro.vfi.distribution import lottery_distribution, lottery_push, stationary_distribution
+from puremacro.vfi.distribution import lottery_distribution, stationary_distribution
 from puremacro.vfi.krusell_smith import (
     KSEquilibrium,
     _regress_forecast,
+    _simulate_cross_section,
     _simulate_markov_path,
     _warn_ks_outcome,
     ks_exog_transition,
-    ks_simulate,
 )
-
-
-def _simulate_continuous(aprime, a, P_idio, K_grid, Z_path, mu0):
-    """``ks_simulate`` for a continuous next-asset policy (n_a, n_idio, nZ, nK)."""
-    mu = np.asarray(mu0, dtype=float) / np.sum(mu0)
-    T = len(Z_path)
-    K_path = np.empty(T + 1)
-    for t in range(T):
-        K_t = float(np.sum(mu * a[:, None]))
-        K_path[t] = K_t
-        Kc = min(max(K_t, K_grid[0]), K_grid[-1])
-        j = int(np.clip(np.searchsorted(K_grid, Kc) - 1, 0, K_grid.size - 2))
-        w = (K_grid[j + 1] - Kc) / (K_grid[j + 1] - K_grid[j])
-        iZ = int(Z_path[t])
-        mu = lottery_push(mu, w * aprime[:, :, iZ, j] + (1.0 - w) * aprime[:, :, iZ, j + 1], a, P_idio)
-    K_path[T] = float(np.sum(mu * a[:, None]))
-    return K_path
 
 
 def solve_ks(comp, *, method="vfi", backend="numpy", options=None, T: int = 3000, burn_in: int = 300, seed: int = 0,
@@ -63,6 +46,9 @@ def solve_ks(comp, *, method="vfi", backend="numpy", options=None, T: int = 3000
 
     Warns (``RuntimeWarning``) when the loop stops at ``max_outer`` without
     converging, and when simulated capital never moves under aggregate risk.
+    ``equilibrium.mass_at_a_max`` is the mean share of simulated households at
+    the last asset node after ``burn_in``, which ``dp.Model.solve`` and
+    ``validate()`` test because there is no stationary distribution.
     """
     from puremacro.dp._results import DPSolution
 
@@ -110,8 +96,7 @@ def solve_ks(comp, *, method="vfi", backend="numpy", options=None, T: int = 3000
     for outer in range(int(max_outer)):
         n_outer = outer + 1
         sol, pol = household(b0, b1)
-        K_path = (_simulate_continuous(pol, a, P_idio, K_grid, Z_path, mu0) if plan is not None
-                  else ks_simulate(pol, a, P_idio, K_grid, Z_path, mu0=mu0))
+        K_path, top = _simulate_cross_section(pol if plan is not None else a[pol], a, P_idio, K_grid, Z_path, mu0)
         nb0, nb1, R2 = _regress_forecast(K_path, Z_path, nZ, int(burn_in))
         diff = max(float(np.max(np.abs(nb0 - b0))), float(np.max(np.abs(nb1 - b1))))
         b0 = damping * nb0 + (1.0 - damping) * b0
@@ -125,7 +110,8 @@ def solve_ks(comp, *, method="vfi", backend="numpy", options=None, T: int = 3000
     _warn_ks_outcome(f"{method}+ks", converged=converged, n_outer=n_outer, diff=diff, tol=tol,
                      K_path=K_path, Z_path=Z_path, nZ=nZ, burn_in=int(burn_in), hint=hint)
     eq = KSEquilibrium(b0=b0, b1=b1, r_squared=R2, K_path=K_path, mean_K=float(np.mean(K_path[burn_in:])),
-                       no_agg_risk_K=float("nan"), n_outer=n_outer, converged=converged)
+                       no_agg_risk_K=float("nan"), n_outer=n_outer, converged=converged,
+                       mass_at_a_max=float(np.mean(top[burn_in:])))
     res = DPSolution(comp, sol, params=params, aggregates={comp.shock_names[-1]: eq.mean_K},
                      equilibrium=eq, method=f"{method}+ks")
     res._ks_mu0 = np.asarray(mu0, dtype=float) / np.sum(mu0)

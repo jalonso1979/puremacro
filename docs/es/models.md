@@ -18,7 +18,7 @@ res = solve_hank_sequence_space(T=40, n_a=100, beta=0.985, r_ss=0.01,
 print(res.summary())
 ```
 
-Esto simula un choque monetario contractivo de 25 puntos básicos en una economía nuevo keynesiana de un activo con agentes heterogéneos, y devuelve la respuesta en **0.21 segundos**.
+Esto simula un choque monetario contractivo de 25 puntos básicos en una economía nuevo keynesiana de un activo con agentes heterogéneos, y devuelve la respuesta en **menos de 0.1 segundos** en un portátil.
 
 ## Contenido del submódulo
 
@@ -47,8 +47,10 @@ Una solución global de un modelo de agentes heterogéneos trata la distribució
 Auclert, Bardóczy, Rognlie y Straub (2021) observan que si sólo se desea la respuesta **lineal** ante un choque agregado, jamás se necesita manipular ese objeto dimensional. Se requiere únicamente una matriz de tamaño $T \times T$ por cada variable de entrada — el jacobiano del consumo agregado respecto al precio en la fecha $s$ — y el equilibrio macroeconómico se convierte en un sistema lineal sobre la *secuencia* de agregados, no sobre un vector de estado.
 
 Dos consecuencias computacionales directas:
-- **El horizonte temporal es económico**: Con $n_a=20$ puntos de activos, la resolución completa toma 0.056 s para $T=40$, 0.182 s para $T=600$ y 0.415 s para $T=1000$. Multiplicar el horizonte por 25 sólo incrementa el tiempo por 7.4x, pues la resolución de $T \times T$ está limitada por BLAS y el llenado del jacobiano es de orden $\mathcal{O}(T^2)$.
-- **El bloque de hogares se computa por separado**: Su coste escala con la malla de activos $n_a$ y no con $T$.
+- **El horizonte temporal es económico**: con $n_a=20$ puntos de activos, la resolución completa tarda 0.06 s para $T=40$, 0.12 s para $T=600$ y 0.21 s para $T=1000$. Multiplicar el horizonte por 25 no llega a cuadruplicar el tiempo, pues la resolución de $T \times T$ está limitada por BLAS y el llenado del jacobiano es de orden $\mathcal{O}(T^2)$.
+- **El bloque de hogares se calcula por separado**: su coste crece con la malla de activos $n_a$ y no con $T$: con $T=40$, 0.04 s para $n_a=50$ y 0.10 s para $n_a=400$.
+
+**La malla de activos determina los saldos.** Las respuestas al impulso apenas cambian con `n_a`, pero los activos de los hogares, y con ellos la deuda pública y el tipo impositivo, sí: los nodos son geométricos y una malla corta queda muy espaciada en los niveles altos de riqueza. Con `a_max=30`, 50 nodos (el valor por defecto hasta la versión 7.1.1) dan unos activos medios de 6.56, 100 nodos dan 6.04 y los 200 actuales, 5.87; con 800 nodos hasta `a_max=1000` el valor es 5.82. Use `n_a=50` para reproducir los resultados anteriores. Si más del 0.1 % de los hogares está en el último nodo, el solucionador emite un `RuntimeWarning`: amplíe `a_max`, o reduzca `beta` o `r_ss` si `beta*(1 + r_ss)` se acerca a 1.
 
 ---
 
@@ -109,9 +111,13 @@ transfer_res.plot()
 
 ---
 
-## 3. Resolvedor paramétrico en el espacio de secuencias (`solve_hank_sequence_space`)
+## 3. Solución en el espacio de secuencias (`solve_hank_sequence_space`)
 
-Junto con el motor Fake News, `solve_hank_sequence_space` proporciona un resolvedor analítico ultrarrápido que vincula el problema estático de los hogares con los jacobianos intertemporales:
+`solve_hank_sequence_space` reúne las piezas: el estado estacionario del hogar por EGM, sus dos jacobianos del consumo con el algoritmo Fake News de la sección 1 y un único sistema lineal para la respuesta a un choque monetario.
+
+- El hogar entra en las respuestas al impulso a través de `jacobian_c_r` y `jacobian_c_y`, que usan toda la distribución de la riqueza y no solo la PMC agregada.
+- `mpc_distribution`, el perfil por deciles, se muestra como resultado y no interviene en el equilibrio.
+- La deuda pública es igual a los activos de los hogares al tipo `r_ss`, y un impuesto proporcional sobre la renta del trabajo paga sus intereses (`government_debt`, `tax_rate`). `ss_converged` indica si la política del hogar y el nivel de deuda alcanzaron sus tolerancias; si no, se emite un `RuntimeWarning`.
 
 ```python
 res = solve_hank_sequence_space(

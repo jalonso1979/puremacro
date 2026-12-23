@@ -8,7 +8,7 @@ from puremacro import dp
 
 
 def _work_or_not(taste: bool = True, n_a: int = 200):
-    """The work-or-not model of docs/dp.md; ``taste=False`` drops the taste shocks."""
+    """The work-or-not model of docs/dp.md on a Tauchen chain; ``taste=False`` drops the taste shocks."""
     w = dp.Model("work or not")
     w.parameters(beta=0.95, gamma=2.0, r=0.03, chi=0.5, b=0.3, sig=0.05)
     w.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5))
@@ -30,7 +30,7 @@ def work_taste():
 
 def test_taste_shock_choice_frequencies_match_logit(work_taste):
     sol = work_taste
-    assert sol.mean("h") == pytest.approx(0.63298, abs=5e-5)          # docs/dp.md
+    assert sol.mean("h") == pytest.approx(0.63298, abs=5e-5)          # five Tauchen states
     n = 20_000
     panel = sol.simulate(n, 200, seed=1)
     assert panel.names == ["a", "z", "c", "h"]

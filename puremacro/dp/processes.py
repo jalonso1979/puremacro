@@ -21,6 +21,11 @@ class AR1:
     ``method`` is ``"tauchen"`` (grid half-width ``m`` unconditional standard
     deviations) or ``"rouwenhorst"``. The grid is in levels of ``x``; write
     ``exp(z)`` in the model when the process is for log income.
+
+    Prefer ``"rouwenhorst"`` for persistent processes: it reproduces ``rho`` and
+    the stationary variance exactly with any number of states. The default,
+    ``"tauchen"``, needs many (about 15 at rho = 0.9 and 30 at rho = 0.98) and
+    warns when the chain departs materially from the declared process.
     """
     rho: float
     sigma: float

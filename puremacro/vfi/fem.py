@@ -26,6 +26,7 @@ import pandas as pd
 from scipy.optimize import brentq, minimize_scalar, root
 
 import puremacro._backend as _bk
+from puremacro.vfi._scale import crra_constant, crra_net, settled, value_unit
 
 
 # ---------------------------------------------------------------------------
@@ -1044,10 +1045,7 @@ class FEMProblem:
                 c = self.transition_fn(s_val) - sp_val
                 if c <= 0.0:
                     return -1e10
-                gamma = float(self.params.get("gamma", 1.0))
-                if abs(gamma - 1.0) < 1e-9:
-                    return float(np.log(c))
-                return float((c ** (1.0 - gamma) - 1.0) / (1.0 - gamma))
+                return float(crra_net(c, float(self.params.get("gamma", 1.0))))
             if self.return_fn is not None:
                 return float(self.return_fn(s_val, sp_val))
             raise ValueError("Either transition_fn or return_fn must be provided")
@@ -1075,7 +1073,8 @@ class FEMProblem:
                         cont = float(np.interp(sp_candidate, dim_nodes, V))
                         return -(ret + beta * cont)
 
-                    res = minimize_scalar(obj, bounds=(low, high), method="bounded", options={"xatol": 1e-8})
+                    res = minimize_scalar(obj, bounds=(low, high), method="bounded",
+                                          options={"xatol": 1e-8 * min(1.0, high - low)})
                     sp_opt = float(res.x)
                     v_opt = -float(res.fun)
 
@@ -1088,12 +1087,14 @@ class FEMProblem:
                 for _ in range(n_howard):
                     V_new = u_vec + beta * np.interp(policy, dim_nodes, V_new)
 
-            diff = float(np.max(np.abs(V_new - V)))
+            diff, converged = settled(V_new, V, tol * (1.0 - beta) / beta, value_unit)
             V = V_new
-
-            if diff < tol * (1.0 - beta) / beta:
-                converged = True
+            if converged:
                 break
+
+        if self.transition_fn is not None:
+            # The search used utility net of its additive constant; report V with it.
+            V = V + crra_constant(float(self.params.get("gamma", 1.0))) / (1.0 - beta)
 
         res_norm = float(diff)
         eval_residual = self._create_residual_eval_fn()

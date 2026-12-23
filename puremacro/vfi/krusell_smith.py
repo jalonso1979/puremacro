@@ -13,6 +13,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from puremacro.vfi._scale import crra_net
+from puremacro.vfi._truncation import warn_if_truncated
 from puremacro.vfi.continuous_distribution import _caller_stacklevel
 from puremacro.vfi.discretize import markov_stationary
 from puremacro.vfi.distribution import lottery_push, stationary_distribution
@@ -70,32 +72,39 @@ def ks_simulate(policy_aprime, a_grid, P_z, K_grid, Z_path, *, mu0=None):
     ``lottery_push`` (a-lottery + idiosyncratic ``P_z``). Returns ``K_path`` of
     length ``len(Z_path)+1`` (``K_path[t]`` is mean capital entering period t).
     """
-    pol = np.asarray(policy_aprime)
     a = np.asarray(a_grid, dtype=float)
+    return _simulate_cross_section(a[np.asarray(policy_aprime)], a, P_z, K_grid, Z_path, mu0)[0]
+
+
+def _simulate_cross_section(aval, a, P_z, K_grid, Z_path, mu0=None):
+    """``ks_simulate`` for next assets in levels, ``aval`` (n_a, nz, nZ, nK).
+
+    Returns mean capital and the share of households at the last asset node
+    entering each period, both of length ``len(Z_path)+1``.
+    """
     P = np.asarray(P_z, dtype=float)
     Kg = np.asarray(K_grid, dtype=float)
-    n_a, nz, nZ, nK = pol.shape
+    n_a, nz, nZ, nK = aval.shape
     Zp = np.asarray(Z_path, dtype=int)
     T = Zp.size
-    aval = a[pol]                                        # (n_a, nz, nZ, nK) realized a'
     if mu0 is None:
         mu = np.zeros((n_a, nz))
         mu[0, :] = markov_stationary(P)                  # all at a=0; z ~ stationary
     else:
         mu = np.asarray(mu0, dtype=float).copy()
         mu = mu / mu.sum()
-    K_path = np.empty(T + 1)
+    K_path, top = np.empty(T + 1), np.empty(T + 1)
     for t in range(T):
         K_t = float(np.sum(mu * a[:, None]))
-        K_path[t] = K_t
+        K_path[t], top[t] = K_t, mu[-1].sum()
         iZ = int(Zp[t])
         Kc = min(max(K_t, Kg[0]), Kg[-1])
         j = int(np.clip(np.searchsorted(Kg, Kc) - 1, 0, nK - 2))
         w = (Kg[j + 1] - Kc) / (Kg[j + 1] - Kg[j])
         ap_val = w * aval[:, :, iZ, j] + (1.0 - w) * aval[:, :, iZ, j + 1]
         mu = lottery_push(mu, ap_val, a, P)
-    K_path[T] = float(np.sum(mu * a[:, None]))
-    return K_path
+    K_path[T], top[T] = float(np.sum(mu * a[:, None])), mu[-1].sum()
+    return K_path, top
 
 
 @dataclass(frozen=True)
@@ -109,6 +118,7 @@ class KSEquilibrium:
     no_agg_risk_K: float     # the no-aggregate-risk (Aiyagari) capital K*
     n_outer: int
     converged: bool
+    mass_at_a_max: float = float("nan")   # post-burn-in mean share of households at the last asset node
 
 
 def _firm_prices(Z, K, L, alpha, delta):
@@ -117,10 +127,8 @@ def _firm_prices(Z, K, L, alpha, delta):
 
 
 def _util(c, gamma, xp):
-    cc = xp.maximum(c, 1e-12)
-    if gamma == 1.0:
-        return xp.log(cc)
-    return (cc ** (1.0 - gamma) - 1.0) / (1.0 - gamma)
+    # Only policies leave this module, so the additive constant is not restored.
+    return crra_net(xp.maximum(c, 1e-12), gamma, xp)
 
 
 def _solve_household(b0, b1, *, z_vals, P_z, Z_vals, P_Z, K_grid, a_grid, L,
@@ -237,8 +245,10 @@ def krusell_smith(*, alpha: float = 0.36, delta: float = 0.025, beta: float = 0.
     productivity, 2-state aggregate TFP, Cobb-Douglas firm. Returns a KSEquilibrium.
 
     Warns (``RuntimeWarning``) when the loop stops at ``max_outer`` without
-    converging, and when simulated capital never moves under aggregate risk
-    (a degenerate forecast regression that passes ``tol`` trivially).
+    converging, when simulated capital never moves under aggregate risk
+    (a degenerate forecast regression that passes ``tol`` trivially), and when
+    more than 0.1% of the simulated households are at the top of the asset grid
+    (``mass_at_a_max`` in the result): capital is then too low.
     """
     z_vals = np.asarray(e, dtype=float)
     P_z = np.asarray(P_z, dtype=float)
@@ -273,7 +283,7 @@ def krusell_smith(*, alpha: float = 0.36, delta: float = 0.025, beta: float = 0.
     b0 = np.zeros(nZ)
     b1 = np.ones(nZ)
     converged = False
-    K_path = np.array([Kstar])
+    K_path, top = np.array([Kstar]), np.full(1, np.nan)
     R2 = np.ones(nZ)
     n_outer, diff = 0, float("inf")
     for outer in range(max_outer):
@@ -282,7 +292,7 @@ def krusell_smith(*, alpha: float = 0.36, delta: float = 0.025, beta: float = 0.
                                   P_Z=P_Z, K_grid=K_grid, a_grid=a_grid, L=L,
                                   alpha=alpha, delta=delta, beta=beta, gamma=gamma,
                                   options=options)
-        K_path = ks_simulate(policy, a_grid, P_z, K_grid, Z_path, mu0=mu0)
+        K_path, top = _simulate_cross_section(a_grid[policy], a_grid, P_z, K_grid, Z_path, mu0)
         nb0, nb1, R2 = _regress_forecast(K_path, Z_path, nZ, burn_in)
         diff = max(float(np.max(np.abs(nb0 - b0))), float(np.max(np.abs(nb1 - b1))))
         b0 = damping * nb0 + (1.0 - damping) * b0
@@ -294,9 +304,12 @@ def krusell_smith(*, alpha: float = 0.36, delta: float = 0.025, beta: float = 0.
                      K_path=K_path, Z_path=Z_path, nZ=nZ, burn_in=burn_in,
                      hint="Raise max_outer, or lower damping if the coefficients oscillate; "
                           "puremacro.dp solves this model by EGM (method='egm'), which converges faster.")
+    top_mass = float(np.mean(top[burn_in:]))
+    warn_if_truncated("krusell_smith", top_mass, float(a_max),
+                      "capital is too low and the upper tail of wealth is cut. Raise a_max, and n_a with it.")
     return KSEquilibrium(b0=b0, b1=b1, r_squared=R2, K_path=K_path,
                          mean_K=float(np.mean(K_path[burn_in:])),
-                         no_agg_risk_K=Kstar, n_outer=n_outer, converged=converged)
+                         no_agg_risk_K=Kstar, n_outer=n_outer, converged=converged, mass_at_a_max=top_mass)
 
 
 __all__ = ["ks_exog_transition", "ks_simulate", "krusell_smith", "KSEquilibrium"]

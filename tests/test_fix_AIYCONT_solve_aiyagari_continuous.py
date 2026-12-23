@@ -98,6 +98,8 @@ def test_slow_contraction_household_policy_is_a_fixed_point():
     """beta = 0.995: the old 500-iteration cap left ||T(c) - c|| = 8.8e-4 at r*."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
+        # a_max=30 truncates wealth at these calibrations, which is a separate warning.
+        warnings.filterwarnings("ignore", message=".*top of the asset grid")
         eq = solve_aiyagari_continuous(**SLOW)
     assert eq.converged
     assert eq.metadata["egm_converged"]
@@ -124,6 +126,8 @@ def test_docs_example_converges_honestly():
     """The docs example: the old cap bound at r*, true excess 1.6e-2 against a reported -2.5e-6."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
+        # a_max=30 truncates wealth at these calibrations, which is a separate warning.
+        warnings.filterwarnings("ignore", message=".*top of the asset grid")
         eq = solve_aiyagari_continuous(**DOCS_EXAMPLE)
     assert eq.converged
     assert eq.metadata["egm_converged"]
@@ -230,7 +234,7 @@ def test_egm_options_pass_through_model_wrapper():
     assert eq.metadata["egm_max_iter"] == 3
     assert not eq.converged
     # The warning is attributed to the caller, not to the wrapper inside puremacro.
-    assert [w.filename for w in rec if w.category is RuntimeWarning] == [__file__]
+    assert [w.filename for w in rec if "egm_max_iter" in str(w.message)] == [__file__]
 
 
 def test_unknown_keyword_warning_points_at_the_caller():
@@ -256,6 +260,8 @@ def test_wrapper_defaults_clear_the_market(call):
     """n_z=3: the old wrapper default xtol=1e-6 left |K^s - K^d| = 5.8e-4 > tol_ge = 1e-4."""
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
+        # a_max=30 truncates wealth at these calibrations, which is a separate warning.
+        warnings.filterwarnings("ignore", message=".*top of the asset grid")
         eq = call()
     assert eq.metadata["xtol"] == 1e-8
     assert eq.converged
@@ -295,3 +301,24 @@ def test_continuous_stationary_equilibrium_reports_distribution_failure():
         )
     assert not bad.distribution.converged
     assert not bad.converged
+
+
+# ---------------------------------------------------------------------------
+# The asset grid must not decide the equilibrium
+# ---------------------------------------------------------------------------
+
+
+def test_truncated_wealth_is_reported():
+    """The default a_max=30 holds 4% of households and moves r by 0.2 percentage points."""
+    with pytest.warns(RuntimeWarning, match="top of the asset grid") as rec:
+        short = solve_aiyagari_continuous()
+    assert [w.filename for w in rec if "asset grid" in str(w.message)] == [__file__]
+    # Mass on the last node, summed from the returned distribution.
+    assert short.metadata["mass_at_a_max"] == pytest.approx(short.distribution.pdf[-1].sum())
+    assert short.metadata["mass_at_a_max"] > 0.03
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        long = solve_aiyagari_continuous(a_max=120.0, n_a=300)
+    assert long.metadata["mass_at_a_max"] < 1e-5
+    # Fewer savings under the cap, hence a higher rate (Aiyagari 1994, Figure IIb).
+    assert short.r - long.r > 0.002 and short.K < long.K

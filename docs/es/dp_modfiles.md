@@ -175,7 +175,7 @@ archivo.
 | `continuous search = [0,1];` | Un control acotado para la decisión con sorteo categórico. |
 | `transitions; g(+1) ~ categorical([p,1-p]); end;` | Una probabilidad por nivel en el orden declarado para `g`. |
 | `transitions; job(+1) ~ bernoulli(p); end;` | Probabilidad de pasar al estado 1 dadas las decisiones actuales, con un estado binario. |
-| `exogenous z = ar1(rho=.9,sigma=.2,n=5);` | AR(1) gaussiano; Tauchen por defecto. También `tauchen(...)` y `rouwenhorst(...)`. |
+| `exogenous z = ar1(rho=.9,sigma=.2,n=5);` | AR(1) gaussiano; Tauchen por defecto. También `tauchen(...)` y `rouwenhorst(...)`; este último reproduce exactamente `rho` y la varianza. Tauchen avisa cuando `n` es demasiado pequeño para lograrlo. |
 | `exogenous z = markov([.5,1.5],[.9,.1; .2,.8]);` | Cadena de Markov explícita con matriz de transición por filas. |
 | `discrete h = [0,1];` | Una elección discreta contemporánea. |
 | `taste_shocks = sigma_h;` | Choques EV1 para el solver EGM con elección discreta. |

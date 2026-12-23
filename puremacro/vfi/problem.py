@@ -229,7 +229,8 @@ class VFIProblem:
     Policy iteration uses a sparse linear solve for each fixed policy. Its
     tolerance is the Bellman residual of the returned value, and max_iter
     counts policy evaluations. Ordinary VFI keeps its update-based stopping
-    rule. Both return a full-grid Bellman residual and a contraction bound on
+    rule. ``tol`` is scaled with the interquartile range of the value function
+    when that range is below 1 or above 100. Both return a full-grid Bellman residual and a contraction bound on
     value error for the discrete model, subject to floating-point precision.
     divide_and_conquer (bool, numba only): exploit a monotone a'-policy for an
     O(n_a' log n_a) greedy step -- exact for supermodular/concave problems.

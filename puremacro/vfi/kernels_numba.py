@@ -19,11 +19,34 @@ from numba import njit
 
 
 @njit(cache=True)
+def _settled(gap, V, tol):
+    """Compiled twin of ``puremacro.vfi._scale.settled`` with ``value_unit``."""
+    flat = V.ravel()
+    low, high = np.percentile(flat, 25.0), np.percentile(flat, 75.0)
+    scale = high - low
+    if scale <= 0.0:
+        scale = flat.max() - flat.min()
+    if scale <= 0.0:
+        scale = np.abs(flat).max()
+    unit = 1.0
+    if scale > 0.0:
+        unit = scale if scale < 1.0 else max(1.0, scale / 100.0)
+    bound = tol * unit
+    noise = 16.0 * np.finfo(np.float64).eps
+    for i in range(gap.shape[0]):
+        for j in range(gap.shape[1]):
+            if gap[i, j] > bound and gap[i, j] > noise * abs(V[i, j]):
+                return False
+    return True
+
+
+@njit(cache=True)
 def solve_vfi_numba(R, P_z, beta, howard, n_howard, tol, max_iter):
     n_d, n_ap, n_a, n_z = R.shape
     V = np.zeros((n_a, n_z))
     flat_pol = np.zeros((n_a, n_z), dtype=np.int64)
     EV = np.zeros((n_ap, n_z))
+    gap = np.zeros((n_a, n_z))
     sup = np.inf
     for _it in range(max_iter):
         for iap in range(n_ap):
@@ -48,6 +71,7 @@ def solve_vfi_numba(R, P_z, beta, howard, n_howard, tol, max_iter):
                         "solve_vfi_numba: a state has no feasible action (-inf)"
                     )
                 diff = abs(best - V[ia, iz])
+                gap[ia, iz] = diff
                 if diff > sup:
                     sup = diff
                 V[ia, iz] = best
@@ -66,7 +90,7 @@ def solve_vfi_numba(R, P_z, beta, howard, n_howard, tol, max_iter):
                         idd = k // n_ap
                         iap = k % n_ap
                         V[ia, iz] = R[idd, iap, ia, iz] + beta * EV[iap, iz]
-        if sup < tol:
+        if _settled(gap, V, tol):
             return V, flat_pol, _it + 1, sup
     raise RuntimeError("solve_vfi_numba did not converge")
 
@@ -118,6 +142,7 @@ def solve_vfi_dc_numba(R, P_z, beta, howard, n_howard, tol, max_iter):
     V = np.zeros((n_a, n_z))
     flat_pol = np.zeros((n_a, n_z), dtype=np.int64)
     EV = np.zeros((n_ap, n_z))
+    gap = np.zeros((n_a, n_z))
     cand_val = np.empty(n_a)
     cand_pol = np.empty(n_a, dtype=np.int64)
     Vrow = np.empty(n_a)
@@ -148,6 +173,7 @@ def solve_vfi_dc_numba(R, P_z, beta, howard, n_howard, tol, max_iter):
                         "solve_vfi_dc_numba: a state has no feasible action (-inf)"
                     )
                 diff = abs(Vrow[ia] - V[ia, iz])
+                gap[ia, iz] = diff
                 if diff > sup:
                     sup = diff
                 V[ia, iz] = Vrow[ia]
@@ -166,7 +192,7 @@ def solve_vfi_dc_numba(R, P_z, beta, howard, n_howard, tol, max_iter):
                         idd = k // n_ap
                         iap = k % n_ap
                         V[ia, iz] = R[idd, iap, ia, iz] + beta * EV[iap, iz]
-        if sup < tol:
+        if _settled(gap, V, tol):
             return V, flat_pol, _it + 1, sup
     raise RuntimeError("solve_vfi_dc_numba did not converge")
 

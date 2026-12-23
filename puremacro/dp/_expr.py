@@ -20,6 +20,7 @@ import numpy as np
 
 from puremacro.dsge._ast import BinOp, Call, Const, Node, Param, UnaryOp, Var
 from puremacro.dsge._parser import DynareParseError, Parser, Tokenizer
+from puremacro.vfi._scale import crra_constant, crra_net
 
 _FUNCS = {
     "exp": "xp.exp",
@@ -71,12 +72,57 @@ def crra(c, gamma, xp=np):
     function by a constant and leaves policies unchanged. Consumption at or
     below zero is worth ``-inf`` for every gamma (the power formula is finite
     there for integer gamma, e.g. ``-1/c`` at gamma = 2).
+
+    The returned level is dominated by the constant when ``c^(1-gamma)`` is
+    small: at gamma = 4 and c = 50000 the levels at 50000 and 50001 round to
+    the same number. The solvers therefore maximize utility net of the
+    constant and add its present value to the reported ``V``. To compare
+    utilities at such consumption levels, use ``c^(1-gamma)/(1-gamma)``.
     """
-    if float(gamma) == 1.0:
-        u = xp.log(c)
-    else:
-        u = (c ** (1.0 - gamma) - 1.0) / (1.0 - gamma)
+    u = crra_net(c, gamma, xp) if crra_constant(gamma) == 0.0 else (c ** (1.0 - gamma) - 1.0) / (1.0 - gamma)
     return xp.where(c > 0, u, -np.inf)
+
+
+# Internal function names in expression trees. The parser cannot produce them.
+_CRRA_NET, _CRRA_CONSTANT = "crra:net", "crra:constant"
+
+
+def _feasible_crra_net(c, gamma, xp=np):
+    """``crra`` net of its additive constant, still ``-inf`` at nonpositive consumption."""
+    return xp.where(c > 0, crra_net(c, gamma, xp), -np.inf)
+
+
+def split_crra_constant(node: Node, exogenous: Callable[[Node], bool]) -> tuple[Node, Node | None]:
+    """Write a payoff as ``net + constant``, the constant collecting every ``crra`` offset.
+
+    An offset can be moved only when its weight in the payoff satisfies
+    ``exogenous``, that is, when no decision affects it. A term such as
+    ``d*crra(c, gamma)`` with a choice ``d`` keeps the offset, because there it
+    changes the ranking of the choices. The constant is None when nothing moves.
+    """
+    if isinstance(node, Call) and node.func.lower() == "crra" and len(node.args) == 2:
+        if exogenous(node.args[1]):
+            return Call(_CRRA_NET, node.args), Call(_CRRA_CONSTANT, (node.args[1],))
+    elif isinstance(node, UnaryOp) and node.op in ("+", "-"):
+        net, k = split_crra_constant(node.expr, exogenous)
+        if k is not None:
+            return UnaryOp(node.op, net), UnaryOp(node.op, k)
+    elif isinstance(node, BinOp) and node.op in ("+", "-"):
+        left, kl = split_crra_constant(node.left, exogenous)
+        right, kr = split_crra_constant(node.right, exogenous)
+        if kl is not None or kr is not None:
+            zero = Const(0.0)
+            return BinOp(node.op, left, right), BinOp(node.op, kl or zero, kr or zero)
+    elif isinstance(node, BinOp) and node.op in ("*", "/"):
+        if exogenous(node.right):
+            net, k = split_crra_constant(node.left, exogenous)
+            if k is not None:
+                return BinOp(node.op, net, node.right), BinOp(node.op, k, node.right)
+        elif node.op == "*" and exogenous(node.left):
+            net, k = split_crra_constant(node.right, exogenous)
+            if k is not None:
+                return BinOp("*", node.left, net), BinOp("*", node.left, k)
+    return node, None
 
 
 def parse(text: str, variables=(), functions: Collection[str] = ()) -> Node:
@@ -141,10 +187,12 @@ def emit(node: Node, resolve: Callable[[str, int], str],
             arg_str = f"{', '.join(args)}, xp=xp" if args else "xp=xp"
             return f"_fn_{node.func}({arg_str})"
         fn = node.func.lower()
-        if fn == "crra":
+        if fn in ("crra", _CRRA_NET):
             if len(args) != 2:
                 raise ModelSpecError("crra(c, gamma) takes two arguments")
-            return f"_crra({args[0]}, {args[1]}, xp)"
+            return f"{'_crra' if fn == 'crra' else '_crra_net'}({args[0]}, {args[1]}, xp)"
+        if fn == _CRRA_CONSTANT:
+            return f"_crra_constant({args[0]})"
         if fn not in _FUNCS:
             supported = sorted(set(_FUNCS) | {"crra"} | set(functions))
             raise ModelSpecError(
@@ -171,6 +219,17 @@ def substitute(node: Node, mapping: Mapping[str, Node]) -> Node:
     if isinstance(node, Call):
         return Call(node.func, tuple(substitute(a, mapping) for a in node.args))
     return node
+
+
+def calls(node: Node, name: str) -> bool:
+    """Whether ``node`` applies the built-in function ``name`` anywhere."""
+    if isinstance(node, Call):
+        return node.func.lower() == name or any(calls(a, name) for a in node.args)
+    if isinstance(node, UnaryOp):
+        return calls(node.expr, name)
+    if isinstance(node, BinOp):
+        return calls(node.left, name) or calls(node.right, name)
+    return False
 
 
 def diff(node: Node, name: str) -> Node:
@@ -255,7 +314,8 @@ def compile_function(name: str, args: list[str], body: list[str], ret: str,
     lines += [f"        {b}" for b in body]
     lines.append(f"        return {ret}")
     src = "\n".join(lines)
-    glb: dict = {"np": np, "_crra": crra, "_inf": np.inf}
+    glb: dict = {"np": np, "_crra": crra, "_crra_net": _feasible_crra_net, "_crra_constant": crra_constant,
+                 "_inf": np.inf}
     if functions:
         for k, f in functions.items():
             glb[f"_fn_{k}"] = _wrap_custom_function(f)

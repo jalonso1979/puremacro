@@ -183,7 +183,7 @@ file command; `solve_mod` applies that command explicitly.
 | `continuous search = [0,1];` | One bounded control for a categorical problem. |
 | `transitions; g(+1) ~ categorical([p,1-p]); end;` | One probability per level in the declared order of `g`. |
 | `transitions; job(+1) ~ bernoulli(p); end;` | Probability of reaching state 1 given today's decisions, with one binary state. |
-| `exogenous z = ar1(rho=.9, sigma=.2, n=5);` | Gaussian AR(1), Tauchen by default; `method=rouwenhorst` selects that discretization. |
+| `exogenous z = ar1(rho=.9, sigma=.2, n=5);` | Gaussian AR(1), Tauchen by default; `method=rouwenhorst` selects that discretization, which reproduces `rho` and the variance exactly. Tauchen warns when `n` is too small to do so. |
 | `exogenous z = markov([.5, 1.5], [.9,.1; .2,.8]);` | Explicit row-stochastic Markov chain. Nested lists also work. |
 | `discrete h = [0, 1];` | One contemporaneous discrete choice; include its reward/cost in the model. |
 | `taste_shocks = sigma_h;` | EV1 taste shocks for the existing discrete-choice EGM solver. |

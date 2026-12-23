@@ -15,6 +15,7 @@ from scipy.sparse import csr_matrix, hstack, vstack
 
 from puremacro.dp._expr import ModelSpecError
 from puremacro.dp._results import DPSolution
+from puremacro.vfi._scale import value_unit
 from puremacro.vfi.distribution import _limiting_distribution
 from puremacro.vfi.solve import _evaluate_sparse_policy
 
@@ -153,7 +154,7 @@ def _solve_policy(kernel: BernoulliKernel, beta, method, tol, max_iter, howard):
         noise = 16*np.finfo(float).eps*np.maximum(magnitude, np.abs(flow))
         if np.all(best-incumbent <= noise):
             error = max(residual, float(np.max(np.abs(_selected(gaps, policy)))))
-            if error <= tol:
+            if error <= tol * value_unit(V):
                 return BernoulliSolution(V, policy, p, kernel.joint(p), it, residual, residual/(1.-beta))
             if method == "policy_iteration":
                 raise RuntimeError(f"policy_iteration reached a stable policy with residual "

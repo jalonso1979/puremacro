@@ -190,6 +190,11 @@ class HJBPlan:
                                 A_z=self.P, income=s0, utility=u, u_prime=up, u_prime_inv=inv,
                                 tol=tol, max_iter=max_iter, compute_kfe=kfe)
 
+    def value_offset(self, params: dict) -> np.ndarray | None:
+        """Present value of the utility constant the solver leaves out of ``V``."""
+        k = self.felicity.constant(params)
+        return None if k == 0.0 else np.full(self.n_z, k / float(params[f"p_{self.model._rate}"]))
+
     def mass(self, raw) -> np.ndarray:
         return raw.g_dist * _quadrature_weights(self.a)[:, None]
 

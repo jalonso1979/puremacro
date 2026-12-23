@@ -39,6 +39,7 @@ from scipy.optimize import brentq
 
 from puremacro import _backend as _bk
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
+from puremacro.vfi._truncation import warn_if_truncated
 from puremacro.vfi.discretize import markov_stationary, tauchen
 
 
@@ -1434,7 +1435,13 @@ def solve_aiyagari_continuous(
     n_z : int, default 5
         Number of discrete shock states.
     a_max : float, default 30.0
-        Upper bound on asset domain.
+        Upper bound on asset domain. A ``RuntimeWarning`` reports a share of
+        households above 0.1% on it (``metadata["mass_at_a_max"]``). At the other
+        defaults that share is 4% and r is 0.0198 instead of the 0.0175 obtained
+        with ``a_max=120, n_a=300``. A result with households at ``a_max`` solves
+        neither the economy without a bound nor one with a limit on wealth:
+        consumption is held constant above the last endogenous grid point. For
+        an economic limit use ``dp.Model`` with ``method="egm"``.
     N_k : int, default 1000
         Number of points in fine histogram grid for Young (2010) distribution.
     r_bracket : tuple[float, float], optional
@@ -1749,6 +1756,11 @@ def solve_aiyagari_continuous(
             stacklevel=_caller_stacklevel(),
         )
 
+    top_mass = float(np.asarray(dist_star.mu)[-1].sum())
+    warn_if_truncated("solve_aiyagari_continuous", top_mass, float(a_max),
+                      "capital is too low, the interest rate too high and the upper tail of wealth is cut. "
+                      "Raise a_max, and n_a with it.")
+
     meta = {
         "elapsed_time": time.time() - t_start,
         "solver_type": "ContinuousEGM",
@@ -1766,6 +1778,7 @@ def solve_aiyagari_continuous(
         "egm_iterations_total": int(egm_stats["iterations"]),
         "dist_converged": dist_ok,
         "clearing_ok": clearing_ok,
+        "mass_at_a_max": top_mass,
         "tol_ge": tol_ge,
         "xtol": float(xtol),
         "nonconvergence_reasons": reasons,

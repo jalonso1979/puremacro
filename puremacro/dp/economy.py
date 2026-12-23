@@ -13,6 +13,7 @@ from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
 from puremacro._linalg import markov_stationary_gth
+from puremacro.vfi._scale import crra_constant, crra_net, value_unit
 from puremacro.vfi.continuous_distribution import build_continuous_transition_matrix
 from puremacro.vfi.distribution import lottery_push
 from puremacro.vfi.egm import egm_step, solve_egm
@@ -121,14 +122,15 @@ class EconomyTransition(SolutionQuality):
 
 
 def _value(m, consumption, savings, continuation=None):
-    """Policy evaluation with the same asset lottery as the distribution."""
+    """Policy evaluation with the same asset lottery as the distribution.
+
+    Utility is net of the constant -1/(1-gamma), see ``_value_level``.
+    """
     P = build_continuous_transition_matrix(savings, m.assets, m.P, m.efficiency)
-    log_c = np.log(consumption.ravel())
-    h = 1.0 - m.gamma
-    u = log_c if h == 0 else np.expm1(h * log_c) / h
+    u = crra_net(consumption.ravel(), m.gamma)
     if continuation is None:
         value = spsolve(sparse.eye(P.shape[0], format="csr") - m.beta * P, u)
-        if np.max(abs(value - u - m.beta * (P @ value))) > 1e-8:
+        if np.max(abs(value - u - m.beta * (P @ value))) > 1e-8 * value_unit(value):
             raise RuntimeError("policy value fails the Bellman identity")
     else:
         value = u + m.beta * (P @ continuation.ravel())
@@ -137,11 +139,23 @@ def _value(m, consumption, savings, continuation=None):
     return value.reshape(consumption.shape)
 
 
+def _value_level(m):
+    """Present value of the utility constant that ``_value`` leaves out."""
+    return crra_constant(m.gamma) / (1.0 - m.beta)
+
+
 def _cev(m, v, base):
+    """Permanent percentage change in consumption that turns ``base`` into ``v``.
+
+    Both are values net of the utility constant. They are then homogeneous of
+    degree 1-gamma in consumption, and the ratio is free of cancellation however
+    small utility is in the chosen unit of account.
+    """
     h = 1.0 - m.gamma
     gain = (1.0 - m.beta) * (v - base)
     if h != 0:
-        gain = np.log1p(h * gain / (1.0 + h * (1.0 - m.beta) * base)) / h
+        kept = -h * crra_constant(m.gamma)      # 1 if the constant was left out, else 0
+        gain = np.log1p(h * gain / (1.0 - kept + h * (1.0 - m.beta) * base)) / h
     result = 100 * np.expm1(gain)
     if not np.isfinite(result).all():
         raise RuntimeError("cannot recover consumption-equivalent welfare")
@@ -407,7 +421,7 @@ class Economy:
             mu[0],
             c[0],
             s[0],
-            _value(self, c[0], s[0]),
+            _value(self, c[0], s[0]) + _value_level(self),
             error,
             iteration,
         )
@@ -464,11 +478,12 @@ class Economy:
                 f"terminal mismatch (assets {gap:.3g}, total variation {tv:.3g}). Increase periods"
             )
         _, _, _, c, s = data
-        v = final.value
+        v = _value(self, final.consumption, final.savings)
         for t in reversed(range(T)):
             v = _value(self, c[t], s[t], v)
-        cev = _cev(self, v, initial.value)
-        welfare = float(_cev(self, np.sum(mu[0] * v), np.sum(mu[0] * initial.value)))
+        base = _value(self, initial.consumption, initial.savings)
+        cev = _cev(self, v, base)
+        welfare = float(_cev(self, np.sum(mu[0] * v), np.sum(mu[0] * base)))
         return EconomyTransition(
             initial, final, path, markets, checks, mu, c, s, cev, welfare, tv, gap, it
         )

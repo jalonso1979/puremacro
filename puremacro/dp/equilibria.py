@@ -211,6 +211,9 @@ def enumerate_equilibria(model: Model, *, ties: str = "pure",
                 or np.max(np.abs(mu @ transition-mu)) > 1e-12
                 or abs(float(mu.sum())-1.) > 1e-12):
             raise RuntimeError("equilibrium failed independent policy, distribution or market checks")
+        offset = c.value_offset(k._params)
+        if offset is not None:
+            values = values + float(offset[0])
         results.append(StationaryEquilibrium(
             float(price), (float(mu[0]), float(mu[1])),
             (tuple(strategy[0]), tuple(strategy[1])), (float(values[0]), float(values[1])),

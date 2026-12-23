@@ -341,7 +341,7 @@ kappa = 0.1;
 
 hetagent_block;
   model = one_asset_hank;
-  n_a = 50;
+  n_a = 200;
   a_max = 30.0;
   borrowing_limit = 0.0;
   grid = hyperbolic;
@@ -357,10 +357,12 @@ end;
 
 The `model;` block is parsed and kept on `HANKModel.dag` for inspection, but it is not solved: every household backend is closed by the built-in New Keynesian Phillips curve $\pi_t = \beta \pi_{t+1} + \kappa Y_t$ and Taylor rule $i_t = \phi_\pi \pi_t + \varepsilon_{m,t}$ (ex-ante real rate $r_t = i_t - \pi_{t+1}$; the two-asset household adds $dr^a_t = \alpha_{ab}\, dr^b_t$) evaluated on the declared `beta`, `kappa`, `phi_pi` (and `alpha_ab`) parameters, and the only shock is the monetary path `magnitude * rho**t`; the `shock` argument only labels the result (`shock_name`, plus a `transition_paths` column holding the monetary path when the name is a declared `varexo`); it never selects a different shock. Change the parameters, not the equations, to change the closure.
 
+Declared variables that this closure does not determine (hours, wages, capital) have no path: they are `NaN` in `transition_paths` and in `steady_state`, and `simulate` raises a `UserWarning` that names them. The same warning lists the affine equations of the `model;` block that the returned paths violate, for example a Phillips curve written with another slope. To solve the equations of the file use `closure="model"` ([editable closure](hank_model_closure.md)).
+
 #### Supported `hetagent_block` Attributes
 - `model`: Sector template name (`one_asset_hank` or custom identifier).
 - `n_a`: Number of wealth grid points (default: `100`).
-- `a_max`: Upper bound of asset grid (default: `50.0`).
+- `a_max`: Upper bound of asset grid (default: `50.0`). The steady state, the Jacobians and the transition use this one grid.
 - `borrowing_limit`: Hard borrowing constraint (default: `0.0`).
 - `grid`: Asset grid spacing (`hyperbolic` or `exponential`).
 
@@ -416,7 +418,7 @@ kappa = 0.1;
 
 hetagent_block;
   model = one_asset_hank;
-  n_a = 50;
+  n_a = 200;
   a_max = 30.0;
   borrowing_limit = 0.0;
   grid = hyperbolic;

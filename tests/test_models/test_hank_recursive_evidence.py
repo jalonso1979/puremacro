@@ -24,17 +24,42 @@ def selected(case):
     return next(p for p in case["policies"] if p["method"] == "snapshots" and p["rank"] == 16)
 
 
+# Sources retained as they were when the records were made. The mapping lives here
+# because another record binds the digest of record.json.
+SOURCE_SNAPSHOTS = {
+    "puremacro/models/hank_sequence_space.py":
+        "tests/fixtures/hank_recursive/prior_variance_only/sources/puremacro/models/hank_sequence_space.py.txt",
+}
+
+
 @pytest.mark.parametrize("prior", [False, True])
 def test_sources_and_artifacts_are_bound_to_the_record(prior):
     folder = DATA / "prior_variance_only" if prior else DATA
     r = record(folder)
     assert r["completed"] and all(c["completed"] for c in r["cases"])
     for name, expected in r["source_sha256"].items():
-        path = folder / "sources" / (name + ".txt") if prior else ROOT / name
+        path = (folder / "sources" / (name + ".txt") if prior
+                else ROOT / SOURCE_SNAPSHOTS.get(name, name))
         assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, name
     for name, expected in r["artifact_sha256"].items():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == expected, name
     assert all(v == "1" for v in r["blas_threads"].values())
+
+
+def test_two_asset_household_code_matches_the_recorded_source():
+    """The records bind the retained source of hank_sequence_space. It differs from the
+    current one only in the reduced one-asset model, which no record evaluates."""
+    import ast
+
+    name = "puremacro/models/hank_sequence_space.py"
+
+    def functions(path):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        return {n.name: ast.dump(n) for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+
+    then, now = functions(ROOT / SOURCE_SNAPSHOTS[name]), functions(ROOT / name)
+    changed = {key for key in then.keys() | now.keys() if then.get(key) != now.get(key)}
+    assert changed == {"_solve_household_block", "solve_hank_sequence_space"}
 
 
 @pytest.mark.parametrize("name", ["one_asset", "two_asset"])

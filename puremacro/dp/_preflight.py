@@ -143,6 +143,42 @@ def _probe(c, plan, prices, age, control):
         _grid_payoffs(c, params, age)
 
 
+def _stationarity(c, plan, prices):
+    """Reason why no stationary distribution of assets exists, or None.
+
+    Applies when the budget is ``c + a(+1) = R*a + y``: with income risk and
+    ``beta*R >= 1`` assets grow without bound (Chamberlain and Wilson 2000), so
+    a solver returns whatever the top of the grid allows. Continuous time has
+    the analogous condition ``r >= rho``. None also when no such condition is
+    known: finite lives, aggregate risk and other resource constraints.
+    """
+    m = c.model
+    if c.finite or m._categorical or m._bernoulli or m._transitions or m._agg_state:
+        return None
+    params = c.param_values(prices)
+    if m._drift:
+        a, income = c.state_grids[0], c.income(params)
+        r = (income[-1] - income[0]) / (a[-1] - a[0])
+        linear = np.allclose(income - income[0], r * (a[:, None] - a[0]), rtol=0, atol=1e-9 * np.max(np.abs(income)))
+        rate = float(params[f"p_{m._rate}"])
+        gap = float(np.min(r)) - rate
+        if linear and (gap > 1e-12 or (gap >= -1e-12 and len(c.P) > 1)):
+            return f"the return {np.min(r):.6g} is not below the discount rate {rate:.6g}"
+        return None
+    if len(m._states) != 1:
+        return None
+    from ._egm import EGMPlan
+
+    try:
+        gross, _ = (plan or EGMPlan(c)).budgets(params)
+    except (ValueError, TypeError, ArithmeticError):
+        return None             # the budget is not affine in assets
+    growth = c.beta * float(np.min(gross))
+    if growth > 1.0 + 1e-12 or (growth >= 1.0 - 1e-12 and len(c.P) > 1):
+        return f"beta*R = {growth:.6g} is not below 1"
+    return None
+
+
 def diagnose_dp(model, add, method=None):
     """Use the solver's compiler and constraints. Never run Bellman iterations."""
     m = model.spec
@@ -186,6 +222,18 @@ def diagnose_dp(model, add, method=None):
             "Validate the computed policies and refine the grid.",
         )
         return
+
+    if opts.get("distribution", True):
+        for case in [{k: v} for k, b in m._prices.items() for v in b] or [{}]:
+            reason = _stationarity(c, plan, case)
+            if reason is not None:
+                where = "".join(f" at {k}={v:g}" for k, v in case.items())
+                add(
+                    "dp.stationarity",
+                    "warning" if case else "fail",
+                    f"No stationary distribution exists{where}: {reason}. Households accumulate until "
+                    "the top of the asset grid stops them, and every mean depends on that grid.",
+                )
 
     limits = []
     price_cases = [{}]

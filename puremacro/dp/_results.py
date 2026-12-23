@@ -4,6 +4,7 @@ from __future__ import annotations
 from puremacro._quality import SolutionQuality
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -33,6 +34,15 @@ class DPSolution(SolutionQuality):
                  aggregates: dict | None = None, prices: dict | None = None,
                  equilibrium=None, method: str | None = None, elapsed: float = 0.0):
         self._c = compiled
+        # The solvers maximize net of the additive constant of crra(c, gamma).
+        # Report V with it, and keep the net values: their differences survive
+        # rounding when utility is small relative to the constant.
+        self._net_V = raw.V
+        self._V_offset = compiled.value_offset(params)
+        if self._V_offset is not None:
+            net, raw = raw, replace(raw, V=raw.V + self._V_offset)
+            if getattr(equilibrium, "solution", None) is net:
+                equilibrium = replace(equilibrium, solution=raw)
         self.raw = raw
         self.model_name = compiled.model.name
         self.method = method or ("vfi-finite" if compiled.finite else "vfi")
@@ -46,7 +56,16 @@ class DPSolution(SolutionQuality):
 
     @property
     def V(self) -> np.ndarray:
+        """Value function in the units of the declared reward."""
         return self.raw.V
+
+    def _solver_value(self) -> np.ndarray:
+        """``V`` net of the ``crra`` constant, in the units of the compiled payoff."""
+        if self._V_offset is None:
+            return self.raw.V
+        if np.array_equal(self.raw.V, self._net_V + self._V_offset):
+            return self._net_V
+        return self.raw.V - self._V_offset      # V was edited after the solve
 
     @property
     def grids(self) -> dict[str, np.ndarray]:

@@ -24,17 +24,26 @@ class Check:
 
 @dataclass(frozen=True)
 class QualityReport:
-    """Only tests marked pass or fail determine acceptance. Inspect coverage too."""
+    """Only tests marked pass or fail determine acceptance. Inspect coverage too.
+
+    A row marked ``not_checked`` names a test without which nothing is known
+    about the accuracy of the solution. Such a report does not pass.
+    """
 
     subject: str
     checks: tuple[Check, ...]
     metadata: dict[str, Any]
 
     @property
+    def not_checked(self) -> tuple[str, ...]:
+        """Essential tests that could not be run on this solution."""
+        return tuple(c.code for c in self.checks if c.status == "not_checked")
+
+    @property
     def passed(self) -> bool:
-        """At least one test passed and none failed."""
+        """At least one test passed, none failed and no essential one is missing."""
         return any(c.status == "pass" for c in self.checks) and not any(
-            c.status == "fail" for c in self.checks
+            c.status in ("fail", "not_checked") for c in self.checks
         )
 
     def require(self) -> QualityReport:
@@ -44,7 +53,10 @@ class QualityReport:
         return self
 
     def __str__(self) -> str:
-        lines = [f"{self.subject} | {'PASS' if self.passed else 'FAIL'} (checks run)"]
+        verdict = "PASS (checks run)" if self.passed else "FAIL (checks run)"
+        if self.not_checked and not any(c.status == "fail" for c in self.checks):
+            verdict = f"NOT VERIFIED ({', '.join(self.not_checked)} not checked)"
+        lines = [f"{self.subject} | {verdict}"]
         for c in self.checks:
             measure = "" if c.value is None else f" {c.value:.6g}"
             if c.limit is not None:
@@ -149,6 +161,7 @@ class _Audit:
         self.checks: list[Check] = []
         self.metadata = metadata
         self.settings = metadata.get("settings", {})
+        self.refined = False
         self.limits = dict(tolerances or {})
         for key, val in self.limits.items():
             if (
@@ -212,10 +225,13 @@ class SolutionQuality:
 
         For a one-state stationary DP, pass a finer solve and policy expression to
         compare policies on the original nodes. Set strict=True to raise on failure.
+        The report does not pass when an engine offers no test of the policy: it
+        then reads "NOT VERIFIED (optimality not checked)".
         """
         from ._solution_checks import collect, refinement
 
         audit = _Audit(dict(getattr(self, "_provenance", {})), tolerances)
+        audit.refined = refined is not None
         collect(self, audit)
         if refined is not None or policy is not None:
             refinement(self, refined, policy, audit)

@@ -353,7 +353,7 @@ class MonetaryTransmissionSimulator:
         r_ss: float = 0.01,
         phi_pi: float = 1.5,
         kappa: float = 0.1,
-        n_a: int = 50,
+        n_a: int = 200,
         a_max: float = 30.0,
     ) -> None:
         self.beta = float(beta)

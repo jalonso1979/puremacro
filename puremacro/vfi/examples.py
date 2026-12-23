@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from puremacro.vfi._truncation import warn_if_truncated
 from puremacro.vfi.aggregate import lorenz_and_gini
 from puremacro.vfi.discretize import markov_stationary, tauchen
 from puremacro.vfi.distribution import joint_transition_matrix
@@ -81,6 +82,8 @@ def aiyagari_steady_state(*, alpha: float = 0.36, delta: float = 0.08,
         r_bracket = (0.005, 1.0 / beta - 1.0 - 0.002)
     eq = stationary_equilibrium(build_problem, market_residual, r_bracket,
                                 backend=backend)
+    warn_if_truncated("aiyagari_steady_state", float(eq.distribution[-1].sum()), a_max,
+                      "capital is too low and the interest rate too high. Raise a_max, and n_a with it.")
 
     K = float(np.sum(eq.distribution * a_grid[:, None]))
     Y = K ** alpha * L ** (1.0 - alpha)
@@ -147,6 +150,9 @@ def huggett_steady_state(*, beta: float = 0.96, gamma: float = 1.5,
         r_bracket = (-0.5, 1.0 / beta - 1.0 - 0.002)
     eq = stationary_equilibrium(build_problem, market_residual, r_bracket,
                                 backend=backend)
+    warn_if_truncated("huggett_steady_state", float(eq.distribution[-1].sum()), a_max,
+                      "the supply of credit is too low and the interest rate too high. "
+                      "Raise a_max, and n_a with it.")
 
     mean_assets = float(np.sum(eq.distribution * a_grid[:, None]))
     frac_borrowing = float(eq.distribution[a_grid < 0.0].sum())
@@ -196,6 +202,9 @@ def life_cycle_profile(*, beta: float = 0.96, gamma: float = 2.0, r: float = 0.0
                                beta=beta, horizon=horizon,
                                params={"r": r}).solve(backend)
     dist = life_cycle_distribution(sol, P)
+    warn_if_truncated("life_cycle_profile", float(dist[:, -1].sum(axis=1).max()), a_max,
+                      "savings before retirement are too low. Raise a_max, and n_a with it "
+                      "(the share is the largest over ages).")
     assets_by_age = age_profile(dist, a_grid)
 
     aprime_val = a_grid[sol.policy_aprime]                  # (J, n_a, n_z) realized a'
@@ -256,6 +265,14 @@ def two_asset_profile(*, beta: float = 0.96, gamma: float = 2.0,
                       beta=beta, options=dict(tol=1e-9, n_howard=30))
     sol = prob.solve(backend)
     mu = prob.stationary_distribution(sol)
+    joint = mu.reshape(n_m, n_k, n_z)
+    for name, ret, top, share in (("m_max", r_liquid, m_max, joint[-1].sum()),
+                                  ("k_max", r_illiquid, k_max, joint[:, -1].sum())):
+        warn_if_truncated("two_asset_profile", float(share), top,
+                          "mean holdings depend on it. "
+                          + (f"Raise {name}." if beta * (1.0 + ret) < 1.0 else
+                             f"The return times beta is {beta * (1.0 + ret):.4g}, not below 1, so no grid is long enough."),
+                          name)
 
     def liquid(m_p, k_p, m, k, z, *params, xp=np):
         return m + 0.0 * k

@@ -13,6 +13,9 @@ Key Features
    two-asset) parameters, see `_ge_matrices` in `models.hank_sequence_space`.
    Opt-in `closure='model'` solves homogeneous affine aggregate equations with
    explicitly mapped household responses, linear or nonlinear in the household.
+   Under the built-in closure a declared variable that it does not determine is
+   NaN, in levels and in responses, and `simulate` warns about it and about any
+   equation of the `model;` block that the returned paths violate.
 2. Computes microeconomic stationary distributions D*(a) and consumption Jacobians
    (J_C_r, J_C_Y) via the Fake-News Algorithm.
 3. Solves coupled general equilibrium MIT transition paths in sequence space
@@ -22,12 +25,15 @@ Key Features
 """
 from __future__ import annotations
 
+import warnings
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
+from puremacro._warnings import _caller_stacklevel
 from puremacro.dsge._parser import parse_mod_to_dag, ParsedModelDAG
 from puremacro.dsge._results import HANKResult
 from puremacro.models.hank_sequence_space import (
@@ -69,6 +75,18 @@ _TWO_ASSET_DEFAULTS = {
     "b_min": 0.0,
     "alpha_ab": 0.5,
 }
+
+
+@contextmanager
+def _grid_already_reported() -> Iterator[None]:
+    """Silence the grid warning of a household that is solved a second time.
+
+    Loading the model solves the same household on the same grid and warns then.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="one-asset HANK steady state: .* at the top of the asset grid",
+                                category=RuntimeWarning)
+        yield
 
 
 class HANKModel:
@@ -140,6 +158,7 @@ class HANKModel:
         self.deposit_distribution: np.ndarray | None = None
         self.mpc_distribution: np.ndarray | None = None
         self._hh_block: _HouseholdBlock | _TwoAssetHouseholdBlock | None = None
+        self._household_grid: dict[str, Any] = {}
         self._dp_block: dict[str, Any] | None = None
         self._dp_inputs: list[str] = []
         self._solve_steady_state()
@@ -207,9 +226,7 @@ class HANKModel:
 
             self.steady_state = _two_asset_steady_state_dict(hh_ta)
             self.steady_state["r"] = hh_ta.r_b_ss
-            for v in self.variables:
-                if v not in self.steady_state:
-                    self.steady_state[v] = 0.0
+            self._mark_unsolved_levels()
             return
 
         if self.household_model is not None:
@@ -245,13 +262,13 @@ class HANKModel:
                 "B": b_ss,
                 "A": b_ss,
             }
-            for v in self.variables:
-                if v not in self.steady_state:
-                    self.steady_state[v] = 0.0
+            self._mark_unsolved_levels()
             return
 
+        # One grid for the steady state, the Jacobians and the transition.
         n_a = int(self.hetagent_config.get("n_a", 100))
         a_max = float(self.hetagent_config.get("a_max", 50.0))
+        self._household_grid = {"n_a": n_a, "a_max": a_max}
 
         hh_sa = _solve_household_block(
             beta=self.beta,
@@ -282,10 +299,88 @@ class HANKModel:
             "w": 1.0,
             "B": float(hh_sa.B),
         }
-        # Populate any other variables from .mod file with steady state
+        self._mark_unsolved_levels()
+
+    def _mark_unsolved_levels(self) -> None:
+        """Declared variables whose steady state the household block does not give are NaN."""
         for v in self.variables:
-            if v not in self.steady_state:
-                self.steady_state[v] = 0.0
+            self.steady_state.setdefault(v, float("nan"))
+
+    def _builtin_levels(self) -> dict[str, float]:
+        """Steady state under the built-in closure, matching ``_complete_paths``.
+
+        One-asset households hold government debt only, so ``A`` equals ``B``
+        and investment is zero. ``closure='model'`` leaves both as they are: the
+        equations of the file then say what ``A`` and ``I`` mean.
+        """
+        levels = dict(self.steady_state)
+        if not self.is_two_asset:
+            for v, level in (("A", levels["B"]), ("I", 0.0)):
+                if v in self.variables and np.isnan(levels[v]):
+                    levels[v] = level
+        return levels
+
+    def _complete_paths(self, paths: dict[str, np.ndarray], shock: str, horizon: int) -> pd.DataFrame:
+        """Transition table of the built-in closure, with NaN where it determines nothing.
+
+        Government debt is constant and there is no investment in that closure,
+        so the responses of ``B``, ``A`` and ``I`` are zero for one-asset
+        households. Warns about the remaining declared variables and about every
+        equation of the ``model;`` block that the returned paths do not satisfy.
+        """
+        if not self.is_two_asset:
+            constant = {"I": paths["Y"] - paths["C"], "B": np.zeros(horizon), "A": np.zeros(horizon)}
+            for v in self.variables:
+                if v in constant:
+                    paths.setdefault(v, constant[v])
+        unsolved = [v for v in self.variables if v not in paths]
+        for v in unsolved:
+            paths[v] = np.full(horizon, np.nan)
+        messages = []
+        if unsolved:
+            messages.append(f"No path was computed for {', '.join(unsolved)}, which "
+                            f"{'is' if len(unsolved) == 1 else 'are'} NaN and not zero.")
+        violated = self._violated_equations(paths, shock)
+        if violated:
+            messages.append("The returned paths do not satisfy equation"
+                            f"{'' if len(violated) == 1 else 's'} {', '.join(map(str, violated))} of the model block.")
+        if messages:
+            warnings.warn(
+                "closure='builtin' solves its own Phillips curve, Taylor rule and goods market with the declared "
+                f"parameters, and does not read the model block. {' '.join(messages)} Use closure='model' with "
+                "household_inputs= and household_outputs= to solve the equations of the file.",
+                UserWarning, stacklevel=_caller_stacklevel(),
+            )
+        return pd.DataFrame(paths)
+
+    def _violated_equations(self, paths: Mapping[str, np.ndarray], shock: str) -> list[int]:
+        """Positions (from 1) of affine model equations that the deviations do not satisfy.
+
+        Equations that are nonlinear or that contain a variable without a path
+        are left out: nothing can be said about them here.
+        """
+        from puremacro.dsge._hank_closure import _affine
+
+        if shock not in self.shocks:
+            return []           # the monetary path cannot be matched to a declared shock
+        T = len(paths["Y"])
+        out = []
+        for position, equation in enumerate(self.dag.equations, start=1):
+            try:
+                _, terms = _affine(equation, self.params, self.steady_state)
+            except (ValueError, KeyError, TypeError, ZeroDivisionError):
+                continue
+            residual, size = np.zeros(T), 0.0
+            for (name, lead), coefficient in terms.items():
+                path = np.asarray(paths.get(name, np.zeros(T) if name in self.shocks else np.full(T, np.nan)))
+                shifted = np.zeros(T)
+                dates = np.arange(max(0, -lead), min(T, T - lead))
+                shifted[dates] = path[dates + lead]
+                residual += coefficient * shifted
+                size = max(size, float(np.max(np.abs(coefficient * shifted))))
+            if np.isfinite(size) and np.max(np.abs(residual)) > 1e-3 * size:
+                out.append(position)
+        return out
 
     def compute_jacobians(self, T: int = 300) -> dict[str, np.ndarray]:
         """Compute sequence-space Jacobians via Fake-News Algorithm.
@@ -359,7 +454,10 @@ class HANKModel:
         single monetary shock path ``magnitude * rho**t``; the ``model;`` block of
         the .mod file is not read, and ``shock`` only labels the result
         (``shock_name``, plus a ``transition_paths`` column holding the monetary
-        path when the name is a declared ``varexo``). ``nonlinear=True`` (Broyden quasi-Newton)
+        path when the name is a declared ``varexo``). A declared variable that
+        this closure does not determine is NaN, and a ``UserWarning`` lists those
+        variables and the affine equations of the block that the paths violate.
+        ``nonlinear=True`` (Broyden quasi-Newton)
         with the default closure is implemented for the built-in one-asset household only: a two-asset
         ``hetagent_block`` or a dp ``household_model`` raises ``NotImplementedError``.
 
@@ -430,11 +528,7 @@ class HANKModel:
             }
             if shock in self.shocks:
                 path_data_2a[shock] = shock_path
-            for v in self.variables:
-                if v not in path_data_2a:
-                    path_data_2a[v] = np.zeros(horizon)
-
-            df_paths = pd.DataFrame(path_data_2a)
+            df_paths = self._complete_paths(path_data_2a, shock, horizon)
             J_dict = {
                 "J_C_rb": res_2a.jacobian_c_rb,
                 "J_C_ra": res_2a.jacobian_c_ra,
@@ -446,7 +540,7 @@ class HANKModel:
             }
 
             return HANKResult(
-                steady_state=self.steady_state,
+                steady_state=self._builtin_levels(),
                 transition_paths=df_paths,
                 jacobians=J_dict,
                 asset_distribution=self.asset_distribution,
@@ -485,13 +579,10 @@ class HANKModel:
             }
             if shock in self.shocks:
                 path_data_dp[shock] = shock_path
-            for v in self.variables:
-                if v not in path_data_dp:
-                    path_data_dp[v] = dY - dC if v == "I" else np.zeros(horizon)
 
             return HANKResult(
-                steady_state=self.steady_state,
-                transition_paths=pd.DataFrame(path_data_dp),
+                steady_state=self._builtin_levels(),
+                transition_paths=self._complete_paths(path_data_dp, shock, horizon),
                 jacobians=J_dict,
                 asset_distribution=self.asset_distribution,
                 asset_grid=self.asset_grid,
@@ -503,17 +594,18 @@ class HANKModel:
             )
 
         if nonlinear:
-            res_nonlin = solve_nonlinear_transition(
-                beta=self.beta,
-                gamma=self.gamma,
-                r_ss=self.r_ss,
-                phi_pi=self.phi_pi,
-                kappa=self.kappa,
-                horizon=horizon,
-                shock_seq=shock_path,
-                n_a=int(self.hetagent_config.get("n_a", 50)),
-                a_max=float(self.hetagent_config.get("a_max", 30.0)),
-            )
+            with _grid_already_reported():
+                res_nonlin = solve_nonlinear_transition(
+                    beta=self.beta,
+                    gamma=self.gamma,
+                    r_ss=self.r_ss,
+                    phi_pi=self.phi_pi,
+                    kappa=self.kappa,
+                    horizon=horizon,
+                    shock_seq=shock_path,
+                    n_a=self._household_grid["n_a"],
+                    a_max=self._household_grid["a_max"],
+                )
             dY = res_nonlin.irf_output_nonlinear[:horizon]
             dC = res_nonlin.irf_consumption_nonlinear[:horizon]
             dr = res_nonlin.irf_rate_nonlinear[:horizon]
@@ -524,18 +616,19 @@ class HANKModel:
                 "J_C_Y": res_nonlin.jacobian_c_y,
             }
         else:
-            res_ssj = solve_hank_sequence_space(
-                T=horizon,
-                beta=self.beta,
-                gamma=self.gamma,
-                r_ss=self.r_ss,
-                phi_pi=self.phi_pi,
-                kappa=self.kappa,
-                shock_magnitude=magnitude,
-                shock_rho=rho,
-                n_a=int(self.hetagent_config.get("n_a", 50)),
-                a_max=float(self.hetagent_config.get("a_max", 30.0)),
-            )
+            with _grid_already_reported():
+                res_ssj = solve_hank_sequence_space(
+                    T=horizon,
+                    beta=self.beta,
+                    gamma=self.gamma,
+                    r_ss=self.r_ss,
+                    phi_pi=self.phi_pi,
+                    kappa=self.kappa,
+                    shock_magnitude=magnitude,
+                    shock_rho=rho,
+                    n_a=self._household_grid["n_a"],
+                    a_max=self._household_grid["a_max"],
+                )
             dY = res_ssj.irf_output[:horizon]
             dC = res_ssj.irf_consumption[:horizon]
             dr = res_ssj.irf_rate[:horizon]
@@ -546,7 +639,6 @@ class HANKModel:
                 "J_C_Y": res_ssj.jacobian_c_y,
             }
 
-        # Build paths DataFrame matching variables in the .mod file
         di = self.phi_pi * dpi + shock_path
 
         path_data: dict[str, np.ndarray] = {
@@ -558,23 +650,10 @@ class HANKModel:
         }
         if shock in self.shocks:
             path_data[shock] = shock_path
-
-        # Add remaining declared variables
-        for v in self.variables:
-            if v not in path_data:
-                if v == "w":
-                    path_data[v] = np.zeros(horizon)
-                elif v == "K":
-                    path_data[v] = np.zeros(horizon)
-                elif v == "I":
-                    path_data[v] = dY - dC
-                else:
-                    path_data[v] = np.zeros(horizon)
-
-        df_paths = pd.DataFrame(path_data)
+        df_paths = self._complete_paths(path_data, shock, horizon)
 
         return HANKResult(
-            steady_state=self.steady_state,
+            steady_state=self._builtin_levels(),
             transition_paths=df_paths,
             jacobians=J_dict,
             asset_distribution=self.asset_distribution,

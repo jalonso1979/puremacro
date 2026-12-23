@@ -18,6 +18,7 @@ from scipy.sparse import csr_matrix
 
 from ._expr import ModelSpecError, parse, is_relational
 from ._results import DPSolution
+from puremacro.vfi._scale import value_unit
 from puremacro.vfi.distribution import _limiting_distribution
 from puremacro.vfi.equilibrium import EquilibriumResult
 from puremacro.vfi.finite_horizon import _z_stationary
@@ -325,7 +326,8 @@ def _stationary(grid, method, tol, max_iter, howard):
         if active.control is not None:
             same &= proposed.control == active.control
         stable = np.all(same | (q - incumbent <= noise))
-        if stable and max(residual, float(np.max(np.abs(incumbent - (1.0 - beta) * V)))) <= tol:
+        gap = max(residual, float(np.max(np.abs(incumbent - (1.0 - beta) * V))))
+        if stable and gap <= tol * value_unit(V):
             return _Solution(
                 V,
                 active.probability,

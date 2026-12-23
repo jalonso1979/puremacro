@@ -22,6 +22,7 @@ from typing import Any, Dict
 import numpy as np
 from scipy.optimize import brentq
 
+from ._truncation import warn_if_truncated
 from .discretize import tauchen
 from .distribution import stationary_distribution
 from .solve import simulate_vfi_panel
@@ -133,6 +134,11 @@ def solve_aiyagari_endogenous(
     ``r_bracket`` to override. Raises ``ValueError`` when excess demand
     does not change sign across the bracket, which usually means ``a_max`` is
     binding and the asset grid, not the economy, is setting the supply.
+
+    Warns (``RuntimeWarning``) when more than 0.1% of households are at
+    ``a_max``; ``"mass_at_a_max"`` holds the share. The defaults do: 3.8% are
+    there and ``r_star`` is 3.0% instead of the 2.7% obtained with ``a_max=80``
+    and ``Na=360``.
     """
     t_start = time.time()
 
@@ -171,6 +177,10 @@ def solve_aiyagari_endogenous(
     r_star = float(brentq(excess, lo, hi, xtol=xtol))
 
     eq = solve_at(r_star)
+    top_mass = float(eq["mu"][-1].sum())
+    warn_if_truncated("solve_aiyagari_endogenous", top_mass, float(a_max),
+                      "capital is too low, the interest rate too high and the upper tail of wealth is cut. "
+                      "Raise a_max, and Na with it.")
     sim_res = simulate_vfi_panel(eq["policy_a"], a_grid, e_grid, P_e,
                                  n_agents=2000, T_periods=100)
 
@@ -181,6 +191,7 @@ def solve_aiyagari_endogenous(
         "L_star": eq["L"],
         "excess_demand": eq["excess"],
         "distribution": eq["mu"],
+        "mass_at_a_max": top_mass,
         "n_evals": n_evals["n"],
         "V": eq["V"],
         "policy_a": eq["policy_a"],

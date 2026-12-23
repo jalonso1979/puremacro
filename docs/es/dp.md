@@ -37,7 +37,7 @@ from puremacro import dp
 m = dp.Model("aiyagari")
 m.parameters(beta=0.96, gamma=1.0, alpha=0.36, delta=0.08)
 m.prices(r=(0.005, 0.0396))                       # intervalo para la búsqueda de raíz
-m.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5)) # Tauchen; method="rouwenhorst"
+m.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5, method="rouwenhorst"))
 m.state("a", np.linspace(1e-4, 80.0, 150))
 m.local("w = (1 - alpha)*(alpha/(r + delta))^(alpha/(1 - alpha))")
 m.local("c = w*exp(z) + (1 + r)*a - a(+1)")
@@ -47,7 +47,7 @@ m.aggregate(K="a", L="exp(z)")
 m.clear("K - L*(alpha/(r + delta))^(1/(1 - alpha))")
 
 sol = m.solve("egm")
-print(sol.prices["r"], sol.aggregates["K"])       # alrededor de 0.0305 y 7.49
+print(sol.prices["r"], sol.aggregates["K"])       # alrededor de 0.0340 y 6.69
 print(sol.summary())
 ```
 
@@ -60,8 +60,30 @@ agregado (sólo dentro de `clear`) y `age` (sólo en modelos de horizonte finito
 expresión: EGM obtiene la utilidad marginal de la derivada simbólica y la
 invierte numéricamente.
 
+**Discretización del ingreso.** `method="rouwenhorst"` construye una cadena con la
+persistencia y la varianza estacionaria del AR(1) declarado, sea cual sea el
+número de estados. El método por defecto, el de Tauchen, no lo consigue con este
+tamaño: con cinco estados y `rho=0.9` su desviación típica es un 27 % demasiado
+alta y su persistencia es 0.93. La misma economía tiene entonces `r` cerca de
+0.0305, un capital cercano a 7.5 y un Gini de la riqueza de 0.62. `dp.AR1`,
+`ar1(...)` en un archivo `.mod` y `vfi.tauchen` emiten un `UserWarning` con los
+momentos implícitos cuando la desviación típica se aparta más de un 5 % o la
+persistencia más de un 10 % de `1 - rho`. Tauchen necesita unos 15 estados con
+`rho=0.9` y unos 30 con `rho=0.98`.
+
+**Unidades de cuenta.** Las políticas no dependen de que el ingreso se exprese en
+unidades, en dólares o en millones. La constante aditiva `-1/(1-gamma)` de `crra`
+es mucho mayor que la propia utilidad cuando el consumo es grande (con `gamma=4`
+y `c=50000`, `c^(1-gamma)` ronda 1e-14), así que los solucionadores maximizan la
+utilidad sin ella y suman su valor presente a `sol.V`, que conserva el nivel de
+la recompensa declarada. Para comparar valores entre soluciones a esas escalas,
+declare la recompensa como `c^(1-gamma)/(1-gamma)`: el equivalente en consumo es
+entonces `(V1/V0)^(1/(1-gamma)) - 1`. `tol` es una tolerancia absoluta cuando el
+rango intercuartílico de `V` (VFI, HJB) o el consumo mediano (EGM) está entre 1 y
+100; fuera de ese intervalo se reescala en proporción.
+
 El mismo modelo se resuelve por VFI discreta con `m.solve()` (r alrededor de
-0.0303 en esta malla, en unos 8 s frente a cerca de 1 s con EGM). Los dos
+0.0341 en esta malla, en unos 8 s frente a cerca de 1 s con EGM). Los dos
 resultados difieren porque VFI coloca `a(+1)` sobre los nodos de la malla y
 EGM no.
 
@@ -116,6 +138,19 @@ a `max_outer` (`sol.equilibrium.converged`). Revise la bandera antes de usar la
 política: `dp_sequence_jacobian` y `dp_nonlinear_transition` rechazan un hogar
 de dos activos no convergido con `RuntimeError`.
 
+**Cuando la malla de activos se queda corta.** El último nodo de una malla es una
+cota superior a lo que pueden tener los hogares. `solve()` emite un
+`RuntimeWarning` cuando más del 0.1 % de ellos está ahí, sea cual sea el motor, y
+`sol.validate()` falla entonces en `upper_mass`. Con riesgo agregado no hay
+distribución estacionaria, y la proporción es la media de la trayectoria simulada
+(`sol.equilibrium.mass_at_a_max`). En ese caso la riqueza media, la desigualdad y
+los precios de equilibrio dependen de la malla, así que amplíela por arriba. Si
+`beta*(1 + r) >= 1` ninguna malla es suficiente, porque los activos no tienen
+distribución estacionaria: con restricciones presupuestarias de la forma
+`c + a(+1) = R*a + y` el aviso lo indica, y `diagnose()` lo detecta antes de
+resolver cuando el modelo está en un archivo. Con `distribution=False` no se sabe
+nada del extremo de la malla, y el informe marca `upper_mass` como no disponible.
+
 ## Ciclo de vida
 
 `horizon(T, survival=..., terminal=..., newborns=...)` vuelve finito el
@@ -130,7 +165,7 @@ La iteración de la función de valor con horizonte finito y `stationary_age_wei
 T = 60
 lc = dp.Model("life cycle")
 lc.parameters(beta=0.96, gamma=2.0, r=0.03, T_ret=45)
-lc.exogenous("z", dp.AR1(rho=0.95, sigma=0.1, n=5))
+lc.exogenous("z", dp.AR1(rho=0.95, sigma=0.1, n=5, method="rouwenhorst"))
 lc.state("a", np.linspace(0.0, 30.0, 120))
 lc.local("y = (age < T_ret)*exp(z + 0.04*age - 0.0008*age^2) + (age >= T_ret)*0.6")
 lc.local("c = (1 + r)*a + y - a(+1)")
@@ -165,7 +200,7 @@ valores pasan a ser log-sumas, las decisiones probabilidades logit, y
 ```python
 w = dp.Model("work or not")
 w.parameters(beta=0.95, gamma=2.0, r=0.03, chi=0.5, b=0.3, sig=0.05)
-w.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5))
+w.exogenous("z", dp.AR1(rho=0.9, sigma=0.2, n=5, method="rouwenhorst"))
 w.state("a", np.linspace(0.0, 60.0, 200))
 w.discrete("h", [0.0, 1.0])
 w.local("c = (1 + r)*a + h*exp(z) + (1 - h)*b - a(+1)")
@@ -175,7 +210,7 @@ w.taste_shocks("sig")
 w.aggregate(H="h", A="a")
 
 work = w.solve("egm")
-print(work.aggregates["H"])         # tasa de participación, alrededor de 0.63
+print(work.aggregates["H"])         # tasa de participación, alrededor de 0.72
 ```
 
 La recompensa y el ingreso pueden depender de la opción; el rendimiento de los
@@ -227,7 +262,7 @@ ks = dp.Model("krusell-smith")
 ks.parameters(beta=0.99, gamma=1.0, alpha=0.36, delta=0.025, L=0.9)
 ks.exogenous("e", dp.Markov([0.5, 1.1], [[0.6, 0.4], [0.2, 0.8]]))
 ks.aggregate_shock("Z", dp.Markov([0.99, 1.01], [[0.875, 0.125], [0.125, 0.875]]))
-ks.state("a", np.linspace(0.0, 150.0, 100))
+ks.state("a", 150*np.linspace(0.0, 1.0, 150)**1.5)       # más nodos cerca del límite de endeudamiento
 ks.aggregate_state("K", np.linspace(25.0, 45.0, 5), mean="a")
 ks.local("r = alpha*Z*(K/L)^(alpha - 1) - delta", "w = (1 - alpha)*Z*(K/L)^alpha")
 ks.local("c = (1 + r)*a + w*e - a(+1)")
@@ -236,7 +271,7 @@ ks.subject_to("c > 0")
 
 agg = ks.solve("egm", ks=dict(T=1000, burn_in=200, max_outer=60))
 rule = agg.equilibrium                 # log K' = b0 + b1 log K, una regla por Z
-print(rule.b1, rule.r_squared, rule.converged)   # b1 alrededor de 0.96; converge en 8 rondas
+print(rule.b1, rule.r_squared, rule.converged)   # b1 alrededor de 0.96; converge en 6 rondas
 ```
 
 `L` es la media de la cadena idiosincrática `e` (su distribución estacionaria
@@ -261,8 +296,8 @@ y es NaN cuando el total no es positivo. `sol.top_share(expr, p)`,
 `sol.quantile(expr, q)` y `sol.lorenz(expr)` completan el cuadro.
 
 ```python
-print(sol.gini("a"), sol.top_share("a", 0.10))   # alrededor de 0.62 y 0.41
-print(sol.quantile("a", 0.5))                    # riqueza mediana, alrededor de 3.76
+print(sol.gini("a"), sol.top_share("a", 0.10))   # alrededor de 0.54 y 0.34
+print(sol.quantile("a", 0.5))                    # riqueza mediana, alrededor de 4.30
 curve = sol.lorenz("a")                          # columnas pop_share, value_share
 ```
 
@@ -286,7 +321,7 @@ bit a bit.
 panel = sol.simulate(n_agents=10_000, periods=200, seed=1)
 print(panel)                        # Panel(n_agents=10000, periods=200, columns=['a', 'z', 'c'])
 gini_t = panel.gini("a", by="t")    # un Gini de corte transversal por periodo
-print(gini_t.iloc[-1])              # alrededor de 0.62, el valor exacto salvo ruido muestral
+print(gini_t.iloc[-1])              # alrededor de 0.54, el valor exacto salvo ruido muestral
 df = panel.to_frame()               # formato largo: id, t, a, z, c
 ```
 
@@ -306,11 +341,11 @@ toman una sola cohorte con `age=j`.
 
 ```python
 shares = life.population_shares()   # supervivencia 0.99: 0.022 a la edad 0, 0.012 a la 59
-print(life.gini("a"))               # todas las edades agregadas, alrededor de 0.73
-print(life.gini("a", age=30))       # la cohorte de 30 años, alrededor de 0.50
+print(life.gini("a"))               # todas las edades agregadas, alrededor de 0.68
+print(life.gini("a", age=30))       # la cohorte de 30 años, alrededor de 0.48
 lp = life.simulate(n_agents=5000, seed=0)
 print(lp.alive[:, -1].mean())       # alrededor de 0.55 llegan a la edad 59
-print(lp.mean("a", by="age")[45])   # alrededor de 7.7; life.mean("a")[45] es 7.68
+print(lp.mean("a", by="age")[45])   # alrededor de 7.6; life.mean("a")[45] es 7.52
 ```
 
 Las soluciones en tiempo continuo (HJB) y las de Krusell–Smith se simulan con la
@@ -477,7 +512,7 @@ y como modelo `dp`:
 ```python
 pm = dp.Model("Precautionary Savings Model")
 pm.parameters(beta=0.96, gamma=2.0, alpha=0.36, delta=0.10)
-pm.exogenous("z", dp.AR1(rho=0.90, sigma=0.15, n=5))   # Tauchen, como add_shock
+pm.exogenous("z", dp.AR1(rho=0.90, sigma=0.15, n=5))   # Tauchen, como add_shock; avisa
 pm.state("a", np.linspace(0.1, 15.0, 60))
 pm.local("c = exp(z)*a^alpha + (1 - delta)*a - a(+1)")
 pm.reward("c^(1 - gamma)/(1 - gamma)")

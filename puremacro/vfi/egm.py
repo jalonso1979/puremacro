@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from puremacro.vfi._scale import quantity_unit, settled
+
 
 @dataclass(frozen=True)
 class EGMSolution:
@@ -35,8 +37,11 @@ def egm_step(rhs, a_grid, income, R, u_prime_inv):
     ``rhs[i, z]`` is beta * E[R' u'(c') | z] when next assets are ``a_grid[i]``;
     the budget today is c + a' = R*a + income[z], with ``R`` a scalar or one
     gross return per shock state, shape (n_z,). Points whose endogenous assets
-    fall below the first one are borrowing-constrained (a' = a_grid[0]).
-    Returns consumption, shape (n_a, n_z), floored at 1e-10.
+    fall below the first one are borrowing-constrained (a' = a_grid[0]), and
+    points above the last one save the top of the grid (a' = a_grid[-1]): there
+    the household would like to save more, u'(c) <= rhs, and consumes the rest.
+    Returns consumption, shape (n_a, n_z), floored at 1e-10 (or that share of
+    the largest cash on hand when the latter is below one).
     """
     a = np.asarray(a_grid, dtype=float)
     inc = np.asarray(income, dtype=float)
@@ -48,10 +53,15 @@ def egm_step(rhs, a_grid, income, R, u_prime_inv):
     for zi in range(n_z):
         ae = a_endog[:, zi]
         ce = c_endog[:, zi]
-        c_un = np.interp(a, ae, ce)                      # unconstrained (clamped outside)
-        c_con = coh[:, zi] - a[0]                        # constrained: a' = a_min
-        c_new[:, zi] = np.where(a <= ae[0], c_con, c_un)
-    return np.maximum(c_new, 1e-10)
+        c_un = np.interp(a, ae, ce)                      # interior: the Euler equation holds
+        c_new[:, zi] = np.select([a <= ae[0], a > ae[-1]],
+                                 [coh[:, zi] - a[0], coh[:, zi] - a[-1]], c_un)
+    return np.maximum(c_new, _consumption_floor(coh))
+
+
+def _consumption_floor(coh):
+    """A positive lower bound that is negligible in any unit of account."""
+    return 1e-10 * min(1.0, float(np.max(np.abs(coh))))
 
 
 def solve_egm(a_grid, z_grid, income, P_z, *, beta, r, gamma=None,
@@ -64,9 +74,14 @@ def solve_egm(a_grid, z_grid, income, P_z, *, beta, r, gamma=None,
     Euler equation is u'(c) = beta E[(1 + r') u'(c')]. Utility is CRRA with ``gamma`` unless both
     ``u_prime`` (c -> u'(c)) and ``u_prime_inv`` (u' -> c) are given. ``c0`` is an
     optional (n_a, n_z) initial consumption guess (warm start). Returns an
-    EGMSolution with continuous policies on ``a_grid``. (The top of ``a_grid``
-    should be high enough that the saving policy is interior there; np.interp
-    clamps above the endogenous range.)
+    EGMSolution with continuous policies on ``a_grid``. The top of ``a_grid``
+    acts as an upper bound on assets: a household that would save more holds
+    ``a_grid[-1]`` and consumes the rest. Choose it high enough that this happens
+    to nobody in the stationary distribution.
+
+    Iteration stops once consumption changes by at most ``tol`` everywhere. If
+    median consumption lies outside [1, 100], ``tol`` is scaled in proportion,
+    so the policy does not depend on the unit in which income is measured.
     """
     a = np.asarray(a_grid, dtype=float)
     inc = np.asarray(income, dtype=float)
@@ -100,9 +115,9 @@ def solve_egm(a_grid, z_grid, income, P_z, *, beta, r, gamma=None,
     a_min = a[0]
     coh = R * a[:, None] + inc[None, :]                  # cash-on-hand (n_a, n_z)
     if c0 is None:
-        c = np.maximum(coh - a_min, 1e-10)               # initial guess: save the minimum
+        c = np.maximum(coh - a_min, _consumption_floor(coh))   # initial guess: save the minimum
     else:
-        c = np.maximum(np.asarray(c0, dtype=float), 1e-10)
+        c = np.maximum(np.asarray(c0, dtype=float), _consumption_floor(coh))
         if c.shape != (n_a, n_z):
             raise ValueError(f"c0 must have shape ({n_a}, {n_z}); got {c.shape}")
     sup = np.inf
@@ -112,14 +127,14 @@ def solve_egm(a_grid, z_grid, income, P_z, *, beta, r, gamma=None,
         else:
             rhs = beta * R * (u_prime(c) @ P.T)             # E_{z'|z}[u'(c')], indexed (a', z)
         c_new = egm_step(rhs, a, inc, R, u_prime_inv)
-        sup = float(np.max(np.abs(c_new - c)))
+        sup, converged = settled(c_new, c, tol, quantity_unit)
         c = c_new
-        if sup < tol:
+        if converged:
             break
     else:
         raise RuntimeError(
             f"solve_egm did not converge in {max_iter} iterations "
-            f"(sup-norm {sup:.3e} > tol {tol:.1e})"
+            f"(sup-norm {sup:.3e} > tol {tol:.1e} times the unit of consumption, {quantity_unit(c):.3g})"
         )
     aprime = np.clip(coh - c, a_min, a[-1])
     c = coh - aprime   # re-impose the budget after clamping a' to the grid range

@@ -1667,6 +1667,7 @@
   "finished_utc": "2026-11-01T19:41:02.017014+00:00",
   "total_seconds": 94.8462107499945,
   "source_snapshots": {
-    "puremacro/models/hank_reduction.py": "tests/fixtures/hank_scaling/sources/puremacro/models/hank_reduction.py.txt"
+    "puremacro/models/hank_reduction.py": "tests/fixtures/hank_scaling/sources/puremacro/models/hank_reduction.py.txt",
+    "puremacro/models/hank_sequence_space.py": "tests/fixtures/hank_recursive/prior_variance_only/sources/puremacro/models/hank_sequence_space.py.txt"
   }
 }

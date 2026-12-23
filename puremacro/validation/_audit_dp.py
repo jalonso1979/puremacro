@@ -68,7 +68,7 @@ def audit_dp(out, result, model):
             out.add("solver", "policy_iteration_residual", float(raw.sup_norm),
                     units="policy units", source="solver_record", status="not_checked",
                     iterations=int(raw.n_iter), reason="reported stopping residual; independent Euler tolerance below")
-    if result.method != "egm" or result._c.finite or result._c.model._discrete is not None:
+    if result.method not in ("egm", "egm+ks") or result._c.finite or result._c.model._discrete is not None:
         return
     if not isinstance(raw, (EGMHouseholdSolution, TwoAssetHouseholdSolution)):
         return
@@ -139,6 +139,24 @@ def _one_asset(out, result, plan, params):
                      interpolation="linear interpolation of next-state marginal utility; next-state return",
                      budget_scope="declared affine budget checked on compiler probes; not a proof for arbitrary registered functions",
                      upper_bound="artificial grid truncation")
+        # Endogenous grids are most accurate at the nodes. The policy between
+        # them is a linear interpolant, and the cell where the borrowing limit
+        # stops binding contains a kink that no node marks.
+        mid = 0.5 * (a[:-1] + a[1:])
+        ap_mid, c_mid = 0.5 * (ap[:-1] + ap[1:]), 0.5 * (c[:-1] + c[1:])
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            uc_mid = marginal(c_mid)
+            expected = np.zeros(c_mid.shape)
+            for z in range(P.shape[0]):
+                for zp in range(P.shape[0]):
+                    gross = np.broadcast_to(np.asarray(R, dtype=float), (P.shape[0],))[zp]
+                    expected[:, z] += P[z, zp] * gross * marginal(np.interp(ap_mid[:, z], a, c[:, zp]))
+            gradient = (beta * expected - uc_mid) / uc_mid
+        out.residual("equations", "between_nodes_euler_kkt_a", _kkt(gradient, ap_mid, a), None,
+                     units="current marginal utility", source="recomputed_interpolated_policy_euler",
+                     coordinates=[(comp.state_names[0], mid), ("shock_index", np.arange(P.shape[0]))],
+                     status="not_checked",
+                     reason="reported accuracy between grid nodes; no threshold is applied")
     _distribution(out, result.distribution, shape, lambda mu: lottery_push(mu, ap, a, P),
                   [(comp.state_names[0], a)])
     out.metadata["dp_grid_order"] = [comp.state_names[0], "shock_index"]

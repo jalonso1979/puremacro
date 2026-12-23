@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from .vfi._scale import value_unit
+from .vfi._truncation import TOP_MASS_LIMIT
+
 
 def _mass(audit, mass, *, by_date=False):
     if mass is None:
@@ -40,12 +43,10 @@ def _grid_label(c, idx):
     return ", ".join(out)
 
 
-def _bellman(s, audit, tol):
-    """Rebuild the objective at every action when a bounded grid search is possible."""
-    from .vfi.returnfn import build_return_tensor
-
+def _valid_indices(s, audit):
+    """False, with a failed row, when a policy points outside its grid."""
     c, raw = s._c, s.raw
-    n = s.V.shape[0]
+    n = s.V.shape[-2]
     actions = 1 if c.d_grid is None else len(c.d_grid)
     for name, indices, stop in (
         ("state", raw.policy_aprime, n),
@@ -65,8 +66,19 @@ def _bellman(s, audit, tol):
                 False,
                 f"Invalid {name} policy indices, expected integers in [0, {stop})",
             )
-            return
-    if n * s.V.size * actions > 2_000_000:
+            return False
+    return True
+
+
+def _bellman(s, audit, tol):
+    """Rebuild the objective at every action when a bounded grid search is possible."""
+    from .vfi.returnfn import build_return_tensor
+
+    c, raw = s._c, s.raw
+    if not _valid_indices(s, audit):
+        return
+    actions = 1 if c.d_grid is None else len(c.d_grid)
+    if s.V.shape[0] * s.V.size * actions > 2_000_000:
         audit.add(
             "optimality",
             "unavailable",
@@ -74,17 +86,24 @@ def _bellman(s, audit, tol):
         )
         return
     r = build_return_tensor(c.household, c.a_arg, c.z_arg, s.params, c.d_grid)
-    obj = r + c.beta * (s.V @ c.P.T)[None, :, None, :]
-    i, j = np.indices(s.V.shape)
+    V = s._solver_value()
+    obj = r + c.beta * (V @ c.P.T)[None, :, None, :]
+    i, j = np.indices(V.shape)
     d = 0 if raw.policy_d is None else raw.policy_d
     chosen = obj[d, raw.policy_aprime, i, j]
+    unit = value_unit(V)
     audit.error(
         "optimality",
-        np.maximum(abs(s.V - chosen), abs(obj.max(axis=(0, 1)) - chosen)),
+        np.maximum(abs(V - chosen), abs(obj.max(axis=(0, 1)) - chosen)) / unit,
         tol,
-        "Recomputed value and best-action gaps on this grid",
+        "Recomputed value and best-action gaps on this grid" + _in_units(unit),
         labels=lambda k: _grid_label(c, k),
     )
+
+
+def _in_units(unit):
+    """Say how a value residual was scaled, when it was (same rule as the solvers)."""
+    return "" if unit == 1.0 else f", divided by {unit:.3g}, the scale of the value function"
 
 
 def _native(s, audit, *, household=False):
@@ -109,7 +128,8 @@ def _native(s, audit, *, household=False):
     }
     if household and "euler" in audit.limits:
         options["euler"] = audit.limits["euler"]
-    for row in audit_result(s, checks=checks, tolerances=options).records:
+    records = audit_result(s, checks=checks, tolerances=options).records
+    for row in records:
         if row.status not in ("passed", "failed") or "_weighted_" in row.check:
             continue
         code = aliases.get(row.check, row.check)
@@ -135,11 +155,27 @@ def _native(s, audit, *, household=False):
                 row.tolerance,
                 None if loc is None else str(loc),
             )
+    return records
 
 
 def _egm(s, audit):
-    _native(s, audit, household=True)
+    limit = audit.limits.get("euler", 0.01)
+    records = _native(s, audit, household=True)
+    for row in records:
+        if row.check == "between_nodes_euler_kkt_a":
+            large = not row.value <= limit
+            audit.add(
+                "euler_between_nodes",
+                "warning" if large else "info",
+                "Largest Euler violation halfway between nodes, where the policy is interpolated"
+                + (". Add nodes around this point" if large else ""),
+                row.value,
+                None,
+                str(row.details.get("worst_coordinates")),
+            )
     a, ap = s._c.state_grids[0], s.raw.aprime
+    if s.method != "egm":
+        return      # upper_mass tests the aggregate states that the simulation visits
     audit.flag(
         "domain",
         np.isfinite(ap).all() and (ap >= a[0] - 1e-12).all() and (ap < a[-1]).all(),
@@ -210,6 +246,7 @@ def _household(s, audit):
     if s.method == "hjb":
         _positive(audit, raw.c_policy)
     tol = audit.settings.get("tol", 1e-8)
+    boundary = audit.limits.get("boundary_mass", TOP_MASS_LIMIT)
     if hasattr(raw, "converged"):
         audit.flag("convergence", raw.converged, "Solver convergence flag")
     if hasattr(s.equilibrium, "converged"):
@@ -224,7 +261,8 @@ def _household(s, audit):
         )
     residual = getattr(raw, "bellman_residual", None)
     if residual is not None:
-        audit.error("bellman", residual, tol, "Solver's discrete Bellman residual")
+        unit = value_unit(s._solver_value())
+        audit.error("bellman", residual / unit, tol, "Solver's discrete Bellman residual" + _in_units(unit))
     if (
         s.method in ("vfi", "policy_iteration")
         and not c.finite
@@ -234,20 +272,127 @@ def _household(s, audit):
     elif s.method == "egm" and hasattr(raw, "bprime"):
         _native(s, audit, household=True)
         _portfolio(s, audit)
-    elif s.method == "egm" and getattr(raw, "egm", None) is not None:
+    elif s.method in ("egm", "egm+ks") and getattr(raw, "egm", None) is not None:
         _egm(s, audit)
     else:
+        _recomputed_choice(s, audit, tol)
+    if (
+        hasattr(raw, "policy_aprime")
+        and not audit.refined
+        and mass_at_top(c, None) is not None
+    ):
         audit.add(
-            "optimality", "unavailable", "No independent policy test for this engine"
+            "grid_error",
+            "unavailable",
+            "Choices are restricted to grid nodes, and the tests above hold on that grid. "
+            "Measure the error of the grid with validate(refined=finer_solution, policy=...)",
         )
     if not any(c.code == "mass" for c in audit.checks):
         _mass(audit, s.distribution, by_date=c.finite)
-    if s.distribution is not None and len(c.state_names) == 1 and not c.finite:
+    audit.limits.pop("boundary_mass", None)
+    top = top_shares(s)
+    if top is not None:
+        state, share = max(top.items(), key=lambda item: item[1])
+        audit.error(
+            "upper_mass",
+            share,
+            boundary,
+            f"Share of households at the top of the grid for {state}, which truncates their choice"
+            + ("" if s.distribution is not None else ". Mean over the simulated path"),
+        )
+    elif s.distribution is None:
+        if mass_at_top(c, None) is not None:
+            audit.add(
+                "upper_mass",
+                "unavailable",
+                "Whether the asset grid truncates wealth is not known without a distribution. "
+                "Solve with distribution=True",
+            )
+    elif len(c.state_names) == 1 and not c.finite:
         audit.add(
             "upper_mass",
             "info",
             "Mass at the highest endogenous grid point",
             float(s.distribution[-1].sum()),
+        )
+
+
+def top_shares(s):
+    """``mass_at_top`` of a solution, None when it is not known.
+
+    Krusell-Smith solutions have no stationary distribution; their simulation
+    records the mean share at the last asset node.
+    """
+    if s.distribution is not None:
+        return mass_at_top(s._c, s.distribution)
+    share = getattr(s.equilibrium, "mass_at_a_max", None)
+    return None if share is None else {s._c.state_names[0]: share}
+
+
+# States with fewer nodes are labels (a job, a number of children), not amounts.
+_ACCUMULATION_NODES = 10
+
+
+def mass_at_top(c, distribution):
+    """Probability at the last node of each state the household accumulates freely.
+
+    The largest over ages in a life cycle, where every cohort has mass one.
+    None when no state is a free choice on a grid of amounts; zeros when
+    ``distribution`` is None, to ask only whether there is one.
+    """
+    m = c.model
+    drawn = {*m._transitions, *m._bernoulli, *m._categorical}
+    axes = [k for k, (name, grid) in enumerate(zip(c.state_names, c.state_grids))
+            if name not in drawn and len(grid) >= _ACCUMULATION_NODES]
+    if not axes:
+        return None
+    if distribution is None:
+        return {c.state_names[k]: 0.0 for k in axes}
+    p = np.asarray(distribution, dtype=float)
+    sizes = [len(g) for g in c.state_grids]
+    if p.ndim == 3 and len(sizes) == 2 and not c.finite:
+        # Two-asset EGM orders the axes (illiquid, liquid, shock).
+        plan = c.evaluate.__self__
+        order = [plan.illiquid_idx, plan.liquid_idx]
+        return {c.state_names[k]: float(np.take(p, -1, axis=order.index(k)).sum()) for k in axes}
+    p = p.reshape(p.shape[0] if c.finite else 1, *sizes, -1)
+    return {c.state_names[k]: float(np.take(p, -1, axis=k + 1).reshape(len(p), -1).sum(axis=1).max())
+            for k in axes}
+
+
+def _recomputed_choice(s, audit, tol):
+    """Test the policies of the engines without a residual of their own."""
+    from .dp import _optimality as test
+
+    raw, finite = s.raw, s._c.finite
+    if s.method == "hjb":
+        test.continuous_time(s, audit, _grid_label)
+        return
+    if s.method == "egm" and getattr(raw, "policy_d", None) is not None:
+        test.discrete_choice_egm(s, audit, _grid_label)
+        return
+    if s.method == "egm" and finite:
+        test.egm_life_cycle(s, audit, _grid_label)
+        return
+    if finite and hasattr(raw, "policy_aprime"):
+        if _valid_indices(s, audit):
+            test.grid_life_cycle(s, audit, tol, _grid_label)
+        return
+    if finite and hasattr(raw, "destinations"):
+        test.categorical_life_cycle(s, audit, tol, _grid_label)
+        return
+    if getattr(raw, "bellman_residual", None) is not None:
+        audit.add(
+            "optimality",
+            "unavailable",
+            "Not recomputed here. The Bellman residual above maximizes over every action",
+        )
+    else:
+        audit.add(
+            "optimality",
+            "not_checked",
+            "This solution offers no test of the policy. Solve a smaller problem or another method "
+            "and compare",
         )
 
 
@@ -319,6 +464,11 @@ def _markets(s, audit):
             tol,
             "Age-weighted assets minus capital",
         )
+        audit.add(
+            "optimality",
+            "unavailable",
+            "The solver tests every budget and Euler inequality and raises when one fails",
+        )
         return
     path = hasattr(s, "path")
     table = s.path if path else getattr(s, "levels", s)
@@ -334,12 +484,11 @@ def _markets(s, audit):
         audit.flag("saving", np.isfinite(s.savings).all(), "Finite saving policy")
         mass = s.distributions if path else s.distribution
         _mass(audit, mass, by_date=path)
-        upper = np.max(mass[..., -1, :].sum(axis=-1))
-        audit.add(
+        audit.error(
             "upper_mass",
-            "info",
-            "Largest probability at the top asset point",
-            float(upper),
+            float(np.max(mass[..., -1, :].sum(axis=-1))),
+            audit.limits.pop("boundary_mass", TOP_MASS_LIMIT),
+            "Largest probability at the top asset point, which truncates saving",
         )
         if not path:
             audit.error(

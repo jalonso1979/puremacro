@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import brentq
 
+from puremacro.vfi._scale import settled, value_unit
+
 
 @dataclass(frozen=True)
 class FirmEntryExitEquilibrium:
@@ -46,10 +48,10 @@ def firm_value_with_exit(profit, P_z, beta, *, tol: float = 1e-12,
     for _ in range(max_iter):
         EV = P @ V
         V_new = profit + beta * np.maximum(0.0, EV)
-        if np.max(np.abs(V_new - V)) < tol:
-            V = V_new
-            break
+        _, converged = settled(V_new, V, tol, value_unit)
         V = V_new
+        if converged:
+            break
     else:
         raise RuntimeError("firm_value_with_exit did not converge")
     survive = (P @ V) >= 0.0

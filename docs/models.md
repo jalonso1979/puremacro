@@ -21,7 +21,7 @@ print(res.summary())
 ```
 
 That is a 25bp contractionary monetary shock in a one-asset heterogeneous-agent
-New Keynesian economy, and it returns in **0.21 s**.
+New Keynesian economy, and it returns in **under 0.1 s** on a laptop.
 
 ## What the package ships
 
@@ -58,15 +58,12 @@ aggregates, not in a state vector.
 
 Two consequences, both visible in the wall clock:
 
-- **Horizon is cheap.** At `n_a=20` the whole solve costs 0.056 s at `T=40`,
-  0.182 s at `T=600` and 0.415 s at `T=1000`. Twenty-five times the horizon for
-  7.4x the time: the `T x T` solve is BLAS-bound and the Jacobian fill is
-  `O(T^2)`.
+- **Horizon is cheap.** At `n_a=20` the whole solve takes 0.06 s at `T=40`,
+  0.12 s at `T=600` and 0.21 s at `T=1000`. Twenty-five times the horizon for
+  less than four times the time: the `T x T` solve is BLAS-bound and the
+  Jacobian fill is `O(T^2)`.
 - **The household side is priced separately.** Its cost scales with `n_a`, not
-  `T` — 0.12 s at `n_a=50`, 0.92 s at `n_a=400` — because the stationary
-  distribution is a Python double loop over `(n_a, n_s)`. At any `n_a` above
-  ~100 the household block, not the equilibrium solve, is what you are paying
-  for.
+  `T`: at `T=40`, 0.04 s with `n_a=50` and 0.10 s with `n_a=400`.
 
 The price of the linearity is the usual one: this is a first-order response
 around a single steady state. It cannot tell you about a ZLB episode, a
@@ -132,36 +129,18 @@ transfer_res.plot()
 
 ---
 
-## 3. Parametric Sequence-Space Solver (`solve_hank_sequence_space`)
+## 3. Sequence-Space Solver (`solve_hank_sequence_space`)
 
-In addition to the exact Fake News engine, `solve_hank_sequence_space` provides an ultra-fast closed-form general equilibrium solver that ties steady-state EGM policy to analytical intertemporal Jacobians:
+`solve_hank_sequence_space` puts the pieces together: the steady state of the
+household by EGM, its two consumption Jacobians by the Fake News algorithm of
+section 1, and one linear solve for the response to a monetary shock.
 
-```
-decay = 1 - agg_mpc
-
-t >= s:   J_C_Y[t, s] = agg_mpc * decay**(t - s)
-          J_C_r[t, s] = -(1/gamma) * beta**(t - s + 1) * 0.8**(t - s)
-
-t <  s:   J_C_Y[t, s] = agg_mpc * 0.5**(s - t)
-          J_C_r[t, s] = -(1/gamma) * 0.5**(s - t)
-```
-
-The `0.8` and the `0.5` are constants in the source, not model objects. So:
-
-- Every argument that touches the household problem — `n_a`, `a_max`, `r_ss`,
-  and the hardcoded income process — reaches the impulse responses **only
-  through `agg_mpc`**. Raising `n_a` from 30 to 400 moves the MPC from 0.1040 to
-  0.1026 and the peak output response from −0.00255 to −0.00254.
-- Two calibrations with the same aggregate MPC and different wealth
-  distributions return identical IRFs.
-- `mpc_distribution`, the decile profile, enters no equilibrium object. It is
-  reported, not used.
-
-The equilibrium block above the Jacobians is a genuine sequence-space solve, and
-the household block is a genuine Aiyagari-Bewley-Huggett solve. What is
-approximated is the bridge between them. Treat the IRFs as a calibrated
-two-parameter (`agg_mpc`, `gamma`) intertemporal-MPC model, and the wealth
-distribution and decile MPCs as the real heterogeneous-agent output.
+- The household enters the impulse responses through `jacobian_c_r` and
+  `jacobian_c_y`, which use the whole wealth distribution and not only the
+  aggregate MPC. The table under `n_a` below shows how much the asset grid
+  matters for each result.
+- `mpc_distribution`, the decile profile, is reported and enters no equilibrium
+  object.
 
 ## `solve_hank_sequence_space` — arguments
 
@@ -171,13 +150,13 @@ Keyword-only, all of them.
 |---|---|---|
 | `T` | `40` | truncation horizon: length of every IRF, side of every Jacobian |
 | `beta` | `0.985` | household discount factor **and** the NKPC discount factor — one knob for both |
-| `gamma` | `1.0` | CRRA. Enters `J_C_r` as `1/gamma`, so it is the intertemporal-substitution elasticity |
+| `gamma` | `1.0` | CRRA. `1/gamma` is the elasticity of intertemporal substitution |
 | `r_ss` | `0.01` | steady-state quarterly real rate. An input, not an equilibrium outcome |
 | `phi_pi` | `1.5` | Taylor-rule inflation coefficient |
 | `kappa` | `0.1` | NK Phillips curve slope |
 | `shock_magnitude` | `0.0025` | monetary shock at `t=0`. Positive = contraction |
 | `shock_rho` | `0.7` | AR(1) persistence of the shock, `eps_t = shock * rho**t` |
-| `n_a` | `50` | asset grid points |
+| `n_a` | `200` | asset grid points |
 | `a_max` | `30.0` | top of the asset grid |
 
 What is **not** an argument, because it is fixed in the source: the income
@@ -185,10 +164,10 @@ process (two states, `[0.5, 1.5]`, symmetric transition with 0.9 persistence),
 the steady-state wage (`w_ss = 1.0`), the borrowing limit (`a' >= 0`), and every
 tolerance and iteration cap.
 
-There is no asset-market clearing condition. `r_ss` is imposed and the implied
-aggregate saving is whatever it is — at the defaults, mean assets of 7.02
-against mean labour income of 1.0. If you need a bond-supply-consistent `r`, you
-have to search over `r_ss` yourself.
+`r_ss` is an input. Government debt is set equal to household assets at that
+rate, 5.87 at the defaults against labour income of 1.0, and a proportional tax
+on labour income pays its interest. If you need a given level of debt, search
+over `r_ss` or `beta` yourself.
 
 ## The GE block
 
@@ -202,8 +181,9 @@ clearing    dY = dC = J_C_Y @ dY + J_C_r @ (M_r_Y @ dY + eps)
 ```
 
 which rearranges to `(I - J_C_Y - J_C_r @ M_r_Y) dY = J_C_r @ eps` and goes
-straight into `np.linalg.solve`. Goods market clearing is `Y = C` with no
-investment, no government and no labour block, which means **`irf_consumption`
+straight into `np.linalg.solve`. Goods market clearing is `Y = C`: there is no
+investment and no public spending, government debt stays constant and the tax
+rate moves with its interest bill. This means that **`irf_consumption`
 is a bit-identical copy of `irf_output`**. Comparing them is not a check on
 anything.
 
@@ -226,13 +206,14 @@ anything.
 | `mpc_distribution` | `pd.Series`, 10 rows | average MPC by wealth decile, indexed `"Decile 1"`…`"Decile 10"` |
 | `asset_grid` | `(n_a,)` | the geometric asset grid, `0` to `a_max` |
 | `steady_state_wealth_dist` | `(n_a,)` | stationary marginal distribution over assets, sums to 1 |
+| `government_debt`, `tax_rate` | scalars | household assets at the steady state, and the tax on labour income that pays their interest |
+| `ss_converged` | bool | the household policy and the level of debt both reached their tolerances |
 
 `res.summary()` prints the horizon, the aggregate MPC, the peak output and
 inflation responses, and the ten deciles.
 
-At the shipped defaults: aggregate MPC 0.1026, bottom-decile MPC 0.672,
-top-decile 0.020, peak output response −0.00254 at `t=1`. (Read the `n_a`
-section before quoting the deciles — at `n_a=50` one of them is not real.)
+At the shipped defaults: aggregate MPC 0.1022, bottom-decile MPC 0.645,
+top-decile 0.024, peak output response −0.00435 at `t=0`.
 
 ## Numerical knobs, and what a too-small one does
 
@@ -244,54 +225,50 @@ outlast the shock. Measured against a `T=400` reference at the default
 
 | `T` | impact-response error | size of the last IRF entry, `abs(dY[T-1])` |
 |---|---|---|
-| 8 | 5.97% | 1.7e−3 (72% of that solve's own impact response) |
-| 12 | 1.22% | 8.0e−4 |
-| 20 | 0.07% | 2.5e−4 |
-| 40 *(default)* | 0.00% | 3.7e−5 |
-| 100 | 0.00% | 1.7e−7 |
+| 8 | 3.1% | 2.8e−4 (6% of that solve's own impact response) |
+| 12 | 0.5% | 9.7e−5 |
+| 20 | 0.1% | 2.9e−5 |
+| 40 *(default)* | 0.002% | 1.0e−5 |
+| 100 | 0.000% | 6.0e−7 |
 
 `abs(res.irf_output[-1])` is the diagnostic to check: if the last entry of the
 IRF is not small relative to the impact response, `T` is too short and the
-boundary condition is being imposed on a live path. Persistence moves the requirement —
-at `shock_rho=0.95`, `T=20` is off by 3.5% and `T=40` by 0.015%.
+boundary condition is being imposed on a live path. Persistence moves the
+requirement: at `shock_rho=0.95`, `T=20` is off by 14%, `T=40` by 1.9% and
+`T=100` by less than 0.001%.
 
-A second, subtler bound comes from the Jacobian itself. Column `s` of `J_C_Y`
-sums to `1 + agg_mpc` ≈ 1.10 in the interior but falls to 0.205 — twice
-`agg_mpc` — in the last column: the income response is cut off before it has
-played out. The shortfall is `(1 - agg_mpc)**(T - s)`, a function of `T - s`
-alone, so **the truncated band is the same width whatever `T` is** — at the
-default MPC of 0.102 column `T-20` is still 10% short, and the trailing sums at
-`T=40` and at `T=100` are identical to machine precision. `T` has to leave a
-usable interior beyond that band:
+The Jacobians themselves need a longer horizon. Households spend an extra unit of
+income slowly, so the columns of `J_C_Y` add up to one in present value only if
+the horizon covers the whole response:
 
 ```python
-res = solve_hank_sequence_space()          # shipped defaults, T=40
-col_sums = res.jacobian_c_y.sum(axis=0)
-col_sums[:5]    # 0.987 1.037 1.061 1.072 1.076 — climbing toward 1.1026
-col_sums[-5:]   # 0.521 0.454 0.380 0.297 0.205 — truncated
+import numpy as np
+
+res = solve_hank_sequence_space(T=300)
+discount = 1.01 ** -np.arange(300.0)                  # r_ss = 0.01
+spent = discount @ res.jacobian_c_y / discount
+spent[:3]       # 1.000 each; about 0.80 at T=40
+spent[-3:]      # 0.555 0.539 0.522: cut off by the end of the horizon
 ```
 
 ### `n_a` — asset grid points
 
-The aggregate MPC is stable in `n_a` (0.115 at 10, 0.103 at 50, 0.102 at 100,
-0.103 at 400).
-The **decile profile is not**, and the failure is silent. `mpc_distribution` bins
-by cumulative mass with `np.searchsorted`; when two decile boundaries land on the
-same grid index, the bucket has zero mass and the code falls back to writing the
-*aggregate* MPC into that decile:
+The aggregate MPC and the impulse responses are stable in `n_a`. Household
+assets, and with them government debt and the tax rate, are not: the nodes are
+geometric, so a short grid is sparse at high wealth and linear interpolation
+there adds to mean assets.
 
-| `n_a` | deciles reading the aggregate MPC instead of their own |
-|---|---|
-| 10 | 6 of 10 |
-| 20 | 3 |
-| 30 | 2 |
-| 50 *(default)* | 1 — decile 6 reads 0.1026, the aggregate |
-| 100 | 0 |
-| 200, 400 | 0 |
+| `n_a` | mean assets | tax rate | aggregate MPC | impact output |
+|---|---|---|---|---|
+| 30 | 7.33 | 7.3% | 0.1041 | −0.00431 |
+| 50 *(default through 7.1.1)* | 6.56 | 6.6% | 0.1027 | −0.00433 |
+| 100 | 6.04 | 6.0% | 0.1020 | −0.00434 |
+| 200 *(default)* | 5.87 | 5.9% | 0.1022 | −0.00435 |
+| 400 | 5.83 | 5.8% | 0.1026 | −0.00435 |
 
-**At the default `n_a=50`, one of the ten deciles you plot is not a decile MPC.**
-Use `n_a >= 100` whenever the decile profile is the output you care about; it
-costs 0.21 s instead of 0.12 s.
+With 800 nodes up to `a_max=1000` mean assets are 5.82, so the default is 0.8%
+too high and 50 nodes were 13% too high. The extra nodes add no measurable time
+at `T=40`. Pass `n_a=50` to reproduce earlier numbers.
 
 ### `a_max` — the top of the grid
 
@@ -299,48 +276,40 @@ Assets are censored at `a_max`, and the censored mass piles on the last node:
 
 | `a_max` | mass on the top grid point | mean assets |
 |---|---|---|
-| 5 | 0.398 | 3.18 |
-| 10 | 0.231 | 5.25 |
-| 30 *(default)* | 0.0091 | 7.02 |
-| 100 | 0.0000 | 7.16 |
+| 5 | 0.32 | 3.15 |
+| 10 | 0.13 | 5.06 |
+| 20 | 0.0048 | 5.85 |
+| 30 *(default)* | 0.00001 | 5.87 |
+| 100 | 0 | 5.88 |
 
-Check `res.steady_state_wealth_dist[-1]` after any change to `beta` or `r_ss`.
-The default already carries 0.9% of households censored at the top; anything
-appreciably above that means the grid is binding and the right tail of the
-wealth distribution is an artefact of where you cut it.
+The solver raises a `RuntimeWarning` when more than 0.1% of households are
+there, because the right tail of the wealth distribution is then an artefact of
+where you cut it. `res.steady_state_wealth_dist[-1]` holds the mass.
 
-### `beta` — the admissibility bound nothing enforces
+### `beta` — the admissibility bound
 
 A stationary Aiyagari distribution needs `beta * (1 + r_ss) < 1`. At the default
-`r_ss = 0.01` that is `beta < 1/1.01 = 0.990099`. The solver does not check it:
+`r_ss = 0.01` that is `beta < 1/1.01 = 0.990099`. The solver does not raise when
+it fails, but households then pile up at the top of the grid and the
+`RuntimeWarning` on `a_max` says so:
 
 | `beta` | `beta(1+r)` | aggregate MPC | mass at `a_max` |
 |---|---|---|---|
-| 0.985 *(default)* | 0.994850 | 0.1026 | 0.009 |
-| 0.99 | 0.999900 | 0.0069 | 0.561 |
-| 0.9901 | 1.000001 | 0.0053 | 0.604 |
+| 0.985 *(default)* | 0.994850 | 0.1022 | 0.00001 |
+| 0.99 | 0.999900 | 0.0045 | 0.374 |
+| 0.9901 | 1.000001 | 0.0000 | 1.000 |
 | 0.995 | 1.004950 | 0.0000 | **1.000** |
 
 At `beta=0.995` every household sits on the top grid point and the MPC is
-exactly zero, and the function returns without complaint. The IRFs barely move
-(impact −0.00210 against −0.00222) because, per the section above, the household
-block reaches them only through that one scalar — so a degenerate wealth
-distribution does not announce itself in the output either.
+exactly zero. A longer grid does not help: lower `beta` or `r_ss`.
 
 ### The tolerances you cannot reach
 
-Both inner loops are hardcoded and neither reports failure:
-
-| loop | tolerance | cap | behaviour at the defaults |
-|---|---|---|---|
-| EGM policy iteration | `1e-6` sup-norm on `c` | 300 | **exits on the cap, not the tolerance** — the residual is still 9.7e−6 at iteration 299 |
-| stationary distribution | `1e-8` sup-norm on `D` | 500 | converges at iteration 467 |
-
-At the shipped calibration neither matters much (raising the caps tenfold moves
-the aggregate MPC from 0.102609 to 0.102619). At `beta=0.99` **both** loops
-exhaust their caps. There is no `converged` flag on the result to check, so if
-you move `beta` or `r_ss` far from the defaults, verify the wealth distribution
-by eye rather than trusting the return.
+The household policy is iterated to a sup-norm change of `1e-12` in consumption,
+with a cap of 20,000 iterations. The stationary distribution solves a linear
+system. Government debt is found by a secant search to a relative `1e-10`. These
+settings are fixed in the source. If the policy or the level of debt does not
+get there, a `RuntimeWarning` says so and `res.ss_converged` is `False`.
 
 ## Financed fiscal closures (`puremacro.models.hank_fiscal`)
 

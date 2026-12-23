@@ -126,6 +126,8 @@ def test_config_dict_equals_passing_the_solved_equilibrium(docs_ss):
     shock = 0.02 * 0.8 ** np.arange(20)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # Three Tauchen states and a_max=30 are coarse for rho=0.9, and the solver says so.
+        warnings.filterwarnings("ignore", message="Tauchen discretization|.*top of the asset grid")
         from_dict = solve_continuous_transition(dict(_DOCS_ECONOMY), shock_path=shock, horizon=20)
     from_ss = solve_continuous_transition(docs_ss, shock_path=shock, horizon=20)
     np.testing.assert_array_equal(from_dict.r_path, from_ss.r_path)

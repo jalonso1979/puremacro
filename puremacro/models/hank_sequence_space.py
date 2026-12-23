@@ -47,6 +47,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
+from puremacro._warnings import _caller_stacklevel
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 # Two-state idiosyncratic productivity process shared by every household block
@@ -60,6 +61,9 @@ _W_SS = 1.0
 _HH_PARAM_KEYS = ("beta", "gamma", "r_ss", "n_a", "a_max")
 _SS_PASSTHROUGH_KEYS = ("T", "shock_magnitude", "shock_rho")
 _GE_PARAM_KEYS = ("phi_pi", "kappa")
+
+# Share of households on the top asset node above which the grid is reported.
+_GRID_TOP_TOL = 1e-3
 
 _EGM_TOL = 1e-12
 _EGM_MAX_ITER = 20000
@@ -319,6 +323,17 @@ def _solve_household_block(
             f"government debt fixed point B = A_ss did not converge (|A_ss - B| = {abs(f_cur):.2e})",
             RuntimeWarning,
             stacklevel=3,
+        )
+    top = float(D[-1].sum())
+    if top > _GRID_TOP_TOL:
+        held = top * a_grid[-1] / B_cur if B_cur > 0 else float("nan")
+        warnings.warn(
+            f"one-asset HANK steady state: {100 * top:.3g}% of households and {100 * held:.3g}% of wealth are at the "
+            f"top of the asset grid (n_a={n_a}, a_max={a_max:g}; beta*(1+r_ss)={beta * (1.0 + r_ss):.4f}). Household "
+            "assets, government debt, the tax rate and wealth shares depend on the grid: raise a_max, and n_a so that "
+            "the upper nodes stay close together",
+            RuntimeWarning,
+            stacklevel=_caller_stacklevel(),
         )
     return _HouseholdBlock(
         a_grid=a_grid, s_grid=s_grid, pi_s=pi_s, beta=beta, gamma=gamma, r_ss=r_ss, w_ss=w_ss,
@@ -1354,7 +1369,7 @@ def solve_hank_sequence_space(
     kappa: float = 0.1,
     shock_magnitude: float = 0.0025,
     shock_rho: float = 0.7,
-    n_a: int = 50,
+    n_a: int = 200,
     a_max: float = 30.0,
 ) -> SequenceSpaceHANKResult:
     """Solve the HANK steady state, its Fake News Jacobians and the linear GE response.
@@ -1377,10 +1392,15 @@ def solve_hank_sequence_space(
         Monetary policy shock (e.g. 25 bps = 0.0025).
     shock_rho : float, default 0.7
         Persistence of the monetary policy shock.
-    n_a : int, default 50
-        Number of points on asset grid.
+    n_a : int, default 200
+        Number of points on asset grid. The nodes are geometric, so few of them
+        cover high wealth, and linear interpolation there inflates mean assets.
+        Against 5.82 on 800 nodes up to 1000, the default gives household assets
+        (and government debt) of 5.87; 100 nodes give 6.04 and 50, the default
+        through 7.1.1, give 6.56. Impulse responses move by less than 0.5%.
     a_max : float, default 30.0
-        Maximum asset limit.
+        Maximum asset limit. A ``RuntimeWarning`` reports more than 0.1% of
+        households on it.
 
     Returns
     -------

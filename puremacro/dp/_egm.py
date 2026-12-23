@@ -48,6 +48,7 @@ from scipy.sparse.linalg import spsolve
 from puremacro.dp._expr import ModelSpecError, substitute, symbols
 from puremacro.dp._felicity import Felicity
 from puremacro.dsge._ast import BinOp, Const, Node, Param, UnaryOp, Var
+from puremacro.vfi._scale import quantity_unit, settled, value_unit
 from puremacro.vfi.distribution import lottery_distribution, lottery_push
 from puremacro.vfi.egm import EGMSolution, egm_step, solve_egm
 from puremacro.vfi.equilibrium import EquilibriumResult
@@ -476,11 +477,13 @@ class EGMPlan:
             rhs = b * ((R * self._marginal(funcs, c_all, probs)) @ P.T)
             c_new, v_all = self._dc_step(funcs, R, Y, W, rhs)
             V_new, probs, d_idx = self._combine(v_all, sigma)
-            with np.errstate(invalid="ignore"):
-                dc = np.where(probs > 0, np.abs(c_new - c_all), 0.0)
-            sup = float(max(np.max(dc), np.max(np.abs(V_new - V))))
+            # Consumption and values have different units; test each in its own.
+            used = probs > 0
+            dc, c_ok = settled(c_new[used], c_all[used], tol, quantity_unit)
+            dv, v_ok = settled(V_new, V, tol, value_unit)
+            sup = max(dc, dv)
             c_all, V = c_new, V_new
-            if sup < tol:
+            if c_ok and v_ok:
                 break
         else:
             raise RuntimeError(f"DC-EGM did not converge in {max_iter} iterations (sup-norm {sup:.3e} > tol {tol:.1e})")

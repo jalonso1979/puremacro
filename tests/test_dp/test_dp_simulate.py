@@ -13,7 +13,7 @@ N_AGENTS, PERIODS, BURN_IN = 20_000, 400, 200
 
 
 def _aiyagari():
-    """The Aiyagari economy of docs/dp.md."""
+    """The Aiyagari economy of docs/dp.md on a five-state Tauchen chain."""
     m = dp.Model("aiyagari")
     m.parameters(beta=0.96, gamma=1.0, alpha=0.36, delta=0.08)
     m.prices(r=(0.005, 0.0396))

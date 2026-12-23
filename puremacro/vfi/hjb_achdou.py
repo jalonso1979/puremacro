@@ -17,6 +17,8 @@ import scipy.sparse.linalg as spla
 from scipy.sparse.csgraph import connected_components
 
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
+from puremacro.vfi._scale import settled, value_unit
+from puremacro.vfi._truncation import warn_if_truncated
 
 
 def _result_fields_equal(left: Any, right: Any) -> bool:
@@ -582,7 +584,9 @@ def solve_hjb_achdou(
     max_iter : int, default 100
         Maximum policy iterations (must be >= 1).
     tol : float, default 1e-8
-        Convergence tolerance on sup-norm of value function updates.
+        Convergence tolerance on sup-norm of value function updates. It is scaled
+        with the interquartile range of ``V`` when that range is below 1 or above
+        100, so that the solution does not depend on the unit of income.
     a_min : float, default 0.0
         Lower asset boundary (borrowing limit).
     a_max : float, default 30.0
@@ -699,6 +703,13 @@ def solve_hjb_achdou(
     da_fwd = np.append(da, da[-1])
     da_bwd = np.insert(da, 0, da[0])
 
+    # Numerical floors, negligible in any unit of account: a fixed floor on V'(a)
+    # would cap consumption at u'^{-1}(floor) once income is large.
+    money = min(1.0, float(np.max(np.abs(s0)))) or 1.0
+    c_floor, s_floor = 1e-8 * money, 1e-6 * money
+    richest = max(float(np.max(s0)), float(np.max(np.abs(a_grid))) * rho_val, s_floor)
+    dv_floor = min(1e-12, 1e-6 * float(u_prime(richest)))
+
     # Initial Value Function guess
     is_unconstrained = cake or (v_prime_boundary is not None)
 
@@ -710,11 +721,11 @@ def solve_hjb_achdou(
         else:
             V = np.tile(((c_init ** (1.0 - gamma_r)) / ((1.0 - gamma_r) * rho_val))[:, None], (1, Ne))
     elif custom_u or income is not None:
-        V = utility(np.maximum(s0, 1e-6)) / rho_val
+        V = utility(np.maximum(s0, s_floor)) / rho_val
     else:
         V = np.zeros((Na, Ne))
         for k in range(Ne):
-            flow_inc = np.maximum(r_rate * a_grid + w_rate * e_grid[k], 1e-6)
+            flow_inc = np.maximum(r_rate * a_grid + w_rate * e_grid[k], s_floor)
             if abs(gamma_r - 1.0) < 1e-7:
                 V[:, k] = np.log(flow_inc) / rho_val
             else:
@@ -723,6 +734,7 @@ def solve_hjb_achdou(
     c_policy = np.zeros((Na, Ne))
     s_drift = np.zeros((Na, Ne))
     dist = 1.0
+    converged = False
     A = None
 
     for iter_count in range(1, max_iter + 1):
@@ -739,7 +751,7 @@ def solve_hjb_achdou(
                 mu_rate = max((rho_val - (1.0 - gamma_r) * r_rate) / gamma_r, 1e-6)
                 v_fwd_bound = float((mu_rate * a_grid[-1]) ** (-gamma_r))
             else:
-                v_fwd_bound = float(u_prime(max(s0[-1, k], 1e-6)))
+                v_fwd_bound = float(u_prime(max(s0[-1, k], s_floor)))
 
             if v_prime_boundary is not None and v_prime_boundary[0] is not None:
                 v_bwd_bound = float(v_prime_boundary[0])
@@ -747,7 +759,7 @@ def solve_hjb_achdou(
                 mu_rate = max((rho_val - (1.0 - gamma_r) * r_rate) / gamma_r, 1e-6)
                 v_bwd_bound = float((mu_rate * a_grid[0]) ** (-gamma_r))
             else:
-                v_bwd_bound = float(u_prime(max(s0[0, k], 1e-6)))
+                v_bwd_bound = float(u_prime(max(s0[0, k], s_floor)))
 
             V_forward[:-1, k] = (V[1:, k] - V[:-1, k]) / da
             V_forward[-1, k] = v_fwd_bound
@@ -755,17 +767,17 @@ def solve_hjb_achdou(
             V_backward[1:, k] = (V[1:, k] - V[:-1, k]) / da
             V_backward[0, k] = v_bwd_bound
 
-        c_forward = np.maximum(u_prime_inv(np.maximum(V_forward, 1e-12)), 1e-8)
+        c_forward = np.maximum(u_prime_inv(np.maximum(V_forward, dv_floor)), c_floor)
         s_forward = s0 - c_forward
 
-        c_backward = np.maximum(u_prime_inv(np.maximum(V_backward, 1e-12)), 1e-8)
+        c_backward = np.maximum(u_prime_inv(np.maximum(V_backward, dv_floor)), c_floor)
         s_backward = s0 - c_backward
 
         if cake:
             mu_rate = max((rho_val - (1.0 - gamma_r) * r_rate) / gamma_r, 1e-6)
-            c_zero = np.maximum(mu_rate * a_grid[:, None], 1e-8)
+            c_zero = np.maximum(mu_rate * a_grid[:, None], c_floor)
         else:
-            c_zero = np.maximum(s0, 1e-8)
+            c_zero = np.maximum(s0, c_floor)
 
         use_fwd = (s_forward > 0)
         if not is_unconstrained:
@@ -835,12 +847,11 @@ def solve_hjb_achdou(
         v_new = spla.spsolve(sp.csc_matrix(B), rhs)
         V = v_new.reshape((Na, Ne), order="F")
 
-        dist = float(np.max(np.abs(V - V_old)))
-        if dist < tol:
+        dist, converged = settled(V, V_old, tol, value_unit)
+        if converged:
             break
 
     elapsed = time.time() - t_start
-    converged = bool(dist < tol)
     if not converged:
         warnings.warn(
             f"solve_hjb_achdou did not converge in {max_iter} iterations "
@@ -947,7 +958,8 @@ def solve_aiyagari_continuous_hjb(
     a_min : float, default 0.0
         Borrowing limit.
     a_max : float, default 30.0
-        Upper asset boundary.
+        Upper asset boundary. A ``RuntimeWarning`` reports more than 0.1% of
+        households on it at ``r_star``; nobody is there at the other defaults.
     a_grid : np.ndarray, optional
         Custom asset grid of shape (Na,).
     e_grid : np.ndarray, optional
@@ -1132,6 +1144,10 @@ def solve_aiyagari_continuous_hjb(
     w_star = float((1.0 - alpha) * (k_over_l_star ** alpha))
     Y_star = float((Kd_star ** alpha) * (L_star ** (1.0 - alpha)))
     K_star = float(Ks_star)
+    if sol_star.g_dist is not None:
+        warn_if_truncated("solve_aiyagari_continuous_hjb", float(sol_star.g_dist[-1].sum() * w_a[-1]), float(a_grid[-1]),
+                          "capital is too low, the interest rate too high and the upper tail of wealth is cut. "
+                          "Raise a_max, and Na with it.")
 
     elapsed = time.time() - t_start
 

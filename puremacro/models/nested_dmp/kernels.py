@@ -109,6 +109,10 @@ def rouwenhorst(n: int, rho: float, sigma_eps: float):
     """
     if n < 2:
         raise ValueError(f"n must be >= 2; got {n}")
+    if not (0.0 <= abs(rho) < 1.0):
+        raise ValueError(f"|rho| must be < 1; got {rho}")
+    if not (0.0 < sigma_eps < np.inf):
+        raise ValueError(f"sigma must be > 0 and finite; got {sigma_eps}")
     p = (1.0 + rho) / 2.0
     P = np.array([[p, 1.0 - p], [1.0 - p, p]])
     for k in range(3, n + 1):
