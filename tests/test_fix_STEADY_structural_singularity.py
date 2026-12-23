@@ -14,6 +14,8 @@ After the fix:
 - identity rows only (the static ``0 = 0`` of a unit-root law of motion, the case
   seven existing tests build through ``build()``) -> the hybr point with a
   StructuralSingularityWarning, or an error under ``allow_singular=False``;
+- a level lost only because its dates cancel, as in ``p = p(-1) + pi``, is a unit root
+  too and is treated as the identity rows (since the first version after 7.1.1);
 - every singular return is recorded in ``info``; the full-system polish is flagged.
 
 All expected values are worked out by hand in the comments.
@@ -215,9 +217,8 @@ def statically_duplicated_model(xp, x, e, p):
 
     Dynamically regular (w is a unit-root state), but in the steady state the
     second equation reduces to 0.5 k = 0, a second equation in k alone, and w
-    cancels: over-determined {eq_1, eq_2} on {k}, under-determined {w}. That is a
-    general singular structure (not a pure 0 = 0 row). Steady states:
-    k = c = 0, w free.
+    cancels: over-determined {eq_1, eq_2} on {k}, under-determined {w}. Not a
+    pure 0 = 0 row, but a unit root all the same. Steady states: k = c = 0, w free.
     """
     return [
         xp.k - 0.5 * x.k - e.eps,
@@ -226,25 +227,66 @@ def statically_duplicated_model(xp, x, e, p):
     ]
 
 
-def test_context_manager_reaches_build_and_scopes_the_opt_in():
+def test_context_manager_reaches_build_and_scopes_the_setting():
+    """Up to 7.1.1 this model, whose only free level is a unit root, needed the opt-in."""
     kw = dict(variables=["k", "w", "c"], states=["k", "w"], shocks=["eps"], params={},
               guess={"k": 0.3, "w": 1.0, "c": 0.2}, linearize="level")
-    # General singularity: raises by default.
-    with pytest.raises(StructuralSingularityError) as exc_info:
-        build(statically_duplicated_model, **kw)
+    with allow_structural_singularity(False):
+        with pytest.raises(StructuralSingularityError) as exc_info:
+            build(statically_duplicated_model, **kw)
     assert set(exc_info.value.underdetermined_variables) == {"w"}
     assert set(exc_info.value.overdetermined_variables) == {"k"}
-    with allow_structural_singularity():
-        with pytest.warns(StructuralSingularityWarning) as rec:
-            m = build(statically_duplicated_model, **kw)
+    # The setting ended with the block.
+    with pytest.warns(StructuralSingularityWarning, match="unit root") as rec:
+        m = build(statically_duplicated_model, **kw)
+    assert m.steady_state_info["singularity_kind"] == "unit_root"
     # Warning points at the build() call in this file.
     assert any(r.filename == __file__ for r in rec if r.category is StructuralSingularityWarning)
     ss = m.steady_state
     assert ss["k"] == pytest.approx(0.0, abs=1e-10)
     assert ss["c"] == pytest.approx(0.0, abs=1e-10)
-    # The opt-in ended with the block.
+
+
+_PRICE_LEVEL = """
+var y pi i u p m;
+varexo eu;
+parameters beta sigma kappa phi_pi phi_y;
+beta = 0.99; sigma = 1; kappa = 0.1717; phi_pi = 1.5; phi_y = 0.125;
+model{linear};
+y = y(+1) - (i - pi(+1))/sigma;
+pi = beta*pi(+1) + kappa*y + u;
+i = phi_pi*pi + phi_y*y;
+u = 0.5*u(-1) + eu;
+p = p(-1) + pi;
+m = p + y;
+end;
+initval; y = 0; pi = 0; i = 0; u = 0; p = 4.6; m = 4.6; end;
+shocks; var eu; stderr 0.1; end;
+"""
+
+
+@pytest.mark.parametrize("linear", ["(linear)", ""])
+def test_a_price_level_that_cumulates_inflation_is_a_unit_root(linear):
+    """``p = p(-1) + pi`` only says ``pi = 0`` in the steady state, and money follows ``p``."""
+    with pytest.warns(StructuralSingularityWarning, match="unit root"):
+        model = dsge.load_mod(_PRICE_LEVEL.format(linear=linear))
+    np.testing.assert_allclose(model.steady_state[["pi", "p", "m"]], [0.0, 4.6, 4.6], atol=1e-12)
+    # Undetermined coefficients: y = a u and pi = b u with u(+1) = 0.5 u in expectation.
+    a, b = np.linalg.solve([[1 - 0.5 + 0.125, 1.5 - 0.5], [-0.1717, 1 - 0.99 * 0.5]], [0.0, 1.0])
+    path = 0.5 ** np.arange(4)
+    irf = model.irf("eu", 3)
+    np.testing.assert_allclose(irf["p"], b * np.cumsum(path), rtol=1e-10)
+    np.testing.assert_allclose(irf["m"], b * np.cumsum(path) + a * path, rtol=1e-10)
+
+
+def test_a_price_level_with_mean_inflation_or_a_repeated_equation_is_still_refused():
+    """No constant level exists with inflation, and a repeated equation is no unit root."""
+    inflation = _PRICE_LEVEL.format(linear="").replace("kappa*y + u;", "kappa*y + u + 0.01;")
+    with pytest.raises(SteadyStateError):
+        dsge.load_mod(inflation)
+    repeated = _PRICE_LEVEL.format(linear="").replace("m = p + y;", "2*pi = 2*(p - p(-1));")
     with pytest.raises(StructuralSingularityError):
-        build(statically_duplicated_model, **kw)
+        dsge.load_mod(repeated)
 
 
 def test_growth_unit_root_solves_and_check_reports_unit_root():

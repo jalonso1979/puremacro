@@ -30,6 +30,10 @@ at the point it reaches, and decides as follows.
    it) free. The ``hybr`` point is returned by default with a
    :class:`StructuralSingularityWarning` naming the free variables and
    ``info["structurally_singular"] = True``; ``allow_singular=False`` raises instead.
+   So is the point of a model whose equations determine every variable when leads,
+   current values and lags count as different unknowns, and lose one only because the
+   dates add up to nothing: a price level that cumulates inflation, ``p = p(-1) + pi``
+   (``info["singularity_kind"] == "unit_root"``).
 3. Any other structure (structurally duplicated equations, i.e. a subset of equations
    that involves fewer variables than equations, such as ``x = 1`` and ``2x = 2``; a
    variable that enters no equation; inconsistent equations):
@@ -154,7 +158,7 @@ class StructuralSingularityError(SteadyStateError):
 class StructuralSingularityWarning(RuntimeWarning):
     """Emitted when :func:`steady` returns a point of a structurally singular model.
 
-    Raised by default for the identity-row (unit-root) case and under the opt-in
+    Raised by default for a unit root and under the opt-in
     (``allow_singular=True`` or :func:`allow_structural_singularity`) for any other
     structure; see the module docstring. The returned steady state is one point of a
     continuum and depends on the guess; ``info`` carries the Dulmage-Mendelsohn sets
@@ -166,7 +170,7 @@ class StructuralSingularityWarning(RuntimeWarning):
 # structural-singularity warning to the caller's frame.
 _PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
 
-# Ambient default for ``steady(allow_singular=None)``: None (identity rows only),
+# Ambient default for ``steady(allow_singular=None)``: None (unit roots only),
 # True (any structure hybr can satisfy) or False (always raise). A ContextVar rather
 # than a module global so that the setting is scoped to one ``with`` block, thread
 # and task.
@@ -191,8 +195,8 @@ def allow_structural_singularity(allow: bool | None = True) -> Iterator[None]:
         ``True`` accepts the full-system ``hybr`` point of any structurally singular
         model it can solve (with a :class:`StructuralSingularityWarning`);
         ``False`` raises :class:`StructuralSingularityError` for every structurally
-        singular model, the unit-root identity case included; ``None`` restores the
-        default (accept identity rows with a warning, raise otherwise).
+        singular model, unit roots included; ``None`` restores the default
+        (accept a unit root with a warning, raise otherwise).
 
     Examples
     --------
@@ -749,8 +753,12 @@ def _create_residual_evaluator(
     variables: Sequence[str],
     shocks: Sequence[str] | None,
     default_params: Any,
-) -> tuple[Callable[[np.ndarray, Mapping[str, float] | None], np.ndarray], int]:
-    """Wrap equations into a standard (x_arr, params) -> resid callable."""
+) -> tuple[Callable[..., np.ndarray], int]:
+    """Wrap equations into a standard (x_arr, params) -> resid callable.
+
+    With ``dated=True`` the callable takes the levels at each date one after the other: lead,
+    current and lag (call mode 5) or next and current (call mode 4).
+    """
     var_tuple = tuple(variables)
     shock_tuple = tuple(shocks or ())
     def_params = _params_to_dict(default_params)
@@ -789,18 +797,19 @@ def _create_residual_evaluator(
     if call_mode == 0:
         call_mode = 1
 
-    def evaluate(x_arr: np.ndarray, params: Mapping[str, float] | None = None) -> np.ndarray:
+    def evaluate(
+        x_arr: np.ndarray, params: Mapping[str, float] | None = None, dated: bool = False,
+    ) -> np.ndarray:
         p_dict = def_params if params is None else _params_to_dict(params)
+        dates = [_Vec(var_tuple, level, "variable") for level in np.reshape(x_arr, (-1, len(var_tuple)))]
         if call_mode == 5:
-            x_vec = _Vec(var_tuple, x_arr, "variable")
             e_vec = _Vec(shock_tuple, np.zeros(len(shock_tuple)), "shock")
             p_vec = _Vec(list(p_dict.keys()), list(p_dict.values()), "parameter")
-            return np.asarray(equations(x_vec, x_vec, x_vec, e_vec, p_vec), dtype=float)
+            return np.asarray(equations(*(dates if dated else dates * 3), e_vec, p_vec), dtype=float)
         elif call_mode == 4:
-            x_vec = _Vec(var_tuple, x_arr, "variable")
             e_vec = _Vec(shock_tuple, np.zeros(len(shock_tuple)), "shock")
             p_vec = _Vec(list(p_dict.keys()), list(p_dict.values()), "parameter")
-            return np.asarray(equations(x_vec, x_vec, e_vec, p_vec), dtype=float)
+            return np.asarray(equations(*(dates if dated else dates * 2), e_vec, p_vec), dtype=float)
         elif call_mode == 2:
             return np.asarray(equations(x_arr, p_dict), dtype=float)
         else:
@@ -988,6 +997,21 @@ def _is_identity_rows_only(report: Mapping[str, Any]) -> bool:
     return bool(report["overdetermined_equations"]) and not report["overdetermined_variables"]
 
 
+def _dates_determine_every_variable(
+    dated_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, n_dates: int,
+) -> bool:
+    """True when the equations match every variable once each date counts as an unknown.
+
+    A static system without a complete matching then lacks one only because the coefficients
+    of a variable at different dates add up to zero: a unit root.
+    """
+    n = len(x)
+    by_date = numeric_incidence_matrix(dated_fn, np.tile(x, n_dates), n_points=5)
+    incidence = by_date.reshape(n, n_dates, n).any(axis=1)
+    pairs, _ = hopcroft_karp(n, n, [list(np.flatnonzero(row)) for row in incidence])
+    return all(match is not None for match in pairs.values())
+
+
 def _resolve_incomplete_matching(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x_init: np.ndarray,
@@ -997,6 +1021,7 @@ def _resolve_incomplete_matching(
     allow_singular: bool | None,
     structure_at_guess: tuple | None,
     reason: str,
+    dated: tuple[Callable[[np.ndarray], np.ndarray], int] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Full-system hybr solve when the block decomposition cannot be used.
 
@@ -1005,8 +1030,10 @@ def _resolve_incomplete_matching(
     The structure is re-checked at the hybr point: a complete matching there
     returns the root as a regular steady state; an incomplete one is accepted
     (``info["structurally_singular"] = True``) when ``allow_singular`` is True, or
-    when it is None and the singularity is identity rows only; otherwise
-    :class:`StructuralSingularityError` is raised.
+    when it is None and the singularity is that of a unit root (identity rows, or
+    :func:`_dates_determine_every_variable`); otherwise
+    :class:`StructuralSingularityError` is raised. ``dated`` is the residual of
+    the levels at each date, and the number of dates.
     """
     n_vars = len(variables)
     x_fb: np.ndarray | None = None
@@ -1064,14 +1091,22 @@ def _resolve_incomplete_matching(
 
     report, diagnosis = _singularity_report(*structure_at_root, variables, eq_names)
     identity_rows = _is_identity_rows_only(report)
-    kind = "identity_rows" if identity_rows else "general"
+    unit_root = not identity_rows and dated is not None and _dates_determine_every_variable(
+        dated[0], x_fb, dated[1])
+    kind = "identity_rows" if identity_rows else "unit_root" if unit_root else "general"
     if identity_rows:
         diagnosis += (
             "\nEvery over-determined equation involves no variable (0 = 0 in the steady "
             "state), the static form of a unit-root law of motion such as z = z(-1) + e: "
             "the levels of the under-determined variables are free."
         )
-    accept = allow_singular is True or (allow_singular is None and identity_rows)
+    elif unit_root:
+        diagnosis += (
+            "\nEvery variable is determined once its dates count separately, as in "
+            "p = p(-1) + pi, which only says pi = 0 in the steady state: the model has a unit "
+            "root and the levels of the under-determined variables are free."
+        )
+    accept = allow_singular is True or (allow_singular is None and (identity_rows or unit_root))
     if not accept:
         raise StructuralSingularityError(
             diagnosis
@@ -1108,6 +1143,7 @@ def _solve_block_system(
     tol: float,
     max_iter: int = 100,
     allow_singular: bool | None = None,
+    dated: tuple[Callable[[np.ndarray], np.ndarray], int] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Execute Hopcroft-Karp + Tarjan block-triangular steady-state solve.
 
@@ -1132,7 +1168,7 @@ def _solve_block_system(
     if not finite_init:
         return _resolve_incomplete_matching(
             residual_fn, x_init, variables, eq_names, tol, allow_singular,
-            structure_at_guess=None, reason="nonfinite_initial_residual",
+            structure_at_guess=None, reason="nonfinite_initial_residual", dated=dated,
         )
 
     # 1-2. 5-point numeric incidence matrix and Hopcroft-Karp maximum matching
@@ -1144,7 +1180,7 @@ def _solve_block_system(
         return _resolve_incomplete_matching(
             residual_fn, x_init, variables, eq_names, tol, allow_singular,
             structure_at_guess=(adj, pair_u, pair_v, matching_size),
-            reason="structural_singularity",
+            reason="structural_singularity", dated=dated,
         )
 
     # 4. Dependency graph on variables: variable j depends on variable k if k enters pair_v[j]
@@ -1332,9 +1368,9 @@ def steady(
         model. ``None`` (default) uses the ambient setting of
         :func:`allow_structural_singularity` (``from puremacro.dsge.steady
         import allow_structural_singularity``); outside such a block it accepts,
-        with the warning, only the identity-row case (every over-determined
-        equation reads ``0 = 0``: a unit-root law of motion) and raises for any
-        other structure. In every mode an incomplete matching that is an
+        with the warning, only a unit root (every over-determined equation reads
+        ``0 = 0``, or the dates of the equations determine every variable, as
+        in ``p = p(-1) + pi``) and raises for any other structure. In every mode an incomplete matching that is an
         artefact of the guess neighbourhood (complete at the root ``hybr``
         finds) is not an error.
 
@@ -1346,9 +1382,9 @@ def steady(
         ``solve_algo``, ``converged``, ``max_residual`` and, for the block solver:
 
         - ``structurally_singular`` (bool): the matching is incomplete at the
-          returned point. When ``True`` (identity rows by default, anything
+          returned point. When ``True`` (unit roots by default, anything
           under ``allow_singular=True``) there are also ``singularity_kind``
-          (``"identity_rows"`` or ``"general"``),
+          (``"identity_rows"``, ``"unit_root"`` or ``"general"``),
           ``underdetermined_variables``, ``underdetermined_equations``,
           ``overdetermined_equations``, ``overdetermined_variables``,
           ``well_determined_equations``, ``well_determined_variables``,
@@ -1432,7 +1468,8 @@ def steady(
                 f"guess length {len(x0)} does not match number of variables {n_vars}"
             )
 
-    evaluator, _ = _create_residual_evaluator(equations, var_list, shocks, params)
+    evaluator, call_mode = _create_residual_evaluator(equations, var_list, shocks, params)
+    n_dates = {5: 3, 4: 2}.get(call_mode)
 
     def _solve_at_p(p_current: Mapping[str, float] | None, x_start: np.ndarray) -> tuple[np.ndarray, dict]:
         res_fn = lambda x: evaluator(x, p_current)
@@ -1445,6 +1482,7 @@ def steady(
                 tol=tol,
                 max_iter=max_iter,
                 allow_singular=allow,
+                dated=None if n_dates is None else (lambda z: evaluator(z, p_current, dated=True), n_dates),
             )
         else:
             return _solve_direct_system(

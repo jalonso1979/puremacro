@@ -180,3 +180,39 @@ def test_the_level_of_a_nonlinear_unit_root_stays_where_it_was_calibrated():
     for m in (1.5, 3.0, 0.4, 1.500001, 1.5):
         assert float(_quiet(equation, {"m": m}).d[0]) == pytest.approx(2.0 * m**2, rel=1e-10)
         assert _resolve_dynare_model(model, {"m": m}).steady_state["z"] == pytest.approx(2.0, rel=1e-12)
+
+
+_TWO_UNITS = """
+var y n a b; varexo e u; parameters rho th U; rho = 0.8; th = 0.5; U = {unit};
+model; a = rho*a(-1) + e; b = th*b(-1) + u; y = U*exp(a); n = 0.33*exp(b + 0.3*a); end;
+initval; a = 0; b = 0; y = {unit}; n = 0.33; end;
+shocks; var e; stderr 0.01; var u; stderr 0.01; end;
+varobs y n;
+estimated_params; rho, beta_pdf, 0.7, 0.1; th, beta_pdf, 0.5, 0.1; end;
+"""
+
+
+def test_observables_in_very_different_units_are_not_singular():
+    """Output in currency next to hours in fractions: two shocks, two series."""
+    results = []
+    for unit in (1.0, 1e8, 1e12):
+        model = load_mod(_TWO_UNITS.format(unit=repr(unit)))
+        data = model.simulate(periods=60, seed=1)[["y", "n"]] + model.steady_state[["y", "n"]]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fit = model.estimate(data, n_draws=20, n_chains=1, burn_in=10, seed=0)
+        results.append([fit.log_post_mode + 60 * np.log(unit), fit.mode["rho"], fit.mode["th"]])
+    for log_post, *mode in results[1:]:
+        assert log_post == pytest.approx(results[0][0], abs=1e-6)
+        assert mode == pytest.approx(results[0][1:], abs=1e-4)
+
+
+def test_redundant_observables_are_singular_in_any_units():
+    text = _TWO_UNITS.replace("var y n a b", "var y n z a b").replace(
+        "varobs y n", "varobs y n z").replace("n = 0.33; end;", "n = 0.33; z = 1.33; end;")
+    text = text.replace("n = 0.33*exp(b + 0.3*a);", "n = 0.33*exp(b + 0.3*a); z = y/U + n;")
+    for unit in (1.0, 1e10):
+        model = load_mod(text.format(unit=repr(unit)))
+        data = model.simulate(periods=60, seed=1)[["y", "n", "z"]] + model.steady_state[["y", "n", "z"]]
+        with pytest.raises(ValueError, match="covariance of rank 2"):
+            model.estimate(data, n_draws=20, n_chains=1, burn_in=10, seed=0)

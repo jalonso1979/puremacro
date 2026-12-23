@@ -64,7 +64,9 @@ from puremacro.dsge.occbin import (
 )
 from puremacro.mcmc import _chain_streams, random_walk_metropolis
 from puremacro.numerics import _curvature_steps, numerical_hessian
-from puremacro.state_space import StateSpaceModel, _kalman_filter, _singular_innovation_message
+from puremacro.state_space import (
+    StateSpaceModel, _covariance_rank, _kalman_filter, _singular_innovation_message,
+)
 
 
 
@@ -899,7 +901,7 @@ def _check_stochastic_singularity(
         F_gen = Z @ RQR @ Z.T + H
         if not np.all(np.isfinite(F_gen)):
             return
-        rank = int(np.linalg.matrix_rank(F_gen))
+        rank = _covariance_rank(F_gen)
     except Exception:
         return
     if rank < n_obs:
@@ -908,7 +910,7 @@ def _check_stochastic_singularity(
             f"{caller}: the model is stochastically singular -- "
             f"{n_obs} observed series are driven by a shock/measurement-"
             f"error covariance of rank {rank} (Q is {n_shocks}x{n_shocks}, "
-            f"H has rank {int(np.linalg.matrix_rank(H))}). The Kalman "
+            f"H has rank {_covariance_rank(H)}). The Kalman "
             "innovation covariance F is singular at every parameter "
             "vector, so the likelihood is -inf everywhere and no starting "
             "point can help. Add measurement error (a positive-definite "

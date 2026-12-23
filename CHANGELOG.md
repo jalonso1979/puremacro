@@ -96,6 +96,10 @@ which a result was wrong and the condition under which it stands.
 - `solve(params=...)`, `steady(params=...)` and every estimation find the steady
   state at the new parameters to the last digits, in any units and also far from
   the calibration.
+- A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
+  the warning about unit roots when its starting values come from `initval`.
+  `load_mod`, `build_dynare`, `solve()` and `steady()` raised
+  `StructuralSingularityError` unless `allow_singular=True` was passed.
 - The derivatives of a model with `STEADY_STATE()` terms
   (`compute_decision_rule_derivatives`, `kalman_score`, the gradient of NUTS)
   include the steady state inside those terms, which they left out.
@@ -255,6 +259,8 @@ which a result was wrong and the condition under which it stands.
   variances and correlations do not form a covariance matrix is rejected.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
+- Observables in very different units, such as output in pesos next to hours as a
+  fraction, are no longer refused as stochastically singular.
 - The default mode search warns when it stops short of the mode.
 - Particle filters warn when they add measurement error you did not specify and
   report the observations that no particle comes near. They no longer modify the
