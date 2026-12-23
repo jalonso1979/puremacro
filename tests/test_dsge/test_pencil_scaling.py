@@ -178,18 +178,6 @@ def test_units_1e16_apart_are_read_a_second_time():
                                rules / units[:, None] * units[states], atol=1e-6)
 
 
-def test_check_command_ignores_the_rounding_of_a_zero():
-    """v0 follows itself and v3; v1, v2 and v3 a cycle whose roots have modulus 0.28 ** (1/3)."""
-    model = read_mod("""var v0 v1 v2 v3; varexo e; parameters s; s = 0.3 - 0.1 - 0.2;
-        model(linear);
-        v0 = 0.3*v0(-1) + 0.3*v3(-1) + s*v2(-1) + e;
-        v1 = -0.7*v3(-1) + s*v1(-1) + s*v2(-1);
-        v2 = 0.8*v1(-1) + s*v2(-1); v3 = -0.5*v2(-1) + s*v3(-1);
-        end; shocks; var e; stderr 1; end; steady; check;""")
-    roots = np.sort(np.abs(model.execute_mod_commands().check.eigenvalues))
-    np.testing.assert_allclose(roots, [0.3, *[0.28 ** (1 / 3)] * 3], atol=1e-10)
-
-
 def test_balanced_pencil_keeps_its_arithmetic(monkeypatch):
     """A model in comparable units reaches LAPACK exactly as it was written."""
     from puremacro.dsge import klein

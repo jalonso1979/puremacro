@@ -173,6 +173,17 @@ def check(
                 f"{', '.join(top_vars)} (indeterminacy)."
             )
 
+    # Equal counts do not make the solution unique. The solver also checked the rank condition.
+    solution = getattr(model, "solution", None)
+    eu = tuple(getattr(solution, "eu", (1, 1)))
+    if is_determinate and eu != (1, 1) and qz_criterium == getattr(solution, "div", None):
+        is_determinate = False
+        verdict = "several stable solutions" if eu[0] else "no stable solution"
+        bk_status = (
+            f"Blanchard-Kahn rank condition failed: {n_explosive} explosive roots for "
+            f"{n_forward} forward-looking variables, but {verdict}."
+        )
+
     return EigenvalueTable(
         eigenvalues=eigs_sorted,
         modulus=mods_sorted,

@@ -126,6 +126,18 @@ def test_check_indeterminacy_model():
     assert "indeterminacy" in table.bk_status.lower() or "missing" in table.bk_status.lower()
 
 
+def test_check_reports_a_failed_rank_condition_when_the_counts_match(tmp_path):
+    # a explodes and pi has many stable paths: one unstable root for one variable with a lead.
+    text = ("var pi a; varexo e; parameters phi rho; phi = 0.5; rho = 1.1; model(linear); "
+            "phi*pi = pi(+1) + a; a = rho*a(-1) + {}; end; shocks; var e; stderr 1; end;")
+    for shock, verdict in (("e", "no stable solution"), ("0*e", "several stable solutions")):
+        path = tmp_path / "model.mod"
+        path.write_text(text.format(shock))
+        table = dsge.load_mod(path, strict=False).check()
+        assert table.n_explosive == table.n_forward and not table.is_determinate
+        assert "rank condition failed" in table.bk_status and verdict in table.bk_status
+
+
 def test_check_unit_roots():
     """check() flags unit roots and reports them in summary."""
     # Growth model with random walk TFP (rho = 1.0)
