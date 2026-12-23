@@ -19,6 +19,40 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
+from ..lp._panel_helpers import _numbered_by_steps, period_numbers
+
+
+def _month_numbers(year: pd.Series, month: pd.Series) -> np.ndarray:
+    """Consecutive numbers for (year, month) pairs; months may be 1-12 or quarters 1-4."""
+    y, m = year.to_numpy(dtype=float), month.to_numpy(dtype=float)
+    per_year = 4 if m.size and m.max() <= 4 and len(np.unique(y)) > 1 else 12
+    values, inverse = np.unique(per_year * y + m, return_inverse=True)
+    return _numbered_by_steps(values)[inverse]
+
+
+def _add_period_lags(
+    df: pd.DataFrame,
+    *,
+    cols: Sequence[str],
+    n_lags: int,
+    group: pd.Series | None,
+    numbers: np.ndarray,
+) -> pd.DataFrame:
+    """Add lag columns to ``df`` by looking up the period ``k`` steps earlier."""
+    units = np.zeros(len(df), dtype=int) if group is None else pd.factorize(group)[0]
+    here = pd.MultiIndex.from_arrays([units, numbers])
+    if here.has_duplicates:
+        raise ValueError(
+            "monthly lags: duplicated rows for the same period (and group); "
+            "aggregate them before building lags"
+        )
+    for k in range(1, n_lags + 1):
+        pos = here.get_indexer(pd.MultiIndex.from_arrays([units, numbers - k]))
+        for col in cols:
+            lagged = df[col].to_numpy(dtype=float)[pos]
+            df[f"{col}_lag{k}"] = np.where(pos >= 0, lagged, np.nan)
+    return df
+
 
 def make_dl_lags(
     df: pd.DataFrame,
@@ -29,22 +63,31 @@ def make_dl_lags(
 ) -> pd.DataFrame:
     """Add ``{col}_lag1..{col}_lag{n_lags}`` columns to a copy of df.
 
-    ``sort_by`` controls within-group shifting. If ``len(sort_by) >= 2``,
-    the first element is treated as the group key and shifts are computed
-    within each group; otherwise plain ``.shift`` is used. df is sorted
-    by ``sort_by`` before shifts.
+    ``sort_by`` names the time column, ``[group, time]`` or ``[group, year, month]``.
+    With two or more names the first one is the group key and lags are taken within
+    each group. A lag is one period, not one row: when the period ``k`` steps earlier
+    is absent, the lag is NaN. The usual step between the dates of the whole frame is
+    one period. A row without a time label raises ``ValueError``, and so do two rows
+    for the same period of a group.
 
-    Returns a copy of df with the lag columns added.
+    Returns a copy of df, sorted by ``sort_by``, with the lag columns added.
     """
-    out = df.sort_values(list(sort_by)).copy()
-    group_key = sort_by[0] if len(sort_by) >= 2 else None
-    for col in cols:
-        for k in range(1, n_lags + 1):
-            if group_key is None:
-                out[f"{col}_lag{k}"] = out[col].shift(k)
-            else:
-                out[f"{col}_lag{k}"] = out.groupby(group_key, observed=True)[col].shift(k)
-    return out
+    keys = list(sort_by)
+    if not 1 <= len(keys) <= 3:
+        raise ValueError(
+            "make_dl_lags: sort_by must be [time], [group, time] or [group, year, month]; "
+            f"got {keys!r}"
+        )
+    out = df.sort_values(keys).copy()
+    if len(keys) == 3:
+        if out[keys[1:]].isna().any(axis=None):
+            raise ValueError("make_dl_lags: the year or month column has missing values")
+        numbers = _month_numbers(out[keys[1]], out[keys[2]])
+    else:
+        numbers = period_numbers(out[keys[-1]])
+    return _add_period_lags(
+        out, cols=cols, n_lags=n_lags, group=out[keys[0]] if len(keys) > 1 else None,
+        numbers=numbers)
 
 
 def _hc1_sandwich(X: np.ndarray, residuals: np.ndarray, XtX_inv: np.ndarray) -> np.ndarray:
@@ -128,13 +171,20 @@ def monthly_dl(
 ) -> dict:
     """Estimate the distributed-lag model.
 
+    A lag is one month (or the usual step between the dates, if the data are not
+    monthly). An observation whose lags are absent or NaN is dropped.
+
     Returns dict with per-shock coefficient arrays + SEs, R², n_obs,
     and a ``biological_benchmark`` field (sum of first shock's betas),
     kept for backward compatibility.
     """
-    # 1. Build lags WITHIN regions if panel; else globally.
+    # 1. Build lags within regions if panel; else globally. Lags are in periods.
     sort_by = [region_col, year_col, month_col] if region_col else [year_col, month_col]
-    df_lagged = make_dl_lags(df, cols=list(shock_cols), n_lags=n_lags, sort_by=sort_by)
+    dated = df.dropna(subset=sort_by).sort_values(sort_by).copy()
+    df_lagged = _add_period_lags(
+        dated, cols=list(shock_cols), n_lags=n_lags,
+        group=dated[region_col] if region_col else None,
+        numbers=_month_numbers(dated[year_col], dated[month_col]))
     needed_cols = [response_col, month_col, year_col]
     if region_col is not None:
         needed_cols.append(region_col)

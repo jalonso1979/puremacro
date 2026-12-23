@@ -246,13 +246,10 @@ step this module does not implement, and none is pretended.
 
 ## Five things that will bite you
 
-- **NaNs propagate silently and the R² lies.** There is no `dropna`, no mask
-  and no complete-case filter. One NaN anywhere in `X_panel` returns
-  `forecast=nan`, `selected_features=[]` and `in_sample_r2=1.0` — the R² is
-  clipped into `[0, 1]` after being computed from NaNs, so it comes out at the
-  *top* of the range. Drop or interpolate before you call. A NaN confined to
-  the **last** row of `X_panel` is the nastier case: training is unaffected, the
-  coefficients and R² are fine, and only `forecast` is NaN.
+- **Missing values raise.** There is no `dropna`, no mask and no complete-case
+  filter: a NaN or an infinite value anywhere in `X_panel` or `y_target` raises
+  `ValueError` with the number of bad values. Drop or interpolate before you
+  call.
 - **Alignment is positional; the index is ignored.** `y_target` is converted
   with `.to_numpy()` and never joined on `X_panel`'s index. Shifting the
   target's DatetimeIndex by five years produces a bit-identical result. Line the
@@ -295,11 +292,16 @@ e_pen = np.array(preds) - np.array(actuals)
 e_bench = np.array([y.iloc[: t + 1].mean() for t in range(start, len(y) - h)]) - np.array(actuals)
 
 diebold_mariano(e_pen, e_bench, h=h)
-# {'stat': ..., 'p_value': ..., 'n_obs': len(preds), 'lag_used': 0}
+# {'stat': ..., 'p_value': ..., 'n_obs': len(preds), 'lag_used': 0, 'kernel': 'rectangular'}
 ```
 
-`lag_used` is `max(0, h-1)`, so a one-step comparison uses no Newey-West lags
-at all.
+`lag_used` is `max(0, h-1)`, so a one-step comparison uses no autocovariances
+at all. For longer horizons the errors overlap, and the variance adds the first
+`h-1` autocovariances with equal weights, as Diebold and Mariano (1995) and R's
+`forecast::dm.test` do. That sum can be negative in a particular sample; the
+function then warns and uses Bartlett weights. `kernel="bartlett"` always uses
+them, as versions up to 7.1.1 did; with overlapping errors they reject equal
+accuracy too often.
 
 Note that `X.iloc[: t + 1]` includes row `t`, which is exactly right: rows
 `0 … t-h` train the model and row `t` is the one the forecast is evaluated at.
@@ -309,7 +311,7 @@ independent of how the forecasts were made:
 
 | function | tests |
 |---|---|
-| `diebold_mariano(e1, e2, h=1, loss="mse", power=2.0, small_sample=True)` | unconditional equal predictive ability; Newey-West at `h-1` lags, Harvey-Leybourne-Newbold small-sample correction on by default |
+| `diebold_mariano(e1, e2, h=1, loss="mse", power=2.0, small_sample=True)` | unconditional equal predictive ability; `h-1` autocovariances with equal weights, Harvey-Leybourne-Newbold small-sample correction on by default |
 | `giacomini_white(e1, e2, h=1, conditioning_vars=None, loss="mse", power=2.0)` | *conditional* predictive ability — is the loss differential forecastable? |
 | `model_confidence_set(losses, *, alpha=0.10, statistic="tmax", n_boot=1000, bootstrap="stationary", seed=None)` | Hansen-Lunde-Nason (2011) block-bootstrap elimination over M ≥ 2 models; block length defaults to `max(2, round(T**(1/3)))` |
 | `losses_from_forecasts(forecasts, realized, *, loss="mse")` | builds the `(T, M)` loss matrix the MCS wants |
@@ -318,7 +320,9 @@ independent of how the forecasts were made:
 `model_confidence_set` is the one to reach for past two models: a pairwise DM
 run over M candidates has no family-wise error control, and the MCS is a
 sequential elimination that does. It returns a dict with `included`,
-`excluded`, `pvalues`, `elimination_order`, and the settings echoed back. Note
+`excluded`, `pvalues`, `elimination_order`, and the settings echoed back. The
+loss matrix must be complete: a missing value raises `ValueError`. Drop those
+dates for all the models, so that they are compared on the same periods. Note
 that `puremacro.nowcast.combine.model_confidence_set` is a *different*,
 deliberately lightweight function — an MSE threshold used to build combination
 weights, with no bootstrap and no size control.

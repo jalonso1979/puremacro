@@ -196,7 +196,7 @@ from puremacro.climate.monthly_dl import monthly_dl, make_dl_lags
 |---|---|
 | `compute_monthly_cdd_hdd(df, *, temp_col="temp_c", threshold=18.0)` | adds `cdd = max(T-18, 0)` and `hdd = max(18-T, 0)` columns |
 | `compute_annual_cdd_hdd(df, *, temp_col, threshold, region_col="region", year_col="year", month_col="month")` | sums those to `annual_cdd` / `annual_hdd` per region-year |
-| `climate_annual_lp(panel, *, response, cdd_col="annual_cdd", hdd_col="annual_hdd", horizons=range(0,11), n_lags=2, controls=(), region_col="region", year_col="year", alpha=0.10)` | returns `{"cdd": ..., "hdd": ...}`, each a `panel_lp_dk` frame with `[h, beta, se, t, lo, hi]` |
+| `climate_annual_lp(panel, *, response, cdd_col="annual_cdd", hdd_col="annual_hdd", horizons=range(0,11), n_lags=2, controls=(), region_col="region", year_col="year", alpha=0.10, allow_index_gaps=False)` | returns `{"cdd": ..., "hdd": ...}`, each a `panel_lp_dk` frame with `[h, beta, se, t, lo, hi]` |
 | `climate_mediation_lp(panel, *, mediator_col, response, ..., n_bins=5)` | baseline vs top-quintile-interacted LP plus `mediation_share_cdd` / `mediation_share_hdd` arrays |
 | `monthly_dl(df, *, shock_cols=("cdd","hdd"), response_col="log_births", n_lags=12, ...)` | distributed-lag OLS; HC1 for one region, cluster-by-region in panel mode |
 
@@ -204,6 +204,9 @@ from puremacro.climate.monthly_dl import monthly_dl, make_dl_lags
 versa, so each reported IRF is the *partial* response — heating and cooling
 degree days are strongly negatively correlated within a region-year and an
 unconditional CDD response is largely the absence of winter.
+
+Lags are measured in periods in all of these functions: a month or year that a
+region misses removes the observations that need it, and is never skipped over.
 
 One dead parameter here too: `climate_mediation_lp(..., top_quintile_only=True)`
 is accepted and never read. The top quintile is always the one interacted.

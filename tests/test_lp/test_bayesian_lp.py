@@ -187,6 +187,7 @@ def test_small_lambda_recovers_var_implied_irf(with_controls: bool, p_var: int) 
 # ---------------------------------------------------------------------------
 # 3. Posterior mean equals an independent dense precision-weighted formula
 # ---------------------------------------------------------------------------
+@pytest.mark.filterwarnings("ignore:bayesian_lp. training_fraction=0.0:UserWarning")
 @pytest.mark.parametrize("prior_lam", [0.05, 0.5, 25.0, "ml"])
 def test_posterior_mean_matches_dense_precision_weighted_oracle(
     prior_lam: float | str,
@@ -202,6 +203,9 @@ def test_posterior_mean_matches_dense_precision_weighted_oracle(
         controls=w,
         prior_lambda=prior_lam,
         alpha=0.05,
+        # The oracle below is the conjugate posterior on the full sample.
+        training_fraction=0.0,
+        posterior_variance="nig",
     )
 
     for i_h, h in enumerate(horizons):
@@ -233,6 +237,7 @@ def test_posterior_mean_matches_dense_precision_weighted_oracle(
 # ---------------------------------------------------------------------------
 # 4. Log-ML matches independent multivariate-t density & 1-coeff quadrature
 # ---------------------------------------------------------------------------
+@pytest.mark.filterwarnings("ignore:bayesian_lp:UserWarning")
 def test_log_ml_matches_independent_multivariate_t_and_optimality() -> None:
     y, x, w = _simulate_var_dgp(T=140, seed=404, with_controls=True)
     horizons = [0, 1, 3, 6]
@@ -244,6 +249,8 @@ def test_log_ml_matches_independent_multivariate_t_and_optimality() -> None:
         lags=lags,
         controls=w,
         prior_lambda="ml",
+        training_fraction=0.0,
+        hyperprior="flat",  # optimality is checked against the marginal likelihood alone
     )
 
     for i_h, h in enumerate(horizons):

@@ -19,6 +19,8 @@ from typing import Callable, Sequence
 import numpy as np
 from scipy.stats import norm, kstest, t as t_dist
 
+from ._lrv import forecast_long_run_variance
+
 
 def pit(y: np.ndarray, cdf_fn: Callable[[float, int], float]) -> np.ndarray:
     """Compute u_t = F_t(y_t) for a sequence of predictive CDFs.
@@ -76,29 +78,26 @@ def klic_amisano_giacomini(
     log_lik_1: np.ndarray,
     log_lik_2: np.ndarray,
     h: int = 1,
+    kernel: str = "rectangular",
 ) -> dict:
     """Amisano-Giacomini (2007) weighted likelihood-ratio test.
 
     Tests equal predictive ability via DM-style asymptotic test on
-    d_t = log f_1(y_t) - log f_2(y_t). Long-run variance via Bartlett
-    kernel with bandwidth h - 1.
+    d_t = log f_1(y_t) - log f_2(y_t). The long-run variance gives equal weights
+    to the first h - 1 autocovariances, as :func:`diebold_mariano` does and with
+    the same fallback; ``kernel="bartlett"`` reproduces version 7.1.1 and earlier.
     """
     d = np.asarray(log_lik_1, dtype=float) - np.asarray(log_lik_2, dtype=float)
     T = len(d)
     d_bar = float(np.mean(d))
-    g0 = float(np.sum((d - d_bar) ** 2) / T)
-    s2 = g0
-    L = max(0, h - 1)
-    for ell in range(1, L + 1):
-        if ell >= T:
-            break
-        cov = float(np.sum((d[ell:] - d_bar) * (d[:-ell] - d_bar)) / T)
-        s2 += 2.0 * (1.0 - ell / (L + 1.0)) * cov
+    S, used = forecast_long_run_variance(
+        (d - d_bar)[:, None], h, kernel, "klic_amisano_giacomini")
+    s2 = float(S[0, 0])
     if s2 <= 0:
-        return {"stat": np.nan, "p_value": np.nan, "n_obs": int(T)}
+        return {"stat": np.nan, "p_value": np.nan, "n_obs": int(T), "kernel": used}
     stat = d_bar / np.sqrt(s2 / T)
     p_value = 2.0 * t_dist.sf(abs(stat), df=T - 1)
-    return {"stat": float(stat), "p_value": float(p_value), "n_obs": int(T)}
+    return {"stat": float(stat), "p_value": float(p_value), "n_obs": int(T), "kernel": used}
 
 
 def combine_forecasts(

@@ -30,6 +30,18 @@ from __future__ import annotations
 import numpy as np
 
 
+def _require_complete(forecasts: np.ndarray, realised: np.ndarray, func: str) -> None:
+    """Refuse missing values where a mean squared error decides which models count."""
+    bad = int(np.count_nonzero(~np.isfinite(forecasts)) + np.count_nonzero(~np.isfinite(realised)))
+    if bad:
+        raise ValueError(
+            f"{func}: {bad} forecast(s) or realised value(s) are missing or infinite, so "
+            "the mean squared errors cannot be compared. Drop those periods for every "
+            "model; to combine forecasts of periods not yet realised, compute the weights "
+            "on the past and apply them with forecasts @ weights."
+        )
+
+
 def _errors(forecasts: np.ndarray, realised: np.ndarray) -> np.ndarray:
     e = forecasts - realised[:, None]
     return e
@@ -140,6 +152,7 @@ def rank_weight(forecasts: np.ndarray, realised: np.ndarray) -> dict:
     """
     forecasts = np.asarray(forecasts, dtype=float)
     realised = np.asarray(realised, dtype=float).ravel()
+    _require_complete(forecasts, realised, "rank_weight")
     mse = ((forecasts - realised[:, None]) ** 2).mean(axis=0)
     order = np.argsort(mse)
     ranks = np.empty_like(order)
@@ -177,6 +190,7 @@ def model_confidence_set(
     """
     forecasts = np.asarray(forecasts, dtype=float)
     realised = np.asarray(realised, dtype=float).ravel()
+    _require_complete(forecasts, realised, "model_confidence_set")
     mse = ((forecasts - realised[:, None]) ** 2).mean(axis=0)
     threshold = (1.0 + alpha) * mse.min()
     keep = mse <= threshold

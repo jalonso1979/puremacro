@@ -61,12 +61,27 @@ res.plot(title="Respuesta del PIB ante Choque Estructural")
 | `res.labels` | `[]` para resultados de un solo coeficiente; `['H', 'L']` / `['pos', 'neg']` en resultados por régimen o signo |
 | `res.attrs["specification"]` / `res.metadata` | Diccionario reconstruible con la procedencia completa de la especificación (variables, instrumentos, controles, rezagos, horizontes, estimando, núcleo/ancho de banda HAC, `N` y fechas muestrales por horizonte, y alertas de instrumentos débiles; se conserva al recortar el DataFrame) |
 | `res.plot()` | Genera el gráfico de la FRI con bandas de confianza sombreadas (una línea y banda por régimen en resultados por régimen; una línea por cuantil en `lp_quantile`) |
-| `res.summary()` | Resumen tabular autodescriptivo con metadatos de rezagos/controles/EE/muestra, indicadores de significancia (`***` p<0,01, `**` p<0,05, `*` p<0,10) y advertencia explícita al pie cuando `mop_f < mop_cv_10` o `first_stage_f < 10` |
+| `res.summary()` | Resumen tabular autodescriptivo con metadatos de rezagos/controles/EE/muestra, indicadores de significancia (`***` p<0,01, `**` p<0,05, `*` p<0,10, con la misma distribución $t$ o normal que las bandas) y advertencia explícita al pie cuando `mop_f < mop_cv_10` o `first_stage_f < 10` |
 | `res.to_markdown()` | Renderiza la tabla formateada para Quarto, GitHub o notas de investigación |
 | `res.to_latex()` | Genera un entorno `\begin{tabular}` limpio para LaTeX |
 | `res.to_typst()` | Genera un bloque `#table(...)` nativo para Typst |
 
 En los resultados por régimen o signo (`lp_state_dep`, `lp_state_dep_iv`, `lp_asymmetric`, `lp_garch_state`) la tabla lleva un coeficiente por etiqueta (`beta_H`/`beta_L`, `beta_pos`/`beta_neg`) y `res.point`, `res.se`, `res.ci_lower`, `res.ci_upper` y `res.t_stat` devuelven un DataFrame indexado por `h` con una columna por etiqueta.
+
+### Hasta dónde confiar en las bandas en horizontes largos
+
+`lp_hac`, `lp_state_dep` y `lp_iv` presentan bandas de Newey-West con $h+1$ rezagos y valores críticos normales. Son asintóticas y, con series persistentes, resultan demasiado estrechas en horizontes largos. Proporción de 600 muestras simuladas de un VAR(2) bivariado, con choque observado, en que la banda nominal al 90% contiene la respuesta verdadera:
+
+| Función | Raíz mayor | $T$ | $h=0$ | $h=1$ | $h=4$ | $h=8$ | $h=12$ | $h=20$ |
+|---|---|---|---|---|---|---|---|---|
+| `lp_hac` | 0.80 | 200 | 0.86 | 0.89 | 0.88 | 0.84 | 0.84 | 0.83 |
+| `la_lp` | 0.80 | 200 | 0.87 | 0.88 | 0.89 | 0.87 | 0.88 | 0.88 |
+| `lp_hac` | 0.98 | 200 | 0.85 | 0.86 | 0.85 | 0.79 | 0.74 | 0.66 |
+| `la_lp` | 0.98 | 200 | 0.84 | 0.86 | 0.87 | 0.82 | 0.77 | 0.71 |
+| `lp_hac` | 0.98 | 400 | 0.87 | 0.88 | 0.87 | 0.83 | 0.80 | 0.76 |
+| `la_lp` | 0.98 | 400 | 0.87 | 0.86 | 0.89 | 0.86 | 0.83 | 0.81 |
+
+`la_lp` agrega rezagos de las variables como controles y no necesita corrección HAC (Montiel Olea y Plagborg-Møller 2021); es la mejor opción para las respuestas de series persistentes más allá de unos pocos periodos. No elimina el sesgo de muestra pequeña de la estimación, así que lea con cautela un resultado marginal a dos o cinco años con cualquiera de las dos funciones. `lp_state_dep` se comportó como `lp_hac` en las mismas muestras.
 
 ---
 
@@ -303,6 +318,39 @@ res_dk = panel_lp_dk(
 assert np.allclose(res_panel.point, res_dk.point)
 assert np.allclose(res_panel.se, res_dk.se)
 ```
+
+### Orden de las filas y periodos ausentes
+
+Todos los estimadores de panel ordenan el índice `(unidad, tiempo)` antes de aplicar los desplazamientos temporales, de modo que el orden de las filas no altera el resultado.
+
+Los rezagos y los horizontes se miden en periodos, no en filas. Si a un país le falta 2003T2, se descartan las observaciones que necesitan ese trimestre, y el resultado es el mismo tanto si su fila no existe como si contiene `NaN`. Un periodo que ninguna unidad observa produce un error: agréguelo con valores `NaN` o use `allow_index_gaps=True` para contar filas. (`cce_panel_lp` rechaza los huecos en índices con fechas, salvo con `allow_index_gaps=True`. `lp_iv_lewbel`, `estimate_distributional_lp` y `spatial_lp` solo advierten.)
+
+La comprobación reconoce fechas, periodos, números igualmente espaciados y códigos de calendario como 201012, 20101231 o 20104, también guardados como texto. En un panel de días hábiles, los feriados no cuentan como huecos. Las etiquetas que no contienen una fecha, como `ola 3`, se toman como consecutivas.
+
+### Pocas unidades: corrección de muestra finita
+
+Con un puñado de países, los errores agrupados sin corregir son demasiado pequeños. Por defecto, estos estimadores multiplican la varianza por un factor de muestra finita y usan valores críticos $t$:
+
+| Errores | Factor de la varianza | $K$ cuenta | Grados de libertad de la $t$ |
+|---|---|---|---|
+| agrupados por unidad (`panel_lp`, `panel_lp_iv`, `cce_panel_lp`, `lp_did`) | $\frac{G}{G-1}\cdot\frac{N-1}{N-K}$ | pendientes, constante, efectos de periodo | $G-1$ |
+| Driscoll-Kraay, Conley (`panel_lp_dk`, `panel_lp`) | $\frac{N}{N-K}$ | pendientes, efectos de unidad y de periodo | $T-1$ |
+| Mean Group (`mean_group_panel_lp`, CCE-MG) | ninguno | | unidades $-\,1$ |
+
+$G$ es el número de unidades, $T$ el de periodos y $N$ el de observaciones. La primera fila es la convención de `xtreg, fe vce(cluster)` de Stata, de `reghdfe` y de `fixest` de R; el factor de Driscoll-Kraay es el de `linearmodels`. `small_sample_correction=False` devuelve los errores sin corregir y los valores críticos normales de las versiones hasta la 7.1.1.
+
+Hay tres estimadores de panel sin corregir: `lp_iv_lewbel`, `estimate_distributional_lp` y `spatial_lp` conservan los valores críticos normales, así que conviene leer sus bandas con cautela cuando hay pocas unidades o pocos periodos. `lp_panel_regime_interaction` aplica el factor $N/(N-K)$, pero sus valores críticos también son normales.
+
+La corrección ayuda, pero no vuelve exactas las bandas. En 600 paneles simulados de 8 unidades y 60 trimestres, con una respuesta verdadera de $0.8^h$, las bandas nominales al 90% cubrieron:
+
+| Bandas | $h=0$ | $h=2$ | $h=4$ | $h=8$ |
+|---|---|---|---|---|
+| agrupadas, corregidas | 0.91 | 0.86 | 0.82 | 0.78 |
+| agrupadas, sin corregir | 0.82 | 0.76 | 0.70 | 0.66 |
+| Driscoll-Kraay, corregidas | 0.91 | 0.85 | 0.82 | 0.77 |
+| Driscoll-Kraay, sin corregir | 0.88 | 0.81 | 0.77 | 0.71 |
+
+Lo que falta en los horizontes largos es sobre todo sesgo: en un panel corto, los efectos de unidad acercan a cero la respuesta estimada de una variable persistente. Más unidades no lo eliminan; solo lo hacen más periodos. En `lp_did` también importa el número de unidades tratadas: con 5 tratadas de un total de 10, las bandas nominales al 90% cubrieron 0.67 en $h=0$ y 0.72 en $h=3$ (0.57 y 0.61 sin la corrección). El ancho de banda del núcleo de Driscoll-Kraay se fija con `time_lags=`, y `result.metadata` registra el tipo de errores, el ancho de banda y el número de unidades, periodos y observaciones en cada horizonte.
 
 ### Efectos comunes correlacionados: agrupado (CCEP) frente a Mean Group (CCE-MG)
 

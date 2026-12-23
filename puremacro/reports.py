@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Literal, Mapping, S
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
+from scipy.stats import t as student_t
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -728,6 +729,7 @@ class _ExtractedSeries:
     supt_crit: float | None = None
     extra_meta: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    t_dof: np.ndarray | None = None
 
 
 def _detect_coef_labels(columns: Any) -> list[str]:
@@ -874,6 +876,8 @@ def _extract_from_lp_dataframe(
         supt_crit = float(attrs["supt_crit"])
     if band_kind_hint is None:
         band_kind_hint = attrs.get("band_kind")
+    spec_meta = attrs.get("specification")
+    dof_map = spec_meta.get("t_dof_by_horizon") if isinstance(spec_meta, Mapping) else None
 
     if "h" not in df.columns and df.index.name == "h":
         df = pd.DataFrame(df.reset_index())
@@ -944,6 +948,10 @@ def _extract_from_lp_dataframe(
             supt_crit=supt_crit,
             extra_meta=dict(extra_meta),
             warnings=warn_list,
+            t_dof=(
+                np.array([float(dof_map.get(int(h), np.nan)) for h in h_arr])
+                if isinstance(dof_map, Mapping) and dof_map else None
+            ),
         )
 
     # Quantile LP layout: stacked rows by tau
@@ -1621,6 +1629,7 @@ def _slice_series_to_horizons(series: _ExtractedSeries, target_h: Sequence[int])
         supt_crit=series.supt_crit,
         extra_meta=dict(series.extra_meta),
         warnings=list(series.warnings),
+        t_dof=None if series.t_dof is None else series.t_dof[idx],
     )
 
 
@@ -1633,7 +1642,10 @@ class IRFComparisonResult:
     table : pd.DataFrame
         Aligned long-format horizon comparison table with columns
         ``[spec, h, point, se, lower, upper, diff_vs_baseline, ci_level,
-        band_kind, is_cumulative, method]``.
+        band_kind, is_cumulative, method]``. ``table.attrs["t_dof_by_horizon"]``
+        holds, by specification and horizon, the degrees of freedom of the
+        estimators whose bands use a t distribution; the stars of the
+        ``coef_se`` layout use them, and the normal distribution otherwise.
     metrics : pd.DataFrame
         Per-specification summary metrics (peak horizon and response, cumulative
         sum, max absolute diff & RMSE vs baseline, significance count, sign
@@ -1685,6 +1697,7 @@ class IRFComparisonResult:
                 spec: self.table[self.table["spec"] == spec].set_index("h").reindex(list(self.horizons))
                 for spec in specs
             }
+            dofs = self.table.attrs.get("t_dof_by_horizon", {})
             rows: list[dict[str, str]] = []
             for h_val in self.horizons:
                 row_pt: dict[str, str] = {"h": str(int(h_val))}
@@ -1696,7 +1709,11 @@ class IRFComparisonResult:
                     lo_val = float(rec["lower"])
                     hi_val = float(rec["upper"])
                     if np.isfinite(pt) and np.isfinite(se_val) and se_val > 0.0:
-                        p_val = float(2.0 * norm.sf(abs(pt / se_val)))
+                        dof = dofs.get(spec, {}).get(int(h_val), np.nan)
+                        ratio = abs(pt / se_val)
+                        p_val = float(
+                            2.0 * (student_t.sf(ratio, dof) if np.isfinite(dof) else norm.sf(ratio))
+                        )
                         stars = _p_stars(p_val)
                         row_pt[spec] = f"{pt:.{d}f}{stars}"
                         row_se[spec] = f"({se_val:.{d}f})"
@@ -2045,8 +2062,16 @@ def compare_irfs(
             }
         )
 
+    table = pd.DataFrame(table_rows)
+    t_dof = {
+        s.label: {int(h_v): float(d) for h_v, d in zip(common_h, s.t_dof)}
+        for s in aligned
+        if s.t_dof is not None
+    }
+    if t_dof:
+        table.attrs["t_dof_by_horizon"] = t_dof
     return IRFComparisonResult(
-        table=pd.DataFrame(table_rows),
+        table=table,
         metrics=pd.DataFrame(metric_rows),
         baseline=base_label,
         horizons=tuple(int(h_v) for h_v in common_h),

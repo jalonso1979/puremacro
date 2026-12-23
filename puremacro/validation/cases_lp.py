@@ -185,6 +185,7 @@ def _panel_lp_iv_beta_and_se() -> dict:
         horizons=LP_HORIZONS,
         n_lags=LP_N_LAGS,
         controls=(),
+        small_sample_correction=False,  # the golden is linearmodels with debiased=False
     )
     return {
         "beta": res["beta"].to_numpy(dtype=float),

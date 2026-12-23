@@ -100,3 +100,19 @@ def test_warns_when_mediator_all_nan_in_a_year():
         _within_year_quintile(df, "housing_growth", "region", "year", n_bins=5)
     assert any("quintile" in str(wi.message).lower() or "bins" in str(wi.message).lower()
                for wi in w)
+
+
+def test_mediator_growth_does_not_jump_over_an_absent_year():
+    """With 2005 absent, growth in 2006 would be two-year growth: it is undefined instead."""
+    from puremacro.climate.mediation import _within_year_quintile
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame([
+        {"region": f"R{r}", "year": y, "price": float(np.exp(0.1 * (y - 2000) + rng.normal(0, 0.2)))}
+        for r in range(20) for y in range(2000, 2012)
+    ])
+    gone = (df["region"] == "R0") & (df["year"] == 2005)
+    q = _within_year_quintile(df[~gone], "price", "region", "year")
+    at = df[~gone].set_index(["region", "year"]).index
+    q = pd.Series(q.to_numpy(), index=at)
+    assert np.isnan(q["R0", 2006]) and np.isfinite(q["R0", 2007]) and np.isfinite(q["R1", 2006])

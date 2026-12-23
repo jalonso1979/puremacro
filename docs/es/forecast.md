@@ -123,7 +123,7 @@ No hay errores estándar ni intervalos: la inferencia tras la selección penaliz
 
 ## 7. Cinco advertencias
 
-- **Los NaN se propagan en silencio y el $R^2$ miente.** Un NaN en cualquier lugar de `X_panel` devuelve `forecast=nan`, `selected_features=[]` e `in_sample_r2=1.0`. Elimine o interpole antes de llamar. Un NaN confinado a la **última** fila deja intactos coeficientes y $R^2$ y solo anula `forecast`.
+- **Los valores ausentes producen un error.** No hay `dropna`, ni máscara, ni filtro de casos completos: un NaN o un infinito en cualquier lugar de `X_panel` o `y_target` lanza `ValueError` con el número de valores problemáticos. Elimine o interpole antes de llamar.
 - **La alineación es posicional; el índice se ignora.** Desplazar el índice de `y_target` no cambia nada. Longitudes distintas lanzan `ValueError: y_target has 155 rows but X_panel has 160; alignment is positional`.
 - **`T - horizon` debe ser al menos 10**; por debajo lanza `ValueError`.
 - **`in_sample_r2` es un diagnóstico del ajuste, no del pronóstico.** Con $P > T$ llega a 1,0 por interpolación.
@@ -153,3 +153,7 @@ print(diebold_mariano(e_pen, e_bench, h=h))
 ```
 
 `puremacro.forecast` aporta el resto del instrumental de evaluación: `diebold_mariano`, `giacomini_white`, `model_confidence_set` (Hansen-Lunde-Nason con *bootstrap* estacionario) con `losses_from_forecasts`, y las funciones de densidad `crps_gaussian`, `crps_ensemble`, `pit`, `pit_uniformity_test`, `berkowitz_test`, `klic_amisano_giacomini` y `combine_forecasts`.
+
+Con pronósticos a $h > 1$ pasos los errores se solapan. `diebold_mariano`, `giacomini_white` y `klic_amisano_giacomini` suman entonces las primeras $h-1$ autocovarianzas con pesos iguales, como Diebold y Mariano (1995) y `forecast::dm.test` de R. Esa suma puede ser negativa en alguna muestra; en ese caso la función emite una advertencia y usa pesos de Bartlett. `kernel="bartlett"` los usa siempre, como las versiones hasta la 7.1.1; con errores solapados rechazan la igualdad de precisión con demasiada frecuencia.
+
+`model_confidence_set` exige una matriz de pérdidas completa: un valor ausente lanza `ValueError`. Elimine esas fechas para todos los modelos, de modo que la comparación use el mismo periodo.

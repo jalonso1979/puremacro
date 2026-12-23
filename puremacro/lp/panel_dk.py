@@ -3,8 +3,8 @@
 Thin wrapper over the shared engine in
 :mod:`puremacro.lp._panel_helpers`. Driscoll-Kraay is robust to
 heteroskedasticity, autocorrelation, and cross-sectional dependence;
-default lag truncation L = ⌊4·(T/100)^(2/9)⌋ on the within-projected
-design.
+default lag truncation L = max(1, ⌊4·(T/100)^(2/9)⌋), with T the number of
+periods.
 """
 from __future__ import annotations
 
@@ -12,7 +12,12 @@ from typing import Iterable, Sequence
 
 import pandas as pd
 
-from ._panel_helpers import _focal_dk_se, as_panel_index, panel_lp_horizon_loop
+from ._panel_helpers import (
+    as_panel_index,
+    kernel_small_sample,
+    make_dk_se_fn,
+    panel_lp_horizon_loop,
+)
 from ._common import (
     _DEFAULT_ALPHA_10,
     _DEFAULT_HORIZONS_21,
@@ -37,6 +42,9 @@ def panel_lp_dk(
     ci: float | None = None,
     unit_col: str | None = None,
     time_col: str | None = None,
+    time_lags: int | None = None,
+    small_sample_correction: bool = True,
+    allow_index_gaps: bool = False,
 ) -> pd.DataFrame:
     """Two-way FE panel LP with Driscoll-Kraay HAC SE.
 
@@ -45,6 +53,19 @@ def panel_lp_dk(
     entity and time identifiers are the columns ``unit_col`` / ``time_col``
     (which then override ``entity_level`` / ``time_level``). Same
     ``horizon`` / ``lags`` / ``ci`` aliases as :func:`panel_lp`.
+
+    ``time_lags`` sets the Bartlett bandwidth; ``None`` uses
+    ``max(1, floor(4 (T/100)^(2/9)))`` at every horizon. A wider bandwidth allows
+    for more serial correlation, but in short panels it also makes the estimated
+    variance smaller on average, so compare a few values.
+
+    With ``small_sample_correction=True`` the variance is multiplied by
+    ``N/(N-K)``, where ``K`` counts the slopes and the absorbed entity and period
+    effects, and the bands use t critical values with ``T-1`` degrees of freedom.
+    ``False`` returns the uncorrected variance with normal critical values, as in
+    version 7.1.1 and earlier.
+
+    ``allow_index_gaps`` is described in :func:`panel_lp`.
 
     Returns LPResult (subclass of DataFrame) with columns ``[h, beta, se, t, lo, hi]``.
     """
@@ -63,7 +84,12 @@ def panel_lp_dk(
         alpha=alpha,
         entity_level=entity_level,
         time_level=time_level,
-        se_fn=_focal_dk_se,
+        se_fn=make_dk_se_fn(time_lags),
+        small_sample=kernel_small_sample if small_sample_correction else None,
+        allow_index_gaps=allow_index_gaps,
+        func="panel_lp_dk",
+        cov_type="driscoll-kraay",
+        bandwidth=time_lags,
     )
 
 

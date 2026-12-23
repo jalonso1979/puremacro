@@ -19,6 +19,7 @@ from scipy.stats import norm
 from ..inference.lewbel_iv import lewbel_iv
 from ._results import LPResult
 from ._common import resolve_lp_kwargs
+from ._panel_helpers import fill_panel_gaps_long
 
 
 def lp_iv_lewbel(
@@ -54,7 +55,10 @@ def lp_iv_lewbel(
     controls = list(controls)
     z_crit = norm.ppf(1 - alpha / 2)
 
-    panel = panel.sort_values([entity_level, time_level]).reset_index(drop=True)
+    # Lags and horizons are in periods: absent interior rows become NaN rows.
+    panel = panel.sort_values([entity_level, time_level])
+    panel = fill_panel_gaps_long(
+        panel, entity=entity_level, time=time_level, func="lp_iv_lewbel", strict=False)
     g = panel.groupby(entity_level, observed=True)
     for lag in range(1, n_lags + 1):
         panel[f"{x_endog}_L{lag}"] = g[x_endog].shift(lag)

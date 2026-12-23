@@ -30,6 +30,8 @@ con fallo seguro (*fail-closed*) y exportación bilingüe (`en` / `es`).
    una malla acotada `puremacro.lp.sensitivity.lp_sensitivity_grid` (`panel_lp`
    / `panel_lp_dk` para paneles o `lp_hac` / `la_lp` para series individuales)
    con avisos explícitos ante muestras cortas o inestabilidad numérica.
+   Un mes o trimestre que ningún país publica cuenta como periodo faltante: los
+   rezagos y los horizontes no lo saltan.
 4. **Exportación de Paquete UTF-8 Bilingüe**: `report.write_bundle(output_dir)`
    genera seis archivos autocontenidos en UTF-8 (`monitor.md`, `monitor.html`,
    `monitor.json`, `freshness.csv`, `latest_indicators.csv` y `manifest.json`)

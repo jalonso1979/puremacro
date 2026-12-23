@@ -192,7 +192,7 @@ plt.show()
 # narrativos de Devries et al., estimaba $\approx 0.5$ a dos años: ya bastante peor que la
 # "austeridad expansiva" que sugería el enfoque del CAPB, pero todavía por debajo del 1.
 # La banda **Driscoll-Kraay** es **en promedio** más ancha que la de cluster (la razón que
-# imprime la celda anterior es 1.23), aunque **no en todos los horizontes** —en $h=4$ y
+# imprime la celda anterior es 1.16), aunque **no en todos los horizontes** —en $h=4$, $h=5$ y
 # $h=10$ el orden se invierte—: es el precio de admitir que los residuos de los países
 # pueden co-moverse dentro de un mismo trimestre.
 #

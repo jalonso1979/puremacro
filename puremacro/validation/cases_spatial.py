@@ -472,7 +472,7 @@ def _panel_lp_reference() -> dict:
 
     d = lp_lattice_demo_data()
     res = panel_lp(d["frame"], "y", "x", horizons=LP_HORIZONS, n_lags=LP_LAGS,
-                   cov_type=LP_COV_TYPE)
+                   cov_type=LP_COV_TYPE, small_sample_correction=False)
     return {
         "beta": res["beta"].to_numpy(dtype=float),
         "se": res["se"].to_numpy(dtype=float),

@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from .._linalg import inv_xtx
+from ..lp._panel_helpers import fill_panel_gaps_long
 
 
 def _dk_default_lag(horizon: int) -> int:
@@ -124,11 +125,13 @@ def lp_panel(
     if se != "driscoll_kraay":
         raise NotImplementedError(f"se={se!r} not implemented")
 
-    df = panel.copy()
-    df = df.sort_values([unit, date]).reset_index(drop=True)
+    # Horizons are in periods: absent interior rows become NaN rows.
+    df = fill_panel_gaps_long(panel, entity=unit, time=date, func="lp_panel", strict=False)
 
     unit_codes, unit_uniq = pd.factorize(df[unit])
-    date_codes, date_uniq = pd.factorize(df[date])
+    # Sorted codes: the Driscoll-Kraay kernel needs them in time order even when
+    # the first unit does not span the whole sample.
+    date_codes, date_uniq = pd.factorize(df[date], sort=True)
     df["_unit_idx"] = unit_codes
     df["_date_idx"] = date_codes
 

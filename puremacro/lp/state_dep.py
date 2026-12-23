@@ -261,7 +261,8 @@ def lp_state_dep(
                             + F(s_t) (α_h^H + Γ_h^H w_t)
                             + (1 - F(s_t)) (α_h^L + Γ_h^L w_t) + ε_{t,h}
 
-    with Newey-West HAC standard errors (bandwidth ``h + 1``), where
+    with Newey-West HAC standard errors (bandwidth ``h + 1``; the bands are too
+    narrow at long horizons with persistent series, as :func:`lp_hac` documents), where
     ``w_t`` stacks ``n_lags`` lags of ``x``, ``y`` and each control plus the
     contemporaneous controls, and ``F(s_t) ∈ [0, 1]`` is the high-regime
     weight:

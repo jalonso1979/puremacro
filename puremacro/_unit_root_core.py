@@ -1,17 +1,26 @@
 """Pyodide-clean core unit-root and stationarity test primitives.
 
-Contains the ADF and KPSS test routines plus MacKinnon (1996) critical-value
-approximations using only NumPy and internal linear-algebra helpers so both
-:mod:`puremacro.data` (shippable under Pyodide) and
-:mod:`puremacro.tests.unit_root` share a single implementation.
+Contains the ADF and KPSS test routines, the MacKinnon finite-sample critical
+values and the MacKinnon (1994) p-value response surfaces, using only NumPy and
+internal linear-algebra helpers so both :mod:`puremacro.data` (shippable under
+Pyodide) and :mod:`puremacro.tests.unit_root` share a single implementation.
+
+P-values of statistics that follow a Dickey-Fuller law come from MacKinnon's
+asymptotic response surfaces and span (0, 1). Tests that are only tabulated at
+a few levels (KPSS, Zivot-Andrews) report a p-value interpolated inside the
+table and censored at its edges; the ``p_value_note`` key says which case
+applies, e.g. ``"p > 0.10"``.
 """
 from __future__ import annotations
+
+import math
 
 import numpy as np
 
 from ._linalg import inv_xtx
 
-_NEAR_EXACT_VARIANCE_TOL = 1e-24
+# Residuals below this fraction of the largest value of a series are rounding error.
+_ROUNDING_TOL = 1e-12
 
 # ADF / PP critical values — MacKinnon (1996), asymptotic intercepts (1%, 5%, 10%).
 _DF_CV: dict[str, tuple[float, float, float]] = {
@@ -34,6 +43,45 @@ _KPSS_CV: dict[str, tuple[float, float, float]] = {
     "ct": (0.216, 0.146, 0.119),
 }
 
+# The same table with its 2.5% column, used to interpolate the p-value.
+_KPSS_TABLE: dict[str, tuple[tuple[float, float], ...]] = {
+    "c": ((0.01, 0.739), (0.025, 0.574), (0.05, 0.463), (0.10, 0.347)),
+    "ct": ((0.01, 0.216), (0.025, 0.176), (0.05, 0.146), (0.10, 0.119)),
+}
+
+# Asymptotic p-value response surfaces for Dickey-Fuller t statistics:
+#   p = Phi(g0 + g1 tau + g2 tau^2)               for tau_min <= tau <= tau_star
+#   p = Phi(g0 + g1 tau + g2 tau^2 + g3 tau^3)    for tau_star < tau <= tau_max
+# with p = 0 below tau_min and p = 1 above tau_max. MacKinnon (1994), "Approximate
+# Asymptotic Distribution Functions for Unit-Root and Cointegration Tests",
+# J. Business & Economic Statistics 12(2), 167-176, Tables 3 (left tail) and 4.
+# Key: (deterministic terms, number of I(1) series); two series is Engle-Granger.
+# Entry: (tau_min, tau_star, tau_max, left-tail coefficients, right coefficients).
+_Surface = tuple[float, float, float, tuple[float, ...], tuple[float, ...]]
+_DF_PVALUE_SURFACE: dict[tuple[str, int], _Surface] = {
+    ("n", 1): (-19.04, -1.04, math.inf,
+               (0.6344, 1.2378, 0.032496),
+               (0.4797, 0.93557, -0.06999, 0.033066)),
+    ("c", 1): (-18.83, -1.61, 2.74,
+               (2.1659, 1.4412, 0.038269),
+               (1.7339, 0.93202, -0.12745, -0.010368)),
+    ("ct", 1): (-16.18, -2.89, 0.70,
+                (3.2512, 1.6047, 0.049588),
+                (2.5261, 0.61654, -0.37956, -0.060285)),
+    ("c", 2): (-18.86, -2.62, 0.92,
+               (2.9200, 1.5012, 0.039796),
+               (2.1945, 0.64695, -0.29198, -0.042377)),
+}
+
+# DF-GLS with a linear trend has its own limiting law, which MacKinnon does not
+# tabulate. Same functional form, coefficients computed with MacKinnon's method by
+# K. Sheppard for the ``arch`` package (arch/unitroot/critical_values/dfgls.py).
+_DFGLS_CT_PVALUE_SURFACE: _Surface = (
+    -13.681153542634465, -2.1960404365401298, 8.73743383728356,
+    (2.38767685, 1.57454737, 0.05754439),
+    (2.60561421, 1.67850224, 0.0373599, -0.01017936),
+)
+
 
 def _mackinnon_cv(T: int, regression: str = "c") -> tuple[float, float, float]:
     """Return MacKinnon (1996) finite-sample CVs (1%, 5%, 10%) for given ``T``."""
@@ -44,12 +92,101 @@ def _mackinnon_cv(T: int, regression: str = "c") -> tuple[float, float, float]:
     return (out[0], out[1], out[2])
 
 
+def _surface_pvalue(stat: float, surface: _Surface) -> float:
+    """Evaluate a MacKinnon (1994) p-value response surface at ``stat``."""
+    if not np.isfinite(stat):
+        return float("nan")
+    tau_min, tau_star, tau_max, left, right = surface
+    if stat < tau_min:
+        return 0.0
+    if stat > tau_max:
+        return 1.0
+    coefs = left if stat <= tau_star else right
+    z = sum(c * stat ** j for j, c in enumerate(coefs))
+    return 0.5 * math.erfc(-z / math.sqrt(2.0))
+
+
+def mackinnon_pvalue(stat: float, regression: str = "c", n_series: int = 1) -> float:
+    """Asymptotic p-value of a Dickey-Fuller t statistic (MacKinnon 1994).
+
+    ``n_series=1`` is a unit-root test on an observed series (ADF, PP) with
+    deterministic terms ``"n"``, ``"c"`` or ``"ct"``; ``n_series=2`` with ``"c"``
+    is the Engle-Granger test on the residuals of a bivariate regression.
+    """
+    surface = _DF_PVALUE_SURFACE.get((regression, n_series))
+    if surface is None:
+        raise ValueError(
+            f"no MacKinnon p-value surface for regression={regression!r} "
+            f"with {n_series} series"
+        )
+    return _surface_pvalue(stat, surface)
+
+
+def _censored_table_pvalue(
+    stat: float,
+    table: tuple[tuple[float, float], ...],
+    reject_low: bool,
+) -> tuple[float, str]:
+    """P-value from tabulated ``(level, critical value)`` pairs, censored at the edges.
+
+    Returns ``(p, note)``. Inside the table ``p`` is linear in the statistic;
+    outside it ``p`` equals the nearest tabulated level and ``note`` states the
+    inequality that the table supports.
+    """
+    if not np.isfinite(stat):
+        return float("nan"), "undefined statistic"
+    levels = np.array([lv for lv, _ in table])
+    values = np.array([cv for _, cv in table])
+    sign = 1.0 if reject_low else -1.0
+    x, grid = sign * stat, sign * values  # grid ascends with the level
+    if x < grid[0]:
+        return float(levels[0]), f"p < {levels[0]:.2f}"
+    if x > grid[-1]:
+        return float(levels[-1]), f"p > {levels[-1]:.2f}"
+    return float(np.interp(x, grid, levels)), "interpolated"
+
+
+def _require_finite_series(y: np.ndarray, name: str) -> None:
+    """Refuse a series with missing or infinite values, naming the count."""
+    bad = int(np.count_nonzero(~np.isfinite(y)))
+    if bad:
+        raise ValueError(
+            f"{name}: the series has {bad} missing or infinite value(s) out of "
+            f"{len(y)}. Trim missing values at the ends, and interpolate or split "
+            "the sample at interior gaps; dropping interior dates would misalign "
+            "the lags."
+        )
+
+
+def _rounding_variance(y: np.ndarray) -> float:
+    """Residual variance at or below which a regression on ``y`` fits exactly.
+
+    It is relative to the size of ``y``, so that no test depends on its units.
+    """
+    return (_ROUNDING_TOL * float(np.max(np.abs(y), initial=0.0))) ** 2
+
+
+def _unit_scale(y: np.ndarray) -> np.ndarray:
+    """``y`` divided by the power of two that brings its largest value near one.
+
+    Test statistics do not change, and a regression on a constant and ``y`` stays well
+    conditioned for data in any unit.
+    """
+    largest = float(np.max(np.abs(y), initial=0.0))
+    return y / 2.0 ** math.floor(math.log2(largest)) if largest > 0.0 else y
+
+
 def _interpolate_pvalue(
     stat: float,
     cv_table: tuple[float, float, float],
     reject_low: bool = True,
 ) -> float:
-    """Interpolate a p-value from a 3-point ``(1%, 5%, 10%)`` critical-value tuple."""
+    """Interpolate a p-value from a 3-point ``(1%, 5%, 10%)`` critical-value tuple.
+
+    The value is floored at 0.005, capped at 0.5 and extrapolated above 10%, so it
+    is only informative about the 1%, 5% and 10% decisions. The tests in this
+    package report :func:`mackinnon_pvalue` or a censored table value instead.
+    """
     if not np.isfinite(stat):
         return float("nan")
     cv1, cv5, cv10 = cv_table
@@ -68,6 +205,13 @@ def _interpolate_pvalue(
     if stat >= cv10:
         return 0.05 + (cv5 - stat) / (cv5 - cv10) * 0.05
     return float(min(0.5, 0.10 + (cv10 - stat) / abs(cv10) * 0.40))
+
+
+def _decision(stat: float, cv5: float, *, reject_low: bool) -> str:
+    """5% decision; ``"undefined"`` when the statistic is not finite."""
+    if not np.isfinite(stat):
+        return "undefined"
+    return "reject" if (stat < cv5 if reject_low else stat > cv5) else "accept"
 
 
 def _build_adf_design(
@@ -96,6 +240,7 @@ def _select_lag_sic(y: np.ndarray, max_lag: int, regression: str) -> int:
     """Auto-select ADF lag order by minimum Schwarz Information Criterion (SIC)."""
     T = len(y)
     best_lag, best_sic = 0, np.inf
+    exact = _rounding_variance(y)
     for k in range(0, max_lag + 1):
         if T - k - 2 < 5:
             break
@@ -105,7 +250,7 @@ def _select_lag_sic(y: np.ndarray, max_lag: int, regression: str) -> int:
             beta, *_ = np.linalg.lstsq(X, ydep, rcond=None)
             resid = ydep - X @ beta
             rss = float(np.sum(resid ** 2))
-            if not np.isfinite(rss) or rss / dof <= _NEAR_EXACT_VARIANCE_TOL:
+            if not np.isfinite(rss) or rss / dof <= exact:
                 continue
             sic = float(np.log(rss / len(ydep)) + np.log(len(ydep)) * X.shape[1] / len(ydep))
             if sic < best_sic:
@@ -122,13 +267,24 @@ def adf_test(
     regression: str = "c",
     max_lag: int = 8,
 ) -> dict:
-    """Augmented Dickey-Fuller unit-root test."""
+    """Augmented Dickey-Fuller unit-root test.
+
+    ``p_value`` is the MacKinnon (1994) asymptotic p-value. ``decision`` compares
+    the statistic with the finite-sample 5% critical value, which is a little further
+    from zero in small samples, so the two can disagree when the statistic lies
+    between that value and the asymptotic one (-3.45 and -3.41 with a trend and 100
+    observations). A series with missing values
+    raises ``ValueError``; a series without residual variation returns a NaN
+    statistic and ``decision="undefined"``.
+    """
     y_arr = np.asarray(y, dtype=float).ravel()
+    _require_finite_series(y_arr, "adf_test")
     T = len(y_arr)
     if T < 6:
         raise ValueError(f"adf_test requires at least 6 observations, got {T}")
     if regression not in ("n", "c", "ct"):
         raise ValueError(f"regression must be 'n', 'c', or 'ct'; got {regression!r}")
+    y_arr = _unit_scale(y_arr)
     if isinstance(lags, str) and lags == "auto":
         k = _select_lag_sic(y_arr, max_lag=max_lag, regression=regression)
     else:
@@ -139,13 +295,13 @@ def adf_test(
     dof = max(1, len(ydep) - X.shape[1])
     rss = float(np.sum(resid ** 2))
     cv = _mackinnon_cv(T, regression=regression)
-    if not np.isfinite(rss) or rss / dof <= _NEAR_EXACT_VARIANCE_TOL:
+    if not np.isfinite(rss) or rss / dof <= _rounding_variance(y_arr):
         return {
             "stat": float("nan"),
             "p_value": float("nan"),
             "lag_used": int(k),
             "crit_values": {"1%": cv[0], "5%": cv[1], "10%": cv[2]},
-            "decision": "accept",
+            "decision": "undefined",
             "regression": regression,
         }
     sigma2 = rss / dof
@@ -153,13 +309,13 @@ def adf_test(
     se = np.sqrt(sigma2 * np.diag(XtX_inv))
     rho_idx = 1 if regression in ("c", "ct") else 0
     t_stat = float(beta[rho_idx] / se[rho_idx]) if se[rho_idx] > 0.0 else float("nan")
-    p_value = _interpolate_pvalue(t_stat, cv, reject_low=True)
+    p_value = mackinnon_pvalue(t_stat, regression)
     return {
         "stat": float(t_stat),
         "p_value": float(p_value),
         "lag_used": int(k),
         "crit_values": {"1%": cv[0], "5%": cv[1], "10%": cv[2]},
-        "decision": "reject" if np.isfinite(t_stat) and t_stat < cv[1] else "accept",
+        "decision": _decision(t_stat, cv[1], reject_low=True),
         "regression": regression,
     }
 
@@ -169,8 +325,16 @@ def kpss_test(
     regression: str = "c",
     lags: int | None = None,
 ) -> dict:
-    """KPSS (1992) stationarity test (null: level- or trend-stationary)."""
+    """KPSS (1992) stationarity test (null: level- or trend-stationary).
+
+    ``p_value`` is interpolated in Table 1 of Kwiatkowski, Phillips, Schmidt and
+    Shin (1992), which covers 0.01 to 0.10, and is censored there: ``p_value`` is
+    then 0.01 or 0.10 and ``p_value_note`` reads ``"p < 0.01"`` or ``"p > 0.10"``.
+    A series with missing values raises ``ValueError``; a constant series returns
+    a NaN statistic and ``decision="undefined"``.
+    """
     y_arr = np.asarray(y, dtype=float).ravel()
+    _require_finite_series(y_arr, "kpss_test")
     T = len(y_arr)
     if T < 4:
         raise ValueError(f"kpss_test requires at least 4 observations, got {T}")
@@ -186,13 +350,14 @@ def kpss_test(
         lags = int(np.ceil(12 * (T / 100) ** 0.25))
     g0 = float(np.sum(e ** 2) / T)
     cv = _KPSS_CV.get(regression, _KPSS_CV["c"])
-    if g0 <= _NEAR_EXACT_VARIANCE_TOL:
+    if g0 <= _rounding_variance(y_arr):
         return {
             "stat": float("nan"),
             "p_value": float("nan"),
+            "p_value_note": "undefined statistic",
             "lag_used": int(lags),
             "crit_values": {"1%": cv[0], "5%": cv[1], "10%": cv[2]},
-            "decision": "accept",
+            "decision": "undefined",
             "regression": regression,
         }
     s2 = g0
@@ -202,14 +367,17 @@ def kpss_test(
         cov = float(np.sum(e[ell:] * e[:-ell]) / T)
         s2 += 2.0 * (1.0 - ell / (lags + 1.0)) * cov
     cum_e = np.cumsum(e)
-    eta = float(np.sum(cum_e ** 2) / (T ** 2 * max(s2, 1e-12)))
-    p_value = _interpolate_pvalue(eta, cv, reject_low=False)
+    # The Bartlett estimate is non-negative; the floor is relative to g0 so that
+    # the statistic does not depend on the units of y.
+    eta = float(np.sum(cum_e ** 2) / (T ** 2 * max(s2, 1e-12 * g0)))
+    p_value, note = _censored_table_pvalue(eta, _KPSS_TABLE[regression], reject_low=False)
     return {
         "stat": float(eta),
         "p_value": float(p_value),
+        "p_value_note": note,
         "lag_used": int(lags),
         "crit_values": {"1%": cv[0], "5%": cv[1], "10%": cv[2]},
-        "decision": "reject" if eta > cv[1] else "accept",
+        "decision": _decision(eta, cv[1], reject_low=False),
         "regression": regression,
     }
 

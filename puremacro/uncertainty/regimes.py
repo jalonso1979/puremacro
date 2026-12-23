@@ -48,7 +48,8 @@ def add_calendar_regime(panel: pd.DataFrame, *, date_col: str = "date",
 
 
 def bai_perron_breaks(series: pd.Series, *, max_breaks: int = 5,
-                      min_segment: int = 24) -> list[BreakResult]:
+                      min_segment: int = 24, alpha: float = 0.05,
+                      hac_lags: int | str | None = None) -> list[BreakResult]:
     """Endogenous break detection on a univariate series.
 
     Thin adapter over :func:`puremacro.tests.breaks.bai_perron`. Selects
@@ -59,6 +60,11 @@ def bai_perron_breaks(series: pd.Series, *, max_breaks: int = 5,
     The CI is approximated as ``date ± min_segment // 4`` (in series
     index units) rather than the full Bai (1997) asymptotic — see
     docstring of the original module for rationale.
+
+    *alpha* (0.10, 0.05, 0.025 or 0.01) is the level of each sequential test and
+    *hac_lags* the number of residual autocovariances in its variance (``'auto'``
+    chooses it). The default assumes uncorrelated errors, which persistent series
+    violate: the function then warns, and ``hac_lags='auto'`` is the safer choice.
     """
     # Import via puremacro package when the editable install is active;
     # fall back to a file-relative load so the function works from any cwd
@@ -80,7 +86,8 @@ def bai_perron_breaks(series: pd.Series, *, max_breaks: int = 5,
     if len(s) < 2 * min_segment:
         return []
     trim = max(min_segment / len(s), 0.05)
-    res = _bp_dict(s.values.astype(float), max_breaks=max_breaks, trim=trim)
+    res = _bp_dict(s.values.astype(float), max_breaks=max_breaks, trim=trim,
+                   alpha=alpha, hac_lags=hac_lags)
     selected = res["selected_m"]
     if selected == 0:
         return []

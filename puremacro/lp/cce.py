@@ -22,6 +22,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
+from scipy.stats import t as student_t
 
 from ._results import LPResult
 from ._common import (
@@ -32,7 +33,7 @@ from ._common import (
     resolve_lp_kwargs,
     validate_lp_columns_finite,
 )
-from ._panel_helpers import as_panel_index
+from ._panel_helpers import as_panel_index, cluster_small_sample, fill_panel_gaps
 
 _MIN_MG_ENTITIES = 3
 
@@ -71,7 +72,7 @@ def _entity_fe_ols(sub: pd.DataFrame, y_col: str, x_cols: Sequence[str],
     XtX_inv = np.linalg.pinv(XtX)
     vcov = XtX_inv @ S @ XtX_inv
     se = np.sqrt(np.maximum(np.diag(vcov), 0.0))
-    return {"beta": beta, "se": se}
+    return {"beta": beta, "se": se, "n_entities": n_ent}
 
 
 def _validate_cce_inputs(
@@ -270,6 +271,7 @@ def cce_panel_lp(
     ci: float | None = None,
     unit_col: str | None = None,
     time_col: str | None = None,
+    small_sample_correction: bool = True,
 ) -> LPResult:
     """Estimate panel LP β_h with Pesaran (2006) Common Correlated Effects.
 
@@ -299,7 +301,17 @@ def cce_panel_lp(
         than silently dropped; raises ``ValueError`` if fewer than 3 valid
         entities remain at any horizon.
     allow_index_gaps:
-        Allow gaps in dated ``DatetimeIndex``/``PeriodIndex`` per entity.
+        Allow gaps in dated ``DatetimeIndex``/``PeriodIndex`` per entity. Without
+        it, a gap in dates raises ``ValueError`` and a gap in integer periods is
+        filled with missing values, so that a lag is always one period.
+    small_sample_correction:
+        For ``estimator="pooled"``, multiply the clustered variance by
+        ``G/(G-1) * (N-1)/(N-K)`` (``K``: slopes and constant, not the entity
+        effects) and use t critical values with ``G-1`` degrees of freedom. For
+        ``estimator="mean_group"``, use t critical values with one degree of
+        freedom less than the number of entities averaged. ``False`` returns the
+        uncorrected variance with normal critical values, as in version 7.1.1 and
+        earlier.
 
     Returns
     -------
@@ -359,6 +371,7 @@ def cce_panel_lp(
             cumulative=False,
             allow_gaps=allow_index_gaps,
         )
+    df = fill_panel_gaps(df, func="cce_panel_lp", allow_index_gaps=allow_index_gaps)
 
     unique_entities = df.index.get_level_values(entity_level).unique()
     if estimator == "mean_group" and len(unique_entities) < _MIN_MG_ENTITIES:
@@ -393,6 +406,7 @@ def cce_panel_lp(
     n_obs_by_h: dict[int, int] = {}
     n_entities_by_h: dict[int, int] = {}
     excluded_by_h: dict[int, dict[Any, str]] = {}
+    dof_by_h: dict[int, float] = {}
 
     for h in horizons_clean:
         col_dy = f"__dy_h{h}__"
@@ -411,12 +425,18 @@ def cce_panel_lp(
             out = _entity_fe_ols(sub, y_col=col_dy, x_cols=x_cols, entity_level=entity_level)
             beta_h = float(out["beta"][0])
             se_h = float(out["se"][0])
+            crit = z_crit
+            if small_sample_correction:
+                factor, dof = cluster_small_sample(len(sub), len(x_cols), int(out["n_entities"]), 1)
+                se_h *= float(np.sqrt(factor))
+                crit = float(student_t.ppf(1 - alpha_val / 2, dof)) if np.isfinite(dof) else np.nan
+                dof_by_h[h] = dof
             rows.append({
                 "h": h,
                 "beta": beta_h,
                 "se": se_h,
-                "lo": beta_h - z_crit * se_h,
-                "hi": beta_h + z_crit * se_h,
+                "lo": beta_h - crit * se_h,
+                "hi": beta_h + crit * se_h,
             })
         else:
             col_cs_dy = f"__cs_mean_dy_h{h}__"
@@ -440,6 +460,11 @@ def cce_panel_lp(
                 min_obs_int=min_obs_int,
                 func_name="cce_panel_lp",
             )
+            if small_sample_correction:
+                crit = float(student_t.ppf(1 - alpha_val / 2, n_used - 1))
+                dof_by_h[h] = float(n_used - 1)
+                row["lo"] = row["beta"] - crit * row["se"]
+                row["hi"] = row["beta"] + crit * row["se"]
             n_obs_by_h[h] = int(obs_used)
             n_entities_by_h[h] = int(n_used)
             if excluded:
@@ -467,7 +492,8 @@ def cce_panel_lp(
             "horizons": list(horizons_clean),
             "cov_type": "cluster",
             "ci_level": float(1.0 - alpha_val),
-            "cov_summary": f"cluster({entity_level})",
+            "cov_summary": f"cluster({entity_level})"
+            + (", small-sample factor and t" if small_sample_correction else ""),
             "n_obs_by_horizon": n_obs_by_h,
         }
     else:
@@ -483,12 +509,15 @@ def cce_panel_lp(
             "horizons": list(horizons_clean),
             "cov_type": "pesaran_mg",
             "ci_level": float(1.0 - alpha_val),
-            "cov_summary": "Pesaran (2006) CCE-MG nonparametric",
+            "cov_summary": "Pesaran (2006) CCE-MG nonparametric"
+            + (", t critical values" if small_sample_correction else ""),
             "min_obs": min_obs_int,
             "n_obs_by_horizon": n_obs_by_h,
             "n_entities_by_horizon": n_entities_by_h,
             "excluded_entities_by_horizon": excluded_by_h,
         }
+    spec["small_sample_correction"] = bool(small_sample_correction)
+    spec["t_dof_by_horizon"] = dof_by_h
     res._set_specification(spec)
     return res
 
@@ -511,6 +540,7 @@ def cce_mg_panel_lp(
     ci: float | None = None,
     unit_col: str | None = None,
     time_col: str | None = None,
+    small_sample_correction: bool = True,
 ) -> LPResult:
     """Convenience wrapper for Pesaran (2006) CCE Mean Group panel LP.
 
@@ -534,6 +564,7 @@ def cce_mg_panel_lp(
         ci=ci,
         unit_col=unit_col,
         time_col=time_col,
+        small_sample_correction=small_sample_correction,
     )
 
 

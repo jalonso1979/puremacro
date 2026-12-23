@@ -9,25 +9,37 @@
 - Ng-Perron (2001): M-tests (MZa, MZt, MSB, MPT) on GLS-detrended data,
   robust to the size distortions that afflict PP/ADF under MA errors.
 
-Critical values use small simplified tables. For publication use, swap
-in MacKinnon (1996) or LLSW tables. P-values are interpolated linearly
-between tabulated points.
+ADF, PP, DF-GLS and the Ng-Perron MZt report asymptotic p-values from MacKinnon
+(1994) response surfaces. KPSS and Zivot-Andrews are tabulated only between 1%
+and 10%: their ``p_value`` is interpolated there and censored outside, and
+``p_value_note`` says so (``"p < 0.01"``, ``"p > 0.10"``). Decisions always
+compare the statistic with the 5% critical value in ``crit_values``.
+
+Missing or infinite values raise ``ValueError``: dropping interior dates would
+misalign the lags, so the caller has to choose how to treat them.
 """
 from __future__ import annotations
 
 import numpy as np
-from scipy.stats import norm
 
 from .._linalg import inv_xtx
 from .._unit_root_core import (
     _DF_CV,
     _DF_CV_RS,
+    _DFGLS_CT_PVALUE_SURFACE,
     _KPSS_CV,
+    _censored_table_pvalue,
+    _decision,
     _interpolate_pvalue,
     _mackinnon_cv,
+    _require_finite_series,
+    _rounding_variance,
     _select_lag_sic,
+    _surface_pvalue,
+    _unit_scale,
     adf_test,
     kpss_test,
+    mackinnon_pvalue,
 )
 
 
@@ -66,6 +78,22 @@ _NGPERRON_CV = {
         "MPT": (4.03, 5.48, 6.67),
     },
 }
+
+
+# Zivot-Andrews (1992), JBES 10(3), Table 2A (break in the intercept, model with a
+# linear trend), as (level, critical value).
+_ZA_TABLE = ((0.01, -5.34), (0.05, -4.80), (0.10, -4.58))
+
+
+def _dfgls_pvalue(stat: float, regression: str) -> float:
+    """P-value of a statistic with the DF-GLS limiting law.
+
+    After GLS demeaning the law is the Dickey-Fuller one without deterministic
+    terms; GLS detrending has its own response surface.
+    """
+    if regression == "c":
+        return mackinnon_pvalue(stat, "n")
+    return _surface_pvalue(stat, _DFGLS_CT_PVALUE_SURFACE)
 
 
 def _dfgls_ct_cv(T: int) -> tuple[float, float, float]:
@@ -184,9 +212,22 @@ def pp_test(y, regression: str = "c", lags: int | None = None) -> dict:
     """Phillips-Perron (1988) non-parametric unit-root test.
 
     Same null as ADF but corrects the t-statistic non-parametrically
-    rather than including augmenting lags.
+    rather than including augmenting lags (Hamilton 1994, eq. 17.6.12)::
+
+        Z_t = (g0 / lam2)^(1/2) t_rho - (lam2 - g0) / (2 lam) * n * se(rho) / s
+
+    with ``g0`` the residual variance, ``lam2`` the Bartlett long-run variance
+    with ``lags`` lags, ``s`` the regression standard error and ``n`` the number
+    of observations in the regression. The statistic does not depend on the units
+    of ``y``. ``p_value`` is the MacKinnon (1994) asymptotic p-value. A series that the
+    regression fits exactly, such as a constant, gives a NaN statistic and
+    ``decision="undefined"``.
     """
+    if regression not in ("n", "c", "ct"):
+        raise ValueError(f"regression must be 'n', 'c', or 'ct'; got {regression!r}")
     y = np.asarray(y, dtype=float).ravel()
+    _require_finite_series(y, "pp_test")
+    y = _unit_scale(y)
     T = len(y)
     dy = np.diff(y)
     n = T - 1
@@ -198,13 +239,6 @@ def pp_test(y, regression: str = "c", lags: int | None = None) -> dict:
     X = np.column_stack(rhs)
     beta, *_ = np.linalg.lstsq(X, dy, rcond=None)
     resid = dy - X @ beta
-    sigma2 = float(np.sum(resid ** 2)) / max(1, n - X.shape[1])
-    XtX_inv = inv_xtx(X, name="phillips_perron")
-    se = np.sqrt(sigma2 * np.diag(XtX_inv))
-    rho_idx = 1 if regression in ("c", "ct") else 0
-    if regression == "ct":
-        rho_idx = 1
-    t_dickey = beta[rho_idx] / se[rho_idx]
     if lags is None:
         lags = int(np.ceil(4 * (T / 100) ** (1 / 4)))
     # PP correction: estimate long-run variance s²_L of residuals
@@ -214,17 +248,25 @@ def pp_test(y, regression: str = "c", lags: int | None = None) -> dict:
         if ell >= n: break
         cov = np.sum(resid[ell:] * resid[:-ell]) / n
         s2_L += 2.0 * (1.0 - ell / (lags + 1.0)) * cov
-    s2_L = max(s2_L, 1e-12)
-    # Phillips-Perron Z_t statistic
-    t_pp = np.sqrt(g0 / s2_L) * t_dickey - 0.5 * (s2_L - g0) * np.sqrt(n) * np.sqrt(np.diag(XtX_inv)[rho_idx]) / s2_L
     cv = _mackinnon_cv(T, regression=regression)
-    p_value = _interpolate_pvalue(t_pp, cv, reject_low=True)
+    if g0 <= _rounding_variance(y) or s2_L <= 0.0:
+        t_pp = float("nan")  # exact fit: the statistic is not defined
+    else:
+        sigma2 = float(np.sum(resid ** 2)) / max(1, n - X.shape[1])
+        XtX_inv = inv_xtx(X, name="phillips_perron")
+        rho_idx = 1 if regression in ("c", "ct") else 0
+        t_dickey = beta[rho_idx] / np.sqrt(sigma2 * XtX_inv[rho_idx, rho_idx])
+        # n * se(rho) / s equals n * sqrt((X'X)^{-1}_{rho,rho}).
+        t_pp = np.sqrt(g0 / s2_L) * t_dickey - 0.5 * (s2_L - g0) / np.sqrt(s2_L) * (
+            n * np.sqrt(XtX_inv[rho_idx, rho_idx])
+        )
+    p_value = mackinnon_pvalue(float(t_pp), regression)
     return {
         "stat": float(t_pp),
         "p_value": float(p_value),
         "lag_used": int(lags),
         "crit_values": {"1%": cv[0], "5%": cv[1], "10%": cv[2]},
-        "decision": "reject" if t_pp < cv[1] else "accept",
+        "decision": _decision(t_pp, cv[1], reject_low=True),
         "regression": regression,
     }
 
@@ -237,14 +279,22 @@ def zivot_andrews_test(y, regression: str = "c", trim: float = 0.15,
     lagged level coefficient ρ in
         Δy_t = α + δ DU_t(τ) + ρ y_{t-1} + Σ γ_j Δy_{t-j} + ε
     where DU_t(τ) = 1{t > τ T} (level shift). The test statistic is the
-    minimum t. Critical values (5%) for the constant case ≈ -4.80
-    (Zivot-Andrews 1992 Table 2 Model A, T=∞).
+    minimum t. ``regression="ct"`` adds a linear trend and is Model A of
+    Zivot and Andrews (1992), to which the reported critical values (their
+    Table 2A, T=∞) apply. The default ``regression="c"`` omits the trend; the
+    same critical values are then conservative.
+
+    ``p_value`` is interpolated in that table and censored at 0.01 and 0.10;
+    ``p_value_note`` states the bound.
     """
     y = np.asarray(y, dtype=float).ravel()
+    _require_finite_series(y, "zivot_andrews_test")
+    y = _unit_scale(y)
     T = len(y)
     start = int(np.floor(trim * T)); end = int(np.floor((1 - trim) * T))
     best_t = np.inf; best_break = start
     dy = np.diff(y)
+    exact = _rounding_variance(y)
     for tau in range(start, end + 1):
         DU = (np.arange(T) > tau).astype(float)
         n = T - max_lag - 1
@@ -261,6 +311,8 @@ def zivot_andrews_test(y, regression: str = "c", trim: float = 0.15,
             beta, *_ = np.linalg.lstsq(X, ydep, rcond=None)
             resid = ydep - X @ beta
             sigma2 = float(np.sum(resid ** 2)) / max(1, len(ydep) - X.shape[1])
+            if sigma2 <= exact:
+                continue
             XtX_inv = inv_xtx(X, name="zivot_andrews")
             se = np.sqrt(sigma2 * np.diag(XtX_inv))
             # Index 2 for lagged y (after const, DU)
@@ -269,15 +321,18 @@ def zivot_andrews_test(y, regression: str = "c", trim: float = 0.15,
                 best_t = t_rho; best_break = tau
         except np.linalg.LinAlgError:
             continue
+    if not np.isfinite(best_t):
+        best_t = float("nan")  # no candidate break gives a defined statistic
     crit_5pct = -4.80  # ZA 1992 Table 2 Model A constant case
-    p_value = _interpolate_pvalue(best_t, (-5.34, crit_5pct, -4.58), reject_low=True)
+    p_value, note = _censored_table_pvalue(best_t, _ZA_TABLE, reject_low=True)
     return {
         "stat": float(best_t),
         "p_value": float(p_value),
+        "p_value_note": note,
         "break_date": int(best_break),
         "lag_used": int(max_lag),
         "crit_values": {"1%": -5.34, "5%": crit_5pct, "10%": -4.58},
-        "decision": "reject" if best_t < crit_5pct else "accept",
+        "decision": _decision(best_t, crit_5pct, reject_low=True),
         "regression": regression,
     }
 
@@ -291,29 +346,41 @@ def dfgls_test(y, lags: str | int = "auto", regression: str = "c",
     near the unit root relative to OLS-detrended ADF. The statistic is the
     t-statistic on ρ in Δỹ_t = ρ ỹ_{t-1} + Σ γ_j Δỹ_{t-j} + e_t, where ỹ is the
     ERS GLS-detrended series (c̄ = -7 for "c", -13.5 for "ct").
+
+    ``p_value`` is asymptotic: the MacKinnon (1994) surface without deterministic
+    terms for "c", and a surface of the same form for the detrended law for "ct".
+    ``decision`` uses the finite-sample 5% critical value. With a trend the two differ
+    clearly in small samples: for random walks without lags, ``p_value < 0.05``
+    rejects about 10% of the time with 50 observations and 7% with 100 or 200, and
+    ``decision`` 4% to 6%. Below about 200 observations use ``decision`` or
+    ``crit_values``. A series without variation around the deterministic terms gives
+    a NaN statistic and ``decision="undefined"``.
     """
     y = np.asarray(y, dtype=float).ravel()
+    _require_finite_series(y, "dfgls_test")
     T = len(y)
     if regression not in ("c", "ct"):
         raise ValueError(f"regression must be 'c' or 'ct'; got {regression!r}")
     yd, beta_gls = _gls_detrend(y, regression)
-    if isinstance(lags, str) and lags == "auto":
-        k = _select_lag_sic_gls(yd, max_lag=max_lag)
+    if float(np.mean(yd ** 2)) <= _rounding_variance(y):
+        k, t_stat = 0 if isinstance(lags, str) else int(lags), float("nan")
     else:
-        k = int(lags)
-    reg = _adf_gls_regression(yd, k)
-    t_stat = reg["t_stat"]
+        if isinstance(lags, str) and lags == "auto":
+            k = _select_lag_sic_gls(yd, max_lag=max_lag)
+        else:
+            k = int(lags)
+        t_stat = _adf_gls_regression(yd, k)["t_stat"]
     # Constant case shares the no-constant DF law (ERS Table 1 µ panel), so the
     # MacKinnon "n" response surface gives finite-sample CVs; trend case uses
     # the ERS detrended table interpolated in 1/T.
     cv = _mackinnon_cv(T, "n") if regression == "c" else _dfgls_ct_cv(T)
-    p_value = _interpolate_pvalue(t_stat, cv, reject_low=True)
+    p_value = _dfgls_pvalue(t_stat, regression)
     return {
         "stat": float(t_stat),
         "p_value": float(p_value),
         "lag_used": int(k),
         "crit_values": {"1%": cv[0], "5%": cv[1], "10%": cv[2]},
-        "decision": "reject" if t_stat < cv[1] else "accept",
+        "decision": _decision(t_stat, cv[1], reject_low=True),
         "regression": regression,
         "gls_coef": [float(b) for b in np.atleast_1d(beta_gls)],
     }
@@ -336,42 +403,46 @@ def ng_perron_test(y, lags: str | int = "auto", regression: str = "c",
     where s²_AR = σ̂²_e / (1 − Σγ)² is the autoregressive long-run variance from
     the DF-GLS regression. All four reject for SMALL values. MZt (asymptotically
     equal to the DF-GLS t) is the headline; fixed 1/5/10% critical values from
-    Ng-Perron (2001) Table 1 are reported for each statistic.
+    Ng-Perron (2001) Table 1 are reported for each statistic. ``p_value`` refers
+    to MZt and uses the DF-GLS limiting law, which MZt shares; like the critical
+    values it is asymptotic. A series without variation around the deterministic terms
+    gives NaN statistics and ``decision="undefined"``.
     """
     y = np.asarray(y, dtype=float).ravel()
+    _require_finite_series(y, "ng_perron_test")
     T = len(y)
     if regression not in ("c", "ct"):
         raise ValueError(f"regression must be 'c' or 'ct'; got {regression!r}")
     cbar = _ERS_CBAR[regression]
     yd, _ = _gls_detrend(y, regression)
-    if isinstance(lags, str) and lags == "auto":
-        k = _select_lag_sic_gls(yd, max_lag=max_lag)
-    else:
-        k = int(lags)
-    reg = _adf_gls_regression(yd, k)
-    # Autoregressive long-run variance (Ng-Perron 2001, eq. for s²_AR).
-    denom = (1.0 - reg["sum_gamma"]) ** 2
-    s2_ar = reg["sigma2"] / max(denom, 1e-12)
-    kappa = float(np.sum(yd[:-1] ** 2)) / (T ** 2)       # T^{-2} Σ ỹ_{t-1}²
-    last = (yd[-1] ** 2) / T                              # T^{-1} ỹ_T²
-    kappa = max(kappa, 1e-12)
-    MZa = (last - s2_ar) / (2.0 * kappa)
-    MSB = np.sqrt(kappa / max(s2_ar, 1e-12))
-    MZt = MZa * MSB
-    if regression == "c":
-        MPT = (cbar ** 2 * kappa - cbar * last) / max(s2_ar, 1e-12)
-    else:
-        MPT = (cbar ** 2 * kappa + (1.0 - cbar) * last) / max(s2_ar, 1e-12)
+    MZa = MSB = MZt = MPT = float("nan")  # no residual variation
+    k = 0 if isinstance(lags, str) else int(lags)
+    if float(np.mean(yd ** 2)) > _rounding_variance(y):
+        if isinstance(lags, str) and lags == "auto":
+            k = _select_lag_sic_gls(yd, max_lag=max_lag)
+        reg = _adf_gls_regression(yd, k)
+        # Autoregressive long-run variance (Ng-Perron 2001, eq. for s²_AR).
+        denom = (1.0 - reg["sum_gamma"]) ** 2
+        s2_ar = reg["sigma2"] / max(denom, 1e-12)
+        kappa = float(np.sum(yd[:-1] ** 2)) / (T ** 2)       # T^{-2} Σ ỹ_{t-1}²
+        last = (yd[-1] ** 2) / T                              # T^{-1} ỹ_T²
+        if kappa > 0.0 and s2_ar > 1e-24 * kappa:
+            MZa = (last - s2_ar) / (2.0 * kappa)
+            MSB = np.sqrt(kappa / s2_ar)
+            MZt = MZa * MSB
+            if regression == "c":
+                MPT = (cbar ** 2 * kappa - cbar * last) / s2_ar
+            else:
+                MPT = (cbar ** 2 * kappa + (1.0 - cbar) * last) / s2_ar
     stats = {"MZa": float(MZa), "MZt": float(MZt), "MSB": float(MSB), "MPT": float(MPT)}
     cvtab = _NGPERRON_CV[regression]
     cvs = {name: {"1%": c[0], "5%": c[1], "10%": c[2]} for name, c in cvtab.items()}
     # Every M-test rejects for a small statistic → compare against the 5% CV.
-    decisions = {name: ("reject" if stats[name] < cvtab[name][1] else "accept")
+    decisions = {name: _decision(stats[name], cvtab[name][1], reject_low=True)
                  for name in stats}
-    mzt_cv = cvtab["MZt"]
     return {
         "stat": stats["MZt"],                      # headline = MZt
-        "p_value": float(_interpolate_pvalue(stats["MZt"], mzt_cv, reject_low=True)),
+        "p_value": float(_dfgls_pvalue(stats["MZt"], regression)),
         "statistics": stats,
         "lag_used": int(k),
         "crit_values": cvs["MZt"],

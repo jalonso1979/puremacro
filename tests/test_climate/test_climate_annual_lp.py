@@ -62,3 +62,37 @@ def test_controls_forwarded_to_panel_lp_dk():
     )
     diff = (out_no_ctrl["cdd"]["beta"] - out_with_ctrl["cdd"]["beta"]).abs().sum()
     assert diff > 1e-8
+
+
+def test_year_missing_for_every_region_is_kept_as_missing():
+    """The NaN year stays in the panel: same numbers as the panel estimator itself."""
+    from puremacro.climate.annual_lp import climate_annual_lp
+    from puremacro.lp import panel_lp_dk
+
+    df = _synthetic_panel(seed=5)
+    df.loc[df["year"] == 2015, "log_lf"] = np.nan
+    out = climate_annual_lp(df, response="log_lf", horizons=range(0, 4), n_lags=1)
+    kw = dict(horizons=range(0, 4), n_lags=1, unit_col="region", time_col="year")
+    for shock, other in (("cdd", "annual_hdd"), ("hdd", "annual_cdd")):
+        ref = panel_lp_dk(df, "log_lf", f"annual_{shock}", controls=[other], **kw)
+        np.testing.assert_allclose(out[shock]["beta"], ref["beta"], rtol=1e-12)
+        # Observations t with t-1, t and t+h outside 2015: 40 years, 8 regions.
+        n_obs = out[shock].metadata["n_obs_by_horizon"]
+        years = np.arange(2000, 2040)
+        for h in range(0, 4):
+            ok = [y for y in years if 2015 not in (y - 1, y + h) and y - 1 >= 2000 and y + h < 2040]
+            assert n_obs[h] == 8 * len(ok)
+
+
+def test_absent_year_is_refused_unless_rows_are_counted():
+    from puremacro.climate.annual_lp import climate_annual_lp
+
+    df = _synthetic_panel(seed=6)
+    df = df[df["year"] != 2015]
+    with pytest.raises(ValueError, match="allow_index_gaps=True"):
+        climate_annual_lp(df, response="log_lf", horizons=[0, 1], n_lags=1)
+    out = climate_annual_lp(
+        df, response="log_lf", horizons=[0, 1], n_lags=1, allow_index_gaps=True)
+    relabelled = df.assign(year=df["year"].rank(method="dense").astype(int))
+    ref = climate_annual_lp(relabelled, response="log_lf", horizons=[0, 1], n_lags=1)
+    np.testing.assert_allclose(out["cdd"]["beta"], ref["cdd"]["beta"], rtol=1e-12)

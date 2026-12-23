@@ -50,9 +50,9 @@ Cluster-by-entity, Driscoll-Kraay (1998) and Conley (1999) / Hsiang (2010)
 space-time HAC, with the full CROSS-HORIZON covariance of the focal
 coefficients retained so that the standard error of ``direct + indirect``
 carries the off-diagonal term and cumulative responses get honest bands.  No
-finite-sample correction is applied anywhere (this is what makes the
-``spillover_orders=()`` specification reproduce :func:`puremacro.lp.panel_lp`
-bit for bit), so every band here is an asymptotic one and is measurably too
+finite-sample correction is applied anywhere (the ``spillover_orders=()``
+specification reproduces :func:`puremacro.lp.panel_lp` with
+``small_sample_correction=False`` bit for bit), so every band here is an asymptotic one and is measurably too
 narrow on a regional panel — see the size table under "Deliberately omitted"
 for how much, and treat a marginal ``gamma`` accordingly.
 
@@ -156,7 +156,7 @@ from scipy.stats import norm
 
 from ..inference.dk import driscoll_kraay
 from ..lp._common import resolve_lp_kwargs
-from ..lp._panel_helpers import as_panel_index, two_way_fe_within
+from ..lp._panel_helpers import as_panel_index, fill_panel_gaps, two_way_fe_within
 from ..lp._results import LPResult
 from .hac import (
     _CLUSTER_ALIASES,
@@ -1047,8 +1047,8 @@ def spatial_lp(
     ``alpha`` / ``entity_level`` / ``time_level``, same ``lags`` / ``horizon``
     / ``ci`` / ``unit_col`` / ``time_col`` aliases, same ``cov_type`` block —
     with ``weights`` inserted as the fourth positional argument.  With
-    ``spillover_orders=()`` the specification collapses onto ``panel_lp``
-    bit for bit.  There is no ``**kwargs`` sink, so a typo raises ``TypeError``.
+    ``spillover_orders=()`` the specification collapses onto
+    ``panel_lp(..., small_sample_correction=False)`` bit for bit.  There is no ``**kwargs`` sink, so a typo raises ``TypeError``.
 
     Parameters
     ----------
@@ -1071,7 +1071,8 @@ def spatial_lp(
         ``panel_lp``).
     alpha : float, default 0.10
         Two-sided level; bands are ``+- z_{1-alpha/2} * se`` (normal quantile,
-        as in ``panel_lp``; no t correction).
+        no finite-sample factor), as ``panel_lp`` does with
+        ``small_sample_correction=False``.
     entity_level, time_level : str
         MultiIndex level names.
     lags, horizon, ci : optional
@@ -1449,8 +1450,8 @@ def spatial_lp(
                 f"{func}: the order-{p} spatial lag of {x!r} is identically zero "
                 f"({Wp_by_order[p].n_islands} of {Wp_by_order[p].n} units are islands / W "
                 "has no non-zero row), so the spillover regressor carries no variation. "
-                "Use spillover_orders=() — which reproduces puremacro.lp.panel_lp "
-                "exactly — or supply weights with neighbours.")
+                "Use spillover_orders=() — which reproduces puremacro.lp.panel_lp with "
+                "small_sample_correction=False exactly — or supply weights with neighbours.")
         n_poisoned += int(np.sum(np.isfinite(base) & ~finite))
     if n_poisoned and unbalanced == "propagate":
         note = (f"{n_poisoned} row(s) have an observed shock but an incomplete "
@@ -1461,6 +1462,9 @@ def spatial_lp(
         warnings.warn(f"{func}: {note}", RuntimeWarning, stacklevel=2)
 
     # ---------------------------------------------------------------- STEP 3
+    # Lags and horizons are in periods: absent interior rows become NaN rows. The
+    # spatial lags above are contemporaneous and use the rows actually observed.
+    df = fill_panel_gaps(df, func=func, strict=False)
     grouped = df.groupby(level=entity_level)
     for lag in range(1, n_lags + 1):
         df[f"__{x}_L{lag}__"] = grouped[x].shift(lag)

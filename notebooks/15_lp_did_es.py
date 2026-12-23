@@ -240,9 +240,9 @@ assert res.estimates.set_index("h").loc[6, "n_clean"] < \
 # **Lectura de los resultados.** La senda estimada sube desde +0.620 en el impacto
 # hasta +1.754 en $h=6$, siguiendo el perfil promedio por cohorte plantado con
 # un error de a lo sumo 0.181 en todo punto. El mayor error, en $h = 5$, es de
-# 2.22 errores estándar: se espera que bandas puntuales al 90% fallen de vez en
+# 2.20 errores estándar: se espera que bandas puntuales al 90% fallen de vez en
 # cuando en algún horizonte. Los tres adelantos genuinos rondan el cero
-# (|t| máx = 1.87) — el mismo panel en el que el estudio de eventos TWFE
+# (|t| máx = 1.84) — el mismo panel en el que el estudio de eventos TWFE
 # saturado acaba de fallar. Observe las columnas de contabilidad:
 # `n_clean` cae de 110 a 80 en $h = 6$, porque un control limpio debe seguir
 # sin tratar hasta $t+h$, y la cohorte tratada más tarde deja de calificar para
@@ -395,7 +395,7 @@ ax.legend(loc="upper left", fontsize=8)
 
 # %% [markdown]
 # **Lectura de los resultados.** En el panel violado los adelantos se abren en
-# abanico hacia abajo — $\beta_{-4} \approx -0.43$ con $t \approx -3.6$, cerca
+# abanico hacia abajo — $\beta_{-4} \approx -0.43$ con $t \approx -3.5$, cerca
 # de la predicción mecánica $-0.18 \times 3 = -0.54$ (cada adelanto adicional
 # acumula un período más de deriva diferencial; el signo es negativo porque el
 # *período base* $t-1$ del grupo tratado está más alto, no más bajo, que su

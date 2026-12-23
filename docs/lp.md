@@ -63,12 +63,27 @@ The returned `res` is an `LPResult` (subclassing `pd.DataFrame`). You can treat 
 | `res.labels` | `[]` for single-coefficient results; `['H', 'L']` / `['pos', 'neg']` for regime or sign results |
 | `res.attrs["specification"]` / `res.metadata` | Reconstructible specification provenance dictionary (variables, instruments, controls, lag order, horizons, estimand, HAC kernel/bandwidth, per-horizon `N` and sample bounds, and weak-IV flags; survives DataFrame slicing) |
 | `res.plot()` | Renders an impulse response plot with shaded confidence bands (one line and band per regime for regime results, one line per quantile for `lp_quantile`) |
-| `res.summary()` | Self-describing tabular summary string reporting lag/control/SE/sample metadata, significance flags (`***` p<0.01, `**` p<0.05, `*` p<0.10), and an explicit weak-IV warning footer whenever `mop_f < mop_cv_10` or `first_stage_f < 10` |
+| `res.summary()` | Self-describing tabular summary string reporting lag/control/SE/sample metadata, significance flags (`***` p<0.01, `**` p<0.05, `*` p<0.10, from the same $t$ or normal distribution as the bands), and an explicit weak-IV warning footer whenever `mop_f < mop_cv_10` or `first_stage_f < 10` |
 | `res.to_markdown()` | Renders table formatted for Quarto, GitHub, or Obsidian |
 | `res.to_latex()` | Generates a clean `\begin{tabular}` for LaTeX / Overleaf |
 | `res.to_typst()` | Generates a `#table(...)` block for modern Typst documents |
 
 For regime or sign results (`lp_state_dep`, `lp_state_dep_iv`, `lp_asymmetric`, `lp_garch_state`) the table carries one coefficient per label (`beta_H`/`beta_L`, `beta_pos`/`beta_neg`) and `res.point`, `res.se`, `res.ci_lower`, `res.ci_upper` and `res.t_stat` return a DataFrame indexed by `h` with one column per label.
+
+### How Far to Trust the Bands at Long Horizons
+
+`lp_hac`, `lp_state_dep` and `lp_iv` report Newey-West bands with $h+1$ lags and normal critical values. They are asymptotic, and with persistent series they are too narrow at long horizons. Share of 600 simulated samples of a bivariate VAR(2), with an observed shock, in which the nominal 90% band contains the true response:
+
+| Function | Largest root | $T$ | $h=0$ | $h=1$ | $h=4$ | $h=8$ | $h=12$ | $h=20$ |
+|---|---|---|---|---|---|---|---|---|
+| `lp_hac` | 0.80 | 200 | 0.86 | 0.89 | 0.88 | 0.84 | 0.84 | 0.83 |
+| `la_lp` | 0.80 | 200 | 0.87 | 0.88 | 0.89 | 0.87 | 0.88 | 0.88 |
+| `lp_hac` | 0.98 | 200 | 0.85 | 0.86 | 0.85 | 0.79 | 0.74 | 0.66 |
+| `la_lp` | 0.98 | 200 | 0.84 | 0.86 | 0.87 | 0.82 | 0.77 | 0.71 |
+| `lp_hac` | 0.98 | 400 | 0.87 | 0.88 | 0.87 | 0.83 | 0.80 | 0.76 |
+| `la_lp` | 0.98 | 400 | 0.87 | 0.86 | 0.89 | 0.86 | 0.83 | 0.81 |
+
+`la_lp` adds lags of the variables as controls and needs no HAC correction (Montiel Olea and Plagborg-Møller 2021), and it is the better choice for the responses of persistent series beyond a few periods. It does not remove the small-sample bias of the estimate, so read a marginal result at a two- to five-year horizon with care whichever function you use. `lp_state_dep` behaved like `lp_hac` in the same samples.
 
 ---
 
@@ -411,9 +426,38 @@ res_dk = panel_lp(panel_df, y="real_gdp", x="credit_shock",
 assert np.allclose(res_dk.se, res_panel.se)
 ```
 
-### Automatic Row-Order Invariance
+### Row Order and Missing Periods
 
 In puremacro, all panel LP estimators sort the panel index `(unit, time)` before applying time shifts. Even if your input DataFrame contains unsorted rows, puremacro ensures bit-identical numerical results and guards against positional lag leakage.
+
+Lags and horizons are measured in periods, not in rows. If a country lacks 2003Q2, the observations that need that quarter are dropped, and the result is the same whether its row is absent or holds `NaN`. A period that no unit observes raises an error: add it with `NaN` values, or pass `allow_index_gaps=True` to count rows. (`cce_panel_lp` refuses gaps in dated indexes, unless `allow_index_gaps=True`. `lp_iv_lewbel`, `estimate_distributional_lp` and `spatial_lp` only warn.)
+
+The check understands dates, periods, equally spaced numbers and calendar codes such as 201012, 20101231 or 20104, also when they are stored as text. Holidays are not gaps in a panel of trading days. Labels that contain no date, such as `wave 3`, are taken as consecutive.
+
+### Few Units: Finite-Sample Correction
+
+With a handful of countries, uncorrected clustered errors are too small. By default these estimators multiply the variance by a finite-sample factor and use $t$ critical values:
+
+| Errors | Variance factor | $K$ counts | $t$ degrees of freedom |
+|---|---|---|---|
+| clustered by unit (`panel_lp`, `panel_lp_iv`, `cce_panel_lp`, `lp_did`) | $\frac{G}{G-1}\cdot\frac{N-1}{N-K}$ | slopes, constant, period effects | $G-1$ |
+| Driscoll-Kraay, Conley (`panel_lp_dk`, `panel_lp`) | $\frac{N}{N-K}$ | slopes, unit and period effects | $T-1$ |
+| mean group (`mean_group_panel_lp`, CCE-MG) | none | | units $-\,1$ |
+
+$G$ is the number of units, $T$ the number of periods and $N$ the number of observations. The clustered row is the convention of Stata's `xtreg, fe vce(cluster)`, of `reghdfe` and of R's `fixest`; the Driscoll-Kraay factor is that of `linearmodels`. `small_sample_correction=False` returns the uncorrected errors and normal critical values of versions up to 7.1.1.
+
+Three panel estimators are not corrected: `lp_iv_lewbel`, `estimate_distributional_lp` and `spatial_lp` keep normal critical values, so read their bands with care when there are few units or periods. `lp_panel_regime_interaction` applies the $N/(N-K)$ factor, but its critical values are also normal.
+
+The correction helps, but it does not make the bands exact. In 600 simulated panels of 8 units and 60 quarters, with a true response of $0.8^h$, the nominal 90% bands covered:
+
+| Bands | $h=0$ | $h=2$ | $h=4$ | $h=8$ |
+|---|---|---|---|---|
+| clustered, corrected | 0.91 | 0.86 | 0.82 | 0.78 |
+| clustered, uncorrected | 0.82 | 0.76 | 0.70 | 0.66 |
+| Driscoll-Kraay, corrected | 0.91 | 0.85 | 0.82 | 0.77 |
+| Driscoll-Kraay, uncorrected | 0.88 | 0.81 | 0.77 | 0.71 |
+
+What remains at longer horizons is mostly bias: unit effects in a short panel pull the estimated response of a persistent outcome towards zero. More units do not remove it, only more periods do. In `lp_did` the number of treated units matters too: with 5 treated units out of 10, nominal 90% bands covered 0.67 at $h=0$ and 0.72 at $h=3$ (0.57 and 0.61 without the correction). The bandwidth of the Driscoll-Kraay kernel is set with `time_lags=`, and `result.metadata` records the type of errors, the bandwidth and the number of units, periods and observations at every horizon.
 
 ### Common Correlated Effects: Pooled (CCEP) vs. Mean Group (CCE-MG)
 

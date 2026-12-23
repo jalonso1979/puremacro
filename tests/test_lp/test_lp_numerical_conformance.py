@@ -188,6 +188,7 @@ def test_panel_lp_iv_balanced_and_unbalanced_match_linearmodels_iv2sls() -> None
             horizons=[0, 1, 3],
             n_lags=2,
             alpha=0.05,
+            small_sample_correction=False,  # the reference below has debiased=False
         )
         work = panel_data.copy()
         grp = work.groupby(level="code")

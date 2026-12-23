@@ -1603,6 +1603,37 @@ def _compute_country_indicators_and_nowcast(
     return ind_df, nc_df, diag_warnings
 
 
+def _add_unobserved_periods(df: pd.DataFrame, *, u_col: str, t_col: str) -> tuple[pd.DataFrame, int]:
+    """Add one row without data for each period that no unit observes.
+
+    The estimators shift by rows inside a unit, so a period that is absent for every
+    unit has to be present as missing. The usual step is measured in months or, for
+    weekly dates, in days; daily dates are returned unchanged because holidays are
+    not missing periods. Returns the frame and the number of added periods.
+    """
+    dates = pd.DatetimeIndex(np.sort(df[t_col].unique()))
+    if len(dates) < 3:
+        return df, 0
+    for freq, smallest_step in (("M", 1), ("D", 2)):
+        pos = dates.to_period(freq).asi8
+        steps = np.diff(pos)
+        usual = int(pd.Series(steps).mode().iloc[0])
+        if usual >= smallest_step:
+            break
+    else:
+        return df, 0
+    n_missing = np.maximum(np.rint(steps / usual).astype(int) - 1, 0)
+    added = [
+        pd.Period(ordinal=int(pos[i] + k * usual), freq=freq).to_timestamp()
+        for i in np.flatnonzero(n_missing)
+        for k in range(1, n_missing[i] + 1)
+    ]
+    if not added:
+        return df, 0
+    extra = pd.DataFrame({u_col: df[u_col].iloc[0], t_col: pd.DatetimeIndex(added)})
+    return pd.concat([df, extra], ignore_index=True), len(added)
+
+
 def _run_lp_sensitivity(
     clean_df: pd.DataFrame,
     *,
@@ -1622,13 +1653,22 @@ def _run_lp_sensitivity(
         return pd.DataFrame(), pd.DataFrame(), {"enabled": True, "skipped": True}, 0, 0, lp_warnings
 
     req_cols = [target_y, impulse_x, *controls]
-    est_df = clean_df[[u_col, t_col, *req_cols]].dropna(subset=[target_y, impulse_x]).copy()
-    if est_df.empty:
+    # Rows with missing values stay in the estimation frame: dropping them would let
+    # lags and horizons jump over the period.
+    est_df = clean_df[[u_col, t_col, *req_cols]]
+    counts_per_unit = est_df.dropna(subset=[target_y, impulse_x]).groupby(u_col, sort=False).size()
+    if counts_per_unit.empty:
         lp_warnings.append("LP sensitivity skipped: no complete (y, x) observations after dropping missing values.")
         return pd.DataFrame(), pd.DataFrame(), {"enabled": True, "skipped": True}, 0, 0, lp_warnings
+    est_df = est_df[est_df[u_col].isin(counts_per_unit.index)].copy()
+    est_df, n_added = _add_unobserved_periods(est_df, u_col=u_col, t_col=t_col)
+    if n_added:
+        lp_warnings.append(
+            f"lp_missing_periods: no unit is observed in {n_added} period(s) inside the sample; "
+            "the LPs treat them as missing."
+        )
 
-    counts_per_unit = est_df.groupby(u_col, sort=False).size()
-    min_unit_obs = int(counts_per_unit.min()) if not counts_per_unit.empty else 0
+    min_unit_obs = int(counts_per_unit.min())
     if min_unit_obs < cfg.short_sample_min_obs:
         lp_warnings.append(
             f"short_sample: minimum country series length ({min_unit_obs}) is below short_sample_min_obs={cfg.short_sample_min_obs}; LP estimates may be noisy."
@@ -1668,7 +1708,8 @@ def _run_lp_sensitivity(
                     band_compat="warn",
                 )
             else:
-                ts_df = est_df.sort_values(t_col, kind="mergesort").set_index(t_col)
+                # Missing periods are rows by now, so one row is one period.
+                ts_df = est_df.sort_values(t_col, kind="mergesort").reset_index(drop=True)
                 ts_grid: dict[str, Sequence[Any]] = {
                     "lags": list(cfg.lp_lags),
                     "estimator": [lp_hac, la_lp],
@@ -1677,7 +1718,6 @@ def _run_lp_sensitivity(
                     "horizons": list(cfg.horizons),
                     "controls": list(controls),
                     "ci": cfg.ci,
-                    "allow_index_gaps": True,
                 }
                 cmp = lp_sensitivity_grid(
                     ts_df,

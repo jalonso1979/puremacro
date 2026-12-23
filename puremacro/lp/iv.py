@@ -559,6 +559,13 @@ def lp_iv(
         20% worst-case bias (23.11 / 15.06 for one instrument). ``ar_set_type`` is
         one of ``"bounded"``, ``"unbounded_rays"`` (set ``(-inf, ar_hi] U [ar_lo, inf)``),
         ``"all_real"`` or ``"empty"``.
+
+    Notes
+    -----
+    Standard errors and the Anderson-Rubin set use a Bartlett kernel with ``h + 1``
+    lags and asymptotic critical values. With persistent series they are too narrow
+    at horizons beyond about 8 periods, as :func:`puremacro.lp.lp_hac` documents;
+    :func:`puremacro.lp.la_lp_iv` needs no HAC correction.
     """
     if not isinstance(df, pd.DataFrame):
         raise ValueError("lp_iv: df must be a pandas DataFrame.")

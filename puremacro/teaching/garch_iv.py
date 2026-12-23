@@ -29,6 +29,8 @@ from typing import Any, Iterable, Sequence, cast
 import numpy as np
 import pandas as pd
 
+from ..lp._panel_helpers import fill_panel_gaps_long
+
 
 @dataclass
 class GarchFit:
@@ -179,6 +181,9 @@ def panel_lp_sigma_iv(
             work = work.reset_index()
         date_col = "date"
     work[date_col] = pd.to_datetime(work[date_col])
+    # Lags and horizons are in periods: absent interior rows become NaN rows.
+    work = fill_panel_gaps_long(
+        work, entity=unit_col, time=date_col, func="panel_lp_sigma_iv", strict=False)
 
     def _demean(s: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
         out = s.copy()
@@ -410,6 +415,9 @@ def panel_lp_two_shocks(
             work = work.reset_index()
         date_col = "date"
     work[date_col] = pd.to_datetime(work[date_col])
+    # Lags and horizons are in periods: absent interior rows become NaN rows.
+    work = fill_panel_gaps_long(
+        work, entity=unit_col, time=date_col, func="panel_lp_two_shocks", strict=False)
 
     def _demean(s: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
         out = s.copy()
@@ -476,6 +484,9 @@ def panel_lp_level_vs_sigma(df, *, y, level, sigma, horizons=range(0, 21),
             work = work.reset_index()
         date_col = "date"
     work[date_col] = pd.to_datetime(work[date_col])
+    # Lags and horizons are in periods: absent interior rows become NaN rows.
+    work = fill_panel_gaps_long(
+        work, entity=unit_col, time=date_col, func="panel_lp_level_vs_sigma", strict=False)
     work = work.sort_values([unit_col, date_col])
     work["__d_lev"] = work.groupby(unit_col)[level].diff()
     work["__d_sig"] = work.groupby(unit_col)[sigma].diff()

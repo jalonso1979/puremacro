@@ -26,6 +26,7 @@ def climate_annual_lp(
     region_col: str = "region",
     year_col: str = "year",
     alpha: float = 0.10,
+    allow_index_gaps: bool = False,
 ) -> dict:
     """Run two panel LPs (CDD shock, HDD shock) on the same panel.
 
@@ -33,6 +34,11 @@ def climate_annual_lp(
     must contain ``response``, ``cdd_col``, ``hdd_col``, and all of
     ``controls``. Internally converted to the MultiIndex shape that
     ``panel_lp_dk`` expects.
+
+    Lags and horizons are years. A year that a region misses removes only the
+    observations that need it; a year without rows for any region raises
+    ``ValueError``: add it with NaN values, or pass ``allow_index_gaps=True`` to
+    count rows instead of years, as in version 7.1.1 and earlier.
 
     Returns
     -------
@@ -46,10 +52,11 @@ def climate_annual_lp(
     missing = needed_cols - set(panel.columns)
     if missing:
         raise KeyError(f"climate_annual_lp: panel missing columns {sorted(missing)}")
-    # Build MultiIndex (entity, time) DataFrame as panel_lp_dk expects.
+    # Build MultiIndex (entity, time) DataFrame as panel_lp_dk expects. Incomplete
+    # rows stay: panel_lp_dk needs them to know that the year exists.
     wide = (
         panel[list(needed_cols)]
-        .dropna()
+        .dropna(subset=[region_col, year_col])
         .copy()
         .set_index([region_col, year_col])
         .sort_index()
@@ -61,6 +68,7 @@ def climate_annual_lp(
         controls=[hdd_col] + controls,
         alpha=alpha,
         entity_level="code", time_level="date",
+        allow_index_gaps=allow_index_gaps,
     )
     hdd_result = panel_lp_dk(
         wide, y=response, x=hdd_col,
@@ -68,6 +76,7 @@ def climate_annual_lp(
         controls=[cdd_col] + controls,
         alpha=alpha,
         entity_level="code", time_level="date",
+        allow_index_gaps=allow_index_gaps,
     )
     return {"cdd": cdd_result, "hdd": hdd_result}
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
+from scipy.stats import t as student_t
 
 
 # Suffix-free column set of a single-coefficient result and the suffixed
@@ -31,18 +33,16 @@ def _col(base: str, label: str) -> str:
     return base if label == "" else f"{base}_{label}"
 
 
-def _sig_flag(beta: float, se: float, lo: float, hi: float) -> str:
-    """Significance marker: stars from the normal z-test when an SE is
-    available, otherwise a single ``*`` when the reported band excludes 0."""
+def _sig_flag(beta: float, se: float, lo: float, hi: float, dof: float | None = None) -> str:
+    """Significance marker: stars from the two-sided test when an SE is available,
+    otherwise a single ``*`` when the reported band excludes 0.
+
+    ``dof`` are the t degrees of freedom of the bands; ``None`` uses the normal.
+    """
     if np.isfinite(se) and se > 0 and np.isfinite(beta):
-        z = abs(beta / se)
-        if z > 2.5758:
-            return "***"
-        if z > 1.9600:
-            return "**"
-        if z > 1.6449:
-            return "*"
-        return ""
+        ratio = abs(beta / se)
+        p = 2.0 * float(norm.sf(ratio) if dof is None else student_t.sf(ratio, dof))
+        return "***" if p < 0.01 else "**" if p < 0.05 else "*" if p < 0.10 else ""
     if np.isfinite(lo) and np.isfinite(hi) and (lo > 0 or hi < 0):
         return "*"
     return ""
@@ -294,9 +294,10 @@ class LPResult(pd.DataFrame):
         One row per horizon (and per regime / sign label or quantile
         ``tau`` for multi-coefficient results) with ``beta``, ``se``,
         the confidence band and a significance flag: ``***`` p<0.01,
-        ``**`` p<0.05, ``*`` p<0.10 from the two-sided normal z-test; for
-        band-only estimators (``lp_quantile``) a single ``*`` marks bands
-        that exclude zero.
+        ``**`` p<0.05, ``*`` p<0.10 from the two-sided test that the bands
+        invert (t or normal; the legend says which); for band-only
+        estimators (``lp_quantile``) a single ``*`` marks bands that
+        exclude zero.
         """
         method = getattr(self, "method", "LP")
         labs = _coef_labels(self.columns)
@@ -376,8 +377,15 @@ class LPResult(pd.DataFrame):
                 return f"{'nan':>{width}}"
             return f"{fv:>{width}.4f}"
 
+        dof_map = spec.get("t_dof_by_horizon") if isinstance(spec, dict) else None
+        dof_map = dof_map if isinstance(dof_map, dict) else {}
+        dofs_shown: set[float] = set()
+
         for _, row in self.iterrows():
             h_raw = row.get("h", np.nan)
+            dof = dof_map.get(int(h_raw)) if pd.notna(h_raw) else None
+            if dof is not None and np.isfinite(dof):
+                dofs_shown.add(float(dof))
             h_txt = f"{int(h_raw):>4}" if pd.notna(h_raw) else f"{'':>4}"
             for lab in labs:
                 b = float(row.get(_col("beta", lab), np.nan))
@@ -394,9 +402,13 @@ class LPResult(pd.DataFrame):
                 line += f"  {fmt(b)}  {fmt(s)}  {fmt(lo)}  {fmt(hi)}"
                 if has_f:
                     line += f"  {fmt(row.get(_col(f_col, lab), np.nan), 9)}"
-                line += f"  {_sig_flag(b, s, lo, hi)}"
+                line += f"  {_sig_flag(b, s, lo, hi, dof)}"
                 lines.append(line.rstrip())
-        lines.append("Significance: *** p<0.01, ** p<0.05, * p<0.10 (two-sided normal); "
+        law = "normal"
+        if dofs_shown:
+            lo_d, hi_d = min(dofs_shown), max(dofs_shown)
+            law = f"t, {lo_d:g} df" if lo_d == hi_d else f"t, {lo_d:g}..{hi_d:g} df"
+        lines.append(f"Significance: *** p<0.01, ** p<0.05, * p<0.10 (two-sided {law}); "
                      "band-only estimators: * = band excludes 0")
         weak_note = self._weak_iv_footer()
         if weak_note is not None:

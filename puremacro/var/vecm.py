@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
 
 from .._linalg import inv_xtx
+from .._unit_root_core import _require_finite_series, mackinnon_pvalue
 
 
 # Johansen trace 5% critical values, keyed by n - r (the number of
@@ -78,12 +78,11 @@ _JOHANSEN_TRACE_CV_5PCT = _JOHANSEN_TRACE_CV_5PCT_BY_DET["const"]
 
 
 def _adf_residual_test(u: np.ndarray, max_lag: int = 4) -> dict:
-    """Quick ADF on a residual series, with constant only.
+    """ADF regression with a constant on the residuals of a bivariate regression.
 
-    For Engle-Granger residuals the asymptotic distribution differs from
-    the standard ADF (the residuals are estimated, not observed), so the
-    p-value here uses MacKinnon (1996) tau distribution coefficients for
-    n=2 cointegrated regressors as a rough approximation.
+    The residuals are estimated, not observed, so the t statistic follows the
+    two-variable cointegration law, not the ADF one: the p-value comes from the
+    MacKinnon (1994) response surface for two I(1) series and a constant.
     """
     u = np.asarray(u, dtype=float).ravel()
     T = len(u)
@@ -110,13 +109,10 @@ def _adf_residual_test(u: np.ndarray, max_lag: int = 4) -> dict:
     XtX_inv = inv_xtx(X, name="engle_granger_adf")
     se = np.sqrt(s2 * np.diag(XtX_inv))
     adf_t = beta[1] / se[1]
-    # Approximate p-value via Hamilton (1994) tau_2 distribution constants
-    # for n=2 case (very rough — ok for pedagogical use)
-    # Phillips-Ouliaris (1990) Table 2: tau_2 5% ≈ -3.34 at T=infinity
-    # Use a rough z-equivalent via asymptotic Dickey-Fuller distribution
-    # parameters (mean -1.61, std 0.94 approx). This is only a heuristic.
-    p_value = float(norm.cdf((adf_t - (-1.61)) / 0.94))
-    return {"adf_t": float(adf_t), "adf_p": p_value}
+    return {
+        "adf_t": float(adf_t),
+        "adf_p": mackinnon_pvalue(float(adf_t), "c", n_series=2),
+    }
 
 
 def engle_granger(y, x) -> dict:
@@ -127,10 +123,14 @@ def engle_granger(y, x) -> dict:
 
     Returns
     -------
-    dict with keys: cointegrating_beta, alpha_const, residuals, adf_t, adf_p
+    dict with keys: cointegrating_beta, alpha_const, residuals, adf_t, adf_p.
+    ``adf_p`` is the MacKinnon (1994) asymptotic p-value of the null of no
+    cointegration. Missing values raise ``ValueError``.
     """
     y = np.asarray(y, dtype=float).ravel()
     x = np.asarray(x, dtype=float).ravel()
+    _require_finite_series(y, "engle_granger (y)")
+    _require_finite_series(x, "engle_granger (x)")
     T = len(y)
     X = np.column_stack([np.ones(T), x])
     coefs, *_ = np.linalg.lstsq(X, y, rcond=None)

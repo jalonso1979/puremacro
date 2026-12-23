@@ -772,6 +772,16 @@ def _unit_seasonality_series(
     return ser.reindex(full_idx)
 
 
+def _kpss_rejects(p_value: float, alpha: float) -> bool:
+    """Whether KPSS rejects at ``alpha``, given a p-value censored at 0.01 and 0.10.
+
+    The published table covers 1% to 10%. A reported 0.01 means p <= 0.01, so it
+    rejects at 1%. A reported 0.10 means p >= 0.10 and rejects at no level, also when
+    ``alpha`` is larger.
+    """
+    return p_value < min(alpha, 0.10) or p_value == alpha == 0.01
+
+
 def preflight_panel(
     df: pd.DataFrame,
     *,
@@ -812,7 +822,8 @@ def preflight_panel(
     max_missing_share : float, default 0.25
         Warning threshold on variable missingness fraction.
     alpha : float, default 0.05
-        Significance level used for ADF, KPSS, and residual-seasonality flags.
+        Significance level used for ADF, KPSS, and residual-seasonality flags. The
+        KPSS table ends at 10%, so with a larger ``alpha`` KPSS still tests at 10%.
     run_stationarity : bool, default True
         Whether to evaluate per-unit ADF and KPSS tests.
     run_seasonality : bool, default True
@@ -1030,7 +1041,7 @@ def preflight_panel(
                     adf_ps.append(adf_p)
                 if np.isfinite(kpss_p):
                     kpss_ps.append(kpss_p)
-                if np.isfinite(adf_p) and np.isfinite(kpss_p) and adf_p >= alpha and kpss_p < alpha:
+                if np.isfinite(adf_p) and np.isfinite(kpss_p) and adf_p >= alpha and _kpss_rejects(kpss_p, alpha):
                     joint_ur_units += 1
 
             if run_seasonality and sa_freq is not None and u_fin.size >= _SA_MIN_OBS[sa_freq]:
@@ -1063,7 +1074,7 @@ def preflight_panel(
 
         if adf_ps and kpss_ps and (
             joint_ur_units >= max(1, (min(len(adf_ps), len(kpss_ps)) + 1) // 2)
-            or (adf_med >= alpha and kpss_med < alpha)
+            or (adf_med >= alpha and _kpss_rejects(kpss_med, alpha))
         ):
             findings.append(
                 PreflightFinding(

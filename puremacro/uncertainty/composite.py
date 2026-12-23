@@ -6,6 +6,8 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
+from ..lp._panel_helpers import period_numbers
+
 DEFAULT_PROXIES: tuple[str, ...] = (
     "gpr_m", "epu_m", "wui_m", "wtui_m", "wpui_m", "mpu_m", "rv_m",
 )
@@ -261,21 +263,24 @@ def build_composite(panel: pd.DataFrame,
 def _ar2_residual(series: pd.Series) -> pd.Series:
     """Fit AR(2) with constant via OLS; return residual aligned with input index.
 
-    Pre-residual observations (first 2) are NaN.
+    The two lags are the previous two periods. Observations without them (the first
+    two, and those after a missing period) are NaN.
     """
     s = series.dropna().sort_index()
-    if len(s) < 10:
-        return pd.Series(np.nan, index=series.index)
-    y = s.values[2:]
-    X = np.column_stack([
-        np.ones(len(y)),
-        s.values[1:-1],
-        s.values[:-2],
-    ])
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
-    resid = y - X @ beta
     out = pd.Series(np.nan, index=s.index)
-    out.iloc[2:] = resid
+    if len(s) < 10:
+        return out.reindex(series.index)
+    numbers = period_numbers(s.index)
+    by_period = pd.Series(s.to_numpy(dtype=float), index=numbers)
+    lag1 = by_period.reindex(numbers - 1).to_numpy()
+    lag2 = by_period.reindex(numbers - 2).to_numpy()
+    ok = np.isfinite(lag1) & np.isfinite(lag2)
+    if ok.sum() < 8:
+        return out.reindex(series.index)
+    y = by_period.to_numpy()[ok]
+    X = np.column_stack([np.ones(len(y)), lag1[ok], lag2[ok]])
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    out[ok] = y - X @ beta
     return out.reindex(series.index)
 
 

@@ -456,7 +456,7 @@ conley 1000 km    0.068   0.100 (h = 3)     0.138   0.152 (h = 2)
 cluster           0.090   0.090 (h = 0)     0.160   0.160 (h = 0)
 ```
 
-So the honest contrast with the joint test's 0.313 is 0.08–0.11 at a nominal 0.05, and the size drifts up with the horizon as the overlapping-window MA(h) dependence grows. Doubling the cross-section to `N = 40` does not fix Driscoll-Kraay (it is consistent as `T → ∞`, not in `N`); Conley does improve. No finite-sample correction is applied anywhere — which is what makes `spillover_orders=()` reproduce `panel_lp` bit for bit — so every band here is asymptotic and measurably too narrow on a regional panel. **Read a `γ` whose p-value sits near the threshold as undecided.**
+So the honest contrast with the joint test's 0.313 is 0.08–0.11 at a nominal 0.05, and the size drifts up with the horizon as the overlapping-window MA(h) dependence grows. Doubling the cross-section to `N = 40` does not fix Driscoll-Kraay (it is consistent as `T → ∞`, not in `N`); Conley does improve. `spatial_lp` applies no finite-sample correction (with `spillover_orders=()` it reproduces `panel_lp(..., small_sample_correction=False)` bit for bit), so every band here is asymptotic and measurably too narrow on a regional panel. **Read a `γ` whose p-value sits near the threshold as undecided.**
 
 The default `cov_type` is `'driscoll-kraay'` rather than `panel_lp`'s `'cluster'`, deliberately: cluster-by-entity assumes independence across entities, which this regression denies by construction, since `(Wx)_i` is a function of other units' shocks. For the `T ≈ 40–100` regional panels this module targets, `'conley'` is the recommended choice.
 

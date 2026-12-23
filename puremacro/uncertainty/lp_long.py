@@ -19,25 +19,17 @@ from typing import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
+from ..lp._panel_helpers import fill_unit_gaps, period_numbers
 from ..lp.jorda import lp_hac
 from ..lp.panel_dk import panel_lp_dk
-
-
-def _ar2_residual(y: pd.Series) -> pd.Series:
-    s = y.dropna().sort_index()
-    if len(s) < 10:
-        return pd.Series(np.nan, index=y.index)
-    yv = s.values[2:]
-    X = np.column_stack([np.ones(len(yv)), s.values[1:-1], s.values[:-2]])
-    beta, *_ = np.linalg.lstsq(X, yv, rcond=None)
-    resid = yv - X @ beta
-    out = pd.Series(np.nan, index=s.index)
-    out.iloc[2:] = resid
-    return out.reindex(y.index)
+from .composite import _ar2_residual
 
 
 def derive_innovation_shock(panel: pd.DataFrame, var: str) -> pd.DataFrame:
     """Per-country AR(2) innovation of *var*, z-scored.
+
+    The two lags are the previous two periods; an observation that follows a missing
+    period has no innovation.
 
     Returns long-format DataFrame with columns ``code, date, variable, value``
     where ``variable`` is ``f"{base}_innov_{suffix}"``.
@@ -65,14 +57,18 @@ def lp_per_country(panel: pd.DataFrame, *, outcome: str, shock: str,
                    ci: float = 0.9) -> pd.DataFrame:
     """Country-by-country Jordà LP. Returns long DataFrame.
 
+    Lags and horizons are measured in periods: a period that a country misses only
+    removes the observations that need it.
+
     Columns: ``code, h, beta, se, ci_lo, ci_hi, n_obs``.
     """
     horizons = list(horizons)
     h_max = max(horizons)
     alpha = 1.0 - ci
     rows = []
-    for code, grp in panel.groupby(unit_col):
-        df = grp.sort_values(date_col).reset_index(drop=True)
+    numbered = panel.assign(__period__=period_numbers(panel[date_col]))
+    for code, grp in numbered.groupby(unit_col):
+        df = fill_unit_gaps(grp, grp["__period__"].to_numpy(), func="lp_per_country")
         if len(df.dropna(subset=[outcome, shock])) < 4 * lags + h_max + 4:
             continue
         try:
@@ -98,11 +94,12 @@ def pooled_with_dk_se(panel: pd.DataFrame, *, outcome: str, shock: str,
                       horizons: Iterable[int], unit_col: str = "code",
                       date_col: str = "date",
                       controls: Sequence[str] = (),
-                      n_lags: int = 4) -> pd.DataFrame:
+                      n_lags: int = 4,
+                      allow_index_gaps: bool = False) -> pd.DataFrame:
     """Pooled panel LP with Driscoll-Kraay HAC SEs.
 
-    Wraps :func:`puremacro.lp.panel_dk.panel_lp_dk`. Returns a DataFrame
-    with at least ``h, beta, se, n_obs``.
+    Wraps :func:`puremacro.lp.panel_dk.panel_lp_dk`, which also describes
+    ``allow_index_gaps``. Returns a DataFrame with at least ``h, beta, se, n_obs``.
     """
     df_wide = (panel[[unit_col, date_col, outcome, shock] + list(controls)]
                .set_index([unit_col, date_col])
@@ -111,7 +108,8 @@ def pooled_with_dk_se(panel: pd.DataFrame, *, outcome: str, shock: str,
                       horizons=list(horizons),
                       n_lags=n_lags,
                       controls=tuple(controls),
-                      entity_level=unit_col, time_level=date_col)
+                      entity_level=unit_col, time_level=date_col,
+                      allow_index_gaps=allow_index_gaps)
     res = res.copy()
     res["n_obs"] = int(len(panel))
     # Backwards-compat: rename lo/hi to ci_low/ci_high so existing notebook
@@ -129,7 +127,8 @@ def lp_state_dependent(panel: pd.DataFrame, *, outcome: str, shock: str,
     """Per-country state-dependent LP (Auerbach-Gorodnichenko style).
 
     Splits each shock into low- and high-state components via the smooth
-    transition F (column ``state``); recovers β^L and β^H jointly.
+    transition F (column ``state``); recovers β^L and β^H jointly. Lags and horizons
+    are measured in periods, as in :func:`lp_per_country`.
 
     Returns long DataFrame with columns
     ``code, h, beta_L, se_L, beta_H, se_H, n_obs``.
@@ -138,8 +137,9 @@ def lp_state_dependent(panel: pd.DataFrame, *, outcome: str, shock: str,
 
     horizons = list(horizons)
     rows = []
-    for code, grp in panel.groupby(unit_col):
-        df = grp.sort_values(date_col).reset_index(drop=True).copy()
+    numbered = panel.assign(__period__=period_numbers(panel[date_col]))
+    for code, grp in numbered.groupby(unit_col):
+        df = fill_unit_gaps(grp, grp["__period__"].to_numpy(), func="lp_state_dependent")
         df["__sL"] = (1.0 - df[state]) * df[shock]
         df["__sH"] = df[state] * df[shock]
         for h in horizons:

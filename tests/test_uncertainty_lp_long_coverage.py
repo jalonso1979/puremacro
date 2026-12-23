@@ -621,3 +621,53 @@ class TestEdgeCaseBranches:
         assert "ci_high" in out.columns
         # lo/hi should NOT appear since the fake already uses ci_low/ci_high
         assert "lo" not in out.columns
+
+
+# ---------------------------------------------------------------------------
+# Missing periods
+# ---------------------------------------------------------------------------
+
+class TestMissingPeriods:
+    """A lag or a horizon is one period, whether a missing period has a NaN row or no row."""
+
+    @staticmethod
+    def _encodings(df: pd.DataFrame, seed: int = 0, share: float = 0.12):
+        lost = np.random.default_rng(seed).random(len(df)) < share
+        value_cols = [c for c in df.columns if c not in ("code", "date")]
+        nan_rows = df.copy()
+        nan_rows.loc[lost, value_cols] = np.nan
+        return df[~lost].copy(), nan_rows
+
+    def test_lp_per_country(self):
+        absent, nan_rows = self._encodings(_make_lp_panel(n_countries=3, n_periods=120))
+        kw = dict(outcome="outcome", shock="shock", horizons=[0, 1, 4], lags=2,
+                  controls=["control1"])
+        a, b = lp_per_country(absent, **kw), lp_per_country(nan_rows, **kw)
+        assert len(a) == 9
+        np.testing.assert_allclose(a["beta"], b["beta"], rtol=1e-9)
+        np.testing.assert_allclose(a["se"], b["se"], rtol=1e-9)
+        assert list(a["n_obs"]) == list(b["n_obs"])
+
+    def test_lp_state_dependent(self):
+        absent, nan_rows = self._encodings(_make_state_dep_panel(n_countries=3, n_periods=160))
+        kw = dict(outcome="outcome", shock="shock", state="state", horizons=[0, 1, 4], lags=1)
+        a, b = lp_state_dependent(absent, **kw), lp_state_dependent(nan_rows, **kw)
+        assert len(a) == 9
+        for col in ("beta_L", "se_L", "beta_H", "se_H"):
+            np.testing.assert_allclose(a[col], b[col], rtol=1e-9)
+        # True response one period ahead: -0.6 in the low state, 0.3 in the high state.
+        at1 = a[a["h"] == 1]
+        np.testing.assert_allclose(at1["beta_L"].mean(), -0.6, atol=0.12)
+        np.testing.assert_allclose(at1["beta_H"].mean(), 0.3, atol=0.12)
+
+    def test_innovations_use_calendar_lags(self):
+        """The AR(2) residual equals OLS on the rows whose two calendar lags exist."""
+        df = _make_long_panel(n_countries=1, n_periods=150)
+        lost = np.random.default_rng(3).random(len(df)) < 0.1
+        out = derive_innovation_shock(df[~lost], var="gpr_m").set_index("date")["value"]
+        v = df["value"].where(~lost).to_numpy()
+        t = np.array([i for i in range(2, 150) if np.isfinite(v[[i, i - 1, i - 2]]).all()])
+        X = np.column_stack([np.ones(len(t)), v[t - 1], v[t - 2]])
+        e = v[t] - X @ np.linalg.lstsq(X, v[t], rcond=None)[0]
+        assert list(out.index) == list(df["date"].iloc[t])
+        np.testing.assert_allclose(out.to_numpy(), (e - e.mean()) / e.std(), rtol=1e-8)

@@ -4,9 +4,9 @@
 
 El módulo `puremacro.lp.smooth_lp` implementa la metodología de proyecciones locales regularizadas mediante B-splines penalizados desarrollada por **Barnichon y Brownlees (2019, *The Review of Economics and Statistics*)**.
 
-El estimador convencional de proyecciones locales (**Jordà 2005**) obtiene las funciones de respuesta al impulso (FRI / IRF) estimando regresiones independientes por Mínimos Cuadrados Ordinarios (MCO) para cada horizonte temporal $h = 0, \dots, H$. Si bien el enfoque de Jordà es sumamente robusto frente a errores de especificación dinámica, estimar regresiones desconectadas horizonte a horizonte ignora la continuidad y suavidad inherentes a los mecanismos de propagación macroeconómica, originando a menudo estimaciones ruidosas, trayectorias espurias e intervalos de confianza excesivamente anchos en horizontes medianos y distantes.
+El estimador convencional de proyecciones locales (**Jordà 2005**) obtiene las funciones de respuesta al impulso (FRI / IRF) estimando regresiones independientes por Mínimos Cuadrados Ordinarios (MCO) para cada horizonte temporal $h = 0, \dots, H$. Si bien el enfoque de Jordà es sumamente robusto frente a errores de especificación dinámica, estimar regresiones desconectadas horizonte a horizonte ignora la continuidad y suavidad inherentes a los mecanismos de propagación macroeconómica, originando a menudo estimaciones ruidosas, trayectorias espurias e intervalos de confianza anchos en horizontes medianos y distantes.
 
-Las proyecciones locales suavizadas resuelven estas ineficiencias **estimando conjuntamente la respuesta al impulso para todos los horizontes** mediante una base continua de B-splines cúbicos sujeta a una penalización por rugosidad, logrando una reducción sustancial de la varianza muestral manteniendo la insesgadez asintótica.
+Las proyecciones locales suavizadas resuelven estas ineficiencias **estimando conjuntamente la respuesta al impulso para todos los horizontes** mediante una base continua de B-splines cúbicos sujeta a una penalización por rugosidad, lo que reduce de forma sustancial la varianza muestral a cambio de cierto sesgo hacia una curva suave. Las bandas de confianza no tienen en cuenta ese sesgo: véase [cuánto cubren las bandas](#14-cuanto-cubren-las-bandas).
 
 ---
 
@@ -62,6 +62,23 @@ Se proporcionan dos esquemas robustos de inferencia:
    $$\widehat{\text{Var}}(\hat{\beta}) = B \left( X' X + \lambda P \right)^{-1} X' \hat{\Sigma}_{HAC} X \left( X' X + \lambda P \right)^{-1} B'$$
 2. **Remuestreo por bloques temporales (*Moving Block Bootstrap*, `ci_type='bootstrap'`)**:  
    Genera pseudomuestras mediante bloques solapados de longitud $\lceil T^{1/3} \rceil$ para capturar no paramétricamente la autocorrelación y la heterocedasticidad entre horizontes (`n_boot` replicaciones, reproducible con `seed`).
+
+<a id="14-cuanto-cubren-las-bandas"></a>
+
+### 1.4 Cuánto cubren las bandas
+
+Ambos esquemas mantienen $\lambda$ fijo en el valor seleccionado y tratan la estimación penalizada como insesgada. En muestras de tamaño habitual no se cumple ninguna de las dos cosas, y las bandas son demasiado estrechas. Medimos las bandas analíticas en 600 simulaciones por diseño de un VAR(2) bivariado con choque observado y los ajustes por defecto. Proporción de muestras en que la banda contiene la respuesta verdadera:
+
+| Nivel nominal | Raíz mayor | $T$ | $h=0$ | $h=1$ | $h=4$ | $h=8$ | $h=12$ | $h=20$ |
+|---|---|---|---|---|---|---|---|---|
+| 90% | 0.80 | 200 | 0.81 | 0.76 | 0.80 | 0.75 | 0.76 | 0.75 |
+| 90% | 0.80 | 400 | 0.84 | 0.75 | 0.85 | 0.80 | 0.81 | 0.80 |
+| 90% | 0.98 | 200 | 0.80 | 0.83 | 0.72 | 0.66 | 0.65 | 0.66 |
+| 90% | 0.98 | 400 | 0.78 | 0.90 | 0.78 | 0.75 | 0.77 | 0.77 |
+| 95% (por defecto, `alpha=0.05`) | 0.80 | 200 | 0.88 | 0.81 | 0.86 | 0.81 | 0.85 | 0.84 |
+| 95% (por defecto, `alpha=0.05`) | 0.98 | 200 | 0.91 | 0.90 | 0.79 | 0.74 | 0.71 | 0.73 |
+
+Se suman tres causas: el sesgo de suavizado, de hasta unas 0.8 desviaciones estándar cerca del impacto; la variación muestral del $\lambda$ seleccionado, que los errores estándar ignoran; y el sesgo de muestra pequeña de una estimación HAC con $H$ rezagos. Por tanto, parte de la diferencia de ancho con `lp_hac` es cobertura perdida, no precisión. Use `smooth_lp` para la forma de la respuesta. Para un intervalo, o para decidir si una respuesta es distinta de cero, use [`la_lp`](lp.md), cuyas bandas cubrieron entre 0.86 y 0.90 en todos los horizontes de los dos primeros diseños. Tenga en cuenta además que `smooth_lp` presenta por defecto bandas al 95%, mientras que las demás funciones de proyecciones locales las presentan al 90%.
 
 ---
 
@@ -131,7 +148,7 @@ res_ols = smooth_lp(df=df, y="y", x="choque", horizons=20, n_knots=17, lam=0.0)
 # Proyección local suavizada guiada por BIC
 res_opt = smooth_lp(df=df, y="y", x="choque", horizons=20, lam="auto", selection="bic")
 
-# La regularización óptima produce bandas significativamente más estrechas y estables
+# El suavizado reduce los errores estándar, que no incluyen su sesgo
 print("Error estándar medio (MCO):", np.mean(res_ols.se))
 print("Error estándar medio (Suave):", np.mean(res_opt.se))
 print("Lambda por BIC             :", res_opt.optimal_lambda, "en la malla", res_opt.lambda_grid[[0, -1]])

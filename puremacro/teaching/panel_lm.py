@@ -7,13 +7,16 @@ import numpy as np
 import pandas as pd
 from linearmodels.panel import PanelOLS
 
+from ..lp._panel_helpers import fill_panel_gaps
+
 
 def _prepare(df_wide: pd.DataFrame, y: str, x: str, n_lags: int,
              controls: Sequence[str]) -> pd.DataFrame:
     # Build a sorted (entity, time) DataFrame with lags pre-computed.
     df = df_wide.copy()
     df.index = df.index.set_names(["entity", "time"])
-    df = df.sort_index()
+    # Lags and horizons are in periods: absent interior rows become NaN rows.
+    df = fill_panel_gaps(df.sort_index(), func="panel_lp", strict=False)
     for l in range(1, n_lags + 1):
         for c in [x, y] + list(controls):
             df[f"{c}_L{l}"] = df.groupby(level="entity")[c].shift(l)

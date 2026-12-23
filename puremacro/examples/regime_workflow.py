@@ -38,8 +38,11 @@ def _simulate(T: int = 400, T_break: int = 200, seed: int = 0):
 def run_demo() -> dict:
     df, T_break = _simulate()
 
-    # Step 1: detect breaks in the relationship y_t ~ x_t (with intercept).
-    X = np.column_stack([np.ones(len(df)), df["x"].values])
+    # Step 1: detect breaks in the relationship y_t ~ x_t (with intercept). The
+    # sequential test assumes uncorrelated errors, so the lag of y is a regressor
+    # (the simulated series starts at zero).
+    y_lag = np.concatenate([[0.0], df["y"].values[:-1]])
+    X = np.column_stack([np.ones(len(df)), df["x"].values, y_lag])
     bp = bai_perron_regression(df["y"].values, X, max_breaks=3)
     selected = bp["selected_m"]
     breaks = bp["breaks"][selected]

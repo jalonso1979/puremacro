@@ -7,6 +7,7 @@ convention for two-way panel LP in macro applications.
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Iterable, Sequence
 
 import numpy as np
@@ -14,10 +15,15 @@ import pandas as pd
 from scipy.stats import norm
 
 from ._panel_helpers import (
+    SeFn,
+    SmallSampleFn,
     _focal_cluster_se,
-    make_conley_se_fn,
-    _focal_dk_se,
     as_panel_index,
+    cluster_small_sample,
+    fill_panel_gaps_long,
+    kernel_small_sample,
+    make_conley_se_fn,
+    make_dk_se_fn,
     panel_lp_horizon_loop,
 )
 from ._common import (
@@ -50,6 +56,8 @@ def panel_lp(
     time_lags: int | None = None,
     kernel: str = "bartlett",
     metric: str = "haversine",
+    small_sample_correction: bool = True,
+    allow_index_gaps: bool = False,
 ) -> pd.DataFrame:
     """Estimate β_h from
         y^{(c)}_{t+h} - y^{(c)}_{t-1} = μ_c + τ_t + β_h x^{(c)}_t + … + ε
@@ -86,25 +94,57 @@ def panel_lp(
     cutoff_km : float, optional
         Distance beyond which entities are treated as spatially independent
         (kilometres for ``metric='haversine'``). Required with ``'conley'``.
-    time_lags, kernel, metric
-        Conley options: time bandwidth, spatial kernel (``'bartlett'`` or
-        ``'uniform'``), distance metric.
+    time_lags : int, optional
+        Bartlett bandwidth in time for ``'driscoll-kraay'`` and ``'conley'``;
+        ``None`` uses ``max(1, floor(4 (T/100)^(2/9)))``.
+    kernel, metric
+        Conley options: spatial kernel (``'bartlett'`` or ``'uniform'``),
+        distance metric.
+    small_sample_correction : bool, default True
+        Multiply the variance by the usual finite-sample factor and use t
+        critical values. With clustered errors the factor is
+        ``G/(G-1) * (N-1)/(N-K)``, where ``G`` is the number of entities and ``K``
+        counts the slopes, the constant and the period effects but not the
+        entity effects (nested in the clusters), with ``G-1`` degrees of freedom:
+        the convention of Stata's ``xtreg, fe vce(cluster)``, ``reghdfe`` and R's
+        ``fixest``. With Driscoll-Kraay and Conley errors it is ``N/(N-K)``, where
+        ``K`` also counts the entity effects (as in ``linearmodels``), with
+        ``T-1`` degrees of freedom. ``False`` returns the uncorrected variance
+        with normal critical values, as in version 7.1.1 and earlier. With few
+        entities the corrected bands can still cover less than their nominal
+        level.
+    allow_index_gaps : bool, default False
+        Lags and horizons are measured in periods. A period that a unit misses,
+        whether its row is absent or NaN, removes the observations that need it;
+        a period that no unit observes raises ``ValueError``. ``True`` counts rows
+        instead, which bridges absent periods (version 7.1.1 and earlier).
 
     Returns LPResult (subclass of DataFrame) with columns ``[h, beta, se, t, lo, hi]``.
     """
     horizons, n_lags, alpha = resolve_lp_kwargs(
         horizons, n_lags, alpha, lags=lags, horizon=horizon, ci=ci, name="panel_lp", strict_aliases=True)
     cov = cov_type.lower().replace("_", "-")
+    se_fn: SeFn
+    small_sample: SmallSampleFn = kernel_small_sample
     if cov in ("cluster", "clustered", "entity"):
+        if time_lags is not None:
+            warnings.warn(
+                "panel_lp: time_lags is ignored with cov_type='cluster' (entity-clustered "
+                "errors have no bandwidth); use cov_type='driscoll-kraay' or 'conley'.",
+                UserWarning, stacklevel=2)
         se_fn = _focal_cluster_se
+        small_sample = cluster_small_sample
+        cov = "cluster"
     elif cov in ("driscoll-kraay", "dk", "driscollkraay"):
-        se_fn = _focal_dk_se
+        se_fn = make_dk_se_fn(time_lags)
+        cov = "driscoll-kraay"
     elif cov in ("conley", "spatial", "spatial-hac"):
         if coords is None or cutoff_km is None:
             raise ValueError(
                 "panel_lp: cov_type='conley' needs coords= (one [lat, lon] per entity) and cutoff_km=")
         se_fn = make_conley_se_fn(
             coords, cutoff_km=float(cutoff_km), time_lags=time_lags, kernel=kernel, metric=metric)
+        cov = "conley"
     else:
         raise ValueError(
             f"panel_lp: cov_type must be 'cluster', 'driscoll-kraay' or 'conley'; got {cov_type!r}")
@@ -122,6 +162,10 @@ def panel_lp(
         entity_level=entity_level,
         time_level=time_level,
         se_fn=se_fn,
+        small_sample=small_sample if small_sample_correction else None,
+        allow_index_gaps=allow_index_gaps,
+        cov_type=cov,
+        bandwidth=time_lags,
     )
 
 
@@ -139,6 +183,8 @@ def lp_panel_regime_interaction(
     time_level: str = "date",
     regimes: list | None = None,
     time_effects: bool = True,
+    bandwidth: int | None = None,
+    allow_index_gaps: bool = False,
 ) -> pd.DataFrame:
     """Estimate a panel LP with regime x shock interaction terms.
 
@@ -189,6 +235,12 @@ def lp_panel_regime_interaction(
         ['BASE', 'GR', 'POST', 'COVID', 'POST_COVID'].
     time_effects : bool
         Whether to include time fixed effects (default True).
+    bandwidth : int, optional
+        Bartlett bandwidth of the Driscoll-Kraay errors; ``None`` uses
+        ``floor(0.75 * T^(1/3))``.
+    allow_index_gaps : bool
+        Lags and horizons are measured in periods; ``True`` counts rows instead,
+        as in version 7.1.1 and earlier. See :func:`panel_lp`.
 
     Returns
     -------
@@ -200,8 +252,12 @@ def lp_panel_regime_interaction(
         ``se``            : float — Driscoll-Kraay standard error
         ``lo``            : float — lower confidence bound (1-alpha CI)
         ``hi``            : float — upper confidence bound (1-alpha CI)
-        ``wald_pval``     : float — p-value for Wald equality test across
-                            regimes (NaN if fewer than 2 regimes in sample)
+        ``wald_pval``     : float — p-value of the Wald test that the
+                            response is the same in every regime (chi-squared
+                            with one degree of freedom less than the number of
+                            regimes, Driscoll-Kraay covariance; the same value on
+                            every row of a horizon; NaN if fewer than 2 regimes
+                            are estimated at that horizon)
         ``n_obs``         : int or NaN — observations used at the regression
                             at the first horizon only; NaN at every other
                             horizon. Inspect ``h == horizons[0]`` rows to
@@ -214,17 +270,23 @@ def lp_panel_regime_interaction(
     -----
     The Driscoll-Kraay bandwidth is computed once from the full panel as
     ``floor(0.75 * T^(1/3))``, where T is the number of distinct time
-    periods. This matches the legacy ``lp_panel.lp_panel_regime_interaction``
-    behaviour exactly.
+    periods, unless ``bandwidth`` is given.
+
+    A regime without observations at some horizon gets NaN there. If the
+    regression cannot be estimated at a horizon (collinear regressors, for
+    example), that horizon is NaN and a warning states the reason.
     """
     from linearmodels import PanelOLS  # lazy: Pyodide contract
+    from linearmodels.panel.utility import AbsorbingEffectError
 
     controls = list(controls)
     horizons = list(horizons)
     z = norm.ppf(1 - alpha / 2)
 
-    data = df.copy()
-    data = data.sort_values([entity_level, time_level])
+    data = df.sort_values([entity_level, time_level])
+    data = fill_panel_gaps_long(
+        data, entity=entity_level, time=time_level,
+        func="lp_panel_regime_interaction", allow_index_gaps=allow_index_gaps)
 
     # Resolve regime list from data if not provided
     if regimes is None:
@@ -232,7 +294,7 @@ def lp_panel_regime_interaction(
 
     # Driscoll-Kraay bandwidth (computed once from full panel)
     T_total = data[time_level].nunique()
-    bw = max(1, math.floor(0.75 * T_total ** (1 / 3)))
+    bw = max(1, math.floor(0.75 * T_total ** (1 / 3))) if bandwidth is None else int(bandwidth)
 
     n_entities_total = data[entity_level].nunique()
 
@@ -284,7 +346,9 @@ def lp_panel_regime_interaction(
 
         dh = dh.set_index([entity_level, time_level])
 
-        rhs_cols = interact_cols + lag_cols + controls
+        # A regime that never occurs in this sample has an all-zero column.
+        live = [col for col in interact_cols if (dh[col] != 0).any()]
+        rhs_cols = live + lag_cols + controls
         formula_rhs = " + ".join(rhs_cols)
         fe_str = "EntityEffects + TimeEffects" if time_effects else "EntityEffects"
         formula = f"{lead_col} ~ {formula_rhs} + {fe_str}"
@@ -314,22 +378,30 @@ def lp_panel_regime_interaction(
             # Wald equality test: H0 all beta_R^h equal across regimes
             valid_cols = [col for col in interact_cols if col in fit.params.index]
             if len(valid_cols) >= 2:
+                # One row per pair of neighbouring regimes: b_i - b_{i+1} = 0.
+                pos = fit.params.index.get_indexer(valid_cols)
+                n_restr = len(valid_cols) - 1
+                restriction = np.zeros((n_restr, len(fit.params)))
+                restriction[np.arange(n_restr), pos[:-1]] = 1.0
+                restriction[np.arange(n_restr), pos[1:]] = -1.0
                 try:
-                    restrictions = ", ".join(
-                        f"{valid_cols[i]} = {valid_cols[i + 1]}"
-                        for i in range(len(valid_cols) - 1)
-                    )
-                    wald_res = fit.wald_test(restrictions)
-                    wald_pval_h = float(wald_res.pval)
-                except (ValueError, ArithmeticError, np.linalg.LinAlgError, IndexError, Exception):
-                    wald_pval_h = np.nan
+                    wald_pval_h = float(fit.wald_test(restriction).pval)
+                except np.linalg.LinAlgError as exc:
+                    warnings.warn(
+                        f"lp_panel_regime_interaction: the regime-equality test at horizon "
+                        f"{h} is NaN because its covariance is singular ({exc}).",
+                        UserWarning, stacklevel=2)
 
             n_obs_h = int(fit.nobs)
             if h == horizons[0]:
                 n_obs_h0 = n_obs_h
                 n_entities_h0 = n_entities_total
 
-        except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
+        except (ValueError, np.linalg.LinAlgError, AbsorbingEffectError) as exc:
+            warnings.warn(
+                f"lp_panel_regime_interaction: horizon {h} could not be estimated and is "
+                f"NaN: {str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__}",
+                UserWarning, stacklevel=2)
             for r in regimes:
                 betas_h[r] = np.nan
                 ses_h[r] = np.nan
@@ -350,7 +422,30 @@ def lp_panel_regime_interaction(
             })
 
     from ._results import LPResult
-    return LPResult(rows)
+
+    res = LPResult(rows)
+    res.y_name = str(y)
+    res.x_name = str(x)
+    res.method = "lp_panel_regime_interaction"
+    res.ci_level = 1.0 - alpha
+    res._set_specification({
+        "estimator": "lp_panel_regime_interaction",
+        "method": "lp_panel_regime_interaction",
+        "y_name": str(y),
+        "x_name": str(x),
+        "regime_col": str(regime_col),
+        "controls": controls,
+        "n_lags": int(n_lags),
+        "horizons": [int(h) for h in horizons],
+        "fixed_effects": ["entity", "time"] if time_effects else ["entity"],
+        "cov_type": "driscoll-kraay",
+        "cov_summary": f"Driscoll-Kraay, Bartlett({bw})",
+        "bandwidth": int(bw),
+        "alpha": float(alpha),
+        "ci_level": float(1.0 - alpha),
+        "allow_index_gaps": bool(allow_index_gaps),
+    })
+    return res
 
 
 __all__ = ["panel_lp", "lp_panel_regime_interaction"]

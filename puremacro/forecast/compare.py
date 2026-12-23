@@ -5,11 +5,17 @@ GW tests conditional predictive ability — i.e., whether the loss
 differential is forecastable from a vector of conditioning variables.
 
 Small-sample correction (Harvey-Leybourne-Newbold 1997) applied to DM.
+
+For ``h``-step forecasts both tests estimate the long-run variance with equal
+weights on the first ``h-1`` autocovariances, as the papers do; see
+:mod:`puremacro.forecast._lrv` for the fallback when that is not positive.
 """
 from __future__ import annotations
 
 import numpy as np
 from scipy.stats import chi2, norm, t as t_dist
+
+from ._lrv import forecast_long_run_variance
 
 
 def _loss_diff(e1: np.ndarray, e2: np.ndarray, loss: str, power: float) -> np.ndarray:
@@ -26,30 +32,31 @@ def _loss_diff(e1: np.ndarray, e2: np.ndarray, loss: str, power: float) -> np.nd
 
 
 def diebold_mariano(e1, e2, h: int = 1, loss: str = "mse", power: float = 2.0,
-                    small_sample: bool = True) -> dict:
+                    small_sample: bool = True,
+                    kernel: str = "rectangular") -> dict:
     """Diebold-Mariano (1995) test of H_0: E[L(e1) - L(e2)] = 0.
 
-    Long-run variance via Newey-West with bandwidth h-1 (the natural
-    choice when forecasts are h-step-ahead).
+    The variance of the mean loss differential is
+    ``(g0 + 2 (g1 + ... + g_{h-1})) / T``: the autocovariances of an ``h``-step
+    differential get equal weights up to ``h-1`` (Diebold and Mariano 1995; the
+    default of R's ``forecast::dm.test``). If the estimate is not positive the
+    function warns and uses Bartlett weights. ``kernel="bartlett"`` uses them from
+    the start, as version 7.1.1 and earlier did; they understate the variance when
+    ``h > 1`` and reject too often. ``kernel`` in the result names the one used.
 
     With small_sample=True, applies the Harvey-Leybourne-Newbold (1997)
-    correction: t* = sqrt((T + 1 - 2h + h(h-1)/T) / T) * t.
+    correction: t* = sqrt((T + 1 - 2h + h(h-1)/T) / T) * t, compared with a t
+    distribution with T-1 degrees of freedom.
     """
     d = _loss_diff(e1, e2, loss, power)
     T = len(d)
     d_bar = float(np.mean(d))
-    # Long-run variance via Bartlett-NW
-    g0 = float(np.sum((d - d_bar) ** 2) / T)
-    s2 = g0
     L = max(0, h - 1)
-    for ell in range(1, L + 1):
-        if ell >= T:
-            break
-        cov = float(np.sum((d[ell:] - d_bar) * (d[:-ell] - d_bar)) / T)
-        s2 += 2.0 * (1.0 - ell / (L + 1.0)) * cov
+    S, used = forecast_long_run_variance((d - d_bar)[:, None], h, kernel, "diebold_mariano")
+    s2 = float(S[0, 0])
     if s2 <= 0:
         return {"stat": np.nan, "p_value": np.nan,
-                "n_obs": int(T), "lag_used": int(L)}
+                "n_obs": int(T), "lag_used": int(L), "kernel": used}
     stat = d_bar / np.sqrt(s2 / T)
     if small_sample and T > 0:
         correction = np.sqrt((T + 1 - 2 * h + h * (h - 1) / T) / T)
@@ -63,11 +70,13 @@ def diebold_mariano(e1, e2, h: int = 1, loss: str = "mse", power: float = 2.0,
         "p_value": float(p_value),
         "n_obs": int(T),
         "lag_used": int(L),
+        "kernel": used,
     }
 
 
 def giacomini_white(e1, e2, h: int = 1, conditioning_vars=None,
-                    loss: str = "mse", power: float = 2.0) -> dict:
+                    loss: str = "mse", power: float = 2.0,
+                    kernel: str = "rectangular") -> dict:
     """Giacomini-White (2006) conditional predictive ability test.
 
     H_0: E[L_diff_t * h_t] = 0 for instrument vector h_t. Test stat is
@@ -77,6 +86,12 @@ def giacomini_white(e1, e2, h: int = 1, conditioning_vars=None,
     If `conditioning_vars` is None or has 0 columns, falls back to a
     constant — effectively the unconditional DM-style test using a
     chi-square(1) reference distribution.
+
+    For ``h > 1`` the covariance of the moments sums ``h-1`` autocovariances. The
+    weights must tend to one for the test to have the right size (Giacomini and
+    White 2006, multistep tests), so they are equal; if the matrix is not positive
+    definite the function warns and uses Bartlett weights. ``kernel="bartlett"``
+    reproduces version 7.1.1 and earlier.
     """
     d = _loss_diff(e1, e2, loss, power)
     T = len(d)
@@ -93,18 +108,11 @@ def giacomini_white(e1, e2, h: int = 1, conditioning_vars=None,
     # Sample moment Z_T = mean(H * d)
     moments = H * d[:, None]
     Z = moments.mean(axis=0)
-    # Long-run variance of moments via Bartlett-NW with lags h-1
-    L = max(0, h - 1)
-    Sigma = (moments.T @ moments) / T
-    for ell in range(1, L + 1):
-        if ell >= T:
-            break
-        Gamma = (moments[ell:].T @ moments[:-ell]) / T
-        Sigma = Sigma + (1.0 - ell / (L + 1.0)) * (Gamma + Gamma.T)
+    Sigma, used = forecast_long_run_variance(moments, h, kernel, "giacomini_white")
     try:
         Sigma_inv = np.linalg.inv(Sigma)
     except np.linalg.LinAlgError:
-        return {"stat": np.nan, "p_value": np.nan, "df": Sigma.shape[0]}
+        return {"stat": np.nan, "p_value": np.nan, "df": Sigma.shape[0], "kernel": used}
     stat = T * (Z @ Sigma_inv @ Z)
     df = Sigma.shape[0]
     p_value = chi2.sf(stat, df=df)
@@ -112,6 +120,7 @@ def giacomini_white(e1, e2, h: int = 1, conditioning_vars=None,
         "stat": float(stat),
         "p_value": float(p_value),
         "df": int(df),
+        "kernel": used,
     }
 
 

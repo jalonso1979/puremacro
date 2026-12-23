@@ -33,11 +33,10 @@ n_t^{treated}).
 Simplifications vs the paper, stated up front: absorbing treatment
 only (a diagnostic error is raised otherwise — the non-absorbing
 variant in DGJT §2.6 additionally requires controls to be stable over
-a look-back window); z-based confidence intervals; per-horizon
-pre-trend t statistics rather than a joint Wald test; controls enter
-linearly with no regression-adjustment refinement; and leads/lags are
-positional within each unit's sorted rows (regular time spacing is
-assumed, the house convention shared with ``panel_lp``).
+a look-back window); per-horizon pre-trend t statistics rather than a
+joint Wald test; and controls enter linearly with no
+regression-adjustment refinement. Leads and lags are in periods, as in
+``panel_lp``: a period that a unit misses is never skipped over.
 
 References
 ----------
@@ -49,15 +48,18 @@ Callaway, B. and Sant'Anna, P.H.C. (2021). Difference-in-differences
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
+from scipy.stats import t as student_t
 
 from .._linalg import inv_xtx
 from ._common import resolve_lp_kwargs
+from ._panel_helpers import cluster_small_sample, fill_panel_gaps_long
 
 _ALLOWED_WEIGHTS = ("equal", "vw")
 
@@ -230,6 +232,8 @@ def lp_did(
     lags: int = 0,
     horizon: int | None = None,
     ci: float | None = None,
+    allow_index_gaps: bool = False,
+    small_sample_correction: bool = True,
 ) -> LPDiDResult:
     """LP-DiD event-study estimates per Dube-Girardi-Jordà-Taylor (2023).
 
@@ -270,7 +274,7 @@ def lp_did(
         ``'unit'`` clusters standard errors by the ``unit`` column;
         any other value must name a column of ``panel`` to cluster on.
     alpha : float, default 0.10
-        Two-sided level; CI half-width uses the normal critical value.
+        Two-sided level of the bands.
     lags : int, default 0
         Number of pre-determined lagged outcome changes
         ``Δy_{i,t-k} = y_{i,t-k} - y_{i,t-k-1}``, ``k = 1..lags``, added to
@@ -280,6 +284,17 @@ def lp_did(
         2.0 alias: ``horizon=H`` sets ``horizons = range(0, H + 1)``.
     ci : float, optional
         2.0 alias: coverage of the bands, ``alpha = 1 - ci``.
+    allow_index_gaps : bool, default False
+        Lags and horizons are measured in periods; ``True`` counts rows instead,
+        as in version 7.1.1 and earlier. See :func:`puremacro.lp.panel_lp`.
+    small_sample_correction : bool, default True
+        Multiply the clustered variance by ``G/(G-1) * (N-1)/(N-K)`` and use t
+        critical values with ``G-1`` degrees of freedom, where ``G`` is the number
+        of clusters and ``K`` counts the slopes and the period effects: the
+        convention of Stata's ``reghdfe`` with absorbed periods. ``False`` returns
+        the uncorrected variance with normal critical values, as in version 7.1.1
+        and earlier. With few treated units the bands still cover less than their
+        nominal level.
 
     Returns
     -------
@@ -353,6 +368,24 @@ def lp_did(
             f"found values {sorted(tvals - {0.0, 1.0})[:5]}")
 
     df = df.sort_values([unit, time], kind="mergesort").reset_index(drop=True)
+    D = df[treat].astype(float)
+    D_prev = df.groupby(unit, sort=False)[treat].shift(1).astype(float)
+    reversal = (D_prev == 1.0) & (D == 0.0)
+    if reversal.any():
+        bad = df.loc[reversal, unit].unique()[:5].tolist()
+        raise ValueError(
+            f"lp_did: non-absorbing treatment (1->0 switch) detected for "
+            f"unit(s) {bad}; this implementation supports absorbing treatment "
+            "only. The DGJT (2023, §2.6) non-absorbing variant requires "
+            "clean-control windows around each switch and is not implemented.")
+
+    # Differences and leads are in periods: absent interior rows become NaN rows,
+    # which never enter the regressions themselves.
+    n_switch_rows = int(((D == 1.0) & (D_prev == 0.0)).sum())
+    df["__observed__"] = 1.0
+    df = fill_panel_gaps_long(
+        df, entity=unit, time=time, func="lp_did", allow_index_gaps=allow_index_gaps)
+    observed = df["__observed__"].notna().to_numpy()
     g = df.groupby(unit, sort=False)
 
     # Lagged outcome changes Δy_{i,t-k} as pre-determined controls.
@@ -363,16 +396,14 @@ def lp_did(
 
     D = df[treat].astype(float)
     D_prev = g[treat].shift(1).astype(float)
-    reversal = (D_prev == 1.0) & (D == 0.0)
-    if reversal.any():
-        bad = df.loc[reversal, unit].unique()[:5].tolist()
-        raise ValueError(
-            f"lp_did: non-absorbing treatment (1->0 switch) detected for "
-            f"unit(s) {bad}; this implementation supports absorbing treatment "
-            "only. The DGJT (2023, §2.6) non-absorbing variant requires "
-            "clean-control windows around each switch and is not implemented.")
-
     newly = ((D == 1.0) & (D_prev == 0.0)).to_numpy()
+    n_undated = n_switch_rows - int(newly.sum())
+    if n_undated:
+        warnings.warn(
+            f"lp_did: {n_undated} unit(s) are first seen treated right after a missing "
+            "period, so their treatment date is unknown; they are not used as events. "
+            "Add the missing periods with the treatment status to keep them.",
+            UserWarning, stacklevel=2)
     y_base = g[y].shift(1)
     cluster_ids = (df[unit] if cluster == "unit" else df[cluster]).to_numpy()
     time_arr = df[time].to_numpy()
@@ -391,6 +422,7 @@ def lp_did(
 
     rows: list[dict] = []
     gw_rows: list[dict] = []
+    dof_by_h: dict[int, float] = {}
 
     for h in all_h:
         dy = (g[y].shift(-h) - y_base).to_numpy()
@@ -404,7 +436,7 @@ def lp_did(
             # including already-treated units (the forbidden comparisons).
             is_ctrl = (~newly) & d_ref.notna().to_numpy()
 
-        mask = (newly | is_ctrl) & np.isfinite(dy)
+        mask = observed & (newly | is_ctrl) & np.isfinite(dy)
         for c in ctl:
             mask &= df[c].notna().to_numpy()
 
@@ -469,7 +501,7 @@ def lp_did(
         beta_vec = XtX_inv @ (Xw.T @ yw)
         resid = yw - Xw @ beta_vec
 
-        # Cluster-robust sandwich (same convention as two_way_fe_within).
+        # Cluster-robust sandwich.
         scores = Xw * resid[:, None]
         ccodes, cuniq = pd.factorize(cl_s)
         agg = np.zeros((cuniq.size, Xw.shape[1]))
@@ -480,10 +512,16 @@ def lp_did(
 
         n_tr = int(x_raw.sum())
         n_ob = int(x_raw.shape[0])
+        crit = z_crit
+        if small_sample_correction:
+            factor, dof = cluster_small_sample(n_ob, Xw.shape[1], int(cuniq.size), len(tuniq))
+            se_h *= float(np.sqrt(factor))
+            crit = float(student_t.ppf(1 - alpha / 2, dof)) if np.isfinite(dof) else np.nan
+            dof_by_h[h] = dof
         rows.append({
             "h": h, "beta": b_h, "se": se_h,
             "t": b_h / se_h if se_h > 0 else np.nan,
-            "lo": b_h - z_crit * se_h, "hi": b_h + z_crit * se_h,
+            "lo": b_h - crit * se_h, "hi": b_h + crit * se_h,
             "n_treated": n_tr, "n_clean": n_ob - n_tr, "n_obs": n_ob,
             "n_periods": int(ident.sum()),
         })
@@ -520,8 +558,11 @@ def lp_did(
         "horizons": list(all_h),
         "cov_type": f"cluster({cluster})",
         "ci_level": float(1.0 - alpha),
-        "cov_summary": f"cluster({cluster})",
+        "cov_summary": f"cluster({cluster})"
+        + (", small-sample factor and t" if small_sample_correction else ""),
+        "small_sample_correction": bool(small_sample_correction),
         "n_obs_by_horizon": n_obs_by_h,
+        "t_dof_by_horizon": dof_by_h,
         "weights": str(weights),
         "pre_window": int(pre_window),
         "clean_controls": bool(clean_controls),

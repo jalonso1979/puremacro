@@ -4,9 +4,9 @@
 
 `puremacro.lp.smooth_lp` implements the penalized B-spline Local Projection methodology developed by **Barnichon and Brownlees (2019, *The Review of Economics and Statistics*)**.
 
-Standard Local Projections (**Jordà 2005**) estimate impulse response functions (IRFs) via separate Ordinary Least Squares (OLS) regressions for each horizon $h = 0, \dots, H$. While Jordà's estimator is robust to dynamic misspecification, estimating independent horizon-by-horizon regressions ignores the intrinsic smoothness of macroeconomic propagation mechanisms, frequently producing noisy, jagged IRF trajectories and excessively wide confidence bands at longer horizons.
+Standard Local Projections (**Jordà 2005**) estimate impulse response functions (IRFs) via separate Ordinary Least Squares (OLS) regressions for each horizon $h = 0, \dots, H$. While Jordà's estimator is robust to dynamic misspecification, estimating independent horizon-by-horizon regressions ignores the intrinsic smoothness of macroeconomic propagation mechanisms, frequently producing noisy, jagged IRF trajectories and wide confidence bands at longer horizons.
 
-Smooth Local Projections overcome these inefficiencies by **jointly estimating impulse responses across all horizons** using a continuous B-spline basis regularized by a roughness difference penalty, achieving substantial variance reduction while remaining asymptotically unbiased.
+Smooth Local Projections overcome these inefficiencies by **jointly estimating impulse responses across all horizons** using a continuous B-spline basis regularized by a roughness difference penalty, which reduces the sampling variance substantially at the cost of some bias towards a smooth curve. The confidence bands do not account for that bias: see [how much the bands cover](#14-how-much-the-bands-cover).
 
 ---
 
@@ -62,6 +62,21 @@ Two robust inference schemes are provided:
    $$\widehat{\text{Var}}(\hat{\beta}) = B \left( X' X + \lambda P \right)^{-1} X' \hat{\Sigma}_{HAC} X \left( X' X + \lambda P \right)^{-1} B'$$
 2. **Moving Block Bootstrap (`ci_type='bootstrap'`)**:  
    Resamples overlapping temporal blocks of length $\lceil T^{1/3} \rceil$ to preserve serial dependence and heteroskedasticity non-parametrically across horizons (`n_boot` replications, reproducible with `seed`).
+
+### 1.4 How Much the Bands Cover
+
+Both schemes hold $\lambda$ fixed at the selected value and treat the penalized estimate as unbiased. In samples of the usual size neither is true, and the bands are too narrow. We measured the analytic bands in 600 simulations per design of a bivariate VAR(2) with an observed shock and the default settings. Share of samples in which the band contains the true response:
+
+| Nominal level | Largest root | $T$ | $h=0$ | $h=1$ | $h=4$ | $h=8$ | $h=12$ | $h=20$ |
+|---|---|---|---|---|---|---|---|---|
+| 90% | 0.80 | 200 | 0.81 | 0.76 | 0.80 | 0.75 | 0.76 | 0.75 |
+| 90% | 0.80 | 400 | 0.84 | 0.75 | 0.85 | 0.80 | 0.81 | 0.80 |
+| 90% | 0.98 | 200 | 0.80 | 0.83 | 0.72 | 0.66 | 0.65 | 0.66 |
+| 90% | 0.98 | 400 | 0.78 | 0.90 | 0.78 | 0.75 | 0.77 | 0.77 |
+| 95% (the default `alpha=0.05`) | 0.80 | 200 | 0.88 | 0.81 | 0.86 | 0.81 | 0.85 | 0.84 |
+| 95% (the default `alpha=0.05`) | 0.98 | 200 | 0.91 | 0.90 | 0.79 | 0.74 | 0.71 | 0.73 |
+
+Three things add up: smoothing bias, up to about 0.8 standard deviations around the impact; the sampling variation of the selected $\lambda$, which the standard errors ignore; and the small-sample bias of a HAC estimate with $H$ lags. So part of the difference in width with `lp_hac` is missing coverage, not precision. Use `smooth_lp` for the shape of the response. For an interval, or to say whether a response differs from zero, use [`la_lp`](lp.md), whose bands covered 0.86-0.90 at every horizon in the first two designs. Note also that `smooth_lp` reports 95% bands by default, while the other local projection functions report 90%.
 
 ---
 
@@ -131,7 +146,7 @@ res_ols = smooth_lp(df=df, y="y", x="shock", horizons=20, n_knots=17, lam=0.0)
 # Data-driven smooth LP
 res_opt = smooth_lp(df=df, y="y", x="shock", horizons=20, lam="auto", selection="bic")
 
-# Comparison: optimal smoothing yields tighter, non-oscillating bands
+# Comparison: smoothing lowers the standard errors, which do not include its bias
 print("OLS average SE   :", np.mean(res_ols.se))
 print("Smooth average SE:", np.mean(res_opt.se))
 print("BIC lambda       :", res_opt.optimal_lambda, "on the grid", res_opt.lambda_grid[[0, -1]])
@@ -204,7 +219,7 @@ smooth_lp(
 - `penalty_order`: Difference order of the roughness penalty matrix $P = D_d' D_d$ (default `2`).
 - `lam`: Regularization parameter $\lambda$ of the stacked objective. `'auto'` (case-insensitive) or `None` for data-driven selection, or a non-negative float; negative, NaN or other strings raise `ValueError`.
 - `selection`: Criterion for $\lambda$ optimization: `'aic'`, `'bic'`, `'gcv'`, or `'cv'` (validated even when `lam` is fixed).
-- `alpha`: Significance level for confidence intervals (default `0.05` for 95% coverage).
+- `alpha`: Significance level for confidence intervals (default `0.05`, i.e. nominal 95% bands; the other `puremacro.lp` functions default to 90%).
 - `ci_type`: Inference method: `'analytic'` (sandwich HAC) or `'bootstrap'` (moving block bootstrap); anything else raises `ValueError`.
 - `n_boot`: Number of bootstrap replications when `ci_type='bootstrap'`.
 - `seed`: Random number generator seed for bootstrap reproducibility.

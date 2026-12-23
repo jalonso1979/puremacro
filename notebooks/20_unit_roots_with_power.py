@@ -170,8 +170,8 @@ def _rejection_rates(phi, T=200, n_rep=300, seed0=0):
         for t in range(1, T):
             u[t] = phi * u[t - 1] + rng.standard_normal()
         y = 0.05 * np.arange(T) + u
-        adf_r += adf_test(y, regression="ct")["p_value"] < 0.05
-        dfg_r += dfgls_test(y, regression="ct")["p_value"] < 0.05
+        adf_r += adf_test(y, regression="ct")["decision"] == "reject"
+        dfg_r += dfgls_test(y, regression="ct")["decision"] == "reject"
     return adf_r / n_rep, dfg_r / n_rep
 
 PHIS = [0.80, 0.85, 0.90, 0.93, 0.95, 0.97]

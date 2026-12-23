@@ -41,7 +41,7 @@ from puremacro.lp._common import (
     check_regular_index,
     validate_lp_columns_finite,
 )
-from puremacro.lp._panel_helpers import two_way_fe_within
+from puremacro.lp._panel_helpers import fill_panel_gaps, two_way_fe_within
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 _DEFAULT_HORIZONS_16: Iterable[int] = _DefaultHorizons(16)
@@ -551,7 +551,8 @@ def estimate_distributional_lp(
         validate_lp_columns_finite(
             df_work, [shock, *bins_tuple, *ctl_list], "estimate_distributional_lp"
         )
-        df_work = df_work.sort_index()
+        # Lags and horizons are in periods: absent interior rows become NaN rows.
+        df_work = fill_panel_gaps(df_work.sort_index(), func="estimate_distributional_lp", strict=False)
 
         grouped = df_work.groupby(level=0)
         # Create lag columns

@@ -30,7 +30,8 @@ sum of squares grows with the sample size, the automatic grid is
 
 Provides automated data-driven smoothing parameter selection (AIC, BIC, GCV,
 K-fold CV), analytical sandwich HAC standard errors, and moving block bootstrap
-inference.
+inference. Both kinds of bands hold λ fixed and ignore the smoothing bias, so they
+are too narrow in samples of the usual size; :func:`smooth_lp` reports by how much.
 
 Reference:
     Barnichon, R., & Brownlees, C. (2019). Impulse Response Estimation by Smooth
@@ -870,7 +871,13 @@ def smooth_lp(
         Criterion for data-driven λ selection: 'aic', 'bic', 'gcv', or 'cv'
         (K-fold block cross-validation, K = min(5, T // 10)).
     alpha : float, default 0.05
-        Significance level for confidence bands (default 0.05 for 95% coverage).
+        Significance level for confidence bands (default 0.05, nominal 95%; the
+        other local projection functions default to 90%). Neither ``ci_type``
+        includes the smoothing bias or the variation of the selected λ. In
+        simulations of a bivariate VAR(2) with 200 observations the nominal 90%
+        analytic bands covered the true response 75-81% of the time with a largest
+        root of 0.80 and 65-83% with 0.98. Use :func:`puremacro.lp.la_lp` for
+        intervals.
     ci_type : str, default "analytic"
         Confidence interval method: 'analytic' (sandwich HAC) or 'bootstrap'
         (moving block bootstrap).

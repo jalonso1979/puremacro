@@ -6,6 +6,8 @@ from typing import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
+from ..lp._panel_helpers import fill_unit_gaps, period_numbers
+
 
 def compute_state_iv_coefs(
     panel: pd.DataFrame,
@@ -18,13 +20,18 @@ def compute_state_iv_coefs(
 ) -> pd.DataFrame:
     """Per-state IV: y_{s,t+h} - y_{s,t-1} on endog_{s,t}, instruments listed.
 
+    ``h`` and the lag are measured in periods: a period that a state misses only
+    removes the observations that need it.
+
     Returns DataFrame with columns: state, beta, se, n, first_stage_f.
     """
     from linearmodels.iv import IV2SLS
     results = []
     panel = panel.copy().sort_index()
     for st, sub in panel.groupby(level="state"):
-        sub = sub.reset_index(level="state", drop=True).sort_index()
+        sub = sub.reset_index(level="state", drop=True)
+        # One row per period, so that the shifts below are in periods.
+        sub = fill_unit_gaps(sub, period_numbers(sub.index), func="compute_state_iv_coefs")
         y_future = sub[outcome].shift(-horizon)
         y_past = sub[outcome].shift(1)
         sub = sub.assign(yh=y_future - y_past, const=1.0)

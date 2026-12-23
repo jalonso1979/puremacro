@@ -227,9 +227,9 @@ assert res.estimates.set_index("h").loc[6, "n_clean"] < \
 # %% [markdown]
 # **Read the output.** The estimated path climbs from +0.620 at impact to +1.754
 # at $h=6$, tracking the planted cohort-average profile to within 0.181
-# everywhere. The largest miss, at $h = 5$, is 2.22 standard errors: pointwise
+# everywhere. The largest miss, at $h = 5$, is 2.20 standard errors: pointwise
 # 90% bands are expected to miss a horizon now and then. The three genuine leads
-# hover around zero (max |t| = 1.87) — the same panel on which the saturated TWFE
+# hover around zero (max |t| = 1.84) — the same panel on which the saturated TWFE
 # event study just failed. Watch
 # the bookkeeping columns: `n_clean` drops from 110 to 80 at $h = 6$, because a
 # clean control must stay untreated through $t+h$, and the later-treated cohort
@@ -377,7 +377,7 @@ ax.legend(loc="upper left", fontsize=8)
 
 # %% [markdown]
 # **Read the output.** On the violated panel the leads fan out downward —
-# $\beta_{-4} \approx -0.43$ with $t \approx -3.6$, close to the mechanical
+# $\beta_{-4} \approx -0.43$ with $t \approx -3.5$, close to the mechanical
 # prediction $-0.18 \times 3 = -0.54$ (each extra lead accumulates one more
 # period of differential drift; the sign is negative because the treated group's
 # *base period* $t-1$ is higher, not lower, than its past). The clean panel's

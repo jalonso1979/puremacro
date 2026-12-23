@@ -30,7 +30,8 @@ fail-closed monitoring dossier and bilingual (`en` / `es`) artifact bundle.
    diagnostics, and a bounded `puremacro.lp.sensitivity.lp_sensitivity_grid`
    transmission check (`panel_lp` / `panel_lp_dk` for panels, or `lp_hac` /
    `la_lp` for single-country series) with explicit short-sample and
-   instability notices.
+   instability notices. A month or quarter that no country reports counts as a
+   missing period: lags and horizons do not jump over it.
 4. **Bilingual UTF-8 Bundle Export**: `report.write_bundle(output_dir)` writes
    six self-contained UTF-8 files (`monitor.md`, `monitor.html`,
    `monitor.json`, `freshness.csv`, `latest_indicators.csv`, and

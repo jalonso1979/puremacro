@@ -177,7 +177,8 @@ def model_confidence_set(
     Parameters
     ----------
     losses : (T, M) ndarray, optional
-        Per-period losses for M models. If omitted, built from ``forecasts``
+        Per-period losses for M models, without missing values (a NaN or an
+        infinite loss raises ``ValueError``). If omitted, built from ``forecasts``
         (T, M) and ``realized`` (T,) with :func:`losses_from_forecasts`.
     forecasts, realized, loss, power
         Alternative input path (see ``losses_from_forecasts``). Ignored when
@@ -224,6 +225,15 @@ def model_confidence_set(
     T, M = L.shape
     if M < 2:
         raise ValueError("need at least 2 models to form a confidence set")
+    bad = ~np.isfinite(L)
+    if bad.any():
+        raise ValueError(
+            f"model_confidence_set: {int(bad.sum())} loss(es) are missing or infinite, in "
+            f"{int(bad.any(axis=1).sum())} of {T} periods and in model(s) "
+            f"{np.flatnonzero(bad.any(axis=0)).tolist()}. Drop those periods for every "
+            "model, losses[np.isfinite(losses).all(axis=1)], so that all are compared on "
+            "the same sample."
+        )
 
     if block is None:
         block = max(2.0, round(T ** (1.0 / 3.0)))

@@ -188,7 +188,8 @@ def _cluster_combo_var(outs, sels):
     ("conley", {"cutoff_km": 800.0}),
 ])
 def test_zero_weights_reproduce_panel_lp_bit_for_bit(demo, cov_type, kw):
-    """With no spillover regressor the estimator IS ``panel_lp``: identical
+    """With no spillover regressor the estimator IS ``panel_lp`` without its
+    finite-sample correction (``spatial_lp`` documents that it has none): identical
     column list, identical dropna set, identical ``two_way_fe_within`` call —
     so beta and se agree exactly, not merely to 1e-12.
 
@@ -207,7 +208,8 @@ def test_zero_weights_reproduce_panel_lp_bit_for_bit(demo, cov_type, kw):
                      controls=["z"], spillover_orders=(), cov_type=cov_type,
                      cumulative=False, **kw)
     ref = panel_lp(demo, "y", "x", horizons=range(0, 6), n_lags=2,
-                   controls=["z"], cov_type=cov_type, **kw)
+                   controls=["z"], cov_type=cov_type,
+                   small_sample_correction=False, **kw)
     assert np.array_equal(got["beta_direct"].to_numpy(), ref["beta"].to_numpy())
     assert np.array_equal(got["se_direct"].to_numpy(), ref["se"].to_numpy())
     # indirect / total collapse onto direct when there is no spillover

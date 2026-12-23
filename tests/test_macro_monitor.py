@@ -455,6 +455,59 @@ def test_short_sample_lp_instability_surface_warning() -> None:
     assert json.loads(rep.to_json())["overall_status"] == rep.overall_status
 
 
+def _persistent_panel(n_units: int, n_periods: int = 60) -> pd.DataFrame:
+    rng = np.random.default_rng(21)
+    dates = pd.date_range("2005-01-01", periods=n_periods, freq="QS")
+    rows = []
+    for i in range(n_units):
+        y = 0.0
+        for d in dates:
+            x = float(rng.standard_normal())
+            y = 0.7 * y + x + 0.5 * float(rng.standard_normal())
+            rows.append((f"c{i}", d, y, x))
+    return pd.DataFrame(rows, columns=["code", "date", "gdp", "shock"])
+
+
+def _calendar_ols(df: pd.DataFrame, h: int) -> float:
+    """Two-way dummy-variable OLS with one lag; rows are found by calendar quarter."""
+    q = {d: k for k, d in enumerate(pd.date_range("2005-01-01", periods=60, freq="QS"))}
+    ok = df.dropna()
+    y = {(c, q[d]): v for c, d, v in zip(ok["code"], ok["date"], ok["gdp"])}
+    x = {(c, q[d]): v for c, d, v in zip(ok["code"], ok["date"], ok["shock"])}
+    units = sorted(df["code"].unique())
+    lhs, rhs = [], []
+    for i, c in enumerate(units):
+        for t in range(60):
+            if {(c, t - 1), (c, t), (c, t + h)} <= y.keys():
+                lhs.append(y[c, t + h] - y[c, t - 1])
+                effects = [float(j == i) for j in range(len(units))]
+                if len(units) > 1:
+                    effects += [float(s == t) for s in range(60)]
+                rhs.append([x[c, t], x[c, t - 1], y[c, t - 1], *effects])
+    return float(np.linalg.lstsq(np.array(rhs), np.array(lhs), rcond=None)[0][0])
+
+
+@pytest.mark.parametrize("n_units, spec", [(6, "lags=1 | panel_lp"), (1, "lags=1 | lp_hac")])
+def test_quarter_missing_for_every_unit_keeps_the_lp_block(n_units: int, spec: str) -> None:
+    """The LPs run, and no lag or horizon jumps over the missing quarter."""
+    df = _persistent_panel(n_units)
+    gone = df["date"] == pd.Timestamp("2012-07-01")
+    nan_rows = df.copy()
+    nan_rows.loc[gone, ["gdp", "shock"]] = np.nan
+    points = []
+    for frame in (nan_rows, df[~gone]):
+        rep = run_macro_monitor(
+            frame, mode="recorded", sources=("vintage.banxico",), unit_col="code", time_col="date",
+            y="gdp", x="shock", horizons=(0, 1, 2), lp_lags=(1, 2))
+        assert rep.lp_summary["n_specs_ok"] == 4 and rep.lp_summary["n_specs_failed"] == 0
+        table = rep.lp_table_df[rep.lp_table_df["spec"] == spec].set_index("h")
+        points.append(table["point"])
+        assert any("no unit is observed" in w for w in rep.warnings) == (frame is not nan_rows)
+    expected = [_calendar_ols(df[~gone], h) for h in (0, 1, 2)]
+    np.testing.assert_allclose(points[0], expected, rtol=1e-6)
+    np.testing.assert_allclose(points[1], expected, rtol=1e-6)
+
+
 def test_immutability_and_config_validation() -> None:
     """Configs/reports are frozen and returned DataFrames/dicts are isolated deep copies."""
     cfg = MacroMonitorConfig()

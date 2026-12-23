@@ -13,6 +13,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from ..lp._panel_helpers import period_numbers
 from .annual_lp import climate_annual_lp
 
 
@@ -28,13 +29,17 @@ def _within_year_quintile(
 
     Returns a Series aligned with ``panel.index`` whose values are the
     integer bin index in ``[0, n_bins-1]`` or NaN when the mediator
-    growth is NaN (first year per region has no prior, so it's always NaN).
+    growth is NaN (first year per region has no prior, so it's always NaN;
+    likewise the year after one that the region misses).
     Emits a warning when any year with a defined cross-section produces
     fewer than ``n_bins`` distinct buckets.
     """
     df = panel[[region_col, year_col, mediator_col]].copy()
     df = df.sort_values([region_col, year_col])
-    df["_g"] = df.groupby(region_col, observed=True)[mediator_col].pct_change()
+    df["_n"] = period_numbers(df[year_col])
+    by_region = df.groupby(region_col, observed=True)
+    growth = df[mediator_col] / by_region[mediator_col].shift(1) - 1.0
+    df["_g"] = growth.where(by_region["_n"].diff() == 1)
     df["_q"] = df.groupby(year_col, observed=True)["_g"].transform(
         lambda s: pd.qcut(s, n_bins, labels=False, duplicates="drop")
     )
