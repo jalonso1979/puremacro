@@ -138,7 +138,7 @@ Only $g_{\sigma\sigma}$ (Dynare's `ghs2`) moves the risky steady state. It is th
 
 **Unit roots.** If $h_x$ has a root within $10^{-7}$ of the unit circle, the variables that load on it have no unconditional mean or variance. `ergodic_mean()`, `risk_decomposition()` and `theoretical_moments()` report NaN for them and issue a `RuntimeWarning` that names them. Growth rates, spreads, constant ratios and other stationary variables keep their exact values. For example, with $\tau_t = \tau_{t-1} + \kappa x_{t-1}^2 + e_t$ the mean of $\tau$ is NaN and the mean of $\Delta\tau$ is $\kappa \operatorname{Var}(x)$. A variable counts as non-stationary when any term of its rule, up to the order of the solution, loads on the unit root, whether or not a shock moves that root at first order. Write trending variables in logs. In a model approximated in levels, a log difference such as `log(y) - log(y(-1))` loads on the level of `y` from second order on and is reported as NaN; the same model written in logs gives its moments. The asymptotic variance decomposition does not exist in these models, so call `theoretical_moments(fevd_horizons=(1, 4, 8))`; `stoch_simul(order=2)` and `stoch_simul(order=3)` leave it out of their report. `simulate()` accepts a unit root with a warning and refuses an explosive root.
 
-In the RBC model of `tests/fixtures/dynare_live/rbc.mod` (in levels, shock s.d. 0.01), the terms for capital are, in percent of its deterministic steady state:
+In the RBC model `rbc.mod` that comes with the package (in levels, shock s.d. 0.01), the terms for capital are, in percent of its deterministic steady state:
 
 | Term | Capital $k$ (% of $k_{ss}$) |
 | :--- | ---: |
@@ -147,16 +147,17 @@ In the RBC model of `tests/fixtures/dynare_live/rbc.mod` (in levels, shock s.d. 
 | Shock curvature $\tfrac{1}{2} h_{uu} \operatorname{vec}(\Sigma_u)$ | +0.0125 |
 | Ergodic mean | +0.0785 |
 
-Dynare's own `ghs2` for $k$ in this model is negative (−9.76e-5 in `tests/fixtures/dynare_live/rbc_order3.npz`), so anticipated risk lowers capital. The positive mean comes from curvature and should not be read as precautionary capital. Two closed forms make the distinction exact, and `tests/test_fix_pruning_risky_steady_state.py` checks both:
+Dynare's own `ghs2` for $k$ in this model is negative (−9.76e-5 in the stored Dynare output `rbc_order3.npz`), so anticipated risk lowers capital. The positive mean comes from curvature and should not be read as precautionary capital. Two closed forms make the distinction exact, and `tests/test_fix_pruning_risky_steady_state.py` checks both:
 
 - **A claim to $x^2$.** With $x_t = \rho x_{t-1} + e_t$ and $\operatorname{Var}(e) = s^2$, the price $y_t = \beta \mathbb{E}_t y_{t+1} + x_t^2$ is exactly $y = A x^2 + B$ with $A = 1/(1 - \beta\rho^2)$ and $B = \beta A s^2 / (1 - \beta)$. The ergodic mean is $A \operatorname{Var}(x) + B$ and the risky steady state is $B$.
 - **Brock and Mirman (1972), in levels.** The policy $k_t = \alpha\beta e^{a_t} k_{t-1}^\alpha$ does not depend on risk, so $g_{\sigma\sigma} = 0$ and the risky steady state is the deterministic one. Still, $\mathbb{E}[k] - k_{ss} = k_{ss} \operatorname{Var}(\log k)/2 > 0$ at second order.
 
 ```python
-from pathlib import Path
+from importlib.resources import files
 from puremacro.dsge import load_mod
 
-sol3 = load_mod(Path("tests/fixtures/dynare_live/rbc.mod").read_text(), order=3)
+source = files("puremacro.dsge").joinpath("_references/dynare_live/rbc.mod")
+sol3 = load_mod(source.read_text(encoding="utf-8"), order=3)
 dec = sol3.risk_decomposition()                   # deviations from the deterministic steady state
 print((100 * dec.div(sol3.steady_state[dec.index], axis=0)).loc[["k", "c", "y"]].round(4))
 print(sol3.risky_steady_state()["states"]["k"])   # -0.00129: below k_ss
@@ -493,6 +494,7 @@ $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |
 ### 4.3 Bayesian Estimation with PKF
 
 ```python
+# requires: your own model files and the observed series in data_df
 from puremacro.dsge import load_mod, OccBinConstraint
 
 # Define unconstrained and constrained models
@@ -555,6 +557,7 @@ For nonlinear DSGE models (orders 2 and 3) or non-Gaussian measurement densities
 - Evaluates the exact nonlinear log-likelihood with systematic resampling.
 
 ```python
+# requires: your own model file and the observed series in macro_data
 from puremacro.dsge import load_mod
 from puremacro.dsge.smc import SMCSampler
 

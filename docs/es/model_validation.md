@@ -2,7 +2,7 @@
 
 # ¿Cuánta confianza merece una política?
 
-Use un entorno nuevo con Python 3.11 o posterior. Instale `python -m pip install puremacro==7.1.0` o, si descargó el paquete, ejecute `python -m pip install ./puremacro-7.1.0-py3-none-any.whl` desde su carpeta. Los ejemplos usan los modelos incluidos y funcionan fuera del repositorio.
+Use un entorno nuevo con Python 3.11 o posterior. Esta página requiere PureMacro 7.1 o posterior. Ejecute `python -m pip install -U "puremacro>=7.1"` o, si descargó el paquete, `python -m pip install ./NOMBRE.whl` desde su carpeta, con el nombre de ese archivo. Los ejemplos usan los modelos incluidos y funcionan fuera del repositorio.
 
 ## Diagnóstico antes de un cálculo costoso
 

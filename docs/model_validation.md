@@ -2,7 +2,7 @@
 
 # How much confidence should I place in a policy?
 
-Start in a fresh Python 3.11 or newer environment. Run `python -m pip install puremacro==7.1.0` or, from the folder containing the downloaded wheel, `python -m pip install ./puremacro-7.1.0-py3-none-any.whl`. The examples use packaged models and work outside the checkout.
+Start in a fresh Python 3.11 or newer environment. This page needs PureMacro 7.1 or later. Run `python -m pip install -U "puremacro>=7.1"` or, from the folder containing a downloaded wheel, `python -m pip install ./NAME.whl` with the name of that file. The examples use packaged models and work outside the checkout.
 
 ## Diagnose a model before committing to a long solve
 

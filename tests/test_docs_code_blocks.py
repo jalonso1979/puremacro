@@ -123,6 +123,8 @@ PAGES = [
     "docs/bvar_sv.md",
     "docs/gvar.md",
     "docs/dsge_estimation.md",
+    "docs/dsge_higher_order.md",
+    "docs/es/dsge_higher_order.md",
     "docs/did.md",
     "docs/es/narrative_sign_svar.md",
     "docs/es/honest_did.md",

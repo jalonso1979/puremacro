@@ -173,3 +173,15 @@ def test_v6_frontdoors_and_catalogs_synchronized():
         assert "6.0.0" in txt, f"{readme} does not mention v6.0.0"
         for num in ("73", "74", "75"):
             assert num in txt, f"{readme} missing mention of notebook {num}"
+
+
+def test_guides_ask_for_a_minimum_version():
+    """An exact pin in a guide keeps installing the old release after a correction."""
+    status_pages = {DOCS_DIR / "index.md", DOCS_DIR / "es" / "index.md"}     # Checked against PyPI above.
+    history = {DOCS_DIR / "1.0_path.md", DOCS_DIR / "es" / "1.0_path.md"}
+    pinned = [
+        f"{path.relative_to(ROOT)}: {match.group(0)}"
+        for path in sorted(DOCS_DIR.rglob("*.md")) if path not in status_pages | history
+        for match in re.finditer(r"pip install [^`\n]*\bpuremacro(?:\[[^]]*\])?==[\w.]+", path.read_text(encoding="utf-8"))
+    ]
+    assert not pinned, "write puremacro>=X.Y with -U instead:\n" + "\n".join(pinned)

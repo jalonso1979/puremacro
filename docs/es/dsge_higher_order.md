@@ -138,7 +138,7 @@ Solo $g_{\sigma\sigma}$ (el `ghs2` de Dynare) mueve el estado estacionario con r
 
 **Raíces unitarias.** Si $h_x$ tiene una raíz a menos de $10^{-7}$ del círculo unitario, las variables que dependen de ella no tienen media ni varianza incondicional. `ergodic_mean()`, `risk_decomposition()` y `theoretical_moments()` devuelven NaN para esas variables y emiten un `RuntimeWarning` con sus nombres. Las tasas de crecimiento, los diferenciales, los cocientes constantes y las demás variables estacionarias conservan sus valores exactos. Por ejemplo, con $\tau_t = \tau_{t-1} + \kappa x_{t-1}^2 + e_t$ la media de $\tau$ es NaN y la de $\Delta\tau$ es $\kappa \operatorname{Var}(x)$. Una variable se considera no estacionaria cuando algún término de su regla, hasta el orden de la solución, depende de la raíz unitaria, tanto si un choque mueve esa raíz a primer orden como si no. Conviene escribir en logaritmos las variables con tendencia. En un modelo aproximado en niveles, una diferencia logarítmica como `log(y) - log(y(-1))` depende del nivel de `y` a partir del segundo orden y aparece como NaN; el mismo modelo escrito en logaritmos sí da sus momentos. En estos modelos tampoco existe la descomposición asintótica de la varianza, así que hay que llamar a `theoretical_moments(fevd_horizons=(1, 4, 8))`; `stoch_simul(order=2)` y `stoch_simul(order=3)` la omiten en su informe. `simulate()` admite una raíz unitaria con un aviso y rechaza una raíz explosiva.
 
-En el modelo RBC de `tests/fixtures/dynare_live/rbc.mod` (en niveles, desviación típica del choque 0.01), los términos para el capital son, en porcentaje de su estado estacionario determinista:
+En el modelo RBC `rbc.mod` que viene con el paquete (en niveles, desviación típica del choque 0.01), los términos para el capital son, en porcentaje de su estado estacionario determinista:
 
 | Término | Capital $k$ (% de $k_{ss}$) |
 | :--- | ---: |
@@ -147,16 +147,17 @@ En el modelo RBC de `tests/fixtures/dynare_live/rbc.mod` (en niveles, desviació
 | Curvatura en los choques $\tfrac{1}{2} h_{uu} \operatorname{vec}(\Sigma_u)$ | +0.0125 |
 | Media ergódica | +0.0785 |
 
-El propio `ghs2` de Dynare para $k$ en este modelo es negativo (−9.76e-5 en `tests/fixtures/dynare_live/rbc_order3.npz`), así que el riesgo anticipado reduce el capital. La media positiva proviene de la curvatura y no debe leerse como capital precautorio. Dos formas cerradas hacen exacta la distinción, y `tests/test_fix_pruning_risky_steady_state.py` verifica ambas:
+El propio `ghs2` de Dynare para $k$ en este modelo es negativo (−9.76e-5 en la salida de Dynare guardada en `rbc_order3.npz`), así que el riesgo anticipado reduce el capital. La media positiva proviene de la curvatura y no debe leerse como capital precautorio. Dos formas cerradas hacen exacta la distinción, y `tests/test_fix_pruning_risky_steady_state.py` verifica ambas:
 
 - **Un derecho sobre $x^2$.** Con $x_t = \rho x_{t-1} + e_t$ y $\operatorname{Var}(e) = s^2$, el precio $y_t = \beta \mathbb{E}_t y_{t+1} + x_t^2$ es exactamente $y = A x^2 + B$, con $A = 1/(1 - \beta\rho^2)$ y $B = \beta A s^2 / (1 - \beta)$. La media ergódica es $A \operatorname{Var}(x) + B$ y el estado estacionario con riesgo es $B$.
 - **Brock y Mirman (1972), en niveles.** La política $k_t = \alpha\beta e^{a_t} k_{t-1}^\alpha$ no depende del riesgo, así que $g_{\sigma\sigma} = 0$ y el estado estacionario con riesgo es el determinista. Aun así, $\mathbb{E}[k] - k_{ss} = k_{ss} \operatorname{Var}(\log k)/2 > 0$ a segundo orden.
 
 ```python
-from pathlib import Path
+from importlib.resources import files
 from puremacro.dsge import load_mod
 
-sol3 = load_mod(Path("tests/fixtures/dynare_live/rbc.mod").read_text(), order=3)
+source = files("puremacro.dsge").joinpath("_references/dynare_live/rbc.mod")
+sol3 = load_mod(source.read_text(encoding="utf-8"), order=3)
 dec = sol3.risk_decomposition()                   # desviaciones respecto del estado estacionario determinista
 print((100 * dec.div(sol3.steady_state[dec.index], axis=0)).loc[["k", "c", "y"]].round(4))
 print(sol3.risky_steady_state()["states"]["k"])   # -0.00129: por debajo de k_ss
@@ -499,6 +500,7 @@ $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |
 ### 4.3 Estimación bayesiana con PKF
 
 ```python
+# requires: sus propios archivos del modelo y las series observadas en datos_macro
 from puremacro.dsge import load_mod, OccBinConstraint
 
 # Carga de modelos sin restricción y bajo régimen restringido
@@ -561,6 +563,7 @@ Para modelos DSGE no lineales (órdenes 2 y 3) o con errores de medida no gaussi
 - Evalúa la verosimilitud no lineal exacta mediante remuestreo sistemático.
 
 ```python
+# requires: su propio archivo del modelo y las series observadas en datos_observados
 from puremacro.dsge import load_mod
 from puremacro.dsge.smc import SMCSampler
 
