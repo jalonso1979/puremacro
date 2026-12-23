@@ -209,7 +209,7 @@ beta = 0.985; gamma = 1.0; r_ss = 0.01; phi_pi = 1.5; kappa = 0.1;
 
 hetagent_block;
   model = one_asset_hank;
-  n_a = 50; a_max = 30.0; borrowing_limit = 0.0; grid = hyperbolic;
+  n_a = 200; a_max = 30.0; borrowing_limit = 0.0; grid = hyperbolic;
 end;
 
 model;

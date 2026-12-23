@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from puremacro.dsge import build_dynare, load_mod, parse_mod, read_mod
+from puremacro.dsge import build_dynare, extended_path, load_mod, parse_mod, read_mod
 from puremacro.dsge._mod_execution import ModExecutionError
 
 LINEAR = """
@@ -147,3 +147,16 @@ def test_covariance_given_in_python_reaches_the_commands():
             warnings.simplefilter("error")
             moments = run().stoch_simul.theoretical_moments
         np.testing.assert_allclose(moments.moments.loc["a", "Variance"], .04 / .64, rtol=1e-12)
+
+
+def test_extended_path_announces_the_unit_variances_it_draws_with():
+    for load in (read_mod, load_mod):
+        model = load(LINEAR)
+        with pytest.warns(UserWarning, match="declares no variance for its shocks"):
+            drawn = extended_path(model, periods=5, seed=1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            stated = extended_path(model, periods=5, seed=1, sigma=1.0)
+            given = extended_path(model, periods=5, shocks=np.zeros((5, len(model.shocks))))
+        np.testing.assert_array_equal(drawn.to_frame(), stated.to_frame())
+        assert given.converged

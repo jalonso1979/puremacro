@@ -9,6 +9,523 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## Unreleased
+
+**Corrects wrong numbers that versions up to 7.1.1 returned in DSGE solution,
+estimation and policy, dynamic programming, VARs, local projections, statistical
+tests and finance; some defaults change, so check the list below before you cite
+an earlier result.**
+
+The [correctness advisory](docs/ADVISORY.md) ([aviso en
+español](docs/es/ADVISORY.md)) gives, for each function, the condition under
+which a result was wrong and the condition under which it stands.
+
+### Recompute these results first
+
+- **NUTS estimates** (`method="nuts"`, the default of
+  `puremacro.dsge.estimate`): posterior standard deviations and credible
+  intervals were too wide in every run. Estimate again.
+- **`log_mdd("laplace")` and `model_comparison`** after `mode_compute="none"`, a
+  search that started at the mode or a failed Hessian: the value was built from
+  prior variances. Run the estimation again.
+- **`stoch_simul` with `hp_filter` or `bandpass_filter` at order 2 or 3**: the
+  moments were not filtered. Use `order=1`, or set `periods` for simulated
+  moments.
+- **Paths with `mcp_bounds` and no stated equation**: the bound could relax the
+  wrong equation and still converge. Add an `[mcp='...']` tag or `mcp_equations`
+  and solve again.
+- **DSGE shock decompositions and conditional forecasts** of models with unit
+  roots, measurement error or log-linear units (`build()`), and smoothed shocks
+  of models with unit roots: run them again.
+- **Optimal policy** when a second equation contains the policy rate, and every
+  nonlinear `ramsey_model` problem: run again, with `policy_eq=` if an error
+  asks for it.
+- **`dp` models in currency units** solved by VFI or policy iteration with
+  `crra` and gamma of about 3 or more: saving choices were arbitrary. Solve
+  again.
+- **`solve_hank_sequence_space` at its defaults**: steady-state assets,
+  government debt and the tax rate were 13% too high. Run again.
+- **Proxy SVARs**: `svar_proxy` bands were far too narrow at impact, and
+  `proxy_svar` paired an instrument that did not cover the same periods as the
+  data with the wrong dates. Pass dated series and run again.
+- **`sign_restrictions`, `narrative_sign_svar` and `svar_sign_narrative`**: the
+  bands contained no estimation uncertainty. Run again with the defaults.
+- **`bayesian_lp` at its defaults**: the bands were hundreds of times too
+  narrow. Discard them and estimate again.
+- **Panel local projections and LP-DiD on panels with absent rows**: lags and
+  horizons jumped over the gaps. Estimate again.
+- **`pp_test`**: every Phillips-Perron statistic, p-value and decision. Run
+  again.
+- **`jk_median_target` and `fetch_realized_vol`**: every value. Compute the
+  shocks and download the volatility again.
+
+### Fixed
+
+**DSGE solution and moments**
+
+- Decision rules and theoretical moments at orders 1 to 3 no longer depend on
+  the units of the variables. Second- and third-order curvature terms could be
+  wrong when variables whose units differ by about 1e4 (order 2) or 1e3 (order
+  3) share an oscillating block, and third-order moments when a state was in
+  units about 1e3 or more away from the others. Coefficients that are only
+  rounding error do not influence the scaling.
+- `load_mod` and `build_dynare` solve models whose levels are in dollars,
+  persons or billions: a lag inside a ratio is no longer lost, well-posed models
+  are no longer called singular, and a correct steady state is no longer
+  rejected for rounding. A steady state is judged relative to the terms of each
+  equation, because an Euler equation with tiny terms could pass at the wrong
+  capital stock without a message. The solver tries again in the variables' own
+  units and raises `SteadyStateError` if it cannot finish.
+- `stoch_simul`, `LinearModel.solve` and `.mod` commands at orders 2 and 3 keep
+  a state whose lag enters only through a product or a power, such as `z*w(-1)`;
+  its means, variances and responses used to be zero. Expectations of nonlinear
+  terms two or more periods ahead keep their full risk terms when the same file
+  also runs a perfect-foresight command, which the correction in 7.1.1 did not
+  reach.
+- `hp_filter`, `bandpass_filter`, `one_sided_hp_filter` and `simul_replic` apply
+  to simulated moments at orders 2 and 3, where they were ignored. Filtered
+  theoretical moments of a nonlinear model above first order raise
+  `NotImplementedError`, including `stoch_simul(hp_filter=1600);` in a `.mod`
+  file run with `ordered=True`, whose omitted order means 2. Use `order=1` or
+  set `periods`.
+- HP- and band-pass-filtered moments and variance decompositions are accurate
+  for models with persistent cycles: for an AR(2) with a 20-quarter cycle and
+  modulus 0.995 the HP variance is 455.5 instead of 275.2. The `Infinity` row of
+  the decomposition splits the filtered variance, and the tables name the
+  filter. A unit root inside the pass band, or a band above the Nyquist
+  frequency, raises `ValueError`.
+- Variance shares are NaN, not 0 and 100%, for a variable that no shock with a
+  positive variance moves, and correlations are NaN for a variable that is
+  constant in the model. Autocorrelations no longer become NaN because a
+  variance is below 1e-14.
+- Models with a unit root keep exact risk-adjusted means and moments at orders 2
+  and 3 for growth rates, constant ratios and other stationary variables.
+  Variables that load on the unit root are NaN, and a warning names them.
+  `theoretical_moments()` then asks for finite `fevd_horizons`, which
+  `stoch_simul` uses by itself.
+- `simulate()` at orders 2 and 3 warns about a unit root and raises for an
+  explosive one. At order 3 it also raises when the shock array has the wrong
+  number of columns, and warns when it has too few rows for the burn-in you ask
+  for or when `sigma` does not apply to it. Third-order `girf()` warns about
+  keywords it does not know.
+- Third-order `girf()`, `irf()` and `stoch_simul(order=3)` average exactly over
+  later shocks, as documented. Responses after impact were understated for
+  variables that move mainly at third order, such as risk premia.
+- A model solved with `qz_criterium=` keeps that threshold at orders 2 and 3, in
+  `stoch_simul()`, `check()`, `bayesian_irf()`, `prior_predictive()` and
+  `interactive_irf()`. `check()` no longer contradicts the solver near a unit
+  root, and the unit-root warning appears for every unit root instead of
+  depending on rounding.
+- `model.solution.residual` of a model from `load_mod` or `build_dynare` is the
+  measured residual instead of 0.0, and `diagnose_perturbation()` residuals do
+  not depend on the units of the model.
+- Parameters in a `.mod` file are computed in file order, as in Dynare: a
+  derived parameter keeps the value its input had at that line, and each
+  `shocks` block uses the values at its own position. Files that assign a
+  parameter twice can change.
+- `load_mod` and `read_mod` raise `ModelError` for unknown names in `params=` or
+  `sigma=`, for a parameter without a value, and for a moment in the `shocks`
+  block of a variable that is neither a shock nor observed. Expressions that
+  reach for Python (attribute access, imports, built-in functions) are refused.
+- Loaders warn about statements they skip and blocks they do not use, about a
+  `states=` list that omits a lagged variable, and about a `steady_state_model`
+  block that does not solve the model. Lags with a zero coefficient count as
+  states, so Smets and Wouters (2007) has 20, as in Dynare; its responses do not
+  change.
+
+**Nonlinear paths and occasionally binding constraints**
+
+- A bound in the perfect-foresight, surprise-shock, transition and extended-path
+  solvers is paired with its equation by the `[mcp='...']` tag or
+  `mcp_equations`. Without either, the call raises `ValueError` with the
+  candidate equations and signs, unless only one equation can be relaxed. The
+  choice used to depend on the order of the variables.
+- `mcp=True` raises on a model with neither tags nor bounds instead of labelling
+  the unconstrained path as constrained, and `extended_path` enforces the tags
+  it used to ignore.
+- Surprise-shock simulations converge after a bound starts to bind. Their plans
+  end at the steady state for the last row of `baseline_shocks`, not at the
+  declared one.
+- Row 0 of a shock array is always date 1. An array with two extra rows raises,
+  or warns when its first and last rows are zero, and extra nonzero rows warn.
+- Shocks given as a DataFrame or a mapping, and states given as a mapping or a
+  labelled Series, are matched by name in the path solvers,
+  `LinearModel.simulate`, pruned simulations, the shock decomposition and the
+  OccBin solvers. The same holds for `shock_tail` in `solve_transition`. Labels
+  used to be ignored; now unknown names raise, and so does an omitted shock
+  whose declared level is not zero.
+- `extended_path` returns the dates you ask for when the shock array is longer
+  than `periods`; it used to return the last dates labelled as the first. Any
+  `order` other than 0 raises `NotImplementedError`, because it was never
+  computed.
+- `extended_path` and `simulate_surprise_shocks` compute and check the steady
+  state of a model that only declares starting values. They warn or raise when
+  an exogenous variable has a nonzero level at rest that the simulation would
+  send to zero.
+- The path solvers warn when the terminal boundary is not a rest point, such as
+  the old steady state after a permanent change; pass `check_terminal=False`
+  when the literal boundary is intended. Lowering `dampening` in
+  `solve_perfect_foresight` with the direct solver no longer prevents
+  convergence.
+- `SimpleBlock` Jacobians include every lag and lead the block uses; at the
+  default settings a third lag was dropped.
+  `BlockDAG.solve_nonlinear_transition` solves the variables of a `SolvedBlock`
+  instead of leaving them at their linear response, and raises on unknown shock
+  names.
+- `solve_hank_nonlinear_transition` moves the exogenous variables of a supplied
+  model around their steady state, not around zero. A plain shock sequence
+  reaches the first exogenous variable, with a warning that names it, instead of
+  being dropped.
+- `decompose_news` warns that its shares are per unit variance and depend on
+  `max_lead` unless you pass `news_std`. OccBin solvers warn about nonzero
+  shocks after the horizon, and `find_steady_state` raises on unknown exogenous
+  names and warns when it finds no steady state.
+
+**Estimation and inference for DSGE models**
+
+- Posterior spreads from NUTS are no longer too wide. Its diagnostics measure
+  saturation against the `max_tree_depth` you set and count trajectories stopped
+  at a prior bound separately from divergences. A starting point with zero prior
+  density raises.
+- `initial_params` works in `model.estimate` and `puremacro.dsge.estimate` with
+  every method. It was ignored with `method="kalman"`, and with `method="nuts"`
+  without constraints. A name that is not a parameter of the estimation raises
+  `ValueError`.
+- The Laplace marginal likelihood is right when you supply the mode with
+  `mode_compute="none"` and `initial_params`, and no longer depends on whether
+  the data are in percent or decimals. `log_mdd("laplace")` and
+  `model_comparison` raise when no Hessian could be used, and warn when the
+  reported mode is more than 0.1 log points short.
+- Standard errors at the mode from `estimate_dsge_bayesian` and
+  `estimate_hank_whittle` are right for parameters in very small or very large
+  units. `estimate_dsge` and `estimate_dsge_bayesian` report how many proposals
+  the model could not solve and warn from 5%.
+- `mdd_se` of the SMC samplers reflects the variation between seeds; it was
+  understated about 1.5 to 11 times. A warning says when the particles descend
+  from only a few initial draws.
+- An error inside a likelihood passed to `smc_estimate` is raised instead of
+  returning the prior as the posterior. `ValueError`, `ArithmeticError`,
+  `LinAlgError` and `RuntimeError` mark a draw the model cannot solve, and one
+  such draw no longer stops `smc_sample` or `estimate_dsge_bayesian`. The
+  samplers raise if no prior draw has a likelihood, and `smc_sample` if a custom
+  schedule stops before the posterior.
+- Particle filters warn when they add measurement error you did not specify and
+  report the observations that no particle comes near. They no longer modify the
+  matrix passed as `measurement_error`, and `bootstrap_particle_filter` raises
+  on an unknown observed variable.
+- Particle filters and `method="particle_smc"` read logs for a log-linear
+  `build()` model. The level of the steady state was used as the constant, which
+  made the likelihood of log data meaningless.
+- `estimate_dsge_var` warns when the best prior weight lies at an end of the
+  search interval, and uses the log of the steady state as the prior mean of a
+  log-linear model. `identification` prints unidentified parameters as joint
+  changes, not as equations.
+
+**Smoothing, decomposition and conditional forecasts**
+
+- With more observed series than shocks, `smoother()` and `forecast(data=...)`
+  raise `ValueError` when the data contradict the exact relation the model
+  implies. When the data satisfy it, they return the smoothed states in any
+  units of the data and warn that the log-likelihood is undefined.
+  `measurement_error=` states the compromise explicitly.
+- `compute_shock_decomposition` still accepts contradictory series. They share
+  the disagreement in proportion to their own variance, whatever their units and
+  column order, and the rest goes to the `residual` column with a warning.
+- `shock_decomposition()` on a smoother result decomposes that run, with its
+  shocks, measurement error, shock covariance, prefilter and trends.
+  Contributions add up to the smoothed variable, and measurement error appears
+  as the residual. A second smoother without those settings used to be run.
+- The smoother, forecast and decomposition of a model with unit roots start from
+  the exact diffuse prior, like Dynare's `diffuse_filter`. The spurious
+  first-period shock is gone, and a warning says when the data cannot pin down a
+  level. The log-likelihood is not comparable with earlier values.
+- `conditional_forecast` on a `build()` model takes targets and returns
+  forecasts and bands as values of the variables, dated as in `irf()`; log
+  deviations used to be added to levels. `forecast()` still returns logs for a
+  log-linear model. Shock decompositions of a log-linear model, or of its
+  `decision_rules()`, read data in logs, as the smoother does, and warn about
+  levels.
+- Conditional forecast bands with `controlled_shocks` include the uncertainty of
+  the other shocks; omit it to recover the earlier width. A nonpositive target
+  for a log-linear variable, or a target the shocks cannot reach, raises. The
+  band of an observed variable in `forecast()` always includes its measurement
+  error, whichever variables you request.
+- `prefilter=True` warns when the data are not demeaned, and says how to demean
+  around a trend when `observation_trends` is also given. Grouped decompositions
+  stay finite with missing data.
+
+**Optimal policy and regime switching**
+
+- `discretionary_policy`, `lq_commitment`, `optimal_policy` and `ramsey_model`
+  no longer replace the wrong equation when an identity contains the policy
+  rate. If tags, left-hand sides and timing do not settle which equation is the
+  rule, an error lists the candidates. An instrument that appears only in its
+  own rule also raises.
+- A loss written as text in `optimal_policy` can use parameters, common factors,
+  scientific notation, `^` or `**`. Terms that cannot be used, and weights on
+  variables that are not in the model in `discretionary_policy`, `lq_commitment`
+  and `osr`, raise instead of being dropped. So do an unknown parameter in
+  `planner_discount` and a covariance in `optim_weights`.
+- `ramsey_model` solves nonlinear problems at the steady state of the optimal
+  policy, as Dynare does, and replaces the policy rule when the `.mod` text
+  contains one. It accepts one lead or lag in the objective and a text of any
+  length, and raises for a nonlinear model built from Python functions or when
+  the instrument cannot be identified.
+- `solve_ms_dsge` with regime intercepts reports the correct unconditional
+  variance, which was understated and could be zero. It warns when the model is
+  indeterminate, and when a switching parameter is in no equation.
+- Markov-switching `.mod` files keep their constants and declared variances, and
+  nonlinear models are linearized at their steady state. Results are in levels,
+  so a switching inflation target has an effect. Unknown parameters and lists of
+  the wrong length raise.
+- `osr` reports `converged=False` and warns when a rule has no finite optimum,
+  and no longer stops at a corner of the bounds that is not the optimum.
+- Commitment and discretion losses, and `osr`, work in models that include a
+  price level or another unit root outside the loss. `lq_commitment` returns NaN
+  with a warning, not zero, when the planner's problem has no unique solution.
+- `inflation_bias` is the average inflation of the solved discretionary policy,
+  so it is right for composite slopes, lagged inflation and other terms in the
+  Phillips curve. It is NaN with a warning when its variables cannot be
+  identified or the average does not exist.
+
+**Dynamic programming and heterogeneous agents**
+
+- Household models with `crra` give the same policies in dollars, thousands or
+  millions. VFI and policy iteration used to return arbitrary saving choices for
+  large incomes with gamma of 3 or more, and `validate()` passed. Reported
+  values keep the declared level.
+- The default `tol` works for income in any unit: solvers scale it when values
+  or consumption are very small or very large. The same correction covers EGM,
+  discrete-choice EGM, collocation, splines, finite elements, Epstein-Zin
+  problems and the continuous-time solver, which used to cap consumption at
+  large incomes.
+- EGM treats the top of the asset grid as an upper bound, so households near a
+  binding cap no longer save too much.
+- `dp.AR1`, `ar1(...)` in model files and `vfi.tauchen` warn when a chain with
+  few states misses the persistence or variance you declared;
+  `method="rouwenhorst"` matches both. `rouwenhorst`, `tauchen` and
+  `farmer_toda` raise for persistence of one or more and for a nonpositive
+  standard deviation.
+- `dp` models, `krusell_smith`, the Aiyagari solvers and the examples in
+  `puremacro.vfi` warn when more than 0.1% of households are at the top of the
+  asset grid, and `validate()` then fails. The warning says when no grid is long
+  enough because `beta*(1+r)` is at or above one. If the bound is part of your
+  model, pass `tolerances={"boundary_mass": 1}`.
+- `validate()` tests the policy of life-cycle, discrete-choice, Krusell-Smith
+  EGM and continuous-time solutions, and reports the largest Euler error between
+  grid nodes. When no test is possible it says
+  `NOT VERIFIED (optimality not checked)` and does not pass.
+- The HANK `.mod` bridge returns NaN, not zero, for variables its built-in
+  closure does not solve, and warns about equations in your `model` block that
+  the results do not satisfy. `HANKModel` uses one asset grid for the steady
+  state and the responses.
+
+**VAR and SVAR**
+
+- `svar_proxy` bands show the sampling uncertainty of the impact response; their
+  width at impact was about a tenth of the correct one. Its variance
+  decomposition no longer changes with `scale`, and its Anderson-Rubin bounds
+  are in order when `scale` is negative. `scale=0` raises, and so does a
+  bootstrap in which every draw fails.
+- Bands from `sign_restrictions`, `narrative_sign_svar` and
+  `svar_sign_narrative` include the estimation uncertainty of the VAR, so they
+  are wider, above all beyond the first few horizons. `compare_irfs` labels the
+  bands of `svar_sign_narrative` with the coverage they have.
+- `proxy_svar`, `svar_proxy`, `proxy_svar_ar_set` and the `to_proxy_svar` and
+  `to_lp_iv` methods match a dated instrument to dated data by date. An undated
+  instrument must have one value per row or per residual. Other lengths, an
+  instrument coarser than the data, several values per row, no matching row, or
+  a time zone on one side only raise.
+- `lag_select` and `select_lag_bic` choose the same order as the textbook
+  criteria and statsmodels over orders 1 to `maxlags`; AIC and HQ used to choose
+  too few lags. Missing values and unknown criterion names raise, and a warning
+  says when the order leaves too few residual degrees of freedom.
+- `fit_vecm` returns the residuals of the model with the cointegrating rank you
+  ask for, plus the short-run coefficients, the intercept and the residual
+  covariance. `johansen(Y, p=1)` tests a VAR with one lag instead of two.
+  Invalid `p` and `r` raise.
+- `bootstrap_bands(bias_correct=True)` applies the whole of Kilian's (1998)
+  correction; the re-estimated coefficients were left uncorrected. Simultaneous
+  bands (`band='sup-t'`) are centered on the estimate instead of the bootstrap
+  median.
+- `tvp_var_sv_fit` draws the contemporaneous coefficients from their posterior,
+  so their intervals are no longer far too narrow, and `W_prior_scale` sets the
+  volatility prior. Its volatilities and those of `bvar_sv` are no longer
+  overstated for series in small units. `tvp_var_fit` and `tvp_var_sv_fit` warn
+  when their default priors are too large for the data.
+
+**Local projections, tests and forecast evaluation**
+
+- `pp_test` returns the Phillips-Perron statistic of the textbook formula and no
+  longer changes with the units of the series. An unknown `regression` raises.
+- ADF, Phillips-Perron, DF-GLS, Ng-Perron and Engle-Granger tests report
+  MacKinnon p-values from 0 to 1 instead of values interpolated between three
+  critical values and capped at 0.5. KPSS and Zivot-Andrews p-values stop at
+  0.01 and 0.10, and `p_value_note` says so. For DF-GLS with a trend and fewer
+  than about 200 observations read `decision`.
+- Unit-root, cointegration and structural-break tests raise an error that counts
+  the missing values, instead of deciding on NaN. The decision of a unit-root
+  test on a series without variation is `undefined`.
+- `bayesian_lp` gives default credible bands of a sensible width: the prior VAR
+  uses a pre-sample, the tightness has the published Gamma hyperprior, and the
+  posterior variance allows for serial correlation. It warns when prior and
+  likelihood use the same data, and when the selected tightness lies on the edge
+  of its grid.
+- Panel local projections and LP-DiD measure lags and horizons in periods, so an
+  absent row gives the same result as a row with NaN. A period that no unit
+  observes raises in most of them, and so do duplicated rows. Calendar codes
+  such as 201012, trading days and dates stored as text are understood.
+- `monthly_dl`, `make_dl_lags`, `climate_mediation_lp`, `lp_per_country`,
+  `lp_state_dependent`, `derive_innovation_shock` and `build_innovation` also
+  measure lags in periods. `monthly_dl` for a single region uses lags from the
+  previous year, and `run_macro_monitor` treats a month or quarter that no
+  country reports as missing. Duplicated periods raise in `monthly_dl` and
+  `make_dl_lags`.
+- Diebold-Mariano, Giacomini-White and Amisano-Giacomini tests of multi-step
+  forecasts use the equal autocovariance weights of the papers and no longer
+  reject too often. One-step results do not change.
+- `model_confidence_set` and `rank_weight` raise when a loss, forecast or
+  realized value is missing, instead of keeping every model or ranking it last.
+- `bai_perron`, `bai_perron_regression` and `bai_perron_breaks` use the
+  published sequential critical values and respect `alpha` (0.10, 0.05, 0.025 or
+  0.01), so they find fewer spurious breaks. They warn when the residuals are
+  autocorrelated.
+
+**Finance, surprises and debt**
+
+- `optimize_portfolio` and `markowitz_frontier` no longer guess the time unit of
+  a covariance from the size of its numbers. They warn when it looks wrong next
+  to the returns.
+- `black_litterman` reports return, volatility, Sharpe ratio and CVaR in one
+  time unit. With monthly inputs `cvar_95` was about 3.4 times too small.
+- A target return that cannot be reached, expected returns without a covariance
+  and a failed minimum-CVaR program raise an error; another portfolio used to be
+  substituted. Weights that did not converge come with a `RuntimeWarning` and
+  diagnostics in `metadata`.
+- `method='risk_parity'` gives equal risk contributions when assets nearly
+  offset each other or outnumber the observations. `method='max_sharpe'` and the
+  tangency portfolio no longer stop at a portfolio with a negative Sharpe ratio
+  when a better one exists.
+- Covariances, views and weights with labels are matched by asset name. A
+  covariance whose rows and columns are in different orders, a misspelled asset
+  name, missing returns and, in the backtest, returns below -100% raise. Returns
+  that look like percentages warn.
+- `factor_attribution`, `classify_macro_quadrants`, `all_weather_portfolio` and
+  the backtest benchmark pair dated series by date, not by row. Missing growth
+  or inflation values and incompatible dates raise. Text dates are still paired
+  in order, here and in `puremacro.asset_pricing`, now with a warning.
+- `jk_median_target` returns the Jarociński-Karadi median rotation: the monetary
+  and information shocks are orthogonal, add up to the rate surprise and
+  reproduce the authors' published series. Missing or all-zero inputs raise.
+- `aggregate_to_period` and `jk_poor_man` return NaN, not zero, for a missing
+  surprise. `gk2015_surprise` asks for the days after the announcement, as
+  Kuttner and Gürkaynak-Sack-Swanson do; the count documented before made
+  surprises too small. Missing announcement dates raise.
+- `fetch_realized_vol` returns annual units at both frequencies. Earlier values
+  were too large by about 4.6 times (monthly) and 8 times (quarterly).
+- `fit_stochastic_dsa_from_data` warns when it scales down an estimated VAR and
+  no longer treats rows on either side of missing data as consecutive.
+  `spillover_index` reports missing rows and failed windows.
+
+### Changed defaults
+
+Each entry says how to recover the earlier computation. Most corrections that
+appear only under Fixed have no such switch.
+
+- **Chains in `estimate_dsge` and `nuts_sample`**: consecutive seeds no longer
+  share chains, so draws for a given `seed` change.
+  `chain_seeds=[seed + c for c in range(n_chains)]` restores the old streams.
+- **Inverse-gamma priors in `estimated_params`**: a third parameter shifts the
+  density, as in Dynare, and a fourth one on gamma, inverse-gamma and Weibull
+  priors is ignored with a warning. To truncate instead, declare the values as
+  `LB` and `UB`.
+- **`mdd_se` and Laplace values**: the earlier figures are `mdd_se_iid` and
+  `laplace_mdd(res.log_post_mode, res.mode_hessian_inv)`.
+- **`.mod` files without shock variances**: the `stoch_simul` command uses zero
+  variances with a warning, as Dynare does, and `calib_smoother` and
+  `shock_decomposition` stop with an explanation. In Python, first-order
+  responses still use a unit innovation, and other uses warn, `extended_path`
+  included. Pass
+  `shock_cov=np.eye(n)` or `sigma=1.0` for unit variances.
+- **Measurement error in the `shocks` block**: `var y; stderr s;` for an
+  observed variable is used by the smoother, forecast, estimation,
+  identification and shock decomposition. Pass `measurement_error={}` to ignore
+  it.
+- **`sigma=` with only some shocks**: the others keep their declared size
+  instead of 1, and `execute_mod_commands(sigma=...)` reaches the smoother. Name
+  the other shocks with the value 1.0 for the old result. With `sigma=` the
+  shocks are uncorrelated, and a warning says when that drops a declared
+  correlation.
+- **Third-order responses**: pass `future_shocks="zero"` to `girf()` or `irf()`
+  for the path without later shocks.
+- **`qz_criterium`** in `check()`, `stoch_simul()` and the re-solving tools is
+  the threshold the model was solved with. Pass `qz_criterium=1.000001` to
+  `check()` for Dynare's default count.
+- **Horizon of `solve_perfect_foresight` and `LinearModel.perfect_foresight`**:
+  without `periods` it is 100 dates, or the number of rows of a longer array,
+  which used to be cut. Pass `periods=100` to cut it.
+- **`MSDSGEResult.simulate` and `inflation_bias`**: simulations draw shocks with
+  the covariance the model was solved with; pass `shock_cov=np.eye(k)` for unit
+  shocks. The inflation bias no longer takes its slope from a parameter called
+  `kappa`; pass `kappa=` to evaluate the textbook formula at a slope of your
+  choice.
+- **HANK asset grid**: `solve_hank_sequence_space` and
+  `MonetaryTransmissionSimulator` use 200 nodes. Pass `n_a=50` for the earlier
+  numbers.
+- **`svar_proxy` bootstrap** is the moving-block one. Pass `bootstrap='wild'`
+  for the old band, with a warning.
+- **Sign-restricted bands** draw the VAR from its posterior. Pass
+  `bayes_draws=False` to rotate the OLS estimate only, also when explosive data
+  make the default raise. In `svar_sign_narrative`, `alpha` is now the
+  probability in each tail and must be below 0.5, so the default is a 68% band;
+  for the old default band pass `alpha=0.08` as well.
+- **`bayesian_lp`**: pass
+  `training_fraction=0.0, hyperprior='flat', posterior_variance='nig'` for the
+  old numbers. Results with a numeric `prior_lambda` do not change.
+- **Panel standard errors** of local projections and LP-DiD include the
+  finite-sample correction of Stata and fixest (clustered) or linearmodels
+  (Driscoll-Kraay), with t critical values. Pass `small_sample_correction=False`
+  for the previous numbers, and `allow_index_gaps=True` to count rows instead of
+  periods.
+- **Multi-step forecast tests**: pass `kernel='bartlett'` for the old weights.
+- **Portfolio units and cash**: `periods_per_year` is read from the dates, with
+  a warning when it is not 12 and an error for several observations per day, and
+  a covariance passed with returns is per period. Pass `periods_per_year=12`
+  and, for an annual covariance, `cov_units='annual'`. Weights that sum to less
+  than one leave the rest in cash in `backtest_portfolio` and
+  `simulate_wealth_glidepath`; divide them by their sum for full investment.
+- **Debt projections and spillovers**: `fit_stochastic_dsa_from_data` starts
+  from the last observation, with `initial_state='mean'` for the previous start.
+  In `spillover_index`, `fevd_horizon=H` is the H-step decomposition of Diebold
+  and Yilmaz (2012); pass H+1 for an old value. H must be at least 1.
+
+### Added
+
+- `log_mdd` and `model_comparison` accept `normalize_prior=True`, the marginal
+  likelihood under the prior truncated to its bounds, which is the one the SMC
+  samplers report. They warn when the bounds leave out part of the prior mass.
+  NUTS results can enter `model_comparison`.
+- `model.estimate` and `estimate_dsge` accept missing observations as NaN and
+  use the likelihood of the available entries. The particle filters and
+  `estimate_sw07` still need complete data, and a column without any observation
+  raises.
+- Smoother results have `smoothed_variables` and `updated_variables`, every
+  model variable at its own date, and `terminal_state`, the `x0` of a
+  conditional forecast. `states` keeps the state that enters each period.
+- `policy_eq` takes an equation tag or row number, also in `ramsey_model` and
+  `LinearModel.ramsey_policy`. `MSDSGEResult.determinacy` says whether a
+  Markov-switching solution is the only stable one in mean square.
+- `cholesky_svar` and `proxy_svar` accept `bias_correct=True`, Kilian's (1998)
+  bootstrap for persistent data.
+- `lambda_bounds` in `estimate_dsge_var`, `orthogonalization='cholesky'` in
+  `fevd_result`, `time_lags` in `panel_lp_dk`, `hac_lags` in `bai_perron` and
+  `initial_state` in `simulate_stochastic_dsa` set what these functions used to
+  fix or leave out. `lp_panel_regime_interaction` reports the p-value of the
+  test that all regimes respond equally, which was always NaN.
+- `gk2015_surprise` accepts `next_month_pre` and `next_month_post` for
+  announcements in the last seven days of a month, and `black_litterman` accepts
+  `periods_per_year`.
+
 ## 7.1.1 (2026-12-21)
 
 **Corrected impulse responses for correlated shocks and forecasts of nonlinear expressions with distant leads.**

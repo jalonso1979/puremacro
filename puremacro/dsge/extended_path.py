@@ -382,6 +382,14 @@ def extended_path(
         if isinstance(sigma, (int, float, np.number)) and sigma == 0:
             all_shocks = np.zeros((total_periods, n_shocks), dtype=float)
         elif sigma is None:
+            if (
+                model is not None and n_shocks and getattr(model, "timing", None) != "klein"
+                and getattr(model, "_shock_cov", None) is None
+                and getattr(model, "shock_cov", None) is None
+            ):
+                from .build import _warn_undeclared_variance
+
+                _warn_undeclared_variance("extended_path()", list(s_names), stacklevel=3)
             if model is not None and hasattr(model, "_shock_cov") and model._shock_cov is not None:
                 cov = model._shock_covariance(None) if hasattr(model, "_shock_covariance") else model._shock_cov
                 all_shocks = (
