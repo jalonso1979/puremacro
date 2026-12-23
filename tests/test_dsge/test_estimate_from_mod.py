@@ -310,3 +310,21 @@ def test_unpriored_param_in_estimated_params_is_refused():
     with pytest.raises(ModelError, match="requires a prior for every parameter in estimated_params"):
         model.estimate(data)
 
+
+
+def test_an_estimated_stderr_keeps_the_declared_correlation():
+    """Dynare 7.2 keeps ``corr e1, e2 = 0.4`` when ``stderr e1`` is estimated: at stderr
+    e1 = 1 its ``M_.Sigma_e(1, 2)`` is 0.4 * 1 * 0.2 = 0.08. Up to 7.2 the covariance of the
+    declaration (0.04) was kept instead, and the correlation moved with every draw."""
+    from puremacro.dsge.build import _make_observation_eq
+
+    model = load_mod("""
+    var x z; varexo e1 e2; parameters rho; rho = 0.5;
+    model(linear); x = rho*x(-1) + e1; z = rho*z(-1) + e2; end;
+    steady_state_model; x = 0; z = 0; end;
+    shocks; var e1; stderr 0.5; var e2; stderr 0.2; corr e1, e2 = 0.4; end;
+    varobs x z;
+    estimated_params; stderr e1, 0.5, inv_gamma_pdf, 0.5, 2; end;
+    """)
+    equation = _make_observation_eq(model, model._estimated_params.specs, ["x", "z"])
+    np.testing.assert_allclose(equation({"SE_e1": 1.0}).Q, [[1.0, 0.08], [0.08, 0.04]])

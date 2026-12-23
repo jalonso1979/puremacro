@@ -3096,7 +3096,14 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
         cov = base_cov.copy()
         for name, sh in se_shock.items():
             i = shocks.index(sh)
-            cov[i, i] = float(params[name]) ** 2
+            value = float(params[name])
+            if cov[i, i] > 0.0:
+                # The declared correlations stay (Dynare's Correlation_matrix), so the
+                # covariances move with the standard deviation.
+                scale = abs(value) / math.sqrt(cov[i, i])
+                cov[i, :] *= scale
+                cov[:, i] *= scale
+            cov[i, i] = value ** 2
         for name, (s1, s2) in corr_shock.items():
             i, j = shocks.index(s1), shocks.index(s2)
             c = float(params[name]) * math.sqrt(max(cov[i, i], 0.0) * max(cov[j, j], 0.0))
