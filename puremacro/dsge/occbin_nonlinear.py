@@ -37,6 +37,7 @@ from puremacro.dsge.occbin import (
     _shock_matrix,
     OccBinConstraint,
     _extract_model_matrices,
+    _pegs,
     _resolve_switching_row,
     solve_occbin,
 )
@@ -250,13 +251,19 @@ def solve_nonlinear_occbin(
         warnings.simplefilter("ignore", UserWarning)
         shocks_mat = _shock_matrix(shock_sequence, shocks, horizon)
 
-    eq_row, _ = _resolve_switching_row(
+    eq_row, diff_rows = _resolve_switching_row(
         (A_p_0, A_0_0, A_m_0, B_u_0, c_0),
         (A_p_1, A_0_1, A_m_1, B_u_1, c_1),
         constraint,
         variables,
         caller="solve_nonlinear_occbin",
     )
+    # The rows that hold a variable exactly at its bound in the binding regime:
+    # the constrained variable's or, for a constraint on a notional variable
+    # (``eq_row`` is None), that of the variable the regime pegs instead.
+    peg_rows = [eq_row] if eq_row is not None else [
+        row for row, _, _ in _pegs((A_p_1, A_0_1, A_m_1, B_u_1, c_1), [int(r) for r in diff_rows])
+    ]
     idx_var = variables.index(constraint.variable)
     relax_idx = (
         variables.index(constraint.relax_variable)
@@ -377,8 +384,7 @@ def solve_nonlinear_occbin(
                 A_p, A_0, A_m, B_u, c_vec = A_p_1, A_0_1, A_m_1, B_u_1, c_1
                 ho_t = f_ho[t].copy()
                 # In the binding regime, the switching row enforces the exact peg without HO residual
-                if eq_row is not None:
-                    ho_t[eq_row] = 0.0
+                ho_t[peg_rows] = 0.0
 
             M_t = A_0 + A_p @ P_seq[t + 1]
             rhs_P = -A_m
@@ -438,13 +444,14 @@ def solve_nonlinear_occbin(
         seen_regimes.add(reg_key)
         regime = new_regime
 
-    # Measure bound violation
-    var_series = sim_X[:, idx_var]
+    # Measure bound violation. A variable that is not pegged is beyond the bound
+    # in the binding regime by construction, so only the slack dates count.
+    var_series = sim_X[:, idx_var] if eq_row is not None else sim_X[regime == 0, idx_var]
     if constraint.operator in ("<", "<="):
         viol = np.maximum(0.0, float(constraint.threshold) - var_series)
     else:
         viol = np.maximum(0.0, var_series - float(constraint.threshold))
-    max_viol = float(np.max(viol))
+    max_viol = float(np.max(viol, initial=0.0))
     if max_viol > 1e-8:
         converged = False
 

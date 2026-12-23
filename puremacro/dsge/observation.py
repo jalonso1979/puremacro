@@ -99,6 +99,37 @@ def declared_measurement_error(model: Any, varobs: Sequence[str]) -> dict[str, f
     return {v: float(declared[v]) for v in varobs if v in declared}
 
 
+def _measurement_constants(
+    model: Any, names: Sequence[str], levels: Sequence[float], caller: str,
+) -> np.ndarray:
+    """The constant of each observable: its steady state, or its log in a log-linear model."""
+    units = getattr(model, "units", {}) or {}
+    d = np.array([float(level) for level in levels])
+    for i, v in enumerate(names):
+        if units.get(v, "level") == "log":
+            if d[i] <= 0.0:
+                raise ValueError(
+                    f"{caller}: {v!r} is a log-unit "
+                    f"variable with a non-positive steady state ({float(d[i])!r}); "
+                    "its measurement intercept log(ss) is undefined."
+                )
+            d[i] = np.log(d[i])
+    return d
+
+
+def _measurement_covariance(
+    names: Sequence[str], measurement_error: Mapping[str, float], caller: str,
+) -> np.ndarray:
+    """``H``: the squared standard deviations of ``measurement_error``, zero for the rest."""
+    stray = [k for k in measurement_error if k not in names]
+    if stray:
+        raise ValueError(
+            f"{caller}: measurement_error names "
+            f"{sorted(stray)}, which are not among the observables {list(names)}."
+        )
+    return np.diag([float(measurement_error.get(v, 0.0)) ** 2 for v in names])
+
+
 def make_state_space_from_varobs(
     model: Any,
     varobs: Sequence[str],
@@ -199,32 +230,14 @@ def make_state_space_from_varobs(
     if prefilter:
         d = np.zeros(n_obs)
     else:
-        units = getattr(model, "units", {}) or {}
-        d = np.empty(n_obs)
-        for i, (v, r) in enumerate(zip(names, rows)):
-            level = float(ys[r])
-            if units.get(v, "level") == "log":
-                if level <= 0.0:
-                    raise ValueError(
-                        f"make_state_space_from_varobs: {v!r} is a log-unit "
-                        f"variable with a non-positive steady state ({level!r}); "
-                        "its measurement intercept log(ss) is undefined."
-                    )
-                d[i] = np.log(level)
-            else:
-                d[i] = level
+        d = _measurement_constants(
+            model, names, [float(ys[r]) for r in rows], "make_state_space_from_varobs")
 
-    me = (
-        declared_measurement_error(model, names) if measurement_error is None
-        else dict(measurement_error)
+    H = _measurement_covariance(
+        names,
+        declared_measurement_error(model, names) if measurement_error is None else measurement_error,
+        "make_state_space_from_varobs",
     )
-    stray = [k for k in me if k not in names]
-    if stray:
-        raise ValueError(
-            f"make_state_space_from_varobs: measurement_error names "
-            f"{sorted(stray)}, which are not among the observables {names}."
-        )
-    H = np.diag([float(me.get(v, 0.0)) ** 2 for v in names])
     if ridge:
         H = H + float(ridge) * np.eye(n_obs)
 

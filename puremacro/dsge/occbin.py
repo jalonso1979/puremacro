@@ -82,7 +82,7 @@ from __future__ import annotations
 
 import sys
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -92,6 +92,11 @@ import scipy.linalg
 from puremacro.dsge._equations import _steady_state_adapter
 from puremacro.dsge._path_inputs import align_shocks
 from puremacro.dsge.build import LinearModel, _Vec, _CSTEP, _FDSTEP
+from puremacro.dsge.observation import (
+    _measurement_constants,
+    _measurement_covariance,
+    declared_measurement_error,
+)
 
 
 @dataclass
@@ -103,10 +108,12 @@ class OccBinConstraint:
     variable : str
         Name of the endogenous variable subject to the constraint (e.g. 'r').
     threshold : float
-        Numerical boundary value (e.g. -r_ss for nominal interest rate floor).
+        Boundary value, as a **deviation from the steady state** of the
+        reference model, like the paths the solvers return. A floor of zero on
+        a rate whose steady state is ``r_ss`` is ``threshold=-r_ss``, not 0.
     operator : {'<', '<=', '>', '>='}, default '<'
         Inequality operator defining when the constraint becomes binding.
-        For example, 'r < -r_ss' binds when the nominal rate falls below floor.
+        For example, 'r < -r_ss' binds when the nominal rate would fall below zero.
     relax_variable : str, optional
         Auxiliary variable name tracking the shadow/notional rate or multiplier
         to test when the constraint relaxes (e.g. 'rnot'). If None, the shadow
@@ -902,15 +909,23 @@ def _extract_model_matrices(model: Any, ref_model: Any | None = None) -> tuple:
         n_vars = len(variables)
         n_shocks = len(shocks)
 
+        # The Jacobians of a constrained model that was loaded on its own are
+        # taken at its own steady state. OccBin linearises every regime at the
+        # reference's, so there they have to be taken again.
+        elsewhere = False
+        if ref_model is not None and model._dynare_equations is not None:
+            ref_ss = np.array([float(ref_model.steady_state[v]) for v in variables])
+            elsewhere = not np.allclose(ref_ss, ss_arr, rtol=1e-10, atol=1e-10)
+
         # If canonical lead-lag Jacobians were already cached:
         if (
-            model._A_plus is not None
+            not elsewhere
+            and model._A_plus is not None
             and model._A_0 is not None
             and model._A_minus is not None
             and model._B_u is not None
         ):
             if ref_model is not None and model._dynare_equations is not None:
-                ref_ss = np.array([float(ref_model.steady_state[v]) for v in variables])
                 par_dict = model._params or {}
                 par_vec = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
                 y_ss_v = _Vec(variables, ref_ss)
@@ -1204,6 +1219,109 @@ def _pegged_rows(cons_mats: tuple, rows: Sequence[int], idx_var: int) -> list[in
     return pegged
 
 
+class _SetupWarning(UserWarning):
+    """The data, a threshold or the start of the filter do not suit the model."""
+
+
+class _RegimeWarning(UserWarning):
+    """Dates of the sample at which the piecewise filter has no verified solution."""
+
+
+def _pegs(cons_mats: tuple, rows: Sequence[int]) -> list[tuple[int, int, float]]:
+    """``(row, variable, value)`` for each row that holds one variable at a constant."""
+    out = []
+    for r in rows:
+        held = int(np.argmax(np.abs(cons_mats[1][r])))
+        if _pegged_rows(cons_mats, [r], held):
+            out.append((int(r), held, -float(cons_mats[4][r]) / float(cons_mats[1][r, held])))
+    return out
+
+
+def _held_constant(cons_mats: tuple, idx_var: int) -> bool:
+    """Whether the constrained regime fixes variable ``idx_var``, directly or through identities.
+
+    Its equations without leads, lags and shocks fix the variable when some
+    combination of them reads ``x_t = constant``.
+    """
+    A_p_1, A_0_1, A_m_1, B_u_1 = cons_mats[:4]
+    size = np.maximum(np.max(np.abs(A_0_1), axis=1), 1e-300)
+    static = (
+        np.max(np.abs(np.hstack([A_p_1, A_m_1, B_u_1])), axis=1) <= 1e-10 * size
+    )
+    rows = A_0_1[static] / size[static, None]
+    target = np.zeros(A_0_1.shape[1])
+    target[idx_var] = 1.0
+    weights = np.linalg.lstsq(rows.T, target, rcond=None)[0]
+    return bool(np.max(np.abs(rows.T @ weights - target)) < 1e-8)
+
+
+def _peg_threshold(ref_mats: tuple, cons_mats: tuple, idx_var: int) -> float | None:
+    """The threshold on variable ``idx_var`` that the constrained model itself implies.
+
+    The constant at which the constrained regime holds the variable or, when
+    the constraint is written on a notional variable, the value of that
+    variable at which the replaced identity (``i = i_notional``) gives the
+    constant. ``None`` when the model does not say.
+    """
+    A_p_0, A_0_0, A_m_0, B_u_0, c_0 = ref_mats[:5]
+    pegs = _pegs(cons_mats, [int(r) for r in _differing_rows(ref_mats, cons_mats)])
+    for _, held, value in pegs:
+        if held == idx_var:
+            return value
+    for row, held, value in pegs:
+        a_var = float(A_0_0[row, idx_var])
+        others = A_0_0[row].copy()
+        others[[held, idx_var]] = 0.0
+        rest = np.concatenate([others, A_p_0[row], A_m_0[row], B_u_0[row]])
+        if abs(a_var) > 1e-12 and np.max(np.abs(rest)) <= 1e-10 * abs(a_var):
+            return -(float(A_0_0[row, held]) * value + float(c_0[row])) / a_var
+    return None
+
+
+def _agrees_with_peg(constraint: OccBinConstraint, implied: float | None) -> bool:
+    """Whether the threshold is the one :func:`_peg_threshold` reads off the constrained model."""
+    return implied is not None and abs(float(constraint.threshold) - implied) <= 1e-8 * max(1.0, abs(implied))
+
+
+def _follow_peg(
+    constraint: OccBinConstraint, ref_model: Any, cons_model: Any
+) -> OccBinConstraint:
+    """``constraint`` with the threshold these two models imply.
+
+    A floor of zero is ``-r_ss``, and ``r_ss`` moves with the parameters.
+    """
+    ref_mats = _extract_model_matrices(ref_model)
+    cons_mats = tuple(_extract_model_matrices(cons_model, ref_model=ref_model)[:5])
+    implied = _peg_threshold(ref_mats, cons_mats, list(ref_mats[6]).index(constraint.variable))
+    if implied is None:
+        return constraint
+    relax = constraint.relax_threshold
+    return replace(constraint, threshold=implied,
+                   relax_threshold=implied if relax == constraint.threshold else relax)
+
+
+def _warn_threshold_off_peg(
+    constraint: OccBinConstraint, ref_mats: tuple, cons_mats: tuple, caller: str
+) -> None:
+    """Say so when the constraint and the constrained model put the bound at different values.
+
+    The usual cause is a threshold in levels.
+    """
+    implied = _peg_threshold(ref_mats, cons_mats, list(ref_mats[6]).index(constraint.variable))
+    if implied is None or _agrees_with_peg(constraint, implied):
+        return
+    warnings.warn(
+        f"{caller}: the constraint is {constraint.variable} {constraint.operator} "
+        f"{float(constraint.threshold):.6g}, but the constrained model puts the bound at "
+        f"{constraint.variable} = {implied:.6g}. Both numbers are deviations from the steady state of "
+        f"the reference model, so a floor of zero on a variable with steady state "
+        f"{constraint.variable}_ss is threshold=-{constraint.variable}_ss. Unless the two bounds "
+        f"are meant to differ, use threshold={implied:.6g}.",
+        _SetupWarning,
+        stacklevel=_stacklevel_outside_module(),
+    )
+
+
 def _resolve_switching_row(
     ref_mats: tuple,
     cons_mats: tuple,
@@ -1233,6 +1351,11 @@ def _resolve_switching_row(
       preferred (that is the equation the peg replaces); otherwise the first
       such row is used, so a constrained model that rewrites several rows
       still gets its notional value from the right equation;
+    * when the row the constrained regime writes in its place no longer contains
+      the variable and nothing else in that regime fixes it, the variable keeps
+      an equation of its own: ``i = i_notional`` replaced by ``i = 0`` leaves
+      ``i_notional`` determined by the policy rule. Its simulated value is then
+      its notional value and ``eq_row`` is ``None``;
     * when no differing row contains the variable, the variable must still
       appear somewhere in the reference system, and if the constrained regime
       pegs it to a constant in a row that does not determine it in the
@@ -1274,7 +1397,15 @@ def _resolve_switching_row(
         # first such row would make the answer depend on the order in which
         # the model's equations happen to be written.
         pegged_switching = _pegged_rows(cons_mats, switching_rows, idx_var)
-        return (pegged_switching[0] if pegged_switching else switching_rows[0]), diff_rows
+        if pegged_switching:
+            return pegged_switching[0], diff_rows
+        # A notional variable: the constrained regime pegs another one in a row
+        # that contained both. Solving the notional value out of that row would
+        # give the peg back, and the spell would end as soon as it began.
+        kept = [r for r in switching_rows if abs(cons_mats[1][r, idx_var]) > 1e-12]
+        if len(kept) < len(switching_rows) and not _held_constant(cons_mats, idx_var):
+            return (kept[0] if kept else None), diff_rows
+        return switching_rows[0], diff_rows
 
     if not np.any(has_var):
         raise ValueError(
@@ -1435,12 +1566,10 @@ def solve_occbin(
     # constraint; validate the constraint's variable names on the way. The
     # rules live in _resolve_switching_row so that the multi-constraint solver
     # resolves a constraint exactly the same way.
+    ref_mats = (A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, variables, shocks)
+    cons_mats = (A_p_1, A_0_1, A_m_1, B_u_1, c_1)
     eq_row, _ = _resolve_switching_row(
-        (A_p_0, A_0_0, A_m_0, B_u_0, c_0),
-        (A_p_1, A_0_1, A_m_1, B_u_1, c_1),
-        constraint,
-        variables,
-        caller="solve_occbin",
+        ref_mats, cons_mats, constraint, variables, caller="solve_occbin"
     )
     idx_var = variables.index(constraint.variable)
     relax_idx = variables.index(constraint.relax_variable) if constraint.relax_variable is not None else None
@@ -1628,6 +1757,8 @@ def solve_occbin(
             UserWarning,
             stacklevel=2,
         )
+    else:
+        _warn_threshold_off_peg(constraint, ref_mats, cons_mats, "solve_occbin")
 
     # 7. Construct OccBinResult
     period_index = pd.RangeIndex(1, horizon + 1, name="t")
@@ -1759,39 +1890,15 @@ def solve_differentiable_occbin(
         except (np.linalg.LinAlgError, scipy.linalg.LinAlgError, ValueError):
             P_0 = np.zeros((n_vars, n_vars))
 
-    # Find the row index of the constrained variable
-    if constraint.variable not in variables:
-        raise ValueError(f"constraint variable {constraint.variable!r} not found in model variables: {variables}")
+    # The switching equation row, chosen as in solve_occbin.
+    ref_mats = (A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, variables, shocks)
+    cons_mats = (A_p_1, A_0_1, A_m_1, B_u_1, c_1)
+    eq_row, _ = _resolve_switching_row(
+        ref_mats, cons_mats, constraint, variables, caller="solve_differentiable_occbin"
+    )
+    _warn_threshold_off_peg(constraint, ref_mats, cons_mats, "solve_differentiable_occbin")
     idx_var = variables.index(constraint.variable)
-
-    relax_idx = None
-    if constraint.relax_variable is not None:
-        if constraint.relax_variable not in variables:
-            raise ValueError(
-                f"solve_differentiable_occbin: relax_variable {constraint.relax_variable!r} is not a model "
-                f"variable; expected one of {variables}"
-            )
-        relax_idx = variables.index(constraint.relax_variable)
-
-    # Identify switching equation row
-    diff_rows = np.where(
-        (np.linalg.norm(A_0_0 - A_0_1, axis=1) > 1e-8)
-        | (np.linalg.norm(A_p_0 - A_p_1, axis=1) > 1e-8)
-        | (np.linalg.norm(A_m_0 - A_m_1, axis=1) > 1e-8)
-        | (np.linalg.norm(B_u_0 - B_u_1, axis=1) > 1e-8)
-        | (np.abs(c_0 - c_1) > 1e-8)
-    )[0]
-    has_var = np.abs(A_0_0[:, idx_var]) > 1e-12
-    switching_rows = [int(r) for r in diff_rows if has_var[r]]
-    if switching_rows:
-        eq_row = switching_rows[0]
-    elif np.any(has_var):
-        eq_row = None
-    else:
-        raise ValueError(
-            f"solve_differentiable_occbin: constrained variable {constraint.variable!r} does not appear "
-            f"contemporaneously in any equation of the reference model."
-        )
+    relax_idx = variables.index(constraint.relax_variable) if constraint.relax_variable is not None else None
 
     if eq_row is not None:
         a_var = float(A_0_0[eq_row, idx_var])
@@ -2572,6 +2679,9 @@ def solve_multiconstraint_occbin(
             UserWarning,
             stacklevel=_stacklevel_outside_module(),
         )
+    else:
+        for c_obj, _, cons_mats in constraint_info:
+            _warn_threshold_off_peg(c_obj, ref_matrices, cons_mats, "solve_multiconstraint_occbin")
 
     period_index = pd.RangeIndex(1, horizon + 1, name="t")
     sim_df = pd.DataFrame(sim_X, columns=variables, index=period_index)
@@ -2597,6 +2707,135 @@ def solve_multiconstraint_occbin(
     )
 
 
+#: Variance of an observation given the earlier ones, relative to its own size, below which
+#: it is rounding: the model says exactly what the observation has to be.
+_NO_VARIANCE = 1e-12
+
+
+def _split_innovation(
+    v: np.ndarray, F: np.ndarray, scale: np.ndarray
+) -> tuple[list[int], np.ndarray, np.ndarray, list[int]]:
+    """Whiten the forecast errors ``v`` of the observations that have a distribution.
+
+    A rate observed at its floor is a constant while the floor binds: its
+    forecast variance is zero and ``F`` is singular. Such an observation has
+    probability one when it is what the model says and zero otherwise, so it is
+    set aside. ``(used, W, z, missed)``: the observations kept, the inverse
+    ``W`` of the Cholesky factor of their covariance, ``z = W v`` and the ones
+    set aside that take another value.
+    """
+    n = len(v)
+    least = _NO_VARIANCE * np.maximum(scale, np.diag(F))
+    try:
+        L = np.linalg.cholesky(F)
+        if np.all(np.diag(L) ** 2 > least):
+            W = np.linalg.inv(L)
+            return list(range(n)), W, W @ v, []
+    except np.linalg.LinAlgError:
+        pass
+    W, z = np.zeros((0, 0)), np.zeros(0)
+    used: list[int] = []
+    missed: list[int] = []
+    for i in range(n):
+        row = W @ F[used, i]                       # covariance with the whitened errors
+        gap = float(v[i] - row @ z)
+        variance = float(F[i, i] - row @ row)
+        if variance > least[i]:
+            sd = np.sqrt(variance)
+            W = np.block([[W, np.zeros((len(used), 1))], [-(row @ W)[None, :] / sd, np.array([[1.0 / sd]])]])
+            z = np.append(z, gap / sd)
+            used.append(i)
+        elif abs(gap) > 1e-6 * np.sqrt(scale[i]):
+            missed.append(i)
+    return used, W, z, missed
+
+
+def _bounded_variables(
+    ref_mats: tuple, constraint_info: Sequence[tuple[OccBinConstraint, int | None, tuple]]
+) -> set[str]:
+    """The variables the constraints are about: the constrained ones and those a regime pegs."""
+    names = {c_obj.variable for c_obj, _, _ in constraint_info}
+    for _, _, cons_mats in constraint_info:
+        rows = [int(r) for r in _differing_rows(ref_mats, cons_mats)]
+        names |= {ref_mats[6][held] for _, held, _ in _pegs(cons_mats, rows)}
+    return names
+
+
+def _warn_deviations_for_levels(
+    caller: str, names: Sequence[str], y: np.ndarray, constants: np.ndarray, bounded: set[str]
+) -> None:
+    """Flag data centred on zero for observables with a steady state elsewhere.
+
+    A variable with a bound may well spend most of the sample there, so its
+    level says nothing.
+    """
+    suspect = []
+    for i, v in enumerate(names):
+        seen = y[np.isfinite(y[:, i]), i]
+        if v not in bounded and seen.size and abs(constants[i]) > np.std(seen):
+            if abs(np.median(seen)) < 0.5 * abs(constants[i]):
+                suspect.append(f"{v} ({float(constants[i]):.4g})")
+    if suspect:
+        warnings.warn(
+            f"{caller}: the data are centred near zero for {', '.join(suspect)}, not near the "
+            "steady state of the model, given in parentheses. Data are read in the units of the "
+            "model, with the steady state in them. If yours are deviations from it, pass "
+            "prefilter=True; up to 7.1.1 data were always read as deviations.",
+            _SetupWarning,
+            stacklevel=_stacklevel_outside_module(),
+        )
+
+
+def _warn_filter_problems(
+    caller: str, problems: Mapping[str, Sequence[int]], missed: Sequence[str], index: pd.Index,
+    horizon: int,
+) -> None:
+    """Report the dates at which the piecewise filter has no verified solution."""
+
+    def dates(where: Sequence[int]) -> str:
+        shown = ", ".join(str(index[t]) for t in where[:5])
+        return f"{len(where)} of {len(index)} dates ({shown}{', ...' if len(where) > 5 else ''})"
+
+    if problems["regimes"]:
+        warnings.warn(
+            f"{caller}: at {dates(problems['regimes'])} no sequence of regimes agrees with the path "
+            "it gives, so converged is False and the likelihood of those dates is approximate: that of "
+            "the most likely regimes tried. A few such dates are usual with measurement error. With "
+            "many, check the constraints and their thresholds, which are deviations from the steady "
+            "state, and the parameters.",
+            _RegimeWarning, stacklevel=_stacklevel_outside_module())
+    if problems["horizon"]:
+        warnings.warn(
+            f"{caller}: at {dates(problems['horizon'])} a constraint is still expected to bind after "
+            f"{horizon} periods, the end of the horizon, so converged is False. Raise horizon.",
+            _RegimeWarning, stacklevel=_stacklevel_outside_module())
+    if problems["impossible"]:
+        warnings.warn(
+            f"{caller}: at {dates(problems['impossible'])} the model cannot produce the value "
+            f"observed for {list(missed)}, so the likelihood is zero (minus infinity in logs). A "
+            "variable held at its bound has to be observed at the bound, and observables that "
+            "outnumber the shocks need measurement error. Give those series measurement error, or "
+            "set the values to missing.",
+            _SetupWarning, stacklevel=_stacklevel_outside_module())
+
+
+@dataclass
+class _FilterStep:
+    """One date of the piecewise filter under one conjecture of the regimes."""
+
+    loglik: float
+    state: np.ndarray
+    cov: np.ndarray
+    shocks: np.ndarray
+    errors: np.ndarray
+    sequence: np.ndarray             # the regimes this date was filtered under
+    settled: bool                    # the path they give calls for the same regimes
+    pinned: int                      # observations that are what the regime fixes them at
+    missed: list[int]                # observations that are not
+    iterations: int
+    problem: str = ""
+
+
 def piecewise_kalman_filter(
     m_unconstrained: Any,
     m_constrained_dict: Mapping[str, Any] | Sequence[Any],
@@ -2607,11 +2846,27 @@ def piecewise_kalman_filter(
     max_regime_iter: int = 20,
     H: np.ndarray | None = None,
     Q: np.ndarray | None = None,
+    prefilter: bool = False,
 ) -> PiecewiseKalmanResult:
     """Piecewise Kalman Filter (Giovannini, Pfeiffer & Ratto 2021).
 
-    Combines OccBin backward recursions with forward Kalman updates to evaluate
-    exact Gaussian log-likelihoods in models with occasionally binding constraints.
+    The likelihood and the filtered states of a model with occasionally binding
+    constraints. At each date the OccBin backward recursion gives the decision
+    rule of a conjectured sequence of regimes, a Kalman step under that rule
+    estimates the shocks and the state before them, and the path from there has
+    to call for the same regimes; the conjecture is updated until it does.
+    Two conjectures are tried at each date, the regimes expected at the date
+    before and no binding constraint, as in Dynare 7.2.
+
+    When different regimes explain the same observations, their likelihoods
+    are added and the most likely one gives the state, also as in Dynare.
+
+    The likelihood is exact when the observations reveal the shocks and the
+    state. Otherwise the regime is the one of the estimated shocks, which is
+    the approximation of the paper. An observed policy rate with a policy
+    shock is such a case: at the bound the data do not show how far below it
+    the shock was, and the likelihood of the coefficients of the policy rule
+    is approximate.
 
     Parameters
     ----------
@@ -2620,27 +2875,50 @@ def piecewise_kalman_filter(
     m_constrained_dict : Mapping[str, LinearModel | Callable] or Sequence
         Dictionary or sequence of constrained regime models.
     data : pd.DataFrame or np.ndarray
-        Observed macroeconomic time series.
+        One column per observable, in the units of the model: with its steady
+        state in it (its log for a variable the model has in logs), as for
+        ``estimate(method="kalman")`` and the smoother. NaN marks a missing
+        observation.
     varobs : Sequence[str], optional
         List of observable variable names. If None, inferred from DataFrame columns.
     constraints : Mapping[str, OccBinConstraint] or Sequence, optional
-        Constraint definitions. If None, auto-detected from model equations.
+        Constraint definitions, with thresholds as deviations from the steady
+        state. If None, auto-detected from model equations.
     horizon : int, default 30
-        Regime anticipation horizon H.
+        Regime anticipation horizon H. It has to be longer than any expected
+        spell at the bound.
     max_regime_iter : int, default 20
         Maximum iterations for regime consistency at each observation date.
     H : np.ndarray, optional
-        Measurement error covariance matrix (n_obs, n_obs).
+        Measurement error covariance matrix (n_obs, n_obs). Defaults to the
+        measurement error the model declares for its observables (``var y;
+        stderr s;`` in the ``shocks`` block), zero without one.
     Q : np.ndarray, optional
-        Structural innovation covariance matrix (n_shocks, n_shocks).
+        Structural innovation covariance matrix (n_shocks, n_shocks). Defaults
+        to the covariance the model declares, the identity without one.
+    prefilter : bool, default False
+        The data are deviations from the steady state, so nothing is added to
+        the model's. Up to 7.1.1 data were always read this way. Demeaned data
+        are not deviations from the steady state when a constraint binds in
+        part of the sample.
 
     Returns
     -------
     PiecewiseKalmanResult
-        Object containing log-likelihood, filtered states, regime history,
-        imputed innovations, and presentation methods. Can be unpacked directly
-        as (log_likelihood, filtered_states, regime_history).
+        Object containing log-likelihood, filtered states (as deviations from
+        the steady state), regime history, imputed innovations, and
+        presentation methods. Can be unpacked directly as (log_likelihood,
+        filtered_states, regime_history).
+
+    Warns
+    -----
+    UserWarning
+        When no consistent regimes were found at some date (``converged`` is
+        then False and the likelihood of those dates is not verified), when an
+        observation is impossible in the model, so that the likelihood is zero,
+        and when a threshold or the data look measured from another origin.
     """
+    caller = "piecewise_kalman_filter"
     ref_matrices = _extract_model_matrices(m_unconstrained)
     A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, variables, shocks = ref_matrices
     n_vars = len(variables)
@@ -2662,22 +2940,21 @@ def piecewise_kalman_filter(
     obs_vars = list(varobs)
     n_obs = len(obs_vars)
     T_obs = len(data_df)
-
-    # Observation selection matrix Z: shape (n_obs, n_vars)
-    Z = np.zeros((n_obs, n_vars))
-    for i, v in enumerate(obs_vars):
+    for v in obs_vars:
         if v not in variables:
             raise ValueError(f"Observable variable '{v}' not in model variables: {variables}")
-        Z[i, variables.index(v)] = 1.0
+    obs_idx = [variables.index(v) for v in obs_vars]
+    y_mat = data_df[obs_vars].to_numpy(dtype=float)
 
     # Covariance matrices
     if H is None:
-        H_mat = np.zeros((n_obs, n_obs))
+        H_mat = _measurement_covariance(
+            obs_vars, declared_measurement_error(m_unconstrained, obs_vars), caller)
     else:
         H_mat = np.asarray(H, dtype=float)
-
     if Q is None:
-        Q_mat = np.eye(n_shocks)
+        declared = getattr(m_unconstrained, "_shock_cov", None)
+        Q_mat = np.eye(n_shocks) if declared is None else np.asarray(declared, dtype=float)
     else:
         Q_mat = np.asarray(Q, dtype=float)
 
@@ -2692,7 +2969,7 @@ def piecewise_kalman_filter(
     K = len(model_items)
     # Pair the user's constraints with the models, key by key; a mismatch is
     # an error rather than a silent auto-detection with a guessed threshold.
-    user_constraints_dict = _resolve_user_constraints(model_items, constraints, "piecewise_kalman_filter")
+    user_constraints_dict = _resolve_user_constraints(model_items, constraints, caller)
 
     constraint_info = []
     final_constraints: dict[str, OccBinConstraint] = {}
@@ -2702,10 +2979,18 @@ def piecewise_kalman_filter(
             c_model,
             default_name=name,
             user_constraint=user_constraints_dict.get(name),
-            caller="piecewise_kalman_filter",
+            caller=caller,
         )
+        _warn_threshold_off_peg(c_obj, ref_matrices, cons_mats, caller)
         constraint_info.append((c_obj, eq_row, cons_mats))
         final_constraints[name] = c_obj
+
+    if not prefilter:
+        constants = _measurement_constants(
+            m_unconstrained, obs_vars, [float(ss_0[i]) for i in obs_idx], caller)
+        _warn_deviations_for_levels(
+            caller, obs_vars, y_mat, constants, _bounded_variables(ref_matrices, constraint_info))
+        y_mat = y_mat - constants
 
     # Splice every differing row of each constrained model into its regimes;
     # raises when two constrained models rewrite the same equation row.
@@ -2717,27 +3002,165 @@ def piecewise_kalman_filter(
     for s in m_unconstrained.states:
         P_0[:, variables.index(s)] = dr.ghx[s].values
 
-    # Pre-extract variable indices and relax parameters
-    c_indices = []
-    for k in range(K):
-        c_obj, eq_row, _ = constraint_info[k]
-        idx_var = variables.index(c_obj.variable)
-        relax_idx = variables.index(c_obj.relax_variable) if c_obj.relax_variable else None
-        c_indices.append((c_obj, eq_row, idx_var, relax_idx))
-
     # Seed state and covariance
     x_filt = np.zeros(n_vars)
     # Solve discrete Lyapunov for stationary P_0
     M_0 = A_0_0 + A_p_0 @ P_0
     R_0 = _safe_solve(M_0, -B_u_0)
     RQR = R_0 @ Q_mat @ R_0.T
+    stationary = True
     try:
         P_filt = scipy.linalg.solve_discrete_lyapunov(P_0, RQR)
         P_filt = 0.5 * (P_filt + P_filt.T)
         if not np.all(np.isfinite(P_filt)) or np.any(np.linalg.eigvalsh(P_filt) < -1e-8):
-            P_filt = 10.0 * np.eye(n_vars)
+            stationary = False
     except (np.linalg.LinAlgError, scipy.linalg.LinAlgError, ValueError, Exception):
+        stationary = False
+    if not stationary:
         P_filt = 10.0 * np.eye(n_vars)
+        warnings.warn(
+            f"{caller}: the reference model has no unconditional distribution (a unit root), so the "
+            "filter starts from a variance of 10 for every variable. The level of the likelihood "
+            "depends on that number: do not compare it across models.",
+            _SetupWarning,
+            stacklevel=_stacklevel_outside_module(),
+        )
+
+    # What counts as zero variance for an observable and as sitting at a bound
+    # for a variable: rounding relative to the size the shocks give each.
+    one_step = np.diag(RQR)
+    size = np.where(one_step > 0.0, one_step, np.diag(P_filt))
+    obs_scale = size[obs_idx] + np.diag(H_mat)
+
+    # What each sequence of regimes implies: the decision rule of its first
+    # date, x_1 = T x_0 + D + R u, and the path from there, x_s = Phi_s x_1 + phi_s.
+    # After the last binding date the rules are the reference model's, and most
+    # dates of the sample share a handful of sequences.
+    _Rules = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    known_rules: dict[tuple[int, ...], _Rules] = {}
+
+    def rules_under(sequence: np.ndarray) -> _Rules:
+        key = tuple(sequence.tolist())
+        if key not in known_rules:
+            P_seq = [P_0] * horizon
+            D_seq = [np.zeros(n_vars)] * horizon
+            R_1 = R_0
+            P_next, D_next = P_0, np.zeros(n_vars)
+            binding = np.flatnonzero(sequence)
+            for s in range(int(binding[-1]) if binding.size else -1, -1, -1):
+                Ap_s, A0_s, Am_s, Bu_s, c_s = regime_matrices[key[s]]
+                M_s = A0_s + Ap_s @ P_next
+                P_seq[s] = _safe_solve(M_s, -Am_s)
+                D_seq[s] = _safe_solve(M_s, -(Ap_s @ D_next + c_s))
+                P_next, D_next = P_seq[s], D_seq[s]
+                if s == 0:
+                    R_1 = _safe_solve(M_s, -Bu_s)
+            Phi = np.zeros((horizon, n_vars, n_vars))
+            phi = np.zeros((horizon, n_vars))
+            Phi[0] = np.eye(n_vars)
+            for s in range(1, horizon):
+                Phi[s] = P_seq[s] @ Phi[s - 1]
+                phi[s] = P_seq[s] @ phi[s - 1] + D_seq[s]
+            known_rules[key] = (P_seq[0], D_seq[0], R_1, Phi, phi)
+        return known_rules[key]
+
+    def regimes_called_for(sequence: np.ndarray, X_sim: np.ndarray, u_hat: np.ndarray) -> np.ndarray:
+        """The regime each constraint asks for along the path ``X_sim`` (row 0 is the state before it)."""
+        current = X_sim[1:]
+        called = np.zeros(horizon, dtype=int)
+        for k, (c_obj, eq_row, _) in enumerate(constraint_info):
+            idx_var = variables.index(c_obj.variable)
+            simulated = current[:, idx_var]
+            if c_obj.relax_variable is not None:
+                notional = current[:, variables.index(c_obj.relax_variable)]
+            elif eq_row is None or abs(float(A_0_0[eq_row, idx_var])) <= 1e-12:
+                # A trigger-style constraint, or one written on a notional
+                # variable: the simulated value is its own notional value.
+                notional = simulated
+            else:
+                # Solved out of the reference equation the regime replaced.
+                row_others = A_0_0[eq_row].copy()
+                row_others[idx_var] = 0.0
+                following = np.vstack([current[1:], P_0 @ current[-1]])
+                known = (current @ row_others + following @ A_p_0[eq_row]
+                         + X_sim[:-1] @ A_m_0[eq_row] + c_0[eq_row])
+                known[0] += B_u_0[eq_row] @ u_hat
+                notional = -known / float(A_0_0[eq_row, idx_var])
+            # An observed rate exactly at its floor in a slack regime is not
+            # below it, whatever the rounding says.
+            at_bound = np.abs(simulated - c_obj.threshold) <= 1e-9 * np.sqrt(size[idx_var])
+            binds = np.where(
+                (sequence >> k) & 1,
+                ~np.asarray(c_obj.evaluate_relax(notional), dtype=bool),
+                np.asarray(c_obj.evaluate(simulated), dtype=bool) & ~at_bound,
+            )
+            called |= binds.astype(int) << k
+        return called
+
+    def step_under(sequence: np.ndarray, y_t: np.ndarray) -> tuple[_FilterStep, np.ndarray]:
+        """The Kalman step under ``sequence`` and the regimes its path calls for."""
+        T_t, D_t, R_t, Phi, phi = rules_under(sequence)
+        x_pred = T_t @ x_filt + D_t
+        P_pred = T_t @ P_filt @ T_t.T + R_t @ Q_mat @ R_t.T
+        P_pred = 0.5 * (P_pred + P_pred.T)
+        errors = np.zeros(n_obs)
+        x_upd, P_upd, u_hat, x_before = x_pred, P_pred, np.zeros(n_shocks), x_filt
+        ll_t, pinned, missed = 0.0, 0, []
+        seen = np.flatnonzero(np.isfinite(y_t))
+        if seen.size:
+            at = [obs_idx[i] for i in seen]
+            errors[seen] = y_t[seen] - x_pred[at]
+            F = P_pred[np.ix_(at, at)] + H_mat[np.ix_(seen, seen)]
+            used, W, z, off = _split_innovation(errors[seen], 0.5 * (F + F.T), obs_scale[seen])
+            missed = [int(seen[i]) for i in off]
+            pinned = int(seen.size) - len(used) - len(missed)
+            if used:
+                rows = [at[i] for i in used]
+                half = W @ P_pred[rows]
+                x_upd = x_pred + half.T @ z
+                P_upd = P_pred - half.T @ half
+                P_upd = 0.5 * (P_upd + P_upd.T)
+                # The shocks and the state before them, given this date's data.
+                # Starting the path from the state as it was known before the
+                # date would not lead to the state the filter arrives at.
+                F_inv_v = W.T @ z
+                u_hat = Q_mat @ R_t[rows].T @ F_inv_v
+                x_before = x_filt + P_filt @ T_t[rows].T @ F_inv_v
+            ll_t = -0.5 * (len(used) * np.log(2.0 * np.pi) - 2.0 * float(np.sum(np.log(np.diag(W))))
+                           + float(z @ z))
+        X_sim = np.vstack([x_before, Phi @ (T_t @ x_before + D_t + R_t @ u_hat) + phi])
+        step = _FilterStep(-np.inf if missed else ll_t, x_upd, P_upd, u_hat, errors, sequence,
+                           False, pinned, missed, 1)
+        return step, regimes_called_for(sequence, X_sim, u_hat)
+
+    def settle(guess: np.ndarray, y_t: np.ndarray) -> _FilterStep:
+        """Update the conjecture from ``guess`` until the path calls for the regimes it was given.
+
+        When the conjectures go round in a circle, the most likely of them.
+        """
+        sequence = guess
+        tried: list[_FilterStep] = []
+        order: dict[tuple[int, ...], int] = {}
+        circle = 0
+        for iteration in range(1, max_regime_iter + 1):
+            step, called = step_under(sequence, y_t)
+            step.iterations = iteration
+            order[tuple(sequence.tolist())] = len(tried)
+            tried.append(step)
+            if np.array_equal(called, sequence):
+                step.settled = not sequence[-1]
+                step.problem = "" if step.settled else "horizon"
+                return step
+            step.problem = "regimes"
+            if tuple(called.tolist()) in order:
+                # Oscillating cycle: damp by updating first divergent period
+                circle = order[tuple(called.tolist())]
+                first = int(np.flatnonzero(called != sequence)[0])
+                called = np.where(np.arange(horizon) == first, called, sequence)
+                if tuple(called.tolist()) in order:
+                    break
+            sequence = called
+        return max(tried[circle:], key=lambda step: step.loglik)
 
     # Storage arrays
     filtered_states_mat = np.zeros((T_obs, n_vars))
@@ -2746,185 +3169,66 @@ def piecewise_kalman_filter(
     forecast_errors_mat = np.zeros((T_obs, n_obs))
     realized_regimes = np.zeros(T_obs, dtype=int)
     total_loglik = 0.0
-    all_converged = True
     total_iters = 0
+    problems: dict[str, list[int]] = {"regimes": [], "horizon": [], "impossible": []}
+    missed_names: set[str] = set()
+    slack = np.zeros(horizon, dtype=int)
+    expected = slack
 
-    prev_regime_seq = np.zeros(horizon, dtype=int)
+    # Observables a constrained regime holds at a constant, without measurement error.
+    held_obs = [
+        (1 << k, obs_idx.index(held), value)
+        for k, (_, _, cons_mats) in enumerate(constraint_info)
+        for _, held, value in _pegs(cons_mats, [int(r) for r in _differing_rows(ref_matrices, cons_mats)])
+        if held in obs_idx and H_mat[obs_idx.index(held), obs_idx.index(held)] == 0.0
+    ]
 
     for t in range(T_obs):
-        y_t = data_df.iloc[t][obs_vars].to_numpy(dtype=float)
-        obs_mask = np.isfinite(y_t)
-        n_valid = int(np.sum(obs_mask))
-
-        # Initialize conjectured regime sequence: warm-start from previous period
-        conjectured_R = np.zeros(horizon, dtype=int)
-        if t > 0:
-            conjectured_R[:-1] = prev_regime_seq[1:]
-            conjectured_R[-1] = 0
-
-        converged_t = False
-        reg_history: set[tuple[int, ...]] = set()
-
-        for reg_it in range(1, max_regime_iter + 1):
-            total_iters += 1
-            # 1. OccBin backward recursion under conjectured_R with future shocks = 0
-            P_seq: list[np.ndarray] = [np.zeros((n_vars, n_vars)) for _ in range(horizon + 1)]
-            D_seq: list[np.ndarray] = [np.zeros(n_vars) for _ in range(horizon + 1)]
-            R_seq: list[np.ndarray] = [np.zeros((n_vars, n_shocks)) for _ in range(horizon + 1)]
-            P_next = P_0
-            D_next = np.zeros(n_vars)
-
-            for s in range(horizon, 0, -1):
-                r_s = int(conjectured_R[s - 1])
-                Ap_s, A0_s, Am_s, Bu_s, c_s = regime_matrices[r_s]
-                M_s = A0_s + Ap_s @ P_next
-                P_s = _safe_solve(M_s, -Am_s)
-                D_s = _safe_solve(M_s, -(Ap_s @ D_next + c_s))
-                R_s = _safe_solve(M_s, -Bu_s)
-                P_seq[s], D_seq[s], R_seq[s] = P_s, D_s, R_s
-                P_next, D_next = P_s, D_s
-
-            T_t = P_seq[1]
-            C_t = D_seq[1]
-            R_t = R_seq[1]
-
-            # 2. Kalman Prediction
-            x_pred = T_t @ x_filt + C_t
-            P_pred = T_t @ P_filt @ T_t.T + R_t @ Q_mat @ R_t.T
-            P_pred = 0.5 * (P_pred + P_pred.T)
-
-            # 3. Kalman Update
-            if n_valid == 0:
-                # All variables missing at period t
-                x_upd = x_pred.copy()
-                P_upd = P_pred.copy()
-                u_hat = np.zeros(n_shocks)
-                v_t_full = np.zeros(n_obs)
-                ll_t = 0.0
-            else:
-                Z_v = Z[obs_mask, :]
-                y_v = y_t[obs_mask]
-                H_v = H_mat[obs_mask, :][:, obs_mask]
-                v_v = y_v - Z_v @ x_pred
-
-                F_v = Z_v @ P_pred @ Z_v.T + H_v
-                F_v = 0.5 * (F_v + F_v.T)
-                # Safeguard against zero measurement error boundary / rank deficiency
-                jitter = 1e-11 * max(1.0, float(np.trace(F_v) / len(F_v)))
-                F_v_safe = F_v + jitter * np.eye(len(F_v))
-
-                try:
-                    L_F = scipy.linalg.cho_factor(F_v_safe, lower=True)
-                    F_inv_v = scipy.linalg.cho_solve(L_F, v_v)
-                    log_det_F = 2.0 * float(np.sum(np.log(np.diag(L_F[0]))))
-                    K_gain = scipy.linalg.cho_solve(L_F, Z_v @ P_pred.T).T
-                except (np.linalg.LinAlgError, scipy.linalg.LinAlgError):
-                    evals = np.linalg.eigvalsh(F_v_safe)
-                    log_det_F = float(np.sum(np.log(np.maximum(evals, 1e-12))))
-                    F_inv = np.linalg.pinv(F_v_safe)
-                    F_inv_v = F_inv @ v_v
-                    K_gain = P_pred @ Z_v.T @ F_inv
-
-                x_upd = x_pred + K_gain @ v_v
-                P_upd = (np.eye(n_vars) - K_gain @ Z_v) @ P_pred
-                P_upd = 0.5 * (P_upd + P_upd.T)
-
-                # Impute contemporaneous shock: u_hat = Q R_t^T Z_v^T F_v^{-1} v_v
-                u_hat = Q_mat @ R_t.T @ Z_v.T @ F_inv_v
-
-                quad = float(v_v @ F_inv_v)
-                ll_t = -0.5 * (n_valid * np.log(2.0 * np.pi) + log_det_F + quad)
-
-                v_t_full = np.zeros(n_obs)
-                v_t_full[obs_mask] = v_v
-
-            # 4. Forward simulate over horizon H to verify regime consistency
-            X_sim = np.zeros((horizon + 1, n_vars))
-            X_sim[0] = x_filt
-            X_sim[1] = T_t @ x_filt + C_t + R_t @ u_hat
-            for s in range(2, horizon + 1):
-                X_sim[s] = P_seq[s] @ X_sim[s - 1] + D_seq[s]
-
-            sim_X_h = X_sim[1:]
-
-            # Compute shadow values along simulated trajectory
-            shadow_vals_h = np.zeros((K, horizon))
-            for k in range(K):
-                c_obj, eq_row, idx_var, relax_idx = c_indices[k]
-                # eq_row is None for a trigger-style constraint: the simulated
-                # value is then its own notional value (else branch below).
-                a_var = float(A_0_0[eq_row, idx_var]) if eq_row is not None else 0.0
-                if abs(a_var) > 1e-12:
-                    row_others = A_0_0[eq_row].copy()
-                    row_others[idx_var] = 0.0
-                    for s in range(horizon):
-                        x_p = X_sim[s]
-                        x_c = sim_X_h[s]
-                        x_n = sim_X_h[s + 1] if s + 1 < horizon else P_0 @ x_c
-                        u_s = u_hat if s == 0 else np.zeros(n_shocks)
-                        term_other = row_others @ x_c
-                        term_next = A_p_0[eq_row, :] @ x_n
-                        term_prev = A_m_0[eq_row, :] @ x_p
-                        term_shock = B_u_0[eq_row, :] @ u_s
-                        shadow_vals_h[k, s] = -(term_other + term_next + term_prev + term_shock + c_0[eq_row]) / a_var
-                else:
-                    shadow_vals_h[k, :] = sim_X_h[:, idx_var]
-
-            # Update regime sequence
-            new_R = np.zeros(horizon, dtype=int)
-            for s in range(horizon):
-                r_s = int(conjectured_R[s])
-                r_new = 0
-                for k in range(K):
-                    c_obj, eq_row, idx_var, relax_idx = c_indices[k]
-                    bit_k = (r_s >> k) & 1
-                    if bit_k == 1:
-                        val = sim_X_h[s, relax_idx] if relax_idx is not None else shadow_vals_h[k, s]
-                        binds = not bool(c_obj.evaluate_relax(val))
-                    else:
-                        val = sim_X_h[s, idx_var]
-                        binds = bool(c_obj.evaluate(val))
-                    if binds:
-                        r_new |= (1 << k)
-                new_R[s] = r_new
-
-            if np.array_equal(new_R, conjectured_R):
-                converged_t = True
-                conjectured_R = new_R
+        y_t = y_mat[t]
+        steps = [settle(expected, y_t)]
+        if expected.any():
+            steps.append(settle(slack, y_t))
+        found = [step for step in steps if step.settled and not step.missed]
+        # Spells that start now, when neither start led anywhere or when a rate
+        # sits at its floor and neither says that the floor holds it there.
+        codes = [
+            code for code, i, value in held_obs
+            if abs(y_t[i] - value) <= 1e-6 * np.sqrt(obs_scale[i])
+        ] if found and not any(step.pinned for step in found) else []
+        if not found:
+            codes = list(range(1, 2 ** K))
+        for code, length in ((code, length) for code in codes for length in (1, 2, 4, 8, 16)):
+            if length >= horizon:
+                continue
+            step = settle(np.where(np.arange(horizon) < length, code, 0), y_t)
+            steps.append(step)
+            if step.settled and not step.missed:
+                found.append(step)
                 break
-
-            key = tuple(new_R.tolist())
-            if key in reg_history:
-                # Oscillating cycle: damp by updating first divergent period
-                diff_s = np.where(new_R != conjectured_R)[0]
-                if len(diff_s) > 0:
-                    damped_R = conjectured_R.copy()
-                    damped_R[diff_s[0]] = new_R[diff_s[0]]
-                    d_key = tuple(damped_R.tolist())
-                    if d_key not in reg_history:
-                        reg_history.add(d_key)
-                        conjectured_R = damped_R
-                        continue
-                converged_t = False
-                break
-
-            reg_history.add(key)
-            conjectured_R = new_R
-
-        if not converged_t:
-            all_converged = False
+        if found:
+            best = max(found, key=lambda step: (step.pinned, step.loglik))
+            # Different shocks under different regimes can give the same
+            # observations: the density is the sum over them.
+            others = {tuple(step.sequence): step.loglik for step in found if step.pinned == best.pinned}
+            others.pop(tuple(best.sequence))
+            best.loglik += float(np.log1p(sum(np.exp(ll - best.loglik) for ll in others.values())))
+        else:
+            best = max(steps, key=lambda step: (not step.missed, step.settled, step.loglik))
+            problems["impossible" if best.missed else best.problem].append(t)
+            missed_names.update(obs_vars[i] for i in best.missed)
 
         # Advance state to t
-        x_filt = x_upd
-        P_filt = P_upd
-
+        x_filt, P_filt = best.state, best.cov
         filtered_states_mat[t, :] = x_filt
         filtered_covs.append(P_filt)
-        imputed_shocks_mat[t, :] = u_hat
-        forecast_errors_mat[t, :] = v_t_full
-        realized_regimes[t] = int(conjectured_R[0])
-        total_loglik += ll_t
-        prev_regime_seq = conjectured_R
+        imputed_shocks_mat[t, :] = best.shocks
+        forecast_errors_mat[t, :] = best.errors
+        realized_regimes[t] = int(best.sequence[0])
+        total_loglik += best.loglik
+        total_iters += best.iterations
+        expected = np.append(best.sequence[1:], 0)
+
+    _warn_filter_problems(caller, problems, sorted(missed_names), t_index, horizon)
 
     filtered_states_df = pd.DataFrame(filtered_states_mat, columns=variables, index=t_index)
     imputed_shocks_df = pd.DataFrame(imputed_shocks_mat, columns=shocks, index=t_index)
@@ -2938,7 +3242,7 @@ def piecewise_kalman_filter(
         filtered_covariances=filtered_covs,
         imputed_shocks=imputed_shocks_df,
         forecast_errors=forecast_errors_df,
-        converged=all_converged,
+        converged=not any(problems.values()),
         iterations=max(1, total_iters // max(1, T_obs)),
         reference_model=m_unconstrained,
         constraints=final_constraints,

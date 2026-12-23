@@ -654,7 +654,10 @@ class TestTier1FeatureCoverage:
         assert callable(solve_multi_occbin)
 
     def test_t1_f03_piecewise_kalman_filter_likelihood_evaluation(self, canonical_nk_zlb_setup, synthetic_dsge_observables):
-        """Verify piecewise_kalman_filter computes finite log-likelihood on constrained data."""
+        """Verify piecewise_kalman_filter computes finite log-likelihood on constrained data.
+
+        Three observables and two shocks: the model needs measurement error.
+        """
         pkf = _require_piecewise_kalman()
         nk = canonical_nk_zlb_setup
         data = synthetic_dsge_observables
@@ -664,6 +667,7 @@ class TestTier1FeatureCoverage:
             m_constrained_dict={"zlb": nk["m_zlb"]},
             data=data,
             varobs=["y", "pi", "r"],
+            H=0.01 * np.eye(3),
         )
         
         assert isinstance(ll, (float, np.floating))
@@ -1253,19 +1257,32 @@ class TestTier2BoundaryAndCornerCases:
         assert hasattr(res_multi, "path")
 
     def test_t2_f03_pkf_zero_measurement_error_boundary(self, canonical_nk_zlb_setup, synthetic_dsge_observables):
-        """Verify PKF computes updates without Cholesky crash when measurement error covariance is 0."""
+        """Verify PKF without measurement error: two observables for two shocks, and three.
+
+        No shocks of this model give these three series, so their likelihood is
+        zero. Up to 7.1.1 it was a finite number set by a constant the filter
+        added to the forecast variance.
+        """
         pkf = _require_piecewise_kalman()
         nk = canonical_nk_zlb_setup
         data = synthetic_dsge_observables
-        
-        # Test execution with clean zero/near-zero measurement error
+
         ll, states, regimes = pkf(
             m_unconstrained=nk["m_uncons"],
             m_constrained_dict={"zlb": nk["m_zlb"]},
             data=data.iloc[:15],
-            varobs=["y", "pi", "r"],
+            varobs=["y", "pi"],
         )
         assert np.isfinite(ll)
+        with pytest.warns(UserWarning, match="cannot produce the value observed"):
+            ll, states, regimes = pkf(
+                m_unconstrained=nk["m_uncons"],
+                m_constrained_dict={"zlb": nk["m_zlb"]},
+                data=data.iloc[:15],
+                varobs=["y", "pi", "r"],
+            )
+        assert ll == -np.inf
+        assert np.isfinite(states.to_numpy()).all()
 
     def test_t2_f03_pkf_missing_data_handling(self, canonical_nk_zlb_setup, synthetic_dsge_observables):
         """Verify PKF gracefully handles intermittent unobserved periods (NaN values)."""
@@ -1282,6 +1299,7 @@ class TestTier2BoundaryAndCornerCases:
                 m_constrained_dict={"zlb": nk["m_zlb"]},
                 data=data.iloc[:15],
                 varobs=["y", "pi", "r"],
+                H=0.01 * np.eye(3),
             )
             assert np.isfinite(ll)
         except (ValueError, KeyError):
@@ -1507,6 +1525,7 @@ class TestTier3CrossFeatureCombinations:
             m_constrained_dict={"zlb": nk["m_zlb"]},
             data=synthetic_dsge_observables.iloc[:10],
             varobs=["y", "pi", "r"],
+            H=0.01 * np.eye(3),
         )
         assert np.isfinite(ll)
 

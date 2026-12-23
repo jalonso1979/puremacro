@@ -483,40 +483,98 @@ vacuous).
 
 Estimating models with occasionally binding constraints historically required particle filtering or nonlinear likelihood inversions. 
 
-The **Piecewise Kalman Filter (PKF)** of **Giovannini, Pfeiffer, and Ratto (2021, *Journal of Economic Dynamics and Control*)** solves this problem by embedding the piecewise linear state space directly within forward filtering:
-1. **Forecast Step**: Given filtered state $\hat{x}_{t-1|t-1}$ and covariance $P_{t-1|t-1}$, solve OccBin backward recursions under zero expected future shocks to obtain time-varying transition matrices $T_t(r)$ and constants $c_t(r)$.
-2. **Measurement Update**: Compute forecast errors $v_t = y_t - Z \hat{x}_{t|t-1} - d_t$ and update state and covariance estimates via the standard Kalman gain $K_t$.
-3. **Likelihood Accumulation**: Evaluate the log-likelihood Gaussian density piece-by-piece:
+The **Piecewise Kalman Filter (PKF)** of **Giovannini, Pfeiffer, and Ratto (2021, *Journal of Economic Dynamics and Control*)** solves this problem by embedding the piecewise linear state space directly within forward filtering.
+
+Without constraints this is the ordinary Kalman filter. With them, at each date:
+
+1. **Forecast step**: given the filtered state $\hat{x}_{t-1|t-1}$, its covariance $P_{t-1|t-1}$ and a conjectured sequence of regimes $r$, the OccBin backward recursion, with no expected future shocks, gives the transition matrix $T_t(r)$, the constant $c_t(r)$ and the shock loadings of the date.
+2. **Measurement update**: the forecast error is $v_t = y_t - Z \hat{x}_{t|t-1} - d_t$, its covariance is $F_t = Z P_{t|t-1} Z^\top + H$, and the Kalman gain updates the state.
+3. **Regime check**: the path that starts from the estimated state and shocks has to call for the same regimes. If it does not, the conjecture is updated and the date is filtered again.
+
+The log-likelihood adds up the Gaussian density of the dates:
 
 $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |F_t| + v_t^\top F_t^{-1} v_t \right)$$
 
+**Data.** Pass one column per observable in the units of the model, with the steady state in it, as for `method="kalman"`: $d_t$ is the steady state (its log for a variable the model has in logs) and moves with the parameters. If your data are deviations from the steady state, pass `prefilter=True`. The sample mean is not the steady state when the bound binds in part of the sample, so do not demean the data.
+
+**Measurement error.** $H$ holds the variances the model declares for its observables (`var y; stderr 0.1;` in the `shocks` block). In an estimation, `measurement_error={"y": 0.1}` replaces them and `stderr y` in `estimated_params` estimates one; `piecewise_kalman_filter` takes the whole matrix in `H=`.
+
+**Accuracy.** The likelihood is exact when the observables reveal the shocks: as many observables as shocks and no measurement error. Otherwise each date takes the regime of the estimated shocks, which is the approximation of the paper; with measurement error the likelihood was checked against Dynare 7.2. One case matters in practice: when the policy rate is observed and the model has a policy shock, the data do not show how far below zero that shock would have taken the rate, and the likelihood of the coefficients of the policy rule is only approximate. Check such an estimation on data simulated from the model.
+
+**What is reported.** `converged` is `False`, and a warning gives the dates, when no sequence of regimes agrees with its own path or a constraint is still expected to bind at the end of `horizon` (30 periods by default). A few dates of the first kind are usual with measurement error. An observation the model cannot produce, such as a rate below its floor without measurement error, gives a likelihood of zero and a warning that names the series.
+
 ### 4.3 Bayesian Estimation with PKF
 
+The example simulates 120 quarters of a small New Keynesian model with a floor of zero on the policy rate and recovers the parameters behind them. It takes about half a minute.
+
 ```python
-from puremacro.dsge import load_mod, OccBinConstraint
+import numpy as np
+import pandas as pd
+from puremacro.dsge import load_mod, OccBinConstraint, solve_occbin
+from puremacro.dsge.priors import BetaPrior, GammaPrior, NormalPrior
 
-# Define unconstrained and constrained models
-m_ref = load_mod("model_unconstrained.mod")
-m_zlb = load_mod("model_zlb.mod")
+MODEL = """
+var y pi i i_notional g;                      // percent, quarterly
+varexo e_g e_pi;
+parameters rho phi kappa r_ss pi_ss;
+rho = 0.8;  phi = 1.5;  kappa = 0.1;  r_ss = 1;  pi_ss = 1;
+model(linear);
+  y = y(+1) - (i - pi(+1) - r_ss) + g;
+  pi - pi_ss = 0.99*(pi(+1) - pi_ss) + kappa*y + e_pi;
+  i_notional = r_ss + pi_ss + phi*(pi - pi_ss) + 0.25*y;
+  i = i_notional;
+  g = rho*g(-1) + e_g;
+end;
+initval;  y = 0;  pi = 1;  i = 2;  i_notional = 2;  g = 0;  end;
+shocks;  var e_g;  stderr 0.8;  var e_pi;  stderr 0.3;  end;
+varobs y pi;
+"""
 
-# Define constraint condition: policy rate hits 0 when notional rate <= 0
-constraint = OccBinConstraint(
-    name="zlb",
-    condition="i_notional <= 0",
-    constrained_model=m_zlb,
-)
+# The same model with the policy rate at zero. On its own it has no unique
+# solution, which is what strict=False allows.
+m_ref = load_mod(MODEL)
+m_zlb = load_mod(MODEL.replace("i = i_notional;", "i = 0;"), strict=False)
 
-# Estimate parameters using the Piecewise Kalman Filter
+# The threshold is a deviation from the steady state: i < 0 is i - 2 < -2.
+zlb = OccBinConstraint(variable="i", threshold=-m_ref.steady_state["i"], operator="<")
+
+# 120 quarters from known parameters: rho = 0.8, phi = 1.5 and a demand shock
+# with standard deviation 0.8. Demand g is the only state, so each quarter is
+# the first period of the path that starts from its g.
+rng = np.random.default_rng(0)
+g, quarters = 0.0, []
+for t in range(120):
+    g = 0.8*g + 0.8*rng.standard_normal()
+    path = solve_occbin(m_ref, m_zlb, zlb, horizon=40,
+                        shock_sequence={"e_g": [g], "e_pi": [0.3*rng.standard_normal()]})
+    quarters.append(path.simulated_path.iloc[0] + m_ref.steady_state)
+data = pd.DataFrame(quarters, index=pd.period_range("1996Q1", periods=120, freq="Q"))
+print((data["i"] < 1e-9).sum())               # 21 quarters at zero
+
 res_est = m_ref.estimate(
-    data=data_df,
+    data[["y", "pi"]],
     method="piecewise_kalman",
-    occbin_regimes=[constraint],
-    n_draws=2000,
-    burn_in=500,
+    m_constrained_dict={"zlb": m_zlb},
+    constraints={"zlb": zlb},
+    priors={
+        "rho": BetaPrior(0.7, 0.1),
+        "phi": NormalPrior(1.7, 0.2, lb=1.01),
+        "SE_e_g": GammaPrior(0.6, 0.3),       # standard deviation of e_g
+    },
+    mode_compute="csminwel",
+    n_draws=500, n_chains=2, burn_in=200, seed=0,
 )
-
-print(res_est.summary())
+print(res_est.summary().round(2)[["mean", "q5", "q95"]])
+#         mean    q5   q95
+# rho     0.80  0.79  0.82
+# phi     1.47  1.24  1.69
+# SE_e_g  0.78  0.67  0.87
 ```
+
+- **The threshold is a deviation from the steady state of the reference model.** A floor of zero is `-i_ss`, not 0. When it is the value at which the constrained model holds the rate, it moves with the parameters at each draw; a warning gives both numbers when they differ.
+- The constraint can be on `i` or on the notional rate `i_notional`: the results are the same.
+- With several constraints, give each its model and its `OccBinConstraint` under the same key of the two dictionaries.
+- The likelihood jumps where a quarter enters or leaves the bound, in this method as in the exact one, so the mode search may stop at a local maximum. Read the posterior from the draws, and compare the chains.
 
 ---
 

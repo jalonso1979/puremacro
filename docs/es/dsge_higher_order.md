@@ -489,40 +489,98 @@ vacua).
 
 La estimación econométrica de modelos con cotas activas exigía tradicionalmente filtros no lineales o simuladores de partículas computacionalmente lentos.
 
-El **Filtro de Kalman por Tramos (PKF)** desarrollado por **Giovannini, Pfeiffer y Ratto (2021, *Journal of Economic Dynamics and Control*)** sortea este obstáculo integrando la estructura lineal por tramos directamente en el filtrado:
-1. **Etapa de predicción**: Dados el estado filtrado $\hat{x}_{t-1|t-1}$ y la covarianza $P_{t-1|t-1}$, resuelve las recursiones de OccBin asumiendo nulas las perturbaciones futuras esperadas, derivando matrices de transición temporales $T_t(r)$ y vectores de constantes $c_t(r)$.
-2. **Etapa de actualización**: Computa los errores de pronóstico $v_t = y_t - Z \hat{x}_{t|t-1} - d_t$ y actualiza estados y covarianzas mediante la ganancia de Kalman estándar $K_t$.
-3. **Acumulación de verosimilitud**: Evalúa la densidad gaussiana tramo a tramo:
+El **Filtro de Kalman por Tramos (PKF)** desarrollado por **Giovannini, Pfeiffer y Ratto (2021, *Journal of Economic Dynamics and Control*)** sortea este obstáculo integrando la estructura lineal por tramos directamente en el filtrado.
+
+Sin restricciones es el filtro de Kalman ordinario. Con ellas, en cada fecha:
+
+1. **Etapa de predicción**: dados el estado filtrado $\hat{x}_{t-1|t-1}$, su covarianza $P_{t-1|t-1}$ y una secuencia conjeturada de regímenes $r$, la recursión hacia atrás de OccBin, sin choques futuros esperados, da la matriz de transición $T_t(r)$, el vector de constantes $c_t(r)$ y el efecto de los choques de esa fecha.
+2. **Etapa de actualización**: el error de pronóstico es $v_t = y_t - Z \hat{x}_{t|t-1} - d_t$, su covarianza es $F_t = Z P_{t|t-1} Z^\top + H$, y la ganancia de Kalman actualiza el estado.
+3. **Verificación del régimen**: la trayectoria que parte del estado y los choques estimados debe pedir los mismos regímenes. Si no lo hace, se actualiza la conjetura y la fecha se filtra de nuevo.
+
+La log-verosimilitud suma la densidad gaussiana de las fechas:
 
 $$\ln L(Y \mid \theta) = - \frac{1}{2} \sum_{t=1}^T \left( n_y \ln(2\pi) + \ln |F_t| + v_t^\top F_t^{-1} v_t \right)$$
 
+**Datos.** Pase una columna por observable en las unidades del modelo, con el estado estacionario incluido, igual que con `method="kalman"`: $d_t$ es el estado estacionario (su logaritmo si el modelo tiene la variable en logaritmos) y se mueve con los parámetros. Si sus datos son desviaciones del estado estacionario, pase `prefilter=True`. La media muestral no es el estado estacionario cuando la cota es activa en parte de la muestra, así que no reste la media de los datos.
+
+**Error de medición.** $H$ contiene las varianzas que el modelo declara para sus observables (`var y; stderr 0.1;` en el bloque `shocks`). En una estimación, `measurement_error={"y": 0.1}` las reemplaza y `stderr y` en `estimated_params` estima una de ellas; `piecewise_kalman_filter` recibe la matriz completa en `H=`.
+
+**Exactitud.** La verosimilitud es exacta cuando los observables revelan los choques: tantos observables como choques y sin error de medición. En los demás casos cada fecha toma el régimen de los choques estimados, que es la aproximación del artículo; con error de medición, la verosimilitud se comprobó contra Dynare 7.2. Un caso importa en la práctica: cuando se observa la tasa de política y el modelo tiene un choque de política, los datos no muestran cuánto por debajo de cero habría llevado ese choque a la tasa, y la verosimilitud de los coeficientes de la regla de política es solo aproximada. Verifique una estimación así con datos simulados del modelo.
+
+**Qué se reporta.** `converged` es `False`, y una advertencia da las fechas, cuando ninguna secuencia de regímenes concuerda con su propia trayectoria o cuando se espera que una restricción siga activa al final de `horizon` (30 períodos por omisión). Unas cuantas fechas del primer tipo son habituales con error de medición. Una observación que el modelo no puede producir, como una tasa por debajo de su cota sin error de medición, da una verosimilitud de cero y una advertencia que nombra la serie.
+
 ### 4.3 Estimación bayesiana con PKF
 
+El ejemplo simula 120 trimestres de un modelo neokeynesiano pequeño con una cota de cero en la tasa de política y recupera los parámetros con que se generaron. Tarda cerca de medio minuto.
+
 ```python
-from puremacro.dsge import load_mod, OccBinConstraint
+import numpy as np
+import pandas as pd
+from puremacro.dsge import load_mod, OccBinConstraint, solve_occbin
+from puremacro.dsge.priors import BetaPrior, GammaPrior, NormalPrior
 
-# Carga de modelos sin restricción y bajo régimen restringido
-m_ref = load_mod("modelo_libre.mod")
-m_zlb = load_mod("modelo_zlb.mod")
+MODEL = """
+var y pi i i_notional g;                      // porcentaje, trimestral
+varexo e_g e_pi;
+parameters rho phi kappa r_ss pi_ss;
+rho = 0.8;  phi = 1.5;  kappa = 0.1;  r_ss = 1;  pi_ss = 1;
+model(linear);
+  y = y(+1) - (i - pi(+1) - r_ss) + g;
+  pi - pi_ss = 0.99*(pi(+1) - pi_ss) + kappa*y + e_pi;
+  i_notional = r_ss + pi_ss + phi*(pi - pi_ss) + 0.25*y;
+  i = i_notional;
+  g = rho*g(-1) + e_g;
+end;
+initval;  y = 0;  pi = 1;  i = 2;  i_notional = 2;  g = 0;  end;
+shocks;  var e_g;  stderr 0.8;  var e_pi;  stderr 0.3;  end;
+varobs y pi;
+"""
 
-# Definición de la restricción: tasa de política en 0 cuando la tasa nocional sea <= 0
-constraint = OccBinConstraint(
-    name="zlb",
-    condition="i_notional <= 0",
-    constrained_model=m_zlb,
-)
+# El mismo modelo con la tasa de política en cero. Por sí solo no tiene solución
+# única, y eso es lo que permite strict=False.
+m_ref = load_mod(MODEL)
+m_zlb = load_mod(MODEL.replace("i = i_notional;", "i = 0;"), strict=False)
 
-# Estimación bayesiana mediante el Filtro de Kalman por Tramos
+# El umbral es una desviación del estado estacionario: i < 0 es i - 2 < -2.
+zlb = OccBinConstraint(variable="i", threshold=-m_ref.steady_state["i"], operator="<")
+
+# 120 trimestres con parámetros conocidos: rho = 0.8, phi = 1.5 y un choque de
+# demanda con desviación estándar 0.8. La demanda g es el único estado, así que
+# cada trimestre es el primer período de la trayectoria que parte de su g.
+rng = np.random.default_rng(0)
+g, quarters = 0.0, []
+for t in range(120):
+    g = 0.8*g + 0.8*rng.standard_normal()
+    path = solve_occbin(m_ref, m_zlb, zlb, horizon=40,
+                        shock_sequence={"e_g": [g], "e_pi": [0.3*rng.standard_normal()]})
+    quarters.append(path.simulated_path.iloc[0] + m_ref.steady_state)
+data = pd.DataFrame(quarters, index=pd.period_range("1996Q1", periods=120, freq="Q"))
+print((data["i"] < 1e-9).sum())               # 21 trimestres en cero
+
 res_est = m_ref.estimate(
-    data=datos_macro,
+    data[["y", "pi"]],
     method="piecewise_kalman",
-    occbin_regimes=[constraint],
-    n_draws=2000,
-    burn_in=500,
+    m_constrained_dict={"zlb": m_zlb},
+    constraints={"zlb": zlb},
+    priors={
+        "rho": BetaPrior(0.7, 0.1),
+        "phi": NormalPrior(1.7, 0.2, lb=1.01),
+        "SE_e_g": GammaPrior(0.6, 0.3),       # desviación estándar de e_g
+    },
+    mode_compute="csminwel",
+    n_draws=500, n_chains=2, burn_in=200, seed=0,
 )
-
-print(res_est.summary())
+print(res_est.summary().round(2)[["mean", "q5", "q95"]])
+#         mean    q5   q95
+# rho     0.80  0.79  0.82
+# phi     1.47  1.24  1.69
+# SE_e_g  0.78  0.67  0.87
 ```
+
+- **El umbral es una desviación del estado estacionario del modelo de referencia.** Una cota de cero es `-i_ss`, no 0. Cuando coincide con el valor en que el modelo restringido fija la tasa, se mueve con los parámetros en cada extracción; si difieren, una advertencia da los dos números.
+- La restricción puede ponerse sobre `i` o sobre la tasa nocional `i_notional`: los resultados son los mismos.
+- Con varias restricciones, dé a cada una su modelo y su `OccBinConstraint` bajo la misma clave de los dos diccionarios.
+- La verosimilitud salta donde un trimestre entra a la cota o sale de ella, en este método igual que en el exacto, así que la búsqueda de la moda puede detenerse en un máximo local. Lea la distribución a posteriori en las extracciones y compare las cadenas.
 
 ---
 

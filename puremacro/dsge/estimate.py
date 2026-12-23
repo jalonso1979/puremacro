@@ -36,7 +36,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import is_dataclass, replace
-from typing import TYPE_CHECKING, Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -61,6 +61,18 @@ from puremacro.dsge.occbin import (
     # Every constrained regime at the reference's steady state; shared with
     # solve_differentiable_occbin's finite-difference gradient.
     _constrained_regime_at,
+    _RegimeWarning,
+    _SetupWarning,
+    _agrees_with_peg,
+    _extract_model_matrices,
+    _follow_peg,
+    _peg_threshold,
+    _resolve_user_constraints,
+    _warn_deviations_for_levels,
+    _warn_threshold_off_peg,
+)
+from puremacro.dsge.observation import (
+    _measurement_constants, _measurement_covariance, declared_measurement_error,
 )
 from puremacro.mcmc import _chain_streams, random_walk_metropolis
 from puremacro.numerics import _curvature_steps, numerical_hessian
@@ -362,6 +374,57 @@ def _make_neg_log_posterior(
     return neg_log_post
 
 
+def _occbin_noise(
+    model: Any, names: Sequence[str], fixed: Mapping[str, float], observed_vars: Sequence[str],
+    measurement_error: Mapping[str, float] | None,
+) -> tuple[dict[str, float], dict[str, str]]:
+    """Measurement-error standard deviations and the estimated names that replace them.
+
+    ``measurement_error`` or, when it is ``None``, what the model declares, as
+    in ``method="kalman"``; ``{"ME_y": "y"}`` for each ``stderr`` of an
+    observable among the names. A name the model does not have is an error: its
+    posterior would be its prior.
+    """
+    from puremacro.dsge.dynare import _estimated_kind
+
+    kinds = {str(nm): _estimated_kind(model, str(nm)) for nm in [*names, *fixed]}
+    unknown = [nm for nm in names if kinds[str(nm)] is None]
+    if unknown:
+        raise ModelError(
+            f"estimate_dsge: priors are given for {unknown}, which are neither parameters of the "
+            f"model nor SE_<shock>, CORR_<shock>_<shock> or ME_<variable>, so they could not "
+            f"change the likelihood. Model parameters: {sorted(getattr(model, '_params', None) or {})}."
+        )
+    noise = dict(
+        declared_measurement_error(model, observed_vars) if measurement_error is None
+        else measurement_error
+    )
+    estimated = {nm: kind[1][0] for nm, kind in kinds.items() if kind and kind[0] == "stderr_obs"}
+    _measurement_covariance(observed_vars, {**noise, **dict.fromkeys(estimated.values(), 0.0)},
+                            "estimate_dsge")
+    return noise, estimated
+
+
+def _require_resolvable(model: Any, names: Sequence[str]) -> None:
+    """Refuse a model whose equations are not there to be solved at other parameter values."""
+    structural = [nm for nm in names if nm in (getattr(model, "_params", None) or {})]
+    if structural and getattr(model, "_dynare_equations", None) is None:
+        raise ModelError(
+            f"estimate_dsge: estimating {structural} with an occasionally binding constraint needs "
+            "a reference model from load_mod or build_dynare, which can be solved again at each "
+            "draw. This one cannot, and its likelihood would not depend on those parameters."
+        )
+
+
+def _threshold_follows_peg(constraint: OccBinConstraint, ref_model: Any, cons_model: Any) -> bool:
+    """Whether the threshold is, at the calibration, the bound the constrained model sets."""
+    ref_mats = _extract_model_matrices(ref_model)
+    cons_mats = tuple(_extract_model_matrices(cons_model, ref_model=ref_model)[:5])
+    variables = list(ref_mats[6])
+    return constraint.variable in variables and _agrees_with_peg(
+        constraint, _peg_threshold(ref_mats, cons_mats, variables.index(constraint.variable)))
+
+
 def _make_piecewise_neg_log_posterior(
     data: pd.DataFrame,
     m_unconstrained: Any,
@@ -374,13 +437,82 @@ def _make_piecewise_neg_log_posterior(
     horizon: int = 30,
     penalty: float = np.inf,
     failure: _LikelihoodFailure | None = None,
+    measurement_error: Mapping[str, float] | None = None,
+    prefilter: bool = False,
+    ridge: float = 0.0,
+    max_regime_iter: int = 20,
 ):
-    from typing import Mapping
     from puremacro.dsge.dynare import _resolve_dynare_model, _shock_scale_overrides
 
     base_params = dict(getattr(m_unconstrained, "_params", None) or getattr(m_unconstrained, "params", None) or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
+
+    if isinstance(m_constrained_dict, Mapping):
+        regimes = dict(m_constrained_dict)
+    elif isinstance(m_constrained_dict, (list, tuple)):
+        regimes = {f"c_{i}": m_k for i, m_k in enumerate(m_constrained_dict)}
+    else:
+        regimes = {"c_0": m_constrained_dict}
+    given = _resolve_user_constraints(list(regimes.items()), constraints, "estimate_dsge")
+    follow = {k for k, c in given.items() if _threshold_follows_peg(c, m_unconstrained, regimes[k])}
+    _require_resolvable(m_unconstrained, names)
+    noise, noise_names = _occbin_noise(
+        m_unconstrained, names, fixed_params or {}, observed_vars, measurement_error)
+
+    def filter_at(par_dict: Mapping[str, float]) -> PiecewiseKalmanResult:
+        """The filter at these values of the estimated and the fixed parameters."""
+        curr_params = dict(base_params)
+        curr_params.update(par_dict)
+
+        # SE_<shock> / CORR_<s1>_<s2> draws are not parameters of the
+        # equations: they set the shock covariance, the declared
+        # correlations kept (Dynare's rule). Handed to the re-solve as
+        # parameters they changed nothing, and Q stayed the declared
+        # covariance at every draw.
+        structural, cov = _shock_scale_overrides(m_unconstrained, curr_params)
+        draw = {k: v for k, v in par_dict.items() if k in structural}
+        if getattr(m_unconstrained, "_dynare_equations", None) is not None:
+            # The shared re-solve: the reference steady state follows the
+            # parameters, the draw's (else the declared) shock covariance
+            # is carried and a lag calibrated to 0 stays a state.
+            ref_m = _resolve_dynare_model(m_unconstrained, structural, strict=False,
+                                          shock_cov=cov)
+        else:
+            ref_m = m_unconstrained
+
+        # Every constrained regime is linearised at the reference's steady
+        # state at this draw (OccBin's single linearisation point), never
+        # at the calibration's.
+        cons_dict = {
+            k: _constrained_regime_at(m_k, ref_m, draw, base_params)
+            for k, m_k in regimes.items()
+        }
+        # A threshold that is the bound of the constrained model at the
+        # calibration is its bound at every draw.
+        bounds = {
+            k: _follow_peg(c, ref_m, cons_dict[k]) if k in follow else c
+            for k, c in given.items()
+        }
+        sd = {**noise, **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
+
+        # The draw's shock covariance, else the declared one (a .mod
+        # ``shocks;`` block), never piecewise_kalman_filter's identity
+        # default.
+        q_cov = cov if cov is not None else getattr(ref_m, "_shock_cov", None)
+        return piecewise_kalman_filter(
+            ref_m,
+            cons_dict,
+            data,
+            varobs=observed_vars,
+            constraints=bounds or None,
+            horizon=horizon,
+            max_regime_iter=max_regime_iter,
+            H=_measurement_covariance(observed_vars, sd, "estimate_dsge")
+            + float(ridge) * np.eye(len(observed_vars)),
+            Q=None if q_cov is None else np.asarray(q_cov, dtype=float),
+            prefilter=prefilter,
+        )
 
     def neg_log_post(vec: np.ndarray) -> float:
         for nm, val in zip(names, vec):
@@ -392,56 +524,12 @@ def _make_piecewise_neg_log_posterior(
         if not np.isfinite(lp):
             return penalty
 
-        curr_params = dict(base_params)
-        curr_params.update(par_dict)
-
         try:
-            # SE_<shock> / CORR_<s1>_<s2> draws are not parameters of the
-            # equations: they set the shock covariance, the declared
-            # correlations kept (Dynare's rule). Handed to the re-solve as
-            # parameters they changed nothing, and Q stayed the declared
-            # covariance at every draw.
-            structural, cov = _shock_scale_overrides(m_unconstrained, curr_params)
-            draw = {k: v for k, v in par_dict.items() if k in structural}
-            if getattr(m_unconstrained, "_dynare_equations", None) is not None:
-                # The shared re-solve: the reference steady state follows the
-                # parameters, the draw's (else the declared) shock covariance
-                # is carried and a lag calibrated to 0 stays a state.
-                ref_m = _resolve_dynare_model(m_unconstrained, structural, strict=False,
-                                              shock_cov=cov)
-            else:
-                ref_m = m_unconstrained
-
-            # Every constrained regime is linearised at the reference's steady
-            # state at this draw (OccBin's single linearisation point), never
-            # at the calibration's.
-            cons_dict: Any
-            if isinstance(m_constrained_dict, Mapping):
-                cons_dict = {
-                    k: _constrained_regime_at(m_k, ref_m, draw, base_params)
-                    for k, m_k in m_constrained_dict.items()
-                }
-            elif isinstance(m_constrained_dict, (list, tuple)):
-                cons_dict = [
-                    _constrained_regime_at(m_k, ref_m, draw, base_params)
-                    for m_k in m_constrained_dict
-                ]
-            else:
-                cons_dict = _constrained_regime_at(m_constrained_dict, ref_m, draw, base_params)
-
-            # The draw's shock covariance, else the declared one (a .mod
-            # ``shocks;`` block), never piecewise_kalman_filter's identity
-            # default.
-            q_cov = cov if cov is not None else getattr(ref_m, "_shock_cov", None)
-            pkf_res = piecewise_kalman_filter(
-                ref_m,
-                cons_dict,
-                data,
-                varobs=observed_vars,
-                constraints=constraints,
-                horizon=horizon,
-                Q=None if q_cov is None else np.asarray(q_cov, dtype=float),
-            )
+            with warnings.catch_warnings():
+                # Reported once by estimate_dsge, not at every draw.
+                warnings.simplefilter("ignore", _RegimeWarning)
+                warnings.simplefilter("ignore", _SetupWarning)
+                pkf_res = filter_at(par_dict)
             ll = pkf_res.log_likelihood
         except Exception as exc:
             if failure is not None:
@@ -449,14 +537,38 @@ def _make_piecewise_neg_log_posterior(
             return penalty
 
         if not np.isfinite(ll):
+            if failure is not None:
+                failure.record(ValueError(
+                    "the model cannot produce the observed values at some date (a variable away "
+                    "from the bound it is held at, or more observables than shocks without "
+                    "measurement error)"), vec)
             return penalty
         return -(ll + lp)
 
+    setattr(neg_log_post, "filter_at", filter_at)
     return neg_log_post
 
 
+def _report_filter(neg_log_post: Any, par_dict: Mapping[str, float], ignore: type[Warning]) -> None:
+    """Let the filter say at one point what the likelihood keeps quiet at every draw."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ignore)
+        try:
+            neg_log_post.filter_at(par_dict)
+        except Exception:                # the draw has no likelihood: counted and reported elsewhere
+            return
+
+
 def _auto_build_pegged_model(ref_model: Any, constraint: OccBinConstraint) -> Any:
-    """Build a constrained LinearModel pegging constraint.variable to constraint.threshold."""
+    """The regime in which ``constraint.variable`` stays at its threshold.
+
+    The threshold is a deviation from the steady state, as everywhere in
+    OccBin, so the peg is at the steady state plus the threshold. It replaces
+    the equation that sets the variable in the reference model: the only one
+    it appears in at date t or, among several, the only one without
+    expectations, such as the policy rule next to an Euler equation. When the
+    model does not single one out, ``ValueError``.
+    """
     from puremacro.dsge.dynare import build_dynare
 
     if getattr(ref_model, "_dynare_equations", None) is None:
@@ -469,24 +581,31 @@ def _auto_build_pegged_model(ref_model: Any, constraint: OccBinConstraint) -> An
         return ref_model
     idx_var = variables.index(var_name)
 
-    from puremacro.dsge.occbin import _extract_model_matrices
-
-    A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, _, _ = _extract_model_matrices(ref_model)
-    has_var = np.abs(A_0_0[:, idx_var]) > 1e-12
-    cand_rows = np.where(has_var)[0]
-    eq_row = int(cand_rows[0]) if len(cand_rows) > 0 else 0
+    A_p_0, A_0_0, _, _, _, ss_0, _, _ = _extract_model_matrices(ref_model)
+    cand_rows = [int(r) for r in np.flatnonzero(np.abs(A_0_0[:, idx_var]) > 1e-12)]
+    if len(cand_rows) > 1:
+        cand_rows = [r for r in cand_rows if not np.any(np.abs(A_p_0[r]) > 1e-12)]
+    if len(cand_rows) != 1:
+        raise ValueError(
+            f"estimate_dsge: it is not clear which equation of the model stops holding when "
+            f"{var_name} is at its bound. Pass the constrained model, the same model with "
+            f"{var_name} at its bound in place of that equation, as m_constrained_dict="
+            "{'bound': model}."
+        )
+    eq_row = cand_rows[0]
+    peg = float(ss_0[idx_var]) + thresh
 
     orig_eqs = ref_model._dynare_equations
 
     def constrained_eqs(lead, curr, lag, shocks, params):
         res = list(orig_eqs(lead, curr, lag, shocks, params))
         val = getattr(curr, var_name) if hasattr(curr, var_name) else curr[var_name]
-        res[eq_row] = val - thresh
+        res[eq_row] = val - peg
         return res
 
     # Linearised at the reference's steady state, OccBin's single
     # linearisation point: the peg enters through the constant
-    # ``var_ss - thresh`` evaluated there. Moving ``var_name`` to ``thresh``
+    # ``var_ss - peg`` evaluated there. Moving ``var_name`` to the peg
     # in the linearisation point (as up to 4.3.0) changed the Jacobian of
     # every other row in which it enters nonlinearly, and those rows were
     # then spliced into the binding regime as if the peg had rewritten them.
@@ -518,29 +637,33 @@ def _make_differentiable_occbin_neg_log_posterior(
     failure: _LikelihoodFailure | None = None,
     sigma_meas: float = 0.05,
     shock_sequence: np.ndarray | None = None,
+    measurement_error: Mapping[str, float] | None = None,
+    prefilter: bool = False,
+    ridge: float = 0.0,
     **kwargs: Any,
 ):
-    from typing import Mapping
     from puremacro.dsge.dynare import _resolve_dynare_model, _shock_scale_overrides
 
     base_params = dict(getattr(m_unconstrained, "_params", None) or getattr(m_unconstrained, "params", None) or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
 
+    _require_resolvable(m_unconstrained, names)
+    obs_list = list(observed_vars)
+    noise, noise_names = _occbin_noise(
+        m_unconstrained, names, fixed_params or {}, obs_list, measurement_error)
+
     # This likelihood conditions on the shock sequence (Gaussian measurement
-    # error ``sigma_meas`` around the path it produces), so neither the shock
-    # covariance nor an observable's measurement-error scale enters it: an
-    # estimated SE_/CORR_ (or stderr of an observable) has its prior as its
-    # posterior. Said once, by name, rather than left to look estimated.
+    # error around the path it produces), so the shock covariance does not
+    # enter it: an estimated SE_/CORR_ has its prior as its posterior. Said
+    # once, by name, rather than left to look estimated.
     probe = {str(nm): 1.0 for nm in names}
     probe_structural, _ = _shock_scale_overrides(m_unconstrained, probe)
-    unused = [str(nm) for nm in names if str(nm) not in probe_structural]
+    unused = [str(nm) for nm in names if str(nm) not in probe_structural and str(nm) not in noise_names]
     if unused:
         warnings.warn(
-            f"estimate_dsge: {unused} scale the shocks or an observable's "
-            "measurement error, but the differentiable OccBin likelihood "
-            "(NUTS with constraint=) conditions on the shock sequence and "
-            "uses sigma_meas for the measurement error, so it does not "
+            f"estimate_dsge: {unused} scale the shocks, but the differentiable OccBin likelihood "
+            "(NUTS with constraint=) conditions on the shock sequence, so it does not "
             "depend on them and their posterior is their prior. Fix them "
             "(fixed_params), or use method='piecewise_kalman', whose "
             "likelihood takes the shock covariance from each draw.",
@@ -556,8 +679,23 @@ def _make_differentiable_occbin_neg_log_posterior(
     elif isinstance(constrained_model, (list, tuple)) and len(constrained_model) == 1:
         constrained_model = constrained_model[0]
 
-    obs_list = list(observed_vars)
     y_target = data[obs_list].to_numpy(dtype=float)
+    if constrained_model is None:
+        _auto_build_pegged_model(m_unconstrained, constraint)   # refuses an ambiguous model here
+        follow = False
+    else:
+        follow = _threshold_follows_peg(constraint, m_unconstrained, constrained_model)
+        ref_mats = _extract_model_matrices(m_unconstrained)
+        _warn_threshold_off_peg(
+            constraint, ref_mats,
+            tuple(_extract_model_matrices(constrained_model, ref_model=m_unconstrained)[:5]),
+            "estimate_dsge")
+    if not prefilter:
+        levels = [float(m_unconstrained.steady_state[v]) for v in obs_list]
+        _warn_deviations_for_levels(
+            "estimate_dsge", obs_list, y_target,
+            _measurement_constants(m_unconstrained, obs_list, levels, "estimate_dsge"),
+            {constraint.variable})
     observed = ~np.isnan(y_target)
     T_data = len(data)
     H = horizon if horizon is not None else max(T_data, 20)
@@ -573,6 +711,15 @@ def _make_differentiable_occbin_neg_log_posterior(
             sh_seq = data[list(m_unconstrained.shocks)].to_numpy(dtype=float)
         else:
             sh_seq = np.zeros((H, n_shocks))
+            warnings.warn(
+                "estimate_dsge: NUTS with constraint= takes the shocks as given and none were: data has "
+                f"no columns {list(m_unconstrained.shocks)} and there is no shock_sequence=. The model "
+                "then stays at its steady state, the constraint never binds and the data say next to "
+                "nothing about the parameters. Pass the shocks, or use method='piecewise_kalman', "
+                "which estimates them.",
+                UserWarning,
+                stacklevel=3,
+            )
 
     def neg_log_post(vec: np.ndarray) -> float:
         for nm, val in zip(names, vec):
@@ -610,24 +757,30 @@ def _make_differentiable_occbin_neg_log_posterior(
             else:
                 cons_m = _auto_build_pegged_model(ref_m, constraint)
 
-            occ_res = solve_differentiable_occbin(
-                ref_m,
-                cons_m,
-                constraint,
-                shock_sequence=sh_seq,
-                tau=tau,
-                horizon=H,
-                max_iter=30,
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", _SetupWarning)
+                occ_res = solve_differentiable_occbin(
+                    ref_m,
+                    cons_m,
+                    _follow_peg(constraint, ref_m, cons_m) if follow else constraint,
+                    shock_sequence=sh_seq,
+                    tau=tau,
+                    horizon=H,
+                    max_iter=30,
+                )
             sim_df = occ_res.simulated_path
             sim_mat = sim_df[obs_list].iloc[:T_data].to_numpy(dtype=float)
+            if not prefilter:
+                # The path is in deviations from the steady state, the data are not.
+                sim_mat = sim_mat + _measurement_constants(
+                    ref_m, obs_list, [float(ref_m.steady_state[v]) for v in obs_list], "estimate_dsge")
 
-            var_meas = max(1e-6, sigma_meas ** 2)
+            sd = {**dict.fromkeys(obs_list, sigma_meas), **noise,
+                  **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
+            var_meas = np.array([max(1e-6, sd[v] ** 2 + float(ridge)) for v in obs_list])
             # Independent errors: a missing entry is a factor left out.
-            diff = (y_target - sim_mat)[observed]
-            sse = float(np.sum(diff ** 2))
-            n_tot = diff.size
-            ll = -0.5 * (n_tot * np.log(2.0 * np.pi * var_meas) + sse / var_meas)
+            terms = np.log(2.0 * np.pi * var_meas) + (y_target - sim_mat) ** 2 / var_meas
+            ll = -0.5 * float(np.sum(terms[observed]))
         except Exception as exc:
             if failure is not None:
                 failure.record(exc, vec)
@@ -845,6 +998,8 @@ def _log_post_at(
 #: Newton gain (log points) below which a point the search did not move from is
 #: accepted as a mode. It bounds the error of a Laplace value taken there.
 _STATIONARY_GAIN = 0.01
+#: The same for the piecewise filter, whose likelihood jumps where a date changes regime.
+_JUMP_GAIN = 0.5
 
 #: Newton gain above which the curvature at such a point is not used at all: it
 #: describes a slope, not the neighbourhood of a mode.
@@ -866,6 +1021,41 @@ def _coordinate_newton_gains(
     gains = np.full(len(steps), np.inf)
     up = curvature > 0.0
     gains[up] = 0.5 * grad[up] ** 2 / curvature[up]
+    return grad, gains, steps
+
+
+def _regime_newton_gains(
+    neg_log_post: Callable[[np.ndarray], float],
+    x: np.ndarray,
+    longest: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """:func:`_coordinate_newton_gains` for the piecewise filter, with long steps.
+
+    A date that enters or leaves the bound as a parameter moves makes the
+    likelihood jump, by some tenths of a log point, and the mode is often on
+    the edge of such a jump. A short step across it reads as an enormous
+    curvature, and a proposal built on it does not leave the place. The step
+    is therefore the longest, halved from ``longest``, over which the log
+    posterior falls by one point at most: the curvature that matters for the
+    chain, in which a jump weighs little.
+    """
+    steps, grad, curvature = _curvature_steps(neg_log_post, x)
+    f0 = float(neg_log_post(x))
+    for i in range(len(x)):
+        move = np.zeros(len(x))
+        move[i] = longest[i]
+        while move[i] > steps[i]:
+            up, down = float(neg_log_post(x + move)), float(neg_log_post(x - move))
+            rise = 0.5 * (up + down) - f0
+            if np.isfinite(rise) and rise <= 1.0:
+                steps[i] = move[i]
+                grad[i] = (up - down) / (2.0 * move[i])
+                curvature[i] = 2.0 * rise / move[i] ** 2
+                break
+            move[i] *= 0.5
+    gains = np.full(len(steps), np.inf)
+    up_ = curvature > 0.0
+    gains[up_] = 0.5 * grad[up_] ** 2 / curvature[up_]
     return grad, gains, steps
 
 
@@ -915,6 +1105,55 @@ def _check_stochastic_singularity(
             "H), add structural shocks, or drop observables until their "
             f"number is at most {rank}."
         )
+
+
+#: Keyword options of the piecewise filter that estimate_dsge passes on.
+_PIECEWISE_OPTIONS = ("measurement_error", "prefilter", "ridge", "horizon", "max_regime_iter")
+
+
+def _constraint_arguments(
+    method: str, constraint: Any, constraints: Any, m_constrained_dict: Any, occbin_regimes: Any,
+) -> tuple[OccBinConstraint | None, Any]:
+    """``(constraint of the smooth likelihood, constraints of the piecewise filter)``.
+
+    ``method="piecewise_kalman"`` takes one constraint or several from either
+    argument, ``method="nuts"`` one; the other methods have a linear or a
+    higher-order likelihood without constraints, and leaving them out unsaid
+    would estimate another model.
+    """
+    regimes = m_constrained_dict or occbin_regimes
+    if constraint is not None and constraints is not None and constraint is not constraints:
+        raise ValueError("estimate_dsge: pass the constraint in constraint= or in constraints=, not in both.")
+    given = constraint if constraint is not None else constraints
+    if method == "piecewise_kalman":
+        models = list(regimes.values()) if isinstance(regimes, Mapping) else regimes
+        models = models if isinstance(models, (list, tuple)) else [models]
+        if not models or any(m is None or isinstance(m, OccBinConstraint) for m in models):
+            raise ValueError(
+                "estimate_dsge: method='piecewise_kalman' needs the constrained model of each "
+                "constraint, m_constrained_dict={'zlb': model}, where model is the reference model "
+                "with the equation that stops holding replaced by the bound; the thresholds go in "
+                "constraints={'zlb': OccBinConstraint(...)}."
+            )
+        return None, given
+    if method == "nuts":
+        if isinstance(given, (Mapping, list, tuple)):
+            entries = list(given.values()) if isinstance(given, Mapping) else list(given)
+            if len(entries) != 1:
+                raise ValueError(
+                    f"estimate_dsge: method='nuts' takes one occasionally binding constraint, not "
+                    f"{len(entries)}; use method='piecewise_kalman'."
+                )
+            given = entries[0]
+        if given is None and regimes:
+            raise ValueError("estimate_dsge: method='nuts' needs the constraint= of the constrained model.")
+        return given, None
+    if given is not None or regimes:
+        raise ValueError(
+            f"estimate_dsge: method={method!r} has no occasionally binding constraints; use "
+            "method='piecewise_kalman', or method='nuts' with constraint=."
+        )
+    return None, None
 
 
 def estimate_dsge(
@@ -967,6 +1206,19 @@ def estimate_dsge(
     Sampler Hamiltonian Monte Carlo (method="nuts") with exact analytic
     likelihood gradients or differentiable OccBin smooth relaxation.
 
+    ``method="piecewise_kalman"`` takes the reference model in ``m_unconstrained``,
+    the constrained ones in ``m_constrained_dict`` and their
+    :class:`~puremacro.dsge.OccBinConstraint` in ``constraints``, with thresholds as
+    deviations from the steady state: a floor of zero on ``i`` is ``-i_ss``. A
+    threshold equal to the bound in the constrained model moves with it at each draw;
+    any other stays as given. Data are in the units of the model, with the steady state
+    in them, as with ``method="kalman"``. ``measurement_error={name: sd}`` (by default
+    what the model declares), ``ME_<variable>`` among the priors, ``prefilter=True``
+    (data as deviations from the steady state), ``ridge``, ``horizon`` and
+    ``max_regime_iter`` are passed to :func:`piecewise_kalman_filter`; other options
+    raise ``TypeError``. ``method="nuts"`` with ``constraint=`` conditions on the shocks,
+    given as columns of ``data`` or in ``shock_sequence=``.
+
     The Metropolis proposal and the Laplace marginal likelihood are built from the
     inverse Hessian at the posterior mode. When the search does not move from
     ``initial_params`` (``mode_compute="none"``, or a start already at the mode) the
@@ -1016,7 +1268,8 @@ def estimate_dsge(
     init_vec = _initial_vec_from_dict(initial_params, priors,
                                       caller="estimate_dsge")
 
-    active_constraint = constraint or (constraints if isinstance(constraints, OccBinConstraint) else None)
+    active_constraint, constraints = _constraint_arguments(
+        method, constraint, constraints, m_constrained_dict, occbin_regimes)
 
     if active_constraint is not None:
         cons_dict = m_constrained_dict or occbin_regimes
@@ -1033,16 +1286,24 @@ def estimate_dsge(
         )
         model_template = None  # Force smooth gradient evaluation via differentiable OccBin
     elif method == "piecewise_kalman":
-        cons_dict = m_constrained_dict or occbin_regimes or {}
+        options = {k: kwargs.pop(k) for k in _PIECEWISE_OPTIONS if k in kwargs}
+        if kwargs:
+            raise TypeError(
+                f"estimate_dsge: method='piecewise_kalman' has no options {sorted(kwargs)}; it takes "
+                f"{', '.join(_PIECEWISE_OPTIONS)}."
+            )
+        cons_dict = m_constrained_dict or occbin_regimes
+        reference = m_unconstrained if m_unconstrained is not None else model_template
         neg_log_post = _make_piecewise_neg_log_posterior(
-            data, m_unconstrained, cons_dict, constraints,
-            priors, names, fixed, observed_vars, failure=failure,
+            data, reference, cons_dict, constraints,
+            priors, names, fixed, observed_vars, failure=failure, **options,
         )
         neg_log_post_opt = _make_piecewise_neg_log_posterior(
-            data, m_unconstrained, cons_dict, constraints,
+            data, reference, cons_dict, constraints,
             priors, names, fixed, observed_vars,
-            penalty=_OPT_PENALTY, failure=failure,
+            penalty=_OPT_PENALTY, failure=failure, **options,
         )
+        _report_filter(neg_log_post, _vec_to_dict(init_vec, names, fixed), _RegimeWarning)
     elif method == "particle_smc":
         from .particle_filter import (
             CappedLikelihoodWarning, _measurement_error_covariance, particle_filter,
@@ -1319,7 +1580,15 @@ def estimate_dsge(
     newton_gain: float | None = None
     inv_H: np.ndarray                     # scales the proposal
     mode_inv_H: np.ndarray                # reported as mode_hessian_inv
-    grad_mode, coordinate_gains, steps = _coordinate_newton_gains(neg_log_post, mode_vec)
+    if method == "piecewise_kalman":
+        # Twice the step has to stay inside the support for the Hessian.
+        room = np.array([min(v - lo, hi - v) for v, (lo, hi) in zip(mode_vec, param_bounds(priors))])
+        longest = np.minimum([prior_stds(priors)[n] for n in names], 0.49 * room)
+        grad_mode, coordinate_gains, steps = _regime_newton_gains(neg_log_post, mode_vec, longest)
+        stationary_gain = _JUMP_GAIN
+    else:
+        grad_mode, coordinate_gains, steps = _coordinate_newton_gains(neg_log_post, mode_vec)
+        stationary_gain = _STATIONARY_GAIN
 
     def not_a_mode(detail: str, consequence: str) -> None:
         warnings.warn(
@@ -1387,7 +1656,7 @@ def estimate_dsge(
                 # the full Newton step can gain far more than any of them.
                 newton_gain = float(0.5 * grad_mode @ np.linalg.solve(0.5 * (H + H.T), grad_mode))
             far = newton_gain is not None and newton_gain > _NEAR_MODE_GAIN
-            if not converged_mle and newton_gain is not None and newton_gain > _STATIONARY_GAIN:
+            if not converged_mle and newton_gain is not None and newton_gain > stationary_gain:
                 not_a_mode(
                     "one Newton step from it would raise the log-posterior by about "
                     f"{newton_gain:.3g}",
@@ -1396,7 +1665,7 @@ def estimate_dsge(
                     "Laplace marginal likelihood built on it is low by about as much.",
                 )
             if (converged_mle and not stopped_early
-                    and newton_gain is not None and newton_gain > _STATIONARY_GAIN):
+                    and newton_gain is not None and newton_gain > stationary_gain):
                 warnings.warn(
                     f"estimate_dsge: the mode search (mode_compute={mode_compute!r}) reported "
                     "convergence, but one Newton step from its result would raise the "
@@ -1585,6 +1854,8 @@ def estimate_dsge(
     n_evaluations, n_invalid, n_outside = failure.evaluations, failure.invalid, failure.outside
     _warn_invalid_share(failure)
     mode_dict = _vec_to_dict(mode_vec, names, fixed)
+    if method == "piecewise_kalman":
+        _report_filter(neg_log_post, mode_dict, _SetupWarning)
 
     return DSGEPosteriorResult(
         draws=chains_arr,
@@ -1646,6 +1917,13 @@ def _linear_model_estimate_with_method(
     passed as it is; a name that is not estimated raises ``ValueError``. Up to 7.1.1 the
     argument was ignored with ``method="kalman"`` and with ``method="nuts"`` without
     constraints.
+
+    With an occasionally binding constraint (``method="piecewise_kalman"``, or
+    ``method="nuts"`` with ``constraint=``) ``measurement_error``, ``prefilter``,
+    ``observation_trends`` and ``ridge`` mean what they mean with ``method="kalman"``:
+    see :func:`estimate_dsge`. ``prefilter=True`` says that the data are deviations from
+    the steady state; the sample mean is not the steady state when the constraint binds
+    in part of the sample.
     """
     # Checked here, before the method branch, so that every route rejects it
     # (the Kalman route used to be the only one): a fixed value for a name
@@ -1662,9 +1940,13 @@ def _linear_model_estimate_with_method(
             f"{sorted(getattr(self, '_params', None) or {})}."
         )
 
-    active_constraint = constraint or (constraints if isinstance(constraints, OccBinConstraint) else None)
+    smooth_constraint = None
+    if method != "piecewise_kalman":     # estimate_dsge reads its constraints
+        smooth_constraint, constraints = _constraint_arguments(
+            method, constraint, constraints, m_constrained_dict, occbin_regimes)
+        constraint = smooth_constraint
 
-    if method in ("piecewise_kalman", "particle_smc") or (method == "nuts" and active_constraint is not None):
+    if method in ("piecewise_kalman", "particle_smc") or smooth_constraint is not None:
         from ._estimated_params import EstimatedParams, starting_values
         from .priors import ensure_prior
 
@@ -1705,6 +1987,24 @@ def _linear_model_estimate_with_method(
             # The particle filter's measurement-error standard deviations
             # (it was dropped on this route).
             kwargs["measurement_error"] = measurement_error
+        elif method != "particle_smc":
+            from .smoother import _trend_matrix, _warn_levels_for_logs
+
+            kwargs.update(measurement_error=measurement_error, prefilter=prefilter, ridge=ridge)
+            if observation_trends:
+                trend = _trend_matrix(observation_trends, obs, len(data))
+                data = data.copy()
+                data[obs] = data[obs].to_numpy(dtype=float) - trend
+            if all(v in data.columns for v in obs):
+                _warn_levels_for_logs("estimate", self, obs, data[obs].to_numpy(dtype=float), prefilter)
+            if check_identification:
+                warnings.warn(
+                    "estimate(): check_identification is not run with an occasionally binding "
+                    "constraint. Call identification() on the reference model: it shows what its "
+                    "linear solution identifies.",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         return estimate_dsge(
             data,
@@ -1712,7 +2012,7 @@ def _linear_model_estimate_with_method(
             m_unconstrained=self,
             m_constrained_dict=m_constrained_dict or occbin_regimes,
             constraints=constraints,
-            constraint=active_constraint,
+            constraint=constraint,
             tau=tau,
             priors=prior_dict,
             observed_vars=obs,
@@ -1746,7 +2046,6 @@ def _linear_model_estimate_with_method(
         check_identification=check_identification,
         method=method,
         initial_params=initial_params,
-        constraint=constraint,
         tau=tau,
         **kwargs,
     )
