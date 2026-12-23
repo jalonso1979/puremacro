@@ -344,25 +344,23 @@ def phillips_ouliaris(y, X, lags: int | None = None) -> PhillipsOuliarisResult:
     rho = float((u_lag @ du) / (u_lag @ u_lag))
     eps = du - rho * u_lag
     n = len(eps)
-    sigma2 = float(eps @ eps / n)
     if lags is None:
         lags = int(np.floor(4 * (T / 100) ** (2 / 9)))
-    g0 = sigma2
+    # Residual variance and Bartlett long-run variance, both with divisor T.
+    g0 = float(eps @ eps) / T
     s2 = g0
     for j in range(1, lags + 1):
         if j >= n:
             break
         w = 1.0 - j / (lags + 1.0)
-        cov = float(eps[j:] @ eps[:-j]) / n
-        s2 += 2.0 * w * cov
-    s2 = max(s2, 1e-12)
+        s2 += 2.0 * w * float(eps[j:] @ eps[:-j]) / T
 
-    # Z_alpha = T * rho - 0.5 * (s2 - g0) / (mean(u^2_lag) / T)
-    denom_a = float(u_lag @ u_lag) / T
-    z_alpha = T * rho - 0.5 * (s2 - g0) / max(denom_a, 1e-12)
-    se_rho = np.sqrt(g0 / (u_lag @ u_lag))
-    t_stat = rho / se_rho
-    z_t = np.sqrt(g0 / s2) * t_stat - 0.5 * (s2 - g0) * np.sqrt(n) * se_rho / s2
+    # Phillips and Ouliaris (1990), eqs. for Z_alpha and Z_t; rho is alpha_hat - 1:
+    #   Z_alpha = T rho - (s2 - g0) / 2 / (T^-2 sum u_{t-1}^2)
+    #   Z_t     = Z_alpha (T^-2 sum u_{t-1}^2)^(1/2) / s
+    level = float(u_lag @ u_lag) / T ** 2
+    z_alpha = T * rho - 0.5 * (s2 - g0) / level
+    z_t = z_alpha * np.sqrt(level / s2)
 
     # Phillips-Ouliaris (1990) Table II 5% CV (constant case, k=1 regressor): -3.37
     # Cite as approximate; for k>1 swap from PO (1990) Table II.

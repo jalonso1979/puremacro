@@ -256,3 +256,44 @@ def test_fm_ols_beats_ols_under_serially_correlated_errors():
         f"FM-OLS RMSE {rmse_fm:.5f} is not below OLS RMSE {rmse_ols:.5f} — "
         f"the Phillips-Hansen correction is making the estimate worse."
     )
+
+
+# ---------------------------------------------------------------------------
+# Phillips-Ouliaris statistics: the correction for serial correlation
+# ---------------------------------------------------------------------------
+def _po_sample(kind):
+    rng = np.random.default_rng(7)
+    e = rng.standard_normal((151, 2))
+    x = np.cumsum(e[1:, 0])
+    if kind == "no cointegration":
+        return np.cumsum(e[1:, 1] + 0.5 * e[:-1, 1]), x
+    return 1.0 + 0.5 * x + e[1:, 1] + 0.5 * e[:-1, 1], x
+
+
+# arch 8.0: phillips_ouliaris(y, x, trend="c", test_type=..., kernel="bartlett", bandwidth=4)
+_PO_ARCH = {"no cointegration": (-3.2326947877626897, -18.95556162782546), "cointegration": (-8.240024026857705, -89.98740481536873)}
+
+
+@pytest.mark.parametrize("kind", list(_PO_ARCH))
+def test_phillips_ouliaris_matches_arch(kind):
+    """The correction used to be too small by a factor of the order of T."""
+    y, x = _po_sample(kind)
+    res = phillips_ouliaris(y, x, lags=4)
+    np.testing.assert_allclose((res.z_t, res.z_alpha), _PO_ARCH[kind], rtol=1e-8)
+    scaled = phillips_ouliaris(1e-7 * y, 1e-7 * x, lags=4)
+    np.testing.assert_allclose((scaled.z_t, scaled.z_alpha), _PO_ARCH[kind], rtol=1e-6)
+
+
+def test_phillips_ouliaris_size_with_serial_correlation():
+    """With AR(1) increments and no cointegration a 5% test rejects 3% of the time.
+
+    With the earlier correction it rejected once in 2,000 samples.
+    """
+    from scipy.signal import lfilter
+
+    rng = np.random.default_rng(0)
+    reject = 0
+    for _ in range(500):
+        z = np.cumsum(lfilter([1.0], [1.0, -0.5], rng.standard_normal((1000, 2)), axis=0), axis=0)
+        reject += phillips_ouliaris(z[:, 0], z[:, 1], lags=12).z_t < -3.34
+    assert 0.01 < reject / 500 < 0.08
