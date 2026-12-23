@@ -31,6 +31,9 @@ which a result was wrong and the condition under which it stands.
 - **Estimates of a model with a unit root and an observed level**, such as log
   output: the likelihood of a parameter vector depended on the vectors evaluated
   before it. Estimate again.
+- **Models with a unit root and no `steady_state_model` block, solved at other
+  parameters** with `load_mod(params=...)` or `solve(params=...)`: the levels
+  could depend on the order of the `var` line. Solve again.
 - **Estimates of a parameter that the `shocks` block uses**, such as `se` in
   `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
   was its prior and the other parameters were biased. Estimate again.
@@ -93,9 +96,21 @@ which a result was wrong and the condition under which it stands.
   equation, because an Euler equation with tiny terms could pass at the wrong
   capital stock without a message. The solver tries again in the variables' own
   units and raises `SteadyStateError` if it cannot finish.
-- `solve(params=...)`, `steady(params=...)` and every estimation find the steady
-  state at the new parameters to the last digits, in any units and also far from
-  the calibration.
+- `solve(params=...)`, `steady(params=...)` and every estimation compute the
+  steady state at the new parameters to the last digits, in any units. Without a
+  `steady_state_model` block it is searched for from the calibration. A large
+  change of parameters is now taken in steps, so the search fails less often. It
+  can still fail, or reach another steady state if there are several: write the
+  block for a model you estimate.
+- In a model with a unit root and no `steady_state_model` block, the variable with
+  the unit root keeps its level when the parameters change, and the levels that
+  depend on it follow. `load_mod(params=...)`, `solve(params=...)` and
+  `steady(params=...)` moved it, by an amount that depended on the order of the
+  `var` line. A warning names the variable, and so does
+  `steady_state_info["levels_kept"]`, which `solve(params=...)` now fills in.
+- Parameters at which an equation has no real value, such as a fractional power
+  of a negative number, raise `SteadyStateError`. `solve(params=...)` and
+  `load_mod(params=...)` could raise a `TypeError` about complex numbers.
 - A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised
@@ -242,13 +257,14 @@ which a result was wrong and the condition under which it stands.
   samplers raise if no prior draw has a likelihood, and `smc_sample` if a custom
   schedule stops before the posterior.
 - Estimating a model with a unit root gives every parameter vector the same
-  likelihood whenever it is evaluated. The level that the unit root leaves free
-  keeps its calibrated value, or the one of the `steady_state_model` block; it
-  used to move from draw to draw. The block is now used at every draw.
+  likelihood whenever it is evaluated. The variable with the unit root keeps its
+  calibrated level, or the one of the `steady_state_model` block; it used to move
+  from draw to draw. The block is now used at every draw. Whether a draw is
+  refused does not depend on earlier draws either.
 - A parameter that the `shocks` block uses moves the variances, correlations and
   calibrated measurement errors when it is estimated, drawn or moved by a widget:
-  `model.estimate`, `SMCSampler`, `identification`, `bayesian_irf` and
-  `prior_predictive` kept those of the calibration. Dynare refuses such a file.
+  `model.estimate`, `SMCSampler`, `identification` and `prior_predictive` kept
+  those of the calibration. Dynare refuses such a file.
   `load_mod(params=...)` and `solve(params=...)` still keep the covariance of the
   file and warn.
 - A correlation declared with `corr a, b = c;` stays constant when the standard

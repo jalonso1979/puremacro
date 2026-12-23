@@ -64,7 +64,11 @@ from puremacro.dsge._qz import (  # noqa: F401  (_equilibration is imported from
 )
 from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
-from puremacro.dsge.steady import _newton_in_own_units, _steady_violation
+from puremacro.dsge.steady import (
+    _accepted_singularity, _create_residual_evaluator, _held_levels, _level_order,
+    _newton_in_own_units, _real_residuals, _singular_policy, _singularity_kind,
+    _steady_violation, _structure_at, _warn_if_singular,
+)
 from puremacro.dsge._macro import preprocess_macro, DynareMacroError
 from puremacro.dsge._parser import (
     DynareParseError,
@@ -527,8 +531,7 @@ def build_dynare(
     def ss_res(y_arr: np.ndarray) -> np.ndarray:
         y_v = _Vec(variables, y_arr, what="variable")
         e_0 = _Vec(shocks, np.zeros(n_shocks), what="shock")
-        out = equations(y_v, y_v, y_v, e_0, par_vec)
-        return np.asarray(out, dtype=float)
+        return _real_residuals(equations(y_v, y_v, y_v, e_0, par_vec))
 
     ss_info: dict | None = None
     if steady_state is not None:
@@ -2168,14 +2171,35 @@ def _static_jacobian(model: Any, params: Mapping[str, float]) -> Callable[[np.nd
     return lambda y: _jacobian(residuals, y, len(y), method)
 
 
+def _next_and_current_jacobians(model: Any, levels: np.ndarray) -> list[np.ndarray]:
+    """Derivatives of a ``build`` model with respect to next-period and current variables."""
+    variables, params = list(model.variables), dict(model._params or {})
+    par_vec = _Vec(list(params), [float(p) for p in params.values()], what="parameter")
+    calm = _Vec(list(model.shocks), np.zeros(len(model.shocks)), what="shock")
+    still = _Vec(variables, levels, what="variable")
+
+    def at(date: int) -> Callable[[np.ndarray], np.ndarray]:
+        def residuals(y: np.ndarray) -> np.ndarray:
+            moved = _Vec(variables, y, what="variable")
+            with np.errstate(all="ignore"):
+                return np.asarray(model._equations(
+                    *((moved, still) if date == 0 else (still, moved)), calm, par_vec),
+                    dtype=np.result_type(y, float))
+        return residuals
+
+    method = str(getattr(model, "method", "complex"))
+    return [_jacobian(at(date), levels, len(variables), method) for date in (0, 1)]
+
+
 def _steady_reference(model: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[int]] | None:
     """What fixes the steady state of ``model`` at other parameters where its equations do not.
 
     ``(levels, rows, cols, order)``: the calibrated steady state, the factors that bring the
     coefficients of the model close to one, and the variables in the order in which they keep
-    their calibrated level when a unit root leaves it free, states first. A model solved again
-    at other parameters carries the reference of the one it came from. ``None`` for a model
-    that has not been solved.
+    their calibrated level when a unit root leaves it free
+    (:func:`puremacro.dsge.steady._level_order`). A model solved again at other parameters
+    carries the reference of the one it came from. ``None`` for a model that has not been
+    solved.
     """
     cached = getattr(model, "_steady_reference_cache", None)
     if cached is not None:
@@ -2184,13 +2208,14 @@ def _steady_reference(model: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, l
         return None
     variables = list(model.variables)
     levels = np.array([float(model.steady_state[v]) for v in variables])
-    blocks = [getattr(model, name, None) for name in ("_A_plus", "_A_0", "_A_minus")]
-    if any(block is None for block in blocks):
+    stored = [getattr(model, name, None) for name in ("_A_plus", "_A_0", "_A_minus")]
+    blocks = dated = [np.asarray(block, dtype=float) for block in stored if block is not None]
+    if len(dated) < 3:
+        dated = _next_and_current_jacobians(model, levels)
         blocks = [_static_jacobian(model, dict(model._params or {}))(levels)]
-    rows, cols = _equilibration(*(np.asarray(block, dtype=float) for block in blocks), ratio=1.0)
+    rows, cols = _equilibration(*blocks, ratio=1.0)
     ones = np.ones(len(variables))
-    order = [variables.index(v) for v in model.states]
-    order += [i for i in range(len(variables)) if i not in order]
+    order = _level_order(dated, [variables.index(v) for v in model.states], variables)
     reference = (levels, ones if rows is None else rows, ones if cols is None else cols, order)
     object.__setattr__(model, "_steady_reference_cache", reference)
     return reference
@@ -2206,9 +2231,10 @@ def _follow_steady_state(
     within its tolerance of 1e-8. A difference step of 1e-8 in a parameter stays inside it, so
     the steady state did not follow and the derivative of the likelihood with respect to an
     intercept was zero, or half of it: a mode search left the parameter where it started.
-    Newton steps in the units of the model reach the rounding of the levels. A level that a
-    unit root leaves free keeps its calibrated value, so the steady state depends on
-    ``params`` alone. ``None`` when the steps do not reach a steady state, or, with
+    Newton steps in the units of the model reach the rounding of the levels. Where a unit root
+    leaves a level free, the variable that carries it keeps its calibrated value, so the
+    steady state depends on ``params`` alone. ``None`` when the steps do not reach a steady
+    state, or, with
     ``regular=True``, when there is such a level; the caller then uses the solver.
     """
     variables = list(model.variables)
@@ -2226,12 +2252,73 @@ def _follow_steady_state(
     return None if found is None else dict(zip(variables, found.tolist()))
 
 
+def _walk_steady_state(
+    model: Any, params: Mapping[str, float], tol: float = 1e-8, *, regular: bool = False,
+) -> dict[str, float] | None:
+    """The steady state at ``params`` by way of parameters in between, or ``None``.
+
+    For a change that is too large for :func:`_follow_steady_state`: the parameters go from
+    those of ``model`` to ``params`` in steps that shrink where one fails, each from the steady
+    state of the last. The path starts at the model whatever was solved before.
+    """
+    own = dict(getattr(model, "_params", None) or {})
+    moved = {k: (float(own[k]), float(v)) for k, v in params.items() if k in own and own[k] != v}
+    levels = {str(k): float(v) for k, v in model.steady_state.items()}
+    done, step = 0.0, 0.5
+    while moved and done < 1.0:
+        share = min(1.0, done + step)
+        found = _follow_steady_state(
+            model, {**params, **{k: a + share * (b - a) for k, (a, b) in moved.items()}} if share < 1.0
+            else params, levels, tol, regular=regular)
+        if found is not None:
+            levels, done, step = found, share, 2.0 * step
+        elif step <= 1.0 / 32.0:
+            return None
+        else:
+            step *= 0.5
+    return levels if moved else None
+
+
+def _followed_steady_state_info(model: Any, params: Mapping[str, float], levels: np.ndarray) -> dict[str, Any]:
+    """:attr:`LinearModel.steady_state_info` of a steady state that ``model`` was followed to.
+
+    Warns when a unit root leaves a level free, and names the variables that keep theirs.
+    Raises :class:`~puremacro.dsge.steady.StructuralSingularityError` where the solver of
+    :mod:`puremacro.dsge.steady` would.
+    """
+    variables = list(model.variables)
+    static = _static_residuals(model, params)
+    info: dict[str, Any] = {
+        "solve_algo": "newton", "converged": True, "structurally_singular": False,
+        "max_residual": float(np.max(np.abs(static(levels)), initial=0.0)),
+    }
+    reference = _steady_reference(model)
+    if reference is None:
+        return info
+    _, rows, cols, order = reference
+    held = _held_levels(_static_jacobian(model, params)(levels), (rows, cols), order)
+    if not held:
+        return info
+    structure = _structure_at(static, levels, len(variables))
+    if structure[3] == len(variables):
+        return info
+    equations = getattr(model, "_dynare_equations", None) or model._equations
+    evaluate, mode = _create_residual_evaluator(equations, variables, list(model.shocks), params)
+    kind, report, diagnosis = _singularity_kind(
+        structure, levels, variables, [f"eq_{i + 1}" for i in range(len(variables))],
+        (lambda z: evaluate(z, params, dated=True), 3 if mode == 5 else 2))
+    info.update(_accepted_singularity(
+        kind, report, diagnosis, _singular_policy(getattr(model, "_allow_singular", None)), levels,
+        info["max_residual"], "the level of the model it was solved from", [variables[j] for j in held]))
+    _warn_if_singular(info)
+    return info
+
+
 def _resolve_steady_state(
     model: Any,
     params: Mapping[str, float],
     *,
     previous: Mapping[str, float] | None = None,
-    fallback: Mapping[str, float] | None = None,
     tol: float = 1e-8,
     regular: bool = False,
 ) -> tuple[dict[str, float], bool]:
@@ -2242,7 +2329,7 @@ def _resolve_steady_state(
     that has one and they solve it there (Dynare re-runs the block at every
     parameter vector). Otherwise :func:`_follow_steady_state` starts from what
     the block gives, or from ``previous`` (default: the model's own steady
-    state), and then from ``fallback``. ``exact`` is True when the values solve
+    state), and then :func:`_walk_steady_state` starts from the model's own. ``exact`` is True when the values solve
     the static model at ``params`` as ``build_dynare`` requires of a given
     steady state; the caller then passes them as ``steady_state=``. Otherwise the
     caller passes them as ``guess=`` and the steady state is solved for, so the
@@ -2277,11 +2364,11 @@ def _resolve_steady_state(
         return cand, True
     # A block that does not solve the model at these parameters (top-level
     # assignments are not re-run) is still the best starting point.
-    for start in (cand, fallback):
-        followed = None if start is None else _follow_steady_state(
-            model, params, start, tol, regular=regular)
-        if followed is not None:
-            return followed, True
+    followed = _follow_steady_state(model, params, cand, tol, regular=regular)
+    if followed is None:
+        followed = _walk_steady_state(model, params, tol, regular=regular)
+    if followed is not None:
+        return followed, True
     return cand, not block and holds()
 
 
@@ -2294,7 +2381,6 @@ def _resolve_dynare_model(
     shock_cov: np.ndarray | None = None,
     keep_shocks: bool = False,
     previous_ss: Mapping[str, float] | None = None,
-    fallback_ss: Mapping[str, float] | None = None,
     tol: float = 1e-8,
     states: Sequence[str] | None = None,
     allow_singular: bool | None = None,
@@ -2326,8 +2412,7 @@ def _resolve_dynare_model(
       the steady-state solve unless ``allow_singular`` is given.
 
     ``previous_ss`` replaces the model's own steady state as the starting
-    point when the file has no ``steady_state_model`` block; ``fallback_ss`` is
-    a second one, tried when nothing is found from the first.
+    point when the file has no ``steady_state_model`` block.
     """
     if getattr(model, "_dynare_equations", None) is None:
         raise ModelError(
@@ -2343,8 +2428,8 @@ def _resolve_dynare_model(
     if qz is None:
         qz = solver_threshold(model)
     singular = getattr(model, "_allow_singular", None) if allow_singular is None else allow_singular
-    ss, exact = _resolve_steady_state(model, merged, previous=previous_ss, fallback=fallback_ss,
-                                      tol=tol, regular=singular is False)
+    regular = _singular_policy(singular) is False
+    ss, exact = _resolve_steady_state(model, merged, previous=previous_ss, tol=tol, regular=regular)
 
     def _solve(state_set):
         kw: dict[str, Any] = {"steady_state": ss} if exact else {"guess": ss}
@@ -2366,16 +2451,10 @@ def _resolve_dynare_model(
             **kw,
         )
 
-    try:
-        solved = _solve(st)
-    except SteadyStateError:
-        if exact or fallback_ss is None:
-            raise
-        ss = dict(fallback_ss)
-        solved = _solve(st)
+    solved = _solve(st)
     if not exact:
         # The solver stops within its tolerance, and a unit root ends where its steps took it.
-        polished = _follow_steady_state(model, merged, solved.steady_state, tol, regular=singular is False)
+        polished = _follow_steady_state(model, merged, solved.steady_state, tol, regular=regular)
         if polished is not None and not np.allclose(
                 list(polished.values()), solved.steady_state.to_numpy(), rtol=1e-12, atol=0.0):
             ss, exact = polished, True

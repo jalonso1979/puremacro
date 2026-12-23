@@ -11,10 +11,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from puremacro.dsge import build, load_mod
+from puremacro.dsge import StructuralSingularityError, StructuralSingularityWarning, build, load_mod
 from puremacro.dsge._gradients import _steady_state_derivative
-from puremacro.dsge.build import _make_observation_eq, _resolve_build_model
+from puremacro.dsge.build import SteadyStateError, _make_observation_eq, _resolve_build_model
 from puremacro.dsge.dynare import _resolve_dynare_model
+from puremacro.dsge.steady import allow_structural_singularity
 
 _GROWTH = """
 var c k a;
@@ -182,6 +183,106 @@ def test_the_level_of_a_nonlinear_unit_root_stays_where_it_was_calibrated():
         assert _resolve_dynare_model(model, {"m": m}).steady_state["z"] == pytest.approx(2.0, rel=1e-12)
 
 
+# Models with a unit root: equations, calibration, other parameters, and the closed form in which
+# the variable that carries the unit root (z, P, B) keeps its level.
+def _random_walk_growth(z, bet, alp=0.33, delta=0.025):
+    k = np.exp(z) * ((1/bet - 1 + delta) / alp) ** (1/(alp - 1))
+    y = np.exp(z) ** (1 - alp) * k**alp
+    return {"Y": y, "C": y - delta*k, "K": k, "z": z, "dY": 0.0}
+
+
+_UNIT_ROOTS = {
+    # Technology is a random walk: z stays, and output and capital follow the discount factor.
+    "technology": ("""1/C = bet/C(+1)*(0.33*Y(+1)/K + 0.975); Y = exp(z)^0.67*K(-1)^0.33;
+        K = Y - C + 0.975*K(-1); z = z(-1) + e; dY = log(Y) - log(Y(-1));""",
+                   {"bet": 0.99}, [{"bet": 0.985}, {"bet": 0.97}],
+                   lambda bet: _random_walk_growth(0.7, bet)),
+    # The price level cumulates inflation, and money and nominal wages follow it.
+    "price level": ("""P = P(-1)*(1 + pi); pi = 0.5*pi(-1) + e; W = w*P; w = 0.9*w(-1) + 0.1*m;
+        M = P*w/m; dW = W/W(-1) - 1;""",
+                    {"m": 2.0}, [{"m": 1.2}, {"m": 7.0}],
+                    lambda m: {"P": 3.0, "pi": 0.0, "W": 3.0*m, "w": m, "M": 3.0, "dW": 0.0}),
+    # Foreign assets with 1/bet = 1 + r: consumption is a jump, so the assets keep their level.
+    "foreign assets": ("""1/C = 1/C(+1); B = 1.01*B(-1) + y - C; y = 0.8*y(-1) + 0.2*ybar + e;""",
+                       {"ybar": 1.0}, [{"ybar": 1.3}, {"ybar": 0.2}],
+                       lambda ybar: {"C": ybar + 0.02, "B": 2.0, "y": ybar}),
+}
+
+
+def _unit_root_file(case, order):
+    equations, params, _, levels = _UNIT_ROOTS[case]
+    names, start = " ".join(params), levels(**params)
+    return f"""var {' '.join(order)}; varexo e; parameters {names};
+        {' '.join(f'{k} = {v!r};' for k, v in params.items())}
+        model; {equations} end;
+        initval; {' '.join(f'{v} = {float(start[v])!r};' for v in order)} end; steady;
+        shocks; var e; stderr 0.01; end;"""
+
+
+def _unit_root_model(case, order, **kwargs):
+    return _quiet(load_mod, _unit_root_file(case, order), qz_criterium=1 + 1e-6, **kwargs)
+
+
+@pytest.mark.parametrize("case", _UNIT_ROOTS)
+def test_the_variable_with_the_unit_root_keeps_its_level_in_any_order(case):
+    """The first state of ``var`` kept its level, so output could stay and technology move."""
+    _, params, others, levels = _UNIT_ROOTS[case]
+    names = list(levels(**params))
+    for order in (names, names[::-1], sorted(names), names[1:] + names[:1], names[2:] + names[:2]):
+        model = _unit_root_model(case, order)
+        for new in others:
+            expected = pd.Series(levels(**new))
+            for found in (_quiet(model.solve, params=new).steady_state, _quiet(model.steady, new),
+                          _quiet(_resolve_dynare_model, model, new).steady_state,
+                          _unit_root_model(case, order, params=new).steady_state):
+                np.testing.assert_allclose(found[names], expected, rtol=1e-9, atol=1e-12, err_msg=str(order))
+
+
+def test_solving_again_says_which_level_a_unit_root_leaves_free():
+    file = _unit_root_file("technology", ["Y", "C", "K", "z", "dY"])
+    with pytest.warns(StructuralSingularityWarning, match=r"z keeps the level of the guess \(initval\)"):
+        model = load_mod(file)
+    assert model.steady_state_info["levels_kept"] == ["z"]
+    with pytest.warns(StructuralSingularityWarning, match="z keeps the level of the model") as seen:
+        info = model.solve(params={"bet": 0.985}).steady_state_info
+    assert any(w.filename == __file__ for w in seen)
+    assert info["structurally_singular"] and info["singularity_kind"] == "identity_rows"
+    assert info["levels_kept"] == ["z"] and info["underdetermined_variables"] == ["Y", "C", "K", "z"]
+    with pytest.warns(StructuralSingularityWarning, match="z keeps the level of the model"):
+        model.steady({"bet": 0.985})
+    with allow_structural_singularity(False):
+        for call in (model.solve, model.steady):
+            with pytest.raises(StructuralSingularityError):
+                call(params={"bet": 0.985})
+
+
+def test_a_model_without_a_unit_root_is_solved_again_without_a_warning():
+    model = _growth_model(1.0, block=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        info = model.solve(params={"bet": 0.985}).steady_state_info
+        model.steady({"bet": 0.985})
+    assert info["converged"] and not info["structurally_singular"] and info["max_residual"] < 1e-12
+
+
+def test_a_unit_root_of_a_model_written_as_a_function_keeps_its_level():
+    """``build``: the states are named by the user, in any order."""
+    def equations(xp, x, e, p):
+        output = np.exp(x.z)**0.67 * x.K**0.33
+        rate = 0.33*np.exp(xp.z)**0.67*xp.K**(0.33 - 1) + 0.975
+        return [1/x.C - p.bet/xp.C*rate, xp.K - output + x.C - 0.975*x.K, xp.z - x.z - e.e]
+
+    start = _random_walk_growth(0.7, 0.99)
+    for variables, states in ((["C", "K", "z"], ["K", "z"]), (["z", "K", "C"], ["z", "K"])):
+        model = _quiet(build, equations, variables=variables, states=states, shocks=["e"],
+                       params={"bet": 0.99}, steady_state={v: start[v] for v in variables})
+        for bet in (0.985, 0.96):
+            expected = _random_walk_growth(0.7, bet)
+            with pytest.warns(StructuralSingularityWarning, match="z keeps the level"):
+                solved = model.solve(params={"bet": bet})
+            np.testing.assert_allclose(solved.steady_state, [expected[v] for v in variables], rtol=1e-10)
+
+
 _TWO_UNITS = """
 var y n a b; varexo e u; parameters rho th U; rho = 0.8; th = 0.5; U = {unit};
 model; a = rho*a(-1) + e; b = th*b(-1) + u; y = U*exp(a); n = 0.33*exp(b + 0.3*a); end;
@@ -216,3 +317,54 @@ def test_redundant_observables_are_singular_in_any_units():
         data = model.simulate(periods=60, seed=1)[["y", "n", "z"]] + model.steady_state[["y", "n", "z"]]
         with pytest.raises(ValueError, match="covariance of rank 2"):
             model.estimate(data, n_draws=20, n_chains=1, burn_in=10, seed=0)
+
+
+@pytest.mark.parametrize("equation", ["ks*exp(a) = k", "k = ks*exp(a)"])
+def test_parameters_without_a_real_steady_state_are_refused(equation):
+    """With a discount factor of 1.03 the return on capital is negative and so is the base of ``ks``."""
+    source = f"""var k a; varexo e; parameters bet alp del; bet = 0.99; alp = 0.33; del = 0.025;
+        model; # ks = (alp/(1/bet - 1 + del))^(1/(1 - alp)); {equation}; a = 0.9*a(-1) + e; end;
+        initval; k = 29; a = 0; end;
+        shocks; var e; stderr 0.01; end;"""
+    model = load_mod(source)
+    assert model.steady_state["k"] == pytest.approx((0.33 / (1 / 0.99 - 0.975)) ** (1 / 0.67), rel=1e-12)
+    for solve_again in (lambda: model.solve(params={"bet": 1.03}), lambda: model.steady(params={"bet": 1.03}),
+                        lambda: load_mod(source, params={"bet": 1.03})):
+        with pytest.raises(SteadyStateError):
+            solve_again()
+
+
+@pytest.mark.parametrize("beta", [0.98, 0.95, 0.9])
+def test_a_large_change_of_parameters_has_the_same_steady_state_after_any_draw(beta):
+    """Newton steps from the calibration do not arrive in one go. The draw was then searched for
+    from the one before it, so it was refused after some draws and accepted after others."""
+    alp, delta, sigma = 0.75, 0.025, 5.0
+
+    def levels(bet):
+        per_hour = (alp / (1 / bet - 1 + delta)) ** (1 / (1 - alp))
+        wage, consumed = (1 - alp) * per_hour ** alp, per_hour ** alp - delta * per_hour
+        hours = (wage * consumed ** -sigma / 2.0) ** (1 / (1 + sigma))
+        return {"k": per_hour * hours, "c": consumed * hours, "n": hours, "z": 0.0}
+
+    start = " ".join(f"{name} = {value!r};" for name, value in levels(0.99).items())
+    model = load_mod(f"""var k c n z; varexo e; parameters bet alp del sig;
+        bet = 0.99; alp = {alp}; del = {delta}; sig = {sigma};
+        model;
+        c^(-sig) = bet*c(+1)^(-sig)*(alp*exp(z(+1))*(k/n(+1))^(alp - 1) + 1 - del);
+        2*n = (1 - alp)*exp(z)*(k(-1)/n)^alp*c^(-sig);
+        k = exp(z)*k(-1)^alp*n^(1 - alp) + (1 - del)*k(-1) - c;
+        z = 0.9*z(-1) + e;
+        end;
+        initval; {start} end;
+        shocks; var e; stderr 0.01; end;
+        varobs c;
+        estimated_params; bet, 0.99, uniform_pdf, , , 0.5, 0.9999; end;""")
+    exact = levels(beta)
+    assert model.solve(params={"bet": beta}).steady_state.to_dict() == pytest.approx(exact, rel=1e-9, abs=1e-12)
+    equation = _make_observation_eq(model, model._estimated_params.specs, ["c"])
+    for before in ([], [0.5 * (0.99 + beta), beta + 1e-3], [0.998, 0.85]):
+        for bet in before:
+            equation({"bet": bet})
+        assert equation({"bet": beta + 1e-12}).d[0] == pytest.approx(exact["c"], rel=1e-9)
+        equation({"bet": 0.99})
+        assert equation({"bet": beta}).d[0] == pytest.approx(exact["c"], rel=1e-9)
