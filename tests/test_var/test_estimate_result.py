@@ -2,6 +2,8 @@
 import numpy as np
 import pytest
 
+from puremacro.datasets import load_macro_quarterly
+
 
 def _toy_var2(seed: int = 0):
     rng = np.random.default_rng(seed)
@@ -97,7 +99,7 @@ def test_coefficients_do_not_depend_on_the_units():
     import puremacro as pm
     from puremacro.var.estimate import estimate_var
 
-    df = pm.datasets.load_macro_quarterly().loc["1985Q1":"2019Q4"][["real_gdp", "fed_funds"]]
+    df = load_macro_quarterly().loc["1985Q1":"2019Q4"][["real_gdp", "fed_funds"]]
     unit = np.array([1e9, 1.0])
     ours, scaled = estimate_var(df, 2), estimate_var(df * unit, 2)
     for a, b in zip(ours.A_list, scaled.A_list):
