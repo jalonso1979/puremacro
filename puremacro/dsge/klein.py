@@ -577,8 +577,8 @@ def klein_solve(
         except (np.linalg.LinAlgError, KleinResidualError) as exc:
             refused, settled = refused or exc, False
         else:
-            latest, _, doubt = found[-1]
-            settled = doubt == 0.0 and (balanced or latest.eu == (1, 1))
+            latest, _, unsettled = found[-1]
+            settled = unsettled == 0.0 and (balanced or latest.eu == (1, 1))
         if settled:
             break
     if not found:
@@ -596,11 +596,11 @@ def _solve_in_units(
 ) -> tuple[KleinSolution, list[str], float]:
     """Solution with the pencil decomposed as ``rows * (A, B) * cols``, and its warnings.
 
-    The last value is the residual of a rule that could not be computed as exactly as
-    rounded numbers allow, and zero for one that was.
+    The last value is the residual of a rule that is not the rounding of the terms of each
+    equation, and zero when it is. Other units may then give a smaller one.
     """
     messages: list[str] = []
-    doubt = 0.0
+    unsettled = 0.0
     n, n_u = C.shape
     n_fwd = n - n_pre
     rows, cols = scales
@@ -743,19 +743,21 @@ def _solve_in_units(
 
             def _rounding(
                 X: np.ndarray, target: np.ndarray, gap: np.ndarray, unit: np.ndarray,
-            ) -> bool:
+            ) -> tuple[bool, bool]:
                 """Whether ``gap = (A1 + A2 F) X1 - B2 X2 - target`` is rounding of its terms.
 
-                Where the terms are themselves rounding, in place of a zero, it is compared with
-                the ``unit`` of the equation.
+                The second answer compares it with the ``unit`` of the equation where the terms
+                are themselves rounding, in place of a zero. The rule is then right as well.
                 """
                 terms = (np.abs(A1) + np.abs(A2) @ np.abs(F)) @ np.abs(X[:n_pre])
                 terms += np.abs(B2) @ np.abs(X[n_pre:]) + np.abs(target)
-                return bool(np.all(np.abs(gap) <= 1e-13 * np.maximum(terms, unit)))
+                gap = np.abs(gap)
+                return (bool(np.all(gap <= 1e-13 * terms)),
+                        bool(np.all(gap <= 1e-13 * np.maximum(terms, unit))))
 
             residual, worst_row = _state_resid(F)
             worst_what = "(A1 + A2 F) G - B1 - B2 F"
-            doubt = 0.0
+            doubt = unsettled = 0.0
             if residual > _RESID_ROUNDING:
                 # More steps help, unless the coefficients are so large that the rounding
                 # of a step exceeds what it corrects.
@@ -766,8 +768,9 @@ def _solve_in_units(
                 G, F = rules[errors.index(min(errors))]
                 residual, worst_row = _state_resid(F)
                 gap = (A1 + A2 @ F) @ G - B1 - B2 @ F
-                if residual > _RESID_ROUNDING and not _rounding(np.vstack([G, F]), B1, gap, rowscale):
-                    doubt = residual
+                if residual > _RESID_ROUNDING:
+                    exact, right = _rounding(np.vstack([G, F]), B1, gap, rowscale)
+                    unsettled, doubt = 0.0 if exact else residual, 0.0 if right else residual
             if doubt > _RESID_FALLBACK and n_fwd > 0 and n_pre > 0:
                 F_syl = _solve_F_sylvester(A, B, G, n_pre=n_pre)
                 resid_syl, row_syl = _state_resid(F_syl)
@@ -775,7 +778,8 @@ def _solve_in_units(
                 # inconsistent system, so take the fallback only when it
                 # actually improves matters — and check it either way.
                 if resid_syl < residual:
-                    F, residual, worst_row, doubt = F_syl, resid_syl, row_syl, resid_syl
+                    F, residual, worst_row = F_syl, resid_syl, row_syl
+                    doubt = unsettled = resid_syl
 
             # Shock loadings. Collecting the u_t terms of the same
             # substitution (E_t y_{t+1} = F(G x_t + N u_t), so u_{t+1}
@@ -817,10 +821,10 @@ def _solve_in_units(
                             break
                         NL, gap = better, gap_better
                     r_shock, row_shock = _scaled((M_shock @ NL - C) / impact)
-                    if r_shock > _RESID_ROUNDING and not _rounding(
-                        NL, C, M_shock @ NL - C, rowscale * impact,
-                    ):
-                        doubt_shock = r_shock
+                    if r_shock > _RESID_ROUNDING:
+                        exact, right = _rounding(NL, C, M_shock @ NL - C, rowscale * impact)
+                        unsettled = max(unsettled, 0.0 if exact else r_shock)
+                        doubt_shock = 0.0 if right else r_shock
                 N, L = NL[:n_pre], NL[n_pre:]
                 residual = max(residual, r_shock)
                 if doubt_shock > doubt:
@@ -915,7 +919,7 @@ def _solve_in_units(
         eigenvalues=eigvals_sorted,
         residual=float(residual),
         div=float(div),
-    ), messages, doubt
+    ), messages, unsettled
 
 
 __all__ = [
