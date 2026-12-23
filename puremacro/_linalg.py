@@ -128,6 +128,36 @@ def safe_cholesky(
     )
 
 
+def _column_norms(X: np.ndarray) -> np.ndarray:
+    """Euclidean norm of each column, with one in place of zero."""
+    norms = np.linalg.norm(X, axis=0)
+    return np.where(norms > 0.0, norms, 1.0)
+
+
+def scaled_lstsq(X: np.ndarray, Y: np.ndarray) -> np.ndarray:
+    """Least-squares coefficients of ``Y`` on ``X`` for regressors in any units.
+
+    ``np.linalg.lstsq`` treats a direction as absent when its singular value is a
+    rounding error of the largest one. With GDP in dollars next to a constant or an
+    interest rate, that direction is the constant or the rate, and the coefficients
+    are wrong without a warning. Here every column has length one in the solution.
+    """
+    norms = _column_norms(X)
+    beta = np.linalg.lstsq(X / norms, Y, rcond=None)[0]
+    return beta / (norms if beta.ndim == 1 else norms[:, None])
+
+
+def dependent_column(X: np.ndarray, tol: float = 1e-10) -> int | None:
+    """First column that is a combination of the ones before it, or None.
+
+    ``tol`` is the distance, relative to the length of the column, below which it is
+    taken as a combination of the others; it does not depend on the units.
+    """
+    distance = np.abs(np.diag(np.linalg.qr(X / _column_norms(X), mode="r")))
+    small = np.flatnonzero(distance < tol)
+    return int(small[0]) if small.size else None
+
+
 __all__ = ["inv_xtx", "safe_cholesky"]
 
 

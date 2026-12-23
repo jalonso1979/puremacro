@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .._linalg import inv_xtx
+from .._linalg import inv_xtx, scaled_lstsq
 from .._unit_root_core import _require_finite_series, mackinnon_pvalue
 
 
@@ -133,7 +133,7 @@ def engle_granger(y, x) -> dict:
     _require_finite_series(x, "engle_granger (x)")
     T = len(y)
     X = np.column_stack([np.ones(T), x])
-    coefs, *_ = np.linalg.lstsq(X, y, rcond=None)
+    coefs = scaled_lstsq(X, y)
     alpha = float(coefs[0])
     beta = float(coefs[1])
     resid = y - X @ coefs
@@ -174,7 +174,7 @@ def _reduced_rank_moments(Y, p: int, *, caller: str) -> dict:
     )                                          # (T-p, 1 + n k)
 
     def _residualize(M: np.ndarray) -> np.ndarray:
-        return M - Z @ np.linalg.lstsq(Z, M, rcond=None)[0]
+        return M - Z @ scaled_lstsq(Z, M)
 
     R0 = _residualize(target)
     R1 = _residualize(level)
@@ -323,7 +323,7 @@ def fit_vecm(Y: pd.DataFrame, p: int = 2, r: int = 1) -> dict:
 
     # Given Pi, the constant and the short-run terms are plain least squares.
     remainder = mom["target"] - mom["level"] @ Pi.T
-    coef = np.linalg.lstsq(mom["Z"], remainder, rcond=None)[0]
+    coef = scaled_lstsq(mom["Z"], remainder)
     residuals = remainder - mom["Z"] @ coef
     Gamma = np.array(
         [coef[1 + j * n : 1 + (j + 1) * n].T for j in range(int(p) - 1)]

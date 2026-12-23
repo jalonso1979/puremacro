@@ -54,3 +54,18 @@ def test_fit_vecm_runs():
     assert out["alpha"].shape == (2, 1)
     assert out["beta"].shape == (2, 1)
     assert out["Pi"].shape == (2, 2)
+
+
+@pytest.mark.parametrize("unit", [1e9, 1e-9])
+def test_results_do_not_depend_on_the_units(unit):
+    """One series near 10,000 (GDP in billions) and in dollars, next to an interest rate."""
+    rng = np.random.default_rng(4)
+    gdp = 10000.0 + 50.0 * np.cumsum(rng.standard_normal(160))
+    rate = 4.0 + 0.001 * (gdp - 10000.0) + 0.3 * rng.standard_normal(160)
+    ours, scaled = engle_granger(rate, gdp), engle_granger(rate, unit * gdp)
+    assert scaled["cointegrating_beta"] * unit == pytest.approx(ours["cointegrating_beta"], rel=1e-6)
+    for key in ("alpha_const", "adf_t", "adf_p"):
+        assert scaled[key] == pytest.approx(ours[key], rel=1e-6), key
+    a, b = (fit_vecm(pd.DataFrame({"rate": rate, "gdp": u * gdp}), 2, 1) for u in (1.0, unit))
+    np.testing.assert_allclose(b["Pi"] * [[1.0, unit], [1.0 / unit, 1.0]], a["Pi"], rtol=1e-6)
+    np.testing.assert_allclose(b["const"] / [1.0, unit], a["const"], rtol=1e-6)

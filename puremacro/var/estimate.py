@@ -6,7 +6,7 @@ import warnings
 
 import numpy as np
 
-from .._linalg import safe_cholesky
+from .._linalg import safe_cholesky, scaled_lstsq
 
 
 def estimate_var(Y: np.ndarray, p: int | None = None, *, lags: int | None = None):
@@ -63,7 +63,7 @@ def estimate_var(Y: np.ndarray, p: int | None = None, *, lags: int | None = None
         )
     X = np.column_stack([np.ones(T - p)] + [Y_arr[p - l - 1 : T - l - 1] for l in range(p)])
     Yd = Y_arr[p:]
-    B = np.linalg.lstsq(X, Yd, rcond=None)[0]
+    B = scaled_lstsq(X, Yd)
     c = B[0]
     A_list = [B[1 + l * n : 1 + (l + 1) * n].T for l in range(p)]
     resid = Yd - X @ B

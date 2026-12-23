@@ -89,3 +89,18 @@ def test_estimate_var_still_accepts_a_dataframe():
     # DataFrame in, DataFrame Sigma out — pre-existing behaviour; the point
     # here is only that the finiteness guard does not choke on it.
     assert np.isfinite(np.asarray(estimate_var(df, 2).Sigma)).all()
+
+
+def test_coefficients_do_not_depend_on_the_units():
+    """GDP in dollars next to an interest rate: the coefficient of the rate on its own lag
+    came out as 0.48 instead of 1.58, without a warning."""
+    import puremacro as pm
+    from puremacro.var.estimate import estimate_var
+
+    df = pm.datasets.load_macro_quarterly().loc["1985Q1":"2019Q4"][["real_gdp", "fed_funds"]]
+    unit = np.array([1e9, 1.0])
+    ours, scaled = estimate_var(df, 2), estimate_var(df * unit, 2)
+    for a, b in zip(ours.A_list, scaled.A_list):
+        np.testing.assert_allclose(b * unit / unit[:, None], a, rtol=1e-6)
+    assert scaled.A_list[0][1, 1] == pytest.approx(1.584564, abs=1e-6)
+    np.testing.assert_allclose(scaled.c / unit, ours.c, rtol=1e-6)
