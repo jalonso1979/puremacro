@@ -28,31 +28,56 @@ from ..irf import irf as compute_irf
 from ._results import NonGaussianSVARResult
 
 
-def _fast_ica(X: np.ndarray, n_iter: int = 200, tol: float = 1e-6,
-              rng=None) -> np.ndarray:
-    """FastICA on rows of X (after whitening). Returns un-mixing matrix W.
+#: Damped sweeps allowed after the plain ones of :func:`_symmetric_fastica`.
+_DAMPED_SWEEPS = 2000
 
-    Uses the symmetric (parallel) version with the ``logcosh`` non-linearity
-    g(u) = tanh(u), g'(u) = 1 - tanh(u)^2.
+
+def _symmetric_fastica(X: np.ndarray, W: np.ndarray, n_iter: int,
+                       tol: float) -> tuple[np.ndarray, bool]:
+    """Iterate the symmetric FastICA map from the orthogonal ``W``.
+
+    Uses the ``logcosh`` non-linearity g(u) = tanh(u), g'(u) = 1 - tanh(u)^2.
+    With short samples or shocks close to normal the map can cycle between two
+    matrices. After ``n_iter`` sweeps each one moves only half of the way, which
+    has the same fixed points and does not cycle. Returns ``W`` and whether the
+    last sweep changed no row by more than ``tol``.
     """
-    if rng is None:
-        rng = np.random.default_rng(0)
-    n, T = X.shape
-    # Initialise random orthogonal W
-    W = rng.standard_normal((n, n))
-    W, _ = np.linalg.qr(W)
-    for _ in range(n_iter):
+    T = X.shape[1]
+    for sweep in range(n_iter + _DAMPED_SWEEPS):
         WX = W @ X
         gWX = np.tanh(WX)
         g_prime = 1.0 - gWX ** 2
         W_new = (gWX @ X.T) / T - np.diag(g_prime.mean(axis=1)) @ W
         # Symmetric decorrelation: W <- (W W')^{-1/2} W
-        U, s, Vt = np.linalg.svd(W_new, full_matrices=False)
+        U, _, Vt = np.linalg.svd(W_new, full_matrices=False)
         W_new = U @ Vt
-        if np.max(np.abs(np.abs(np.diag(W_new @ W.T)) - 1.0)) < tol:
-            W = W_new
-            break
+        turn = np.diag(W_new @ W.T)
+        if np.max(np.abs(np.abs(turn) - 1.0)) < tol:
+            return W_new, True
+        if sweep >= n_iter:
+            U, _, Vt = np.linalg.svd(np.where(turn < 0.0, -1.0, 1.0)[:, None] * W_new + W)
+            W_new = U @ Vt
         W = W_new
+    return W, False
+
+
+def _fast_ica(X: np.ndarray, n_iter: int = 200, tol: float = 1e-6,
+              rng=None) -> np.ndarray:
+    """FastICA on rows of X (after whitening). Returns un-mixing matrix W."""
+    if rng is None:
+        rng = np.random.default_rng(0)
+    n = X.shape[0]
+    # Initialise random orthogonal W
+    W = rng.standard_normal((n, n))
+    W, _ = np.linalg.qr(W)
+    W, converged = _symmetric_fastica(X, W, n_iter, tol)
+    if not converged:
+        warnings.warn(
+            "non_gaussian_svar: FastICA did not converge, so B0 depends on where it stopped. "
+            "The residuals may be too close to normal to identify the shocks: read lr_test, "
+            "and compare the result across values of seed.",
+            RuntimeWarning, stacklevel=3,
+        )
     return W
 
 

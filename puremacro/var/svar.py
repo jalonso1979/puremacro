@@ -559,7 +559,9 @@ def _higher_moment_gmm_loss(angles: np.ndarray, e: np.ndarray) -> float:
 
 def _fastica_orthogonal(e: np.ndarray, rng: np.random.Generator, n_restarts: int = 8) -> np.ndarray:
     """Symmetric FastICA on whitened residuals e of shape (T_eff, n). Returns Q in O(n)."""
-    T_eff, n = e.shape
+    from .identify.non_gaussian import _symmetric_fastica
+
+    n = e.shape[1]
     X = e.T  # (n, T_eff)
     best_Q = np.eye(n)
     best_contrast = -np.inf
@@ -572,19 +574,7 @@ def _fastica_orthogonal(e: np.ndarray, rng: np.random.Generator, n_restarts: int
             W, R_mat = np.linalg.qr(A)
             W = W @ np.diag(np.where(np.diag(R_mat) >= 0, 1.0, -1.0))
 
-        for _ in range(250):
-            WX = W @ X
-            # Combine tanh and cubic contrast for both super- and sub-Gaussian shocks
-            gWX = np.tanh(WX)
-            g_prime = 1.0 - gWX ** 2
-            W_new = (gWX @ X.T) / T_eff - np.diag(g_prime.mean(axis=1)) @ W
-            U, _, Vt = np.linalg.svd(W_new, full_matrices=False)
-            W_new = U @ Vt
-            if np.max(np.abs(np.abs(np.diag(W_new @ W.T)) - 1.0)) < 1e-7:
-                W = W_new
-                break
-            W = W_new
-
+        W, _ = _symmetric_fastica(X, W, 250, 1e-7)
         Q_cand = W.T
         eps = e @ Q_cand
         # Evaluate marginal non-Gaussianity (kurtosis^2 + skewness^2)

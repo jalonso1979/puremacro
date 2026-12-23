@@ -67,3 +67,19 @@ def test_phi_v_generates_hump_in_loose_regime(baseline_params):
         f"loose-regime |log_u| peak should be at h>=1 with phi_v=2.0, kappa=0.5; "
         f"got peak_h={peak_h}, log_u={irf.log_u}"
     )
+
+
+def test_an_unfinished_path_is_reported(baseline_params):
+    """With psi = 0.85 the rounds cycle: up to 7.1.1 the last one was returned as the response."""
+    import warnings
+
+    rigid = DMPParameters(**{**baseline_params.__dict__, "psi": 0.85})
+    with pytest.warns(RuntimeWarning, match="no convergence.*after 50 rounds.*fp_max_iter"):
+        dmp_irf(rigid, sigma_shock=1.0, regime="H", horizon=8)
+    slow = DMPParameters(**{**baseline_params.__dict__, "psi": 0.8})
+    with pytest.warns(RuntimeWarning, match="still move by .* after 20 rounds"):
+        dmp_irf(slow, sigma_shock=1.0, regime="L", horizon=8, fp_max_iter=20)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        dmp_irf(baseline_params, sigma_shock=1.0, regime="H", horizon=8)
+        dmp_irf(slow, sigma_shock=1.0, regime="L", horizon=8, fp_max_iter=500)

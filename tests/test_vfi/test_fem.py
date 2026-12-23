@@ -431,6 +431,56 @@ class TestFEMBellmanIteration:
         assert np.all(np.diff(val, 2) <= 1e-4)
 
 
+class TestFEMValueOfTheEulerPolicy:
+    """``value()`` of a solution found from the Euler equation."""
+
+    @pytest.mark.parametrize("beta", [0.96, 0.99, 0.995])
+    def test_matches_the_closed_form(self, beta):
+        """Log utility and full depreciation: V = A + B log k."""
+        alpha = 0.33
+        k_ss = (alpha * beta) ** (1.0 / (1.0 - alpha))
+        slope = alpha / (1.0 - alpha * beta)
+        level = (np.log(1.0 - alpha * beta)
+                 + beta * slope * np.log(alpha * beta)) / (1.0 - beta)
+        sol = FEMProblem(
+            domain=(0.8 * k_ss, 1.25 * k_ss), elements=80, method="euler",
+            projection="collocation", return_fn=np.log,
+            transition_fn=lambda k: k ** alpha, beta=beta,
+            params={"alpha": alpha, "gamma": 1.0, "delta": 1.0},
+        ).solve()
+        k = sol.mesh.nodes
+        np.testing.assert_allclose(sol.value(k), level + slope * np.log(k), atol=2e-3)
+
+    @pytest.mark.parametrize("gamma", [1.0, 2.0])
+    def test_is_the_discounted_utility_of_following_the_policy(self, gamma):
+        """A quarterly calibration, against the sum along the path from each node.
+
+        Up to 7.1.1 the value was iterated 100 times: 0.2 off at the ends of this grid.
+        """
+        alpha, beta, delta = 0.33, 0.99, 0.025
+        k_ss = (alpha * beta / (1.0 - beta * (1.0 - delta))) ** (1.0 / (1.0 - alpha))
+
+        def utility(c):
+            return np.log(c) if gamma == 1.0 else (c ** (1.0 - gamma) - 1.0) / (1.0 - gamma)
+
+        def resources(k):
+            return k ** alpha + (1.0 - delta) * k
+
+        sol = FEMProblem(
+            domain=(0.5 * k_ss, 1.5 * k_ss), elements=80, method="euler",
+            projection="collocation", return_fn=utility, transition_fn=resources, beta=beta,
+            params={"alpha": alpha, "gamma": gamma, "delta": delta},
+        ).solve()
+        nodes = sol.mesh.nodes
+        k, value = nodes, np.zeros(len(nodes))
+        for t in range(3000):
+            k_next = sol.policy(k)
+            value = value + beta ** t * utility(resources(k) - k_next)
+            k = k_next
+        # What is left is the linear interpolation of V, repeated 1 / (1 - beta) times.
+        np.testing.assert_allclose(sol.value(nodes), value, atol=1.5e-2)
+
+
 # ---------------------------------------------------------------------------
 # 7. Presentation Contract Tests
 # ---------------------------------------------------------------------------
