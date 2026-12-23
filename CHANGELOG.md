@@ -756,6 +756,11 @@ which a result was wrong and the condition under which it stands.
   package; it read a file that only a source checkout has. `docs/dynamic_models.md`
   and `docs/model_validation.md` install the latest version instead of 7.1.0.
 - The `vfi.Model` deprecation warning, docstring, `dp` guides and notebook 21 no longer say the class will be removed in 6.0; it is still present and still deprecated in favour of `puremacro.dp`. The warning text changed accordingly.
+- Notebook 67 explains why Kirkby's prices for Huggett's economy differ from ours at the credit
+  limit of -8: his asset grid stops at 4 units, and our solution cut there agrees with his to within
+  the step of his price grid. The earlier text said the grid explained less than a third of the
+  difference, because EGM saved too much at the top of a short grid. Notebook 23 uses an asset grid
+  that its households do not fill; the earlier one had 0.8% of them at the top.
 
 ### Changed defaults
 

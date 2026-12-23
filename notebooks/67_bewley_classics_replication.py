@@ -48,6 +48,7 @@
 # %%
 from pathlib import Path
 import sys
+import warnings
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -60,6 +61,10 @@ import _nbstyle
 _nbstyle.apply_style()
 from puremacro.vfi import (VFIProblem, continuous_stationary_distribution, markov_stationary,
                            rouwenhorst, solve_aiyagari_continuous, solve_egm, tauchen)
+
+# tauchen() warns when a chain misses the dispersion or persistence of its process. Aiyagari's seven-state chain
+# does, and sections 1 and 3 measure by how much, so the message is not repeated in every cell.
+warnings.filterwarnings("ignore", message="Tauchen discretization")
 
 # Aiyagari (1994), Table I: (sigma, rho) -> coefficient of variation and serial correlation of the chain.
 AIYAGARI_TABLE_I = {(0.2, 0.0): (0.21, 0.0), (0.2, 0.3): (0.21, 0.3), (0.2, 0.6): (0.21, 0.59),
@@ -197,7 +202,7 @@ assert ratio_saving <= 1.0 and ratio_huggett <= 1.0
 # %% [markdown]
 # ### 1. Aiyagari's Markov chain (Table I)
 #
-# Aiyagari follows Deaton (1991) and Tauchen (1986), and his working paper states the chain exactly (WP 502, footnote 33): the log-income states are $\{-3\sigma,\dots,3\sigma\}$, and the transition probabilities integrate the normal density over intervals with boundaries at $\pm\sigma/2$, $\pm3\sigma/2$ and $\pm5\sigma/2$. That is a Tauchen chain three unconditional standard deviations wide. Table I reports the chain's own coefficient of variation and serial correlation. They are statistics of the income *level*, which is why the serial correlation differs between the $\sigma=0.2$ and $\sigma=0.4$ panels. Reproducing every entry therefore confirms the transcription and our implementation of the documented chain; widths 2.0, 2.5 and 3.5 are shown only to see how sharply Table I pins the width. The last columns set the chain against the process it approximates, whose level c.v., $\sqrt{e^{\sigma^2}-1}$, does not depend on $\rho$.
+# Aiyagari follows Deaton (1991) and Tauchen (1986), and his working paper states the chain exactly (WP 502, footnote 33): the log-income states are $\{-3\sigma,\dots,3\sigma\}$, and the transition probabilities integrate the normal density over intervals with boundaries at $\pm\sigma/2$, $\pm3\sigma/2$ and $\pm5\sigma/2$. That is a Tauchen chain three unconditional standard deviations wide. Table I reports the chain's own coefficient of variation and serial correlation. They are statistics of the income *level*, which is why the serial correlation differs between the $\sigma=0.2$ and $\sigma=0.4$ panels. Reproducing every entry therefore confirms the transcription and our implementation of the documented chain; widths 2.0, 2.5 and 3.5 are shown only to see how sharply Table I pins the width. The last columns set the chain against the process it approximates, whose level c.v., $\sqrt{e^{\sigma^2}-1}$, does not depend on $\rho$. `tauchen` warns when a chain misses its process by this much; the notebook silences the message because the paper's own chain is the target.
 
 # %%
 rows = []
@@ -372,7 +377,7 @@ ax2.legend([handles[i] for i in order], [labels[i] for i in order], loc="upper r
 # %% [markdown]
 # ### 4. Huggett's Tables 1 and 2
 #
-# Huggett's economy has six periods a year, $\beta=0.99322$, endowments $1.0$ and $0.1$, and credit limits from $-2$ to $-8$ in bond units (one year's average endowment is about $5.3$). The price $q$ is per model period; annual rates are $q^{-6}-1$. The tables are keyed on risk aversion $\mu$, Huggett's $\sigma$. Huggett stopped his price search when "excess demand for credit balances is within 0.0025 units of zero", adding that "with this criterion, interest rates that are approximately market clearing vary by less than a tenth of one percent" (p. 962). His household grid had "between 150 and 350 evenly spaced gridpoints", 0.03 to 0.1 units apart (p. 961). The code evaluates our excess demand at each printed price and sets our prices beside Kirkby's. For the cell with the largest gap, `VFIProblem` solves the same economy by discrete value function iteration on a uniform grid about as fine as Huggett's finest: an internal check by a different method.
+# Huggett's economy has six periods a year, $\beta=0.99322$, endowments $1.0$ and $0.1$, and credit limits from $-2$ to $-8$ in bond units (one year's average endowment is about $5.3$). The price $q$ is per model period; annual rates are $q^{-6}-1$. The tables are keyed on risk aversion $\mu$, Huggett's $\sigma$. Huggett stopped his price search when "excess demand for credit balances is within 0.0025 units of zero", adding that "with this criterion, interest rates that are approximately market clearing vary by less than a tenth of one percent" (p. 962). His household grid had "between 150 and 350 evenly spaced gridpoints", 0.03 to 0.1 units apart (p. 961). The code evaluates our excess demand at each printed price and sets our prices beside Kirkby's, and it solves the two economies with the $-8$ limit again with the asset grid cut where Kirkby's ends. For the cell with the largest gap, `VFIProblem` solves the same economy by discrete value function iteration on a uniform grid about as fine as Huggett's finest: an internal check by a different method.
 
 # %%
 huggett = []
@@ -380,7 +385,8 @@ for (mu, limit), (r_pub, _, q_pub) in HUGGETT_TABLES.items():
     q = huggett_price(mu, limit)
     huggett.append({"mu": mu, "credit limit": limit, "q published": q_pub, "q replicated": q,
                     "q Kirkby": KIRKBY_HUGGETT_Q[(mu, limit)], "r published": r_pub, "r replicated": annual_rate(q),
-                    "balance at published q": huggett_balance(q_pub, mu, limit)})
+                    # at the printed -8 prices some savers hold more than 24, so this grid is longer (and finer)
+                    "balance at published q": huggett_balance(q_pub, mu, limit, n_a=500, n_hist=2400, x_max=48.0)})
 huggett = pd.DataFrame(huggett).set_index(["mu", "credit limit"])
 huggett["balance / 0.0025"] = huggett["balance at published q"].abs() / 0.0025
 print(huggett.round(5).to_string())
@@ -418,11 +424,13 @@ print(f"Largest gap at mu = {worst[0]}, limit = {worst[1]}: EGM q = {q_egm:.5f},
 kirkby_q_gap = (huggett["q replicated"] - huggett["q Kirkby"]).abs()
 kirkby_inner = kirkby_q_gap.drop(index=-8, level="credit limit").max()
 kirkby_outer = kirkby_q_gap.xs(-8, level="credit limit").max()
-truncated = {mu: huggett_price(mu, -8, x_max=KIRKBY_A_TOP * huggett.loc[(mu, -8), "q replicated"]) -
-             huggett.loc[(mu, -8), "q replicated"] for mu in (1.5, 3.0)}
+q_cut = {mu: huggett_price(mu, -8, x_max=KIRKBY_A_TOP * huggett.loc[(mu, -8), "q replicated"]) for mu in (1.5, 3.0)}
+truncated = {mu: q - huggett.loc[(mu, -8), "q replicated"] for mu, q in q_cut.items()}
+kirkby_cut = max(abs(q - KIRKBY_HUGGETT_Q[(mu, -8)]) for mu, q in q_cut.items())
 print(f"Our prices minus Kirkby's: at most {kirkby_inner:.1e} for limits -2 to -6 (his grid step plus rounding "
       f"{KIRKBY_Q_STEP + 5e-5:.1e}), {kirkby_outer:.1e} at -8; cutting our grid at a = {KIRKBY_A_TOP:.0f}, where "
-      f"his stops, moves the -8 prices by {', '.join(f'{v:+.1e}' for v in truncated.values())}")
+      f"his stops, moves the -8 prices by {', '.join(f'{v:+.1e}' for v in truncated.values())}, to within "
+      f"{kirkby_cut:.1e} of his")
 
 r_rep = huggett["r replicated"].unstack("credit limit")
 r_pub = huggett["r published"].unstack("credit limit")
@@ -439,8 +447,10 @@ record("Kirkby (VFI Toolkit): |q - his q|, limits -2 to -6, 6 cells", kirkby_inn
        "accuracy", "Kirkby")
 record("Kirkby (VFI Toolkit): |q - his q| at limit -8, 2 cells", kirkby_outer, "reported", "his grid stops at a = 4",
        "Kirkby")
+record("Kirkby (VFI Toolkit): the same with our grid cut at a = 4, 2 cells", kirkby_cut, KIRKBY_Q_STEP + 5e-5,
+       "accuracy", "Kirkby")
 record("Discrete VFI minus EGM price, worst cell", vfi_gap, 1e-4, "accuracy", "internal")
-assert huggett_violations == 0 and vfi_gap < 1e-4 and kirkby_inner <= KIRKBY_Q_STEP + 5e-5
+assert huggett_violations == 0 and vfi_gap < 1e-4 and max(kirkby_inner, kirkby_cut) <= KIRKBY_Q_STEP + 5e-5
 assert huggett["balance / 0.0025"].min() > 1.0 and rate_gaps.min() > 0.1 and n_huggett_beyond == 8
 
 # %%
@@ -490,7 +500,7 @@ print(f"How far below the rate of time preference? Aiyagari, on his chain: {wedg
 #
 # **The hero figure makes the second lesson visible.** At $\rho=0.9$, replacing the seven-state Tauchen chain by the Rouwenhorst chain, which matches the mean, variance and autocorrelation of log income exactly, moves the equilibrium rate by up to 0.81 pp, more than three times the largest gap between the replication and the paper. Seven Rouwenhorst states land within 0.0612 pp of the 27-state Tauchen chain: close enough to see the chain effect, not close enough to pin the corner's decimals. On the 27-state chain our rates agree with Kirkby's independent solutions to 0.019 pp. His replication study reports that the bottom-right corner of Aiyagari's Table II "contained numerical error" (Kirkby 2023, footnote 3), and he gets 0.6806% there against the printed $-0.3456\%$. Most of that difference is the chain, in line with his finding that the discretization of shocks has "a large and unappreciated influence on results": on Aiyagari's seven-state chain our corner is $-0.0897\%$, on the 27-state chain it is 0.6612%. So the high-persistence corner of Table II describes the discretized chain at least as much as the AR(1) process. The qualitative conclusion, that uninsurable risk lowers the interest rate and raises saving, survives every one of these changes.
 #
-# **Huggett's gaps are unexplained.** His tolerance cannot account for them: at the printed prices our excess demand for credit balances is 10 to 1990 times his 0.0025 criterion, and the annual rates differ by 0.25 to 1.75 pp, where he says the criterion keeps them within a tenth of a point. Our method and grid are not the cause either. Kirkby's independent solution lands on our prices, within 8.6e-05 for the limits $-2$ to $-6$, and discrete value function iteration on a grid 0.027 apart, close to Huggett's finest, reproduces our worst-cell price to 1.02e-05. At the limit $-8$ Kirkby's prices are up to 3.5e-04 below ours. His asset grid stops at $a=4$, and cutting ours there moves our prices toward his by 8.6e-05 and 1.1e-04, less than a third of the difference. Huggett's figure shows the borrowing-limit mechanism all the same: tighter credit limits lower the risk-free rate, and higher risk aversion lowers it further. Because annual rates compound six model periods, small differences in the per-period price become visible differences in the annual rate.
+# **Huggett's gaps are unexplained.** His tolerance cannot account for them: at the printed prices our excess demand for credit balances is 10 to 1986 times his 0.0025 criterion, and the annual rates differ by 0.25 to 1.75 pp, where he says the criterion keeps them within a tenth of a point. Our method and grid are not the cause either. Kirkby's independent solution lands on our prices, within 8.6e-05 for the limits $-2$ to $-6$, and discrete value function iteration on a grid 0.027 apart, close to Huggett's finest, reproduces our worst-cell price to 1.02e-05. At the limit $-8$ Kirkby's prices are up to 3.5e-04 below ours, and the reason is his asset grid, which stops at $a=4$: cutting ours there lowers our prices by 3.8e-04 and 3.9e-04 and leaves them within 6.8e-05 of his, inside the resolution of his price grid. A short grid caps the savings of the richest households, so a lower price is needed to clear the market. Huggett's figure shows the borrowing-limit mechanism all the same: tighter credit limits lower the risk-free rate, and higher risk aversion lowers it further. Because annual rates compound six model periods, small differences in the per-period price become visible differences in the annual rate.
 
 # %% [markdown]
 # ## Your turn
@@ -499,7 +509,7 @@ print(f"How far below the rate of time preference? Aiyagari, on his chain: {wedg
 #
 # 1. **Basic: the chain against the process.** Predict first: does a seven-state chain overstate or understate the process's level c.v.? Run the default, then set `chain = "rouwenhorst"` and try `n_states` = 3, 7 and 25. The log s.d. and autocorrelation are exact at every $N$; why does the level c.v. still move with $N$, and from which side does it approach the closed form? By how much does the seven-state Tauchen chain behind Table I's 0.49 overstate the process, and what does that imply for Table II's $\rho=0.9$ row? Why would Tauchen at a fixed width stop converging as $N$ grows very large?
 # 2. **Intermediate: persistence versus dispersion.** Set `chain = "tauchen"`, `n_states = 3` and `grid_width = 3.5`, and print `np.diag(P)`. The chain's c.v. is larger than the default's, so why is its rate much higher? In a new cell, compare two designs with `rouwenhorst(7, rho, sigma_eps)` and `aiyagari_rate(..., 3)`: hold the unconditional s.d. at 0.4 for $\rho\in\{0.6, 0.9, 0.99\}$, then hold the innovation s.d. at $0.4\sqrt{1-0.81}$ for $\rho\in\{0.6, 0.9, 0.97\}$. Which design do Table II's $\rho$ columns follow, and which does the three-state chain resemble? Your answers should pass: at the three-state setting `cv > 0.4885`, `ac > 0.999` and `r_custom > 3.5`; in the first design the rate at 0.9 is below both others; in the second it falls with $\rho$ and is negative at 0.97.
-# 3. **Intermediate: how loose must credit be for a positive risk-free rate?** Solve Huggett's economy with `huggett_price` and `annual_rate` at credit limits $-2, -3, -4, -6, -8, -10$ for $\mu=1.5$ and $3.0$ (12 solves, under half a second each). Check that the four published limits lie on the curves of section 4, then find for each $\mu$ the limit at which the annual rate crosses zero. Why does looser credit raise the rate toward, but never up to, `annual_rate(BETA_H)`, and why does the more prudent household need more borrowing room before the rate turns positive? Your answers should pass: for each $\mu$ the rate rises as the limit loosens and stays below `annual_rate(BETA_H)`; the zero lies between $-3$ and $-4$ at $\mu=1.5$ and between $-4$ and $-6$ at $\mu=3$; the rate at $\mu=3$ is below the rate at $\mu=1.5$ at every limit.
+# 3. **Intermediate: how loose must credit be for a positive risk-free rate?** Solve Huggett's economy with `huggett_price` and `annual_rate` at credit limits $-2, -3, -4, -6, -8, -10$ for $\mu=1.5$ and $3.0$ (12 solves, about half a second each). Check that the four published limits lie on the curves of section 4, then find for each $\mu$ the limit at which the annual rate crosses zero. Why does looser credit raise the rate toward, but never up to, `annual_rate(BETA_H)`, and why does the more prudent household need more borrowing room before the rate turns positive? Your answers should pass: for each $\mu$ the rate rises as the limit loosens and stays below `annual_rate(BETA_H)`; the zero lies between $-3$ and $-4$ at $\mu=1.5$ and between $-4$ and $-6$ at $\mu=3$; the rate at $\mu=3$ is below the rate at $\mu=1.5$ at every limit.
 # 4. **Stretch: an error budget for the corner gap.** Aiyagari simulates the chain once for 10,000 draws, feeds them through the asset demand and takes the sample mean as $Ea$ (WP 502, pp. 27-28; footnote 39 reports only very minor changes at 20,000 draws). Test this at the corner $\sigma=0.4$, $\rho=0.9$, $\mu=5$. (a) Sweep `grid_width` from 2.90 to 3.10 in steps of 0.005, keep the widths whose seven-state chain reproduces all eight Table I cells, and re-solve the corner at both ends. (b) At our equilibrium rate, rebuild the policy with `solve_egm` on the grids of `aiyagari_market`, simulate 400 independent households for 10,000 and for 20,000 periods, and turn each time-average error into a rate error with the slope of excess capital supply (a centred difference of `aiyagari_market` with $h=2\times10^{-4}$). Compare the s.d. with the gap, the chain spread and our grid error. Why does it fall like $1/\sqrt{T}$, and why do persistent assets make 10,000 draws worth far fewer independent observations? (c) Could independent, mean-zero sampling errors produce gaps that are negative in the calmest cells and grow positive toward the corner? Your answers should pass: the identified widths straddle 3.0 in a band narrower than 0.1; the corner spread across them is below 0.1 pp and below a third of the gap; the s.d. at 20,000 draws is 0.6 to 0.85 times the s.d. at 10,000; the gap is within two 10,000-draw s.d.
 
 # %%
