@@ -185,8 +185,9 @@ def cragg_donald_f(
             "instruments/controls, or two endogenous regressors are collinear)"
         )
     S_m12 = (U * w ** -0.5) @ U.T
-    G = S_m12 @ (X_hat.T @ X_hat) @ S_m12 / l
-    return float(np.min(np.linalg.eigvalsh(G)))
+    # The smallest eigenvalue of S_m12 X_hat'X_hat S_m12 / l, from singular values: it is
+    # then zero, not a rounding error of the largest one, when the instruments miss a direction.
+    return float(np.linalg.svd(X_hat @ S_m12, compute_uv=False)[-1] ** 2 / l)
 
 
 def kleibergen_paap_f(
