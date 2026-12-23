@@ -2207,8 +2207,10 @@ def _resolve_states(model: Any) -> tuple[str, ...]:
     return result
 
 
-def _residual_at(model: Any, params: Mapping[str, float], values: Mapping[str, float]) -> float:
-    """``max |f(ss, ss, ss, 0; params)|`` of a ``build_dynare`` model (inf if not finite)."""
+def _static_residuals(
+    model: Any, params: Mapping[str, float], values: Mapping[str, float],
+) -> np.ndarray | None:
+    """``f(ss, ss, ss, 0; params)`` of a ``build_dynare`` model (None if not finite)."""
     variables = list(model.variables)
     shocks = list(model.shocks)
     try:
@@ -2222,10 +2224,33 @@ def _residual_at(model: Any, params: Mapping[str, float], values: Mapping[str, f
                 dtype=float,
             )
     except Exception:
-        return float("inf")
-    if res.shape != (len(variables),) or not np.all(np.isfinite(res)):
+        return None
+    return res if res.shape == (len(variables),) and np.all(np.isfinite(res)) else None
+
+
+def _residual_at(model: Any, params: Mapping[str, float], values: Mapping[str, float]) -> float:
+    """``max |f(ss, ss, ss, 0; params)|`` of a ``build_dynare`` model (inf if not finite)."""
+    res = _static_residuals(model, params, values)
+    if res is None:
         return float("inf")
     return float(np.max(np.abs(res))) if res.size else 0.0
+
+
+def _newton_step_on_steady_state(model: Any, params: Mapping[str, float]) -> None:
+    """Move the steady state of a solved model to where one Newton step puts it.
+
+    The solver accepts a point whose residual is within its tolerance. When it starts
+    from the steady state of a parameter vector a finite-difference step away, that is
+    the starting point itself, and a derivative taken across the two solutions is zero
+    for every parameter that only moves the steady state.
+    """
+    levels = model.steady_state
+    residual = _static_residuals(model, params, levels.to_dict())
+    if residual is None or not residual.any():
+        return
+    step = np.linalg.lstsq(model._A_plus + model._A_0 + model._A_minus, residual, rcond=None)[0]
+    if np.all(np.isfinite(step)) and np.max(np.abs(step)) <= 1e-4 * max(1.0, np.max(np.abs(levels))):
+        object.__setattr__(model, "steady_state", levels - step)
 
 
 def _resolve_steady_state(

@@ -2232,8 +2232,13 @@ class LinearModel(SolutionQuality):
             )
 
         if order == 1:
-            if qz_criterium is None and shock_cov is None:
-                return self
+            if shock_cov is not None:
+                cov, n_e = np.asarray(shock_cov, dtype=float), len(self.shocks)
+                if cov.shape != (n_e, n_e):
+                    raise ValueError(f"shock_cov must be ({n_e}, {n_e}), got {cov.shape}")
+                sized = copy.copy(self)
+                object.__setattr__(sized, "_shock_cov", cov)
+                return sized if qz_criterium is None else sized.solve(qz_criterium=qz_criterium)
             if qz_criterium is not None:
                 div = float(qz_criterium)
                 if self.timing == "dynare":
@@ -3007,7 +3012,8 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     the solve, added, and the draw re-solved.
     """
     from .observation import declared_measurement_error, make_state_space_from_varobs
-    from .dynare import _InferredStates, _live_lag_columns, _resolve_states
+    from .dynare import (
+        _InferredStates, _live_lag_columns, _newton_step_on_steady_state, _resolve_states)
 
     if model._dynare_equations is None:
         raise ModelError(
@@ -3082,6 +3088,7 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
                 grown = set(state_set) | missed
                 state_set[:] = [v for v in model.variables if v in grown]
                 solved = _solve()
+            _newton_step_on_steady_state(solved, merged)
             cache[key] = solved
             observation_eq._last_ss = solved.steady_state.to_dict()
             observation_eq.n_solves += 1
