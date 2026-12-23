@@ -368,15 +368,19 @@ def _make_neg_log_posterior(
     return neg_log_post
 
 
+def _regime_models(regimes: Any) -> list[Any]:
+    """The constrained models of an estimation, given alone, in a sequence or in a mapping."""
+    models = list(regimes.values()) if isinstance(regimes, Mapping) else regimes
+    return list(models) if isinstance(models, (list, tuple)) else [models]
+
+
 def _regime_parameters(regimes: Any) -> set[str]:
     """The parameters that the constrained model or models of an estimation declare.
 
     A bound may be declared, and estimated, in the model that uses it alone.
     Models that cannot be solved again at other values count for nothing.
     """
-    models = list(regimes.values()) if isinstance(regimes, Mapping) else regimes
-    models = models if isinstance(models, (list, tuple)) else [models]
-    return {str(k) for m in models if getattr(m, "_dynare_equations", None) is not None
+    return {str(k) for m in _regime_models(regimes) if getattr(m, "_dynare_equations", None) is not None
             for k in (getattr(m, "_params", None) or {})}
 
 
@@ -411,6 +415,18 @@ def _occbin_noise(
     _measurement_covariance(observed_vars, {**noise, **dict.fromkeys(estimated.values(), 0.0)},
                             "estimate_dsge")
     return noise, estimated
+
+
+def _parameters_of_the_shocks_only(models: Sequence[Any]) -> set[str]:
+    """Parameters that the ``shocks`` block uses and no equation or steady state of ``models`` does."""
+    from puremacro.dsge._parser import _shock_block_parameters
+    from puremacro.dsge.dynare import _declared_dag
+
+    dags = [dag for dag in map(_declared_dag, models) if dag is not None]
+    if not dags:
+        return set()
+    expressions = [e for dag in dags for e in (*dag.equations, *(dag.steady_state_model or {}).values())]
+    return _shock_block_parameters(dags[0]) - set().union(*(e.parameters() for e in expressions))
 
 
 def _require_resolvable(model: Any, names: Sequence[str]) -> None:
@@ -667,7 +683,10 @@ def _make_differentiable_occbin_neg_log_posterior(
     # once, by name, rather than left to look estimated.
     probe = {str(nm): 1.0 for nm in names}
     probe_structural, _ = _shock_scale_overrides(m_unconstrained, probe)
-    unused = [str(nm) for nm in names if str(nm) not in probe_structural and str(nm) not in noise_names]
+    # The same holds for a parameter that only the shocks block uses (`var e; stderr se;`).
+    scales = _parameters_of_the_shocks_only([m_unconstrained, *_regime_models(constrained_model)])
+    unused = [str(nm) for nm in names
+              if str(nm) in scales or (str(nm) not in probe_structural and str(nm) not in noise_names)]
     if unused:
         warnings.warn(
             f"estimate_dsge: {unused} scale the shocks, but the differentiable OccBin likelihood "

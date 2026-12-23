@@ -9,6 +9,7 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from puremacro.dsge import load_mod, read_mod
@@ -17,12 +18,13 @@ from puremacro.dsge.build import _make_observation_eq
 from puremacro.dsge.dynare import (
     _resolve_dynare_model, _resolve_parsed_dag_model, _shock_scale_overrides,
 )
-from puremacro.dsge.estimate import _make_neg_log_posterior
+from puremacro.dsge.estimate import _make_differentiable_occbin_neg_log_posterior, _make_neg_log_posterior
 from puremacro.dsge.identification import (
     _identification_jacobians, _resolve_params, identification,
 )
 from puremacro.dsge.observation import declared_measurement_error
 from puremacro.dsge.occbin import OccBinConstraint
+from puremacro.dsge.priors import UniformPrior
 
 _FILE = """
 var y x;
@@ -149,6 +151,27 @@ def test_the_piecewise_likelihood_is_that_of_the_moments_estimated_directly():
     assert fits[0].log_post_mode == pytest.approx(fits[1].log_post_mode, abs=1e-6)
     assert fits[0].mode["se"] == pytest.approx(fits[1].mode["SE_e"], abs=1e-4)
     assert abs(fits[0].mode["se"] - 0.2) > 0.005
+
+
+@pytest.mark.parametrize("rule, scale, unused", [
+    ("0.8*y(-1)", "se", ["se"]),           # only the shocks block uses se
+    ("se*y(-1)", "se", []),                # so does an equation
+    ("0.8*y(-1)", "0.1", ["SE_e"]),        # the entry `stderr e`
+])
+def test_a_likelihood_given_the_shocks_names_what_cannot_change_it(rule, scale, unused):
+    source = f"""var y r; varexo e; parameters se; se = 0.5;
+        model(linear); y = {rule} + e; {{rate}}; end;
+        shocks; var e; stderr {scale}; end; varobs y;"""
+    free, floor = (load_mod(source.format(rate=rate), strict=False) for rate in ("r = y", "r = -0.3"))
+    name = "se" if unused != ["SE_e"] else "SE_e"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _make_differentiable_occbin_neg_log_posterior(
+            pd.DataFrame({"y": np.zeros(8), "e": np.zeros(8)}), free,
+            OccBinConstraint(variable="r", threshold=-0.3, operator="<"), floor,
+            {name: UniformPrior(0.1, 0.9)}, [name], None, ["y"])
+    said = [str(w.message) for w in caught if "their posterior is their prior" in str(w.message)]
+    assert len(said) == bool(unused) and all(str(unused) in text for text in said)
 
 
 def test_the_gradient_of_nuts_reaches_the_shocks_and_the_measurement_error():

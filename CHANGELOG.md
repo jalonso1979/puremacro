@@ -369,7 +369,8 @@ which a result was wrong and the condition under which it stands.
   measurement error and the steady state. Parameter values at which its path does
   not converge have no likelihood, and an error says so when that happens at the
   starting point; the likelihood used to be computed from a path that did not
-  solve the model. A sample may end at the bound.
+  solve the model. A sample may end at the bound. The warning about parameters that
+  cannot change this likelihood also names one that only the `shocks` block uses.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
 - The default mode search of `model.estimate` and `estimate_dsge` goes on when it
