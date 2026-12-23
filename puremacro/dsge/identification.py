@@ -462,6 +462,22 @@ def _vectorize_S_derivative(dS_list: list[np.ndarray], n_y: int) -> np.ndarray:
     return np.concatenate(parts) if parts else np.zeros(0)
 
 
+#: Singular values of the unit columns of a Jacobian below this share of the largest are
+#: the rounding of its finite differences, up to about 1e-8, and not a direction.
+_COLLINEARITY_CUTOFF = 1e-7
+
+
+def _unit_columns(J: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Columns of ``J`` divided by their norms, and which of them are not zero.
+
+    A column is zero when it is 1e-12 times smaller than the largest one, so that neither
+    the units of the data nor the size of the shocks decides it.
+    """
+    size = np.linalg.norm(J, axis=0)
+    moves = size > 1e-12 * np.max(size, initial=0.0)
+    return np.where(moves, J / np.where(moves, size, 1.0), 0.0), moves
+
+
 def _detect_collinear_pairs(
     jacobians: dict[str, np.ndarray],
     param_names: tuple[str, ...],
@@ -473,12 +489,11 @@ def _detect_collinear_pairs(
     for crit_name, J in jacobians.items():
         if J.shape[1] != n_params:
             continue
-        norms_sq = np.sum(J**2, axis=0)
+        unit, moves = _unit_columns(J)
         for j in range(n_params):
             for k in range(j + 1, n_params):
-                if norms_sq[j] > 1e-24 and norms_sq[k] > 1e-24:
-                    dot = np.dot(J[:, j], J[:, k])
-                    r2 = float((dot**2) / (norms_sq[j] * norms_sq[k]))
+                if moves[j] and moves[k]:
+                    r2 = float(np.dot(unit[:, j], unit[:, k])**2)
                     if r2 > threshold:
                         pairs.append((param_names[j], param_names[k], r2, crit_name))
     pairs.sort(key=lambda x: -x[2])
@@ -572,38 +587,29 @@ def _analyze_jacobian(
         comb = _format_null_combination(null_space[row_idx], param_names)
         null_combinations.append(comb)
 
-    # Multi-way collinearity R^2 via OLS regression: J_j ~ J_{-j}
+    # Multi-way collinearity R^2 via OLS regression: J_j ~ J_{-j}. When the other columns
+    # are themselves dependent, the regression uses only the directions they span.
+    unit, moves = _unit_columns(J)
     collinearity_records = []
     for j in range(n_params):
-        y = J[:, j]
-        y_norm_sq = float(np.sum(y**2))
+        y = unit[:, j]
 
-        if y_norm_sq < 1e-24:
-            r2 = 0.0
-        elif n_params == 1:
+        if not moves[j] or n_params == 1:
             r2 = 0.0
         else:
-            other_indices = [i for i in range(n_params) if i != j]
-            X = J[:, other_indices]
-            beta, resids, _, _ = scipy.linalg.lstsq(X, y)
+            X = np.delete(unit, j, axis=1)
+            beta = scipy.linalg.lstsq(X, y, cond=max(tol, _COLLINEARITY_CUTOFF))[0]
             res = y - X @ beta
             ss_res = float(np.sum(res**2))
-            r2 = 1.0 - (ss_res / y_norm_sq)
-            r2 = max(0.0, min(1.0, float(r2)))
-            if ss_res < 1e-12 * y_norm_sq:
-                r2 = 1.0
+            r2 = 1.0 if ss_res < 1e-12 else max(0.0, 1.0 - ss_res)
 
         # Pairwise collinearity with all other parameters
         worst_pair_r2 = 0.0
         worst_partner = "None"
-        if n_params > 1 and y_norm_sq >= 1e-24:
+        if moves[j]:
             for k in range(n_params):
-                if k == j:
-                    continue
-                w = J[:, k]
-                w_norm_sq = float(np.sum(w**2))
-                if w_norm_sq >= 1e-24:
-                    pair_r2 = float((np.dot(y, w)**2) / (y_norm_sq * w_norm_sq))
+                if k != j and moves[k]:
+                    pair_r2 = float(np.dot(y, unit[:, k])**2)
                     if pair_r2 > worst_pair_r2:
                         worst_pair_r2 = pair_r2
                         worst_partner = param_names[k]
@@ -639,7 +645,7 @@ def _compute_ratto_strength(
         strengths[j] = st
 
     max_sens = float(np.max(sensitivities)) if n_params > 0 else 0.0
-    if max_sens > 1e-14:
+    if max_sens > 0.0:
         norm_strengths = strengths / max_sens
     else:
         norm_strengths = np.zeros(n_params)
