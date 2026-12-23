@@ -139,10 +139,14 @@ def test_contradictory_series_are_averaged_in_any_unit(scale, unit_root):
     with pytest.warns(UserWarning, match="does not reproduce the observed data"):
         dec = compute_shock_decomposition(model, data)
     np.testing.assert_allclose(
-        dec.smoothed_shocks["e"].iloc[1:] / scale, want.iloc[1:] / scale, rtol=0, atol=1e-5)
+        dec.smoothed_shocks["e"].iloc[1:] / scale, want.iloc[1:] / scale, rtol=0, atol=1e-6)
     np.testing.assert_allclose(
         dec.components["x"]["residual"].iloc[1:] / scale,
-        (data["x"] - middle).iloc[1:] / scale, rtol=0, atol=1e-5)
+        (data["x"] - middle).iloc[1:] / scale, rtol=0, atol=1e-6)
+    with pytest.warns(UserWarning, match="does not reproduce the observed data"):
+        swapped = compute_shock_decomposition(model, data, varobs=["w", "x"])
+    np.testing.assert_allclose(
+        swapped.smoothed_shocks / scale, dec.smoothed_shocks / scale, rtol=0, atol=1e-6)
 
 
 @pytest.mark.parametrize("scale", SCALES)

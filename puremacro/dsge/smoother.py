@@ -285,6 +285,39 @@ def _loadings(ssm: StateSpaceModel, Z: np.ndarray, A: np.ndarray) -> np.ndarray:
 _EXACT_FIT_TOL = 1e-4
 
 
+def _misfit(y: np.ndarray, ssm: StateSpaceModel, states: np.ndarray) -> np.ndarray:
+    """Largest distance of each series from the fit, in its own standard deviations."""
+    seen = np.isfinite(y)
+    gap = np.where(seen, np.abs(y - (ssm.d + states @ ssm.Z.T)), 0.0).max(axis=0)
+    # The second term is for a series that does not move: its deviation is rounding.
+    level = np.where(seen, np.abs(y), 0.0).max(axis=0)
+    spread = np.array([np.std(y[seen[:, k], k]) if seen[:, k].any() else 0.0
+                       for k in range(y.shape[1])])
+    return gap / np.maximum(np.maximum(spread, 1e-8 * level), np.finfo(float).tiny)
+
+
+def _run_compromise(y: np.ndarray, ssm: StateSpaceModel, a0=None, P0=None) -> dict:
+    """:func:`_run_smoother`, or a least-squares fit for data the model cannot generate.
+
+    When some observable is an identity of others and the data contradict it, every
+    series gets a measurement error of 1e-8 of the variance that two periods of shocks
+    give it. The disagreement is then shared in proportion to the size of the series,
+    whatever their units and the order of the columns.
+    """
+    out = _run_smoother(y, ssm, a0, P0)
+    if not out["singular_periods"].size or np.max(
+            _misfit(y, ssm, out["a_smooth"]), initial=0.0) <= _EXACT_FIT_TOL:
+        return out
+    assert ssm.R is not None and ssm.H is not None
+    V = ssm.R @ ssm.Q @ ssm.R.T
+    V = ssm.T @ V @ ssm.T.T + V
+    variance = np.diag(ssm.Z @ V @ ssm.Z.T) + np.diag(ssm.H)
+    shared = StateSpaceModel(
+        T=ssm.T, Z=ssm.Z, Q=ssm.Q, H=ssm.H + np.diag(1e-8 * np.where(variance > 0.0, variance, 1.0)),
+        R=ssm.R, c=ssm.c, d=ssm.d)
+    return _run_smoother(y, shared, a0, P0)
+
+
 def _check_generated_by_model(
     caller: str, y: np.ndarray, ssm: StateSpaceModel, states: np.ndarray,
     singular_periods: np.ndarray, names: Sequence[str],
@@ -306,13 +339,7 @@ def _check_generated_by_model(
         warnings.warn(_singular_innovation_message(caller, singular_periods, len(y)),
                       UserWarning, stacklevel=_caller_stacklevel())
         return
-    seen = np.isfinite(y)
-    misfit = np.where(seen, np.abs(y - (ssm.d + states @ ssm.Z.T)), 0.0).max(axis=0)
-    # The second term is for a series that does not move: its deviation is rounding.
-    level = np.where(seen, np.abs(y), 0.0).max(axis=0)
-    spread = np.array([np.std(y[seen[:, k], k]) if seen[:, k].any() else 0.0
-                       for k in range(y.shape[1])])
-    worst = misfit / np.maximum(np.maximum(spread, 1e-8 * level), np.finfo(float).tiny)
+    worst = _misfit(y, ssm, states)
     where = (
         f"{caller}: the model is stochastically singular: {len(names)} observables "
         f"({', '.join(names)}) are driven by shocks and measurement errors of rank {rank}"

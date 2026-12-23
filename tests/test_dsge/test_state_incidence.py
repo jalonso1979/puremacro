@@ -349,3 +349,58 @@ def test_a_unit_root_law_holds_at_a_level_where_it_rounds():
     for model in models:
         assert model.steady_state["Y"] == level
         np.testing.assert_allclose(model.irf("e", 2)["c"], 1 / .7, rtol=1e-8)
+
+
+def test_rounding_in_a_coefficient_does_not_decide_the_scales():
+    """Zero inflation leaves derivatives of 1e-14 where the exact value is zero.
+
+    They say nothing about units. Read as coefficients they moved whole
+    equations by factors of 1e4 and an ordinary model could not be solved.
+    """
+    from puremacro.dsge.dynare import _equilibration
+
+    rng = np.random.default_rng(3)
+    exact = np.where(rng.random((8, 8)) < 0.4, rng.uniform(0.3, 3.0, (8, 8)), 0.0) + np.eye(8)
+    noisy = np.where((exact == 0.0) & (rng.random((8, 8)) < 0.3), 2e-14, exact)
+    assert _equilibration(exact) == _equilibration(noisy) == (None, None)
+
+    # The same system with some variables and equations in other units: the
+    # scales undo them with and without the rounding, up to a factor of a few.
+    units, sizes = 10.0 ** rng.integers(-9, 10, 8), 10.0 ** rng.integers(-6, 7, 8)
+    for system in (exact, noisy):
+        distorted = sizes[:, None] * system * units
+        rows, cols = _equilibration(distorted)
+        size = np.abs(rows[:, None] * distorted * cols)[exact != 0.0]
+        assert 0.01 < size.min() and size.max() < 100.0
+
+
+def test_new_keynesian_model_with_habits_and_zero_inflation_solves():
+    # The price equation loads on c with terms in (pi - 1), which is rounding at
+    # pi = 1. In deviations the model is linear in the habit stock, and the root
+    # of a(-1) is rho.
+    model = load_mod("""
+    var c n pi i w a; varexo e_a;
+    parameters bet h chi eta phi eps rho;
+    bet = 0.98; h = 0.6; chi = 1.2; eta = 1.5; phi = 20; eps = 5; rho = 0.7;
+    model;
+      1/(c - h*c(-1)) = bet/(c(+1) - h*c)*i/pi(+1);
+      phi*pi*(pi - 1) = bet*phi*(c - h*c(-1))/(c(+1) - h*c)*pi(+1)*(pi(+1) - 1) + n*a*(1 - eps + eps*w/a);
+      chi*n^eta*(c - h*c(-1)) = w;
+      a*n = c + phi/2*(pi - 1)^2;
+      log(a) = rho*log(a(-1)) + e_a;
+      i = 1/bet*pi^1.5;
+    end;
+    initval; a = 1; pi = 1; i = 1/bet; n = 0.9; c = 0.9; w = 0.8; end;
+    shocks; var e_a; stderr 0.01; end;
+    """)
+    # Steady state by hand: w = (eps-1)/eps and chi*(1-h)*n^(1+eta) = w with c = n.
+    n = (0.8 / (1.2 * 0.4)) ** (1 / 2.5)
+    assert model.steady_state["n"] == pytest.approx(n, rel=1e-10)
+    # Every linearised equation holds along the response, with a numerical derivative-free check.
+    path = model.irf("e_a", size=1e-5, horizon=12)
+    ss = model.steady_state
+    x = {v: np.concatenate([[ss[v]], ss[v] + path[v].to_numpy()]) for v in model.variables}
+    c, y, pi, i, a = (x[v] for v in ("c", "n", "pi", "i", "a"))
+    euler = 0.98 * (c[1:-1] - 0.6 * c[:-2]) / (c[2:] - 0.6 * c[1:-1]) * i[1:-1] / pi[2:] - 1.0
+    goods = a[1:] * y[1:] - c[1:] - 10.0 * (pi[1:] - 1.0) ** 2
+    assert np.max(np.abs(euler)) < 1e-8 and np.max(np.abs(goods)) < 1e-8

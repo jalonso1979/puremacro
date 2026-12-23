@@ -318,7 +318,8 @@ def _variance_at_rounding_level(
 
 #: Variance given to the directions in which an innovation covariance is singular, relative
 #: to the size of the terms it is computed from: above rounding, and otherwise arbitrary.
-_SINGULAR_F_FLOOR = 1e-12
+#: Data that contradict the singular relation lose about eps / floor of the disagreement.
+_SINGULAR_F_FLOOR = 1e-11
 
 
 def _observation_size(Z: np.ndarray, h: np.ndarray, P_size: np.ndarray) -> np.ndarray:

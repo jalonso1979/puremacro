@@ -831,7 +831,7 @@ def _measurement_constants(
 
 def _decompose_smoother_run(run: Any, *, initial_state=None, sigma=None) -> ShockDecompResult:
     """Decomposition of a :class:`SmootherResult` with that run's own shocks."""
-    from puremacro.dsge.smoother import _run_smoother
+    from puremacro.dsge.smoother import _run_compromise
 
     cfg = run._settings
     model, observed = run._model, run._data
@@ -846,7 +846,7 @@ def _decompose_smoother_run(run: Any, *, initial_state=None, sigma=None) -> Shoc
         if initial_state is not None:
             a0, P0 = _known_initial_state(initial_state, companion, Q)
         y = observed.to_numpy(dtype=float) - cfg["trend"]
-        a_smooth = _run_smoother(y, ssm, a0, P0)["a_smooth"]
+        a_smooth = _run_compromise(y, ssm, a0, P0)["a_smooth"]
         x0, u = a_smooth[0, :n_s], a_smooth[:, n_s:]
     return _decompose_path(
         companion, observed,
@@ -956,7 +956,9 @@ def compute_shock_decomposition(
     Because the model reconstruction need not reproduce the observations
     exactly -- more observables than shocks, a mis-specified model, genuine
     measurement error -- the 'actual' column always holds the caller's data
-    and the leftover goes into an explicit 'residual' column. A residual that
+    and the leftover goes into an explicit 'residual' column. Series that
+    contradict an identity of the model share the disagreement in proportion
+    to their own variance; :func:`~puremacro.dsge.smooth_model` refuses them. A residual that
     is large relative to the series triggers a ``UserWarning`` naming the
     variables concerned, except for the series declared in
     ``measurement_error``, where it is the smoothed measurement error: it
@@ -964,7 +966,7 @@ def compute_shock_decomposition(
     """
     from puremacro.dsge.observation import make_state_space_from_varobs
     from puremacro.dsge.smoother import (
-        _run_smoother, _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned,
+        _run_compromise, _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned,
     )
 
     if sigma is not None and shock_cov is not None:
@@ -1006,7 +1008,7 @@ def compute_shock_decomposition(
     a0 = P0 = None
     if initial_state is not None:
         a0, P0 = _known_initial_state(initial_state, companion, ssm.Q)
-    a_smooth = _run_smoother(y, ssm, a0, P0)["a_smooth"]
+    a_smooth = _run_compromise(y, ssm, a0, P0)["a_smooth"]
 
     return _decompose_path(
         companion, observed,
