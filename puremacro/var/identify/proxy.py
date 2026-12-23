@@ -85,8 +85,8 @@ def _identify_proxy_impact(
     B[:, 0] = B_col1
     residual_cov = Sigma - np.outer(B_col1, B_col1)
     u, s, _ = np.linalg.svd(residual_cov)
-    rank = int(np.sum(s > 1e-8))
-    for k in range(min(rank, n - 1)):
+    # The rank is n - 1 by construction; a threshold on `s` would depend on the units.
+    for k in range(n - 1):
         B[:, 1 + k] = u[:, k] * np.sqrt(max(s[k], 0.0))
     return B
 

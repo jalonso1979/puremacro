@@ -209,3 +209,19 @@ def test_proxy_svar_bootstrap_modes_nan_instrument_and_validation():
         proxy_svar(Y, z=z, p=2, bootstrap="mbb", block_size=Y.shape[0] - 2)
     with pytest.raises(ValueError, match="block_size"):
         proxy_svar(Y, z=z, p=2, bootstrap="iid", block_size=4)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-4, 1e-6])
+def test_impact_matrix_reproduces_sigma_in_any_unit(scale):
+    """An absolute threshold used to drop columns of B for data in small units."""
+    from puremacro.var import fit_var
+
+    rng = np.random.default_rng(0)
+    eps = rng.standard_normal((300, 3))
+    u = eps @ np.array([[1.0, 0.2, -0.3], [0.3, 1.0, 0.2], [0.2, 0.1, 1.0]])
+    y = np.zeros((300, 3))
+    for t in range(1, 300):
+        y[t] = 0.5 * y[t - 1] + u[t]
+    B = proxy_svar(scale * y, eps[:, 0] + rng.standard_normal(300), p=1, horizon=1, n_boot=5).B
+    Sigma = fit_var(scale * y, 1).Sigma
+    np.testing.assert_allclose(B @ B.T, Sigma, atol=1e-10 * np.abs(Sigma).max())
