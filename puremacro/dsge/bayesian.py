@@ -1104,11 +1104,23 @@ def prior_predictive(
             # not have: AttributeError.
             if callable(getattr(declared, "priors", None)):
                 resolved_priors = dict(declared.priors())
+                without = [s.name for s in declared if s.prior is None]
+                if without:
+                    warnings.warn(
+                        f"prior_predictive(): estimated_params gives no prior for {', '.join(without)}, "
+                        "which stays at its calibrated value. Pass priors=... to draw it.",
+                        UserWarning, stacklevel=2)
             elif isinstance(declared, Mapping):
                 resolved_priors = dict(declared.get("priors", {}) or {})
             else:
                 resolved_priors = dict(getattr(declared, "priors", {}) or {})
         else:
+            warnings.warn(
+                "prior_predictive(): the model has no estimated_params block and no priors were given, so "
+                "each parameter is drawn from a uniform distribution within 15% of its calibrated value (a "
+                "normal with standard deviation 0.05 if that value is zero or negative). Pass priors=... "
+                "to choose the distributions.",
+                UserWarning, stacklevel=2)
             base_params = dict(getattr(model, "_params", {}) or getattr(model, "parameter_values", {}) or {})
             for p_name, p_val in base_params.items():
                 val = float(p_val)

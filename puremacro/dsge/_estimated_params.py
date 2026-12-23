@@ -52,8 +52,8 @@ from __future__ import annotations
 import math
 import re
 import warnings
-from dataclasses import dataclass
-from typing import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
@@ -183,6 +183,8 @@ class EstimatedParams:
     """The parsed block: an ordered tuple of :class:`EstimatedParamSpec`."""
 
     specs: tuple
+    # Where a row with a prior would start without the companion blocks.
+    _own_starts: Mapping[str, float] = field(default_factory=dict, repr=False, compare=False)
 
     def __len__(self) -> int:
         return len(self.specs)
@@ -224,9 +226,59 @@ class EstimatedParams:
     def initial_params(self) -> dict:
         return {s.name: s.start for s in self.specs}
 
+    def _tested_at(self, spec: EstimatedParamSpec) -> float:
+        """Where ``identification()`` evaluates a row.
+
+        As in Dynare, ``estimated_params_init`` moves only the mode search of a row with a
+        prior. A row without one is tested at its start.
+        """
+        return self._own_starts.get(spec.name, spec.start)
+
     def jscale_vector(self, names: Sequence[str]) -> np.ndarray:
         lookup = {s.name: s.jscale for s in self.specs}
         return np.array([lookup.get(n, 1.0) for n in names], dtype=float)
+
+
+def declared_estimation(dag: Any, reader: str) -> EstimatedParams | None:
+    """The ``estimated_params`` block that a model solved from a file carries.
+
+    As in Dynare, ``estimated_params_init`` and ``estimated_params_bounds`` replace the
+    start and the bounds of the rows they name, with the shocks of a correlation in either
+    order. A blank bound is the support of the prior. What cannot be used is left out with a
+    warning, because the model itself can still be solved.
+    """
+    declared = dag.estimated_params
+    starts = dict(dag.estimated_params_init or {})
+    bounds = dict(dag.estimated_params_bounds or {})
+    problems = [f"{block} cannot be read ({reason})" for block, reason in dag.unread_blocks.items()]
+    rows = []
+    own_starts = {}
+    for spec in declared.specs if declared is not None else ():
+        if spec.prior is not None:
+            own_starts[spec.name] = spec.start
+        names = [spec.name]
+        if spec.kind == "corr_shock":
+            names.append(_named("corr", spec.target[::-1], (), ()))
+        for name in names:
+            if name in starts:
+                spec = replace(spec, init=starts.pop(name))
+            if name in bounds:
+                lower, upper = bounds.pop(name)
+                if spec.prior is not None:
+                    lower = lower if math.isfinite(lower) else spec.prior.lb
+                    upper = upper if math.isfinite(upper) else spec.prior.ub
+                spec = replace(spec, lb=lower, ub=upper)
+        rows.append(spec)
+    if "estimated_params" not in dag.unread_blocks:
+        problems += [f"{block} names {', '.join(left)}, which estimated_params does not list"
+                     for block, left in (("estimated_params_init", starts),
+                                         ("estimated_params_bounds", bounds)) if left]
+    if problems:
+        warnings.warn(
+            f"{reader}: {'; '.join(problems)}. The model is solved without it, so estimate(), "
+            "identification() and prior_predictive() do not use it either.",
+            UserWarning, stacklevel=3)
+    return EstimatedParams(tuple(rows), own_starts) if rows else None
 
 
 def starting_values(

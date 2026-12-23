@@ -54,6 +54,7 @@ from puremacro.dsge.build import (
 from puremacro.dsge._ast import GENERATED_CODE_BUILTINS, BinOp, Const
 from puremacro.dsge._equations import _steady_state_adapter
 from puremacro.dsge._estimated_params import (
+    declared_estimation,
     parse_estimated_params,
     parse_estimated_params_bounds,
     parse_estimated_params_init,
@@ -3233,8 +3234,10 @@ def load_mod(
         could change the model (host-language statements, misspelled keywords,
         unknown ``stoch_simul`` options), a block it does not use
         (``markov_switching``, ``hetagent_block``), assignments it cannot
-        evaluate, or a ``steady_state_model`` block that does not solve the
-        model. :func:`inspect_mod` reports the same before loading.
+        evaluate, an ``estimated_params``, ``estimated_params_init`` or
+        ``estimated_params_bounds`` block it cannot read, or a
+        ``steady_state_model`` block that does not solve the model.
+        :func:`inspect_mod` reports the statements before loading.
 
     Raises
     ------
@@ -3446,12 +3449,13 @@ def load_mod(
     # Carry the file's own declarations onto the solved model so
     # ``model.estimate(data)`` needs no second copy of them. LinearModel is a
     # frozen dataclass, so this is ``replace``, never assignment.
+    estimation = parsed["estimated_params"] if dag is None else declared_estimation(dag, "load_mod")
     if isinstance(model, LinearModel):
         solved = model
         model = dataclasses.replace(
             model,
             _varobs=tuple(parsed["varobs"]) if parsed["varobs"] else None,
-            _estimated_params=parsed["estimated_params"],
+            _estimated_params=estimation,
             _mod_options=dict(parsed["options"]) if parsed["options"] else None,
             _measurement_error=parsed.get("measurement_error") or None,
         )
@@ -3492,6 +3496,9 @@ def load_mod(
             object.__setattr__(model, "_compiled", compiled)
         if parsed.get("measurement_error"):
             object.__setattr__(model, "_measurement_error", dict(parsed["measurement_error"]))
+        for part in (model, model.first_order):
+            if part is not None:
+                object.__setattr__(part, "_estimated_params", estimation)
         if ss_fn is not None:
             object.__setattr__(model, "_steady_state_model_fn", ss_fn)
             if getattr(model, "first_order", None) is not None:

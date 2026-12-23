@@ -214,6 +214,12 @@ which a result was wrong and the condition under which it stands.
   every method. It was ignored with `method="kalman"`, and with `method="nuts"`
   without constraints. A name that is not a parameter of the estimation raises
   `ValueError`.
+- `model.estimate`, `puremacro.dsge.estimate` and `estimate_dsge` refuse a
+  `method=` they do not have and list the valid names. `method="ml"` or a
+  misspelled name used to run the Bayesian estimation without a message.
+- `model.estimate(observed_vars=[...])` uses those observables with every method.
+  `method="kalman"`, and `method="nuts"` without a constraint, used the `varobs`
+  of the file.
 - The Laplace marginal likelihood is right when you supply the mode with
   `mode_compute="none"` and `initial_params`, and no longer depends on whether
   the data are in percent or decimals. `log_mdd("laplace")` and
@@ -237,6 +243,20 @@ which a result was wrong and the condition under which it stands.
   correlation moved with every draw. A covariance declared with `var a, b = c;`
   stays constant. `identification()` follows the same rule. A draw whose
   variances and correlations do not form a covariance matrix is rejected.
+- A model solved with `read_mod(file).solve()` keeps the `estimated_params` block
+  of the file, as `load_mod(file)` does. Without it `prior_predictive()` and
+  `SMCSampler` used priors of their own, `identification()` tested every
+  parameter of the model, and `estimate()` said that the file has no such block.
+- The starts in `estimated_params_init` and the bounds in
+  `estimated_params_bounds` are used, as in Dynare. They were read and then
+  ignored. The starts move the mode search of `estimate()`, and the bounds also
+  limit the draws of `prior_predictive()` and `SMCSampler`. `identification()`
+  tests a parameter without a prior at its start; one with a prior stays at its
+  prior mean, or at the initial value in its own row.
+- `load_mod` and `read_mod(file).solve()` warn when they cannot read an
+  estimation block, for example because a prior contains an expression. The
+  block used to be dropped without a message. `prior_predictive()` and
+  `SMCSampler` warn when they use priors that neither you nor the file gave.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
 - The default mode search warns when it stops short of the mode.

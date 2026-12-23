@@ -356,7 +356,7 @@ Una lista de nombres que declara el bloque `estimated_params` también toma el `
 
 `fixed_params` (valores estructurales fijados en $\theta_0$ pero no analizados) y `measurement_error` (desviaciones típicas fijas del error de medida, por observable) son argumentos tanto del método `model.identification()` como de la función `puremacro.dsge.identification(model, ...)`.
 
-**En qué difiere de Dynare.** El comando `identification` de Dynare usa por defecto `parameter_set = prior_mean`. El valor por defecto de puremacro coincide con él solo cuando el bloque no declara ningún `INITVAL`. Para elegir el punto explícitamente, pásalo:
+**En qué difiere de Dynare.** El comando `identification` de Dynare usa por defecto `parameter_set = prior_mean`. El valor por defecto de puremacro coincide con él solo cuando ninguna fila con distribución a priori declara un `INITVAL`. Un valor inicial en `estimated_params_init` mueve la búsqueda de la moda de un parámetro con distribución a priori, no el punto que se evalúa aquí; un parámetro sin distribución a priori se evalúa en ese valor inicial. Ambas cosas son como en Dynare. Para elegir el punto explícitamente, pásalo:
 
 ```python
 # requires: standalone snippet
