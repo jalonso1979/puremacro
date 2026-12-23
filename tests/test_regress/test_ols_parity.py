@@ -692,6 +692,37 @@ def test_rank_deficient_restrictions_warn_and_match_statsmodels():
                                rtol=0, atol=ATOL_TEST)
 
 
+def test_string_restriction_accepts_commas_inside_names():
+    rng = np.random.default_rng(3)
+    X = pd.DataFrame(rng.standard_normal((60, 3)), columns=["L(x, 1)", "L(I(x - L(x, 4)), 1)", "area[Rome, East]"])
+    res = ols(X.sum(axis=1) + rng.standard_normal(60), X)
+    for spec, R in [
+        ("L(x, 1) = 0, area[Rome, East] = 0", [[1, 0, 0], [0, 0, 1]]),
+        ("L(x, 1) - L(I(x - L(x, 4)), 1), area[Rome, East]", None),
+        ("L(I(x - L(x, 4)), 1) = L(x, 1)", [[-1, 1, 0]]),
+    ]:
+        if R is None:       # a sign inside a name cannot be told from one between names
+            with pytest.raises(NotImplementedError, match="restriction array"):
+                res.f_test(spec)
+        else:
+            assert res.f_test(spec).fvalue == pytest.approx(res.f_test(np.array(R)).fvalue)
+
+
+def test_f_test_needs_a_positive_definite_covariance():
+    """Two-way clustering can give one that is not, and F would be negative with p = 1."""
+    rng = np.random.default_rng(1)
+    unit, year = np.repeat(np.arange(12), 8), np.tile(np.arange(8), 12)
+    X = rng.standard_normal((96, 6))
+    y = X @ np.ones(6) + rng.standard_normal(96)
+    res = ols(y, X, cov_type="cluster", cov_kwds={"groups": np.column_stack([unit, year])})
+    assert np.linalg.eigvalsh(res.cov)[0] < 0
+    with pytest.warns(UserWarning, match="not positive definite.*[Cc]luster by one"):
+        test = res.f_test(np.eye(6))
+    assert np.isnan(test.fvalue) and np.isnan(test.pvalue) and test.df_num == 6
+    one = ols(y, X, cov_type="cluster", cov_kwds={"groups": unit})
+    assert one.f_test(np.eye(6)).fvalue > 0
+
+
 def test_string_restriction_accepts_operator_bearing_column_names():
     """Real designs have names like ``I(x ** 2)``; the whole side matches."""
     rng = np.random.default_rng(21)

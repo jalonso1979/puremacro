@@ -589,7 +589,8 @@ def _parse_restriction_string(spec: str, names: tuple[str, ...] | None, k: int):
             "DataFrame), or give the (q, k) restriction array instead."
         )
     rows, qs = [], []
-    for part in spec.replace("==", "=").split(","):
+    # A comma inside a name, as in "L(x, 1)" or "area[Rome, East]", does not end a restriction.
+    for part in re.split(r",(?![^(\[]*[)\]])", spec.replace("==", "=")):
         if not part.strip():
             continue
         if "=" in part:
@@ -1005,11 +1006,24 @@ class OLSResult:
         Matches ``RegressionResults.f_test``, including its use of a
         pseudo-inverse for ``R V R'`` and its reduction of ``J`` to the
         rank of that matrix when the restrictions are linearly dependent.
+        One difference: two-way clustering can give a matrix with negative
+        eigenvalues, and F would then have no meaning (it can be negative, with a
+        p-value of 1). The result is NaN with a warning.
         """
         R, q = _parse_restriction(r_matrix, self.names, self.k_params)
         Rbq = R @ self._params_arr - q
         cov_c = R @ self.cov @ R.T
         J = R.shape[0]
+        size = np.sqrt(np.abs(np.diag(cov_c)))
+        size[size == 0] = 1.0
+        if not np.isfinite(cov_c).all() or np.linalg.eigvalsh(cov_c / np.outer(size, size))[0] < -1e-8:
+            warnings.warn(
+                "the covariance of these restrictions is missing or not positive definite, so there is no F test "
+                "(the result is NaN). Two-way clustering can cause it; cluster by one variable or test fewer restrictions",
+                UserWarning,
+                stacklevel=2,
+            )
+            return FTestResult(fvalue=np.nan, pvalue=np.nan, df_num=J, df_denom=float(self.df_resid_inference))
         rank = int(np.linalg.matrix_rank(cov_c))
         if rank < J:
             # Linearly dependent restrictions: statsmodels reduces the
