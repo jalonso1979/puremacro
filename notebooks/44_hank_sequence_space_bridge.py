@@ -85,7 +85,7 @@ print(f"puremacro version: {dsge.__name__} loaded successfully")
 #
 # This block declares:
 # - `model`: The underlying heterogeneous agent household problem (e.g. `one_asset_hank`).
-# - `n_a`: Number of asset grid points (we use $n_a = 50$ for fast execution in 2–4 seconds).
+# - `n_a`: Number of asset grid points (we use $n_a = 200$; with 50, household assets would be 13% too high).
 # - `a_max`: Upper wealth boundary ($a_{\max} = 30.0$).
 # - `borrowing_limit`: Hard borrowing constraint ($\underline{a} = 0.0$).
 # - `grid`: Asset grid spacing (`hyperbolic` clustering points near the borrowing constraint).
@@ -116,7 +116,7 @@ print(f"Steady-state rate   r: {model.steady_state['r']:.4f}")
 # Sanity assertions
 assert "hetagent_block" in str(model.hetagent_config) or len(model.hetagent_config) > 0
 assert model.steady_state["Y"] > 0.0
-assert len(model.asset_grid) == 50
+assert len(model.asset_grid) == 200
 
 # %% [markdown]
 # ## 2. Microeconomic Stationary Wealth Distribution $\mathcal{D}^*(a)$ and MPC Profile
@@ -355,7 +355,7 @@ fig_trans, axes_trans = res_lin.plot_transition(
 # ## Read the output
 #
 # **Read the output.**
-# 1. **Microeconomic Stationary Distribution & MPCs**: Total probability mass over the 50-point wealth grid sums strictly to $1.0$. The Marginal Propensity to Consume exhibits stark cross-sectional variation: constrained households at the borrowing limit ($a=0$) display a quarterly MPC exceeding $50\%$, whereas unconstrained wealthy households at the upper asset boundary ($a=30$) exhibit an MPC below $1.5\%$, confirming the empirical hand-to-mouth distribution.
+# 1. **Microeconomic Stationary Distribution & MPCs**: Total probability mass over the 200-point wealth grid sums strictly to $1.0$. The Marginal Propensity to Consume exhibits stark cross-sectional variation: constrained households at the borrowing limit ($a=0$) display a quarterly MPC exceeding $50\%$, whereas unconstrained wealthy households at the upper asset boundary ($a=30$) exhibit an MPC below $2\%$, the pattern that defines hand-to-mouth households in the model.
 # 2. **Intertemporal Consumption Jacobians ($\mathcal{J}_{C, Y}, \mathcal{J}_{C, r}$)**: The Fake-News Algorithm computes exact $30 \times 30$ sequence Jacobians in a single forward-backward sweep. The contemporaneous intertemporal substitution derivative ($\partial C_0 / \partial r_0 < 0$) confirms that real interest rate increases dampen consumer spending, while the Keynesian income multiplier ($\partial C_0 / \partial Y_0 > 0$) demonstrates substantial contemporaneous general equilibrium demand feedback.
 # 3. **Linear vs. Nonlinear Broyden Transitions**: Both the linear sequence solve and the non-linear Broyden quasi-Newton solver achieve full convergence under a $-25\text{ bps}$ monetary policy shock ($\|\mathcal{H}\|_\infty < 10^{-6}$). The linear SSJ approximation matches the exact non-linear trajectory to within less than $0.1$ basis points across output, real rates, and inflation, verifying the accuracy of sequence-space linearization for macroeconomic business-cycle shocks.
 # 4. **Policy Reporting via `HANKResult`**: The standardized presentation interface exports cleanly to LaTeX tables, Markdown memos, and multi-panel dashboards, facilitating central bank policy communication.

@@ -85,7 +85,7 @@ print(f"Versión de puremacro: {dsge.__name__} cargada exitosamente")
 #
 # Este bloque define:
 # - `model`: El problema microeconómico subyacente del hogar heterogéneo (por ejemplo, `one_asset_hank`).
-# - `n_a`: Número de nodos en la cuadrícula de activos (usamos $n_a = 50$ para una ejecución ágil en 2–4 segundos).
+# - `n_a`: Número de nodos en la cuadrícula de activos (usamos $n_a = 200$; con 50, los activos de los hogares serían 13% mayores de lo debido).
 # - `a_max`: Límite superior de acumulación de riqueza ($a_{\max} = 30.0$).
 # - `borrowing_limit`: Restricción estricta de endeudamiento ($\underline{a} = 0.0$).
 # - `grid`: Distribución de la cuadrícula (`hyperbolic`, concentrando puntos cerca de la restricción de endeudamiento).
@@ -116,7 +116,7 @@ print(f"Tasa de estado estacion.: {model.steady_state['r']:.4f}")
 # Aserciones de verificación estructural
 assert "hetagent_block" in str(model.hetagent_config) or len(model.hetagent_config) > 0
 assert model.steady_state["Y"] > 0.0
-assert len(model.asset_grid) == 50
+assert len(model.asset_grid) == 200
 
 # %% [markdown]
 # ## 2. Distribuciones Microeconómicas Estacionarias: Riqueza $\mathcal{D}^*(a)$ y Perfil de MPC
@@ -355,7 +355,7 @@ fig_trans, axes_trans = res_lin.plot_transition(
 # ## Lectura de los resultados
 #
 # **Lectura de los resultados.**
-# 1. **Distribución estacionaria microeconómica y PMyC**: La masa de probabilidad total sobre la grilla de 50 puntos de riqueza suma estrictamente $1.0$. La propensión marginal al consumo exhibe una profunda dispersión transversal: los hogares con restricciones de endeudamiento en el límite ($a=0$) presentan una PMyC trimestral superior al $50\%$, mientras que las familias acaudaladas en el extremo superior ($a=30$) registran una PMyC inferior al $1.5\%$, validando la existencia empírica de hogares de subsistencia.
+# 1. **Distribución estacionaria microeconómica y PMyC**: La masa de probabilidad total sobre la grilla de 200 puntos de riqueza suma estrictamente $1.0$. La propensión marginal al consumo exhibe una profunda dispersión transversal: los hogares con restricciones de endeudamiento en el límite ($a=0$) presentan una PMyC trimestral superior al $50\%$, mientras que las familias acaudaladas en el extremo superior ($a=30$) registran una PMyC inferior al $2\%$, el patrón que define a los hogares al día en el modelo.
 # 2. **Jacobianos intertemporales de consumo ($\mathcal{J}_{C, Y}, \mathcal{J}_{C, r}$)**: El Algoritmo de *Fake-News* evalúa matrices jacobianas exactas de dimensión $30 \times 30$ mediante un único barrido hacia adelante y hacia atrás. La derivada contemporánea de sustitución intertemporal ($\partial C_0 / \partial r_0 < 0$) ratifica que los aumentos en la tasa de interés deprimen el gasto, mientras que el multiplicador keynesiano de ingreso ($\partial C_0 / \partial Y_0 > 0$) refleja una potente retroalimentación de demanda en equilibrio general.
 # 3. **Transiciones lineales frente a no lineales con Broyden**: Tanto la solución lineal en el espacio de secuencias como el método cuasi-Newton de Broyden alcanzan convergencia plena ante un choque monetario de $-25\text{ pbs}$ ($\|\mathcal{H}\|_\infty < 10^{-6}$). La aproximación lineal del SSJ reproduce la trayectoria no lineal exacta con discrepancias inferiores a $0.1$ puntos básicos en producto, tasa real e inflación, verificando la precisión de la linealización en el espacio de secuencias para fluctuaciones de ciclo económico.
 # 4. **Reporte de políticas vía `HANKResult`**: La interfaz estandarizada de presentación genera directamente tablas en LaTeX, memorandos en Markdown y paneles gráficos comparativos para facilitar la comunicación de política económica en bancos centrales.
