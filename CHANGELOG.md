@@ -512,8 +512,17 @@ appear only under Fixed have no such switch.
 - **`.mod` files without shock variances**: the `stoch_simul` command uses zero
 - `garch_midas` finds the maximum of the likelihood in any unit of the returns
   and of the driver: it works on standardized data and starts from positive and
+**Data loaders and pandas versions**
+
+- `load_macro_quarterly`, the quarterly state and industry fetchers and
+  `consensus_disagreement` work with pandas 2.0 and 2.1, which the package
+  accepts. They used frequency names that exist only from pandas 2.2 on.
+
   negative values of `theta`. Missing or infinite values and a constant driver
   raise. `bekk_fit` standardizes its series as well; with decimal returns it
+- `load_macro_quarterly` describes its columns: `gdp_growth_annualized` is the
+  growth of real GDP, not inflation as the text said, and the table has no price
+  series. For prices use `load_macro_monthly`.
   stopped near its starting values.
 - Tables and summaries of `garch_midas`, `beta_midas` and `u_midas` show small
   coefficients instead of 0.0000.

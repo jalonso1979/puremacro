@@ -54,7 +54,7 @@ def _simulate(T: int = 30, T0: int = 20, n_donors: int = 12,
                + rng.standard_normal(T) * 0.3)
     treated[T0:] += effect  # treatment kicks in from T0 onward
     units["treated"] = treated
-    idx = pd.date_range("1990", periods=T, freq="YE")
+    idx = pd.date_range("1990", periods=T, freq=pd.offsets.YearEnd())
     df = pd.DataFrame(units, index=idx)
     return df, T0
 
