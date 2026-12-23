@@ -264,6 +264,9 @@ which a result was wrong and the condition under which it stands.
   after 100 iterations, up to 0.1 log points short in a New Keynesian model with 13
   parameters, and warned. Warnings about ill-conditioned matrices at the trial
   points of the search are no longer shown; those at the reported mode are.
+- `mode_compute="csminwel"` searches in prior standard deviations, so it no longer
+  stops far from the mode when parameters have different sizes: in the same New
+  Keynesian model it stopped 437 log points short of Dynare's mode, with a warning.
 - Observables in very different units, such as output in pesos next to hours as a
   fraction, are no longer refused as stochastically singular.
 - The default mode search warns when it stops short of the mode.

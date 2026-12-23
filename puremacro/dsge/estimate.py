@@ -850,6 +850,31 @@ def _log_post_at(
 #: accepted as a mode. It bounds the error of a Laplace value taken there.
 _STATIONARY_GAIN = 0.01
 
+def _search_mode(
+    f: Callable[[np.ndarray], float], start: np.ndarray, method: str, priors: dict,
+) -> Any:
+    """One search for the minimum of ``f`` from ``start``, with the bounds of the priors.
+
+    ``csminwel`` takes a unit matrix for the first curvature, so it searches in prior
+    standard deviations from ``start``: a parameter of order 1e-4 next to one of order 1
+    stopped it far from the mode. The other methods search in the parameters themselves.
+    """
+    bounds, options = param_bounds(priors), {"maxiter": 100, "maxfun": 500 * len(start)}
+    if method != "csminwel":
+        return _find_mode(f, start, method=method, bounds=bounds, options=options)
+    scale = np.array(list(prior_stds(priors).values()), dtype=float)
+    scale[~(np.isfinite(scale) & (scale > 0.0))] = 1.0
+    lower, upper = np.array(bounds, dtype=float).T
+
+    def at(z: np.ndarray) -> np.ndarray:
+        return np.clip(start + scale * z, lower, upper)
+
+    found = _find_mode(lambda z: f(at(z)), np.zeros(len(start)), method=method, options=options,
+                       bounds=list(zip((lower - start) / scale, (upper - start) / scale)))
+    found.x = at(found.x)
+    return found
+
+
 #: The default mode search starts again from where it ran out of iterations, up to this many
 #: rounds in all, until one of them gains no more than ``_MODE_SEARCH_GAIN`` log points.
 _MODE_SEARCH_ROUNDS = 5
@@ -1282,11 +1307,9 @@ def estimate_dsge(
                 # with every warning on below.
                 warnings.simplefilter("ignore", LinAlgWarning)
                 warnings.filterwarnings("ignore", message=".*innovation covariance F_t is singular")
-                last = _find_mode(
+                last = _search_mode(
                     neg_log_post_opt, init_vec if opt is None else np.asarray(opt.x, dtype=float),
-                    method=mode_compute,
-                    bounds=param_bounds(priors),
-                    options={"maxiter": 100, "maxfun": 500 * len(init_vec)},
+                    mode_compute, priors,
                 )
             gain = f_init - float(last.fun) if opt is None else float(opt.fun) - float(last.fun)
             settled = bool(last.success) or (opt is not None and 0.0 < gain <= _MODE_SEARCH_GAIN)

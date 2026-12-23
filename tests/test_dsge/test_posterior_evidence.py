@@ -137,6 +137,31 @@ def test_a_mode_search_that_stopped_early_says_how_far_off_the_evidence_is(monke
     assert value + gap == pytest.approx(log_py, abs=1e-3)
 
 
+@pytest.mark.parametrize("start", [(0.5, 1.0), (2.0, 3.0)])
+def test_csminwel_finds_the_mode_when_the_parameters_have_different_units(start):
+    """Means and standard deviations of two series, one in units of 1e-4. The search took its
+    first steps in the units of the parameters and stopped 2% away from the second pair."""
+    n, units = 60, np.array([1.0, 1e-4])
+    noise = np.column_stack([np.random.default_rng(seed).standard_normal(n) for seed in (3, 4)])
+    y = units * (np.array([0.4, 0.2]) + noise * [1.1, 0.7])
+    priors = {f"{name}{i}": UniformPrior(low * u, high * u) for i, u in enumerate(units)
+              for name, low, high in (("mu", -3.0, 3.0), ("sd", 0.0, 5.0))}
+
+    def observation_eq(params):
+        return StateSpaceModel(T=np.zeros((2, 2)), Z=np.eye(2), H=np.zeros((2, 2)),
+                               Q=np.diag([params["sd0"] ** 2, params["sd1"] ** 2]),
+                               d=np.array([params["mu0"], params["mu1"]]))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = estimate_dsge(
+            pd.DataFrame(y, columns=["y0", "y1"]), observation_eq=observation_eq, priors=priors,
+            observed_vars=["y0", "y1"], n_draws=2, n_chains=1, burn_in=0, seed=0, mode_compute="csminwel",
+            initial_params=dict(zip(priors, np.outer(units, start).ravel())))
+    exact = np.column_stack([y.mean(axis=0), y.std(axis=0)]).ravel()
+    np.testing.assert_allclose([res.mode[name] for name in priors], exact, rtol=2e-4)
+
+
 def _many_means(k, spread, n=12):
     """``k`` means seen through loads whose squared sizes span ``10 ** (2 * spread)``; the
     exact mode and precision."""
