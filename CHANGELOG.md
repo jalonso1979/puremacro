@@ -54,8 +54,11 @@ which a result was wrong and the condition under which it stands.
   narrow. Discard them and estimate again.
 - **Panel local projections and LP-DiD on panels with absent rows**: lags and
   horizons jumped over the gaps. Estimate again.
-- **`pp_test`**: every Phillips-Perron statistic, p-value and decision. Run
-  again.
+- **`pp_test` and `phillips_ouliaris`**: every Phillips-Perron statistic,
+  p-value and decision, and cointegration tests on series whose changes are
+  autocorrelated. Run again.
+- **Growth at risk from `fit_skewt_to_quantiles`**: the fit often stopped early,
+  which mostly affects expected shortfall. Fit again.
 - **`jk_median_target` and `fetch_realized_vol`**: every value. Compute the
   shocks and download the volatility again.
 
@@ -346,6 +349,12 @@ which a result was wrong and the condition under which it stands.
   instrument must have one value per row or per residual. Other lengths, an
   instrument coarser than the data, several values per row, no matching row, or
   a time zone on one side only raise.
+- VARs, VECMs, Granger tests and cointegrating regressions keep every coefficient
+  when one variable is about 1e13 times larger than another, such as GDP in pesos
+  next to an interest rate. One was lost without a warning.
+- `proxy_svar` returns a full impact matrix `B` that reproduces the residual
+  covariance in any unit; columns were dropped when residual variances were near
+  1e-8 or smaller.
 - `lag_select` and `select_lag_bic` choose the same order as the textbook
   criteria and statsmodels over orders 1 to `maxlags`; AIC and HQ used to choose
   too few lags. Missing values and unknown criterion names raise, and a warning
@@ -373,6 +382,12 @@ which a result was wrong and the condition under which it stands.
   critical values and capped at 0.5. KPSS and Zivot-Andrews p-values stop at
   0.01 and 0.10, and `p_value_note` says so. For DF-GLS with a trend and fewer
   than about 200 observations read `decision`.
+- `dfgls_test` uses the critical values of its own finite-sample distribution.
+  With a constant and 40 observations, the 5% test rejected a true unit root 12%
+  of the time.
+- `phillips_ouliaris` corrects for serial correlation as Phillips and Ouliaris
+  (1990) do; its size could be 0 or 80% instead of 5%. An exact relation between
+  the series gives NaN instead of a test of rounding error.
 - Unit-root, cointegration and structural-break tests raise an error that counts
   the missing values, instead of deciding on NaN. The decision of a unit-root
   test on a series without variation is `undefined`.
@@ -401,8 +416,11 @@ which a result was wrong and the condition under which it stands.
   0.01), so they find fewer spurious breaks. They warn when the residuals are
   autocorrelated.
 
-**Growth at risk**
+**Growth at risk and regression tests**
 
+- `f_test` returns NaN with a warning when the covariance of the restrictions is
+  not valid. It could return a negative F with a p-value of 1. Restrictions
+  accept names that contain a comma, such as `"L(x, 1) = 0"`.
 - `skewt_cdf`, `skewt_ppf` and `SkewTFit.expected_shortfall` are accurate in
   heavy tails, and `fit_skewt_to_quantiles` reaches the best fit instead of
   stopping early. Growth-at-risk figures computed with these functions can
