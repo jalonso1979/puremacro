@@ -36,7 +36,11 @@ The MCMC algorithm uses:
        conjugate Normal for μ_i, independence Metropolis-Hastings for φ_i
        (KSC 1998, §3.3) and conjugate Inverse-Gamma for σ_{h,i}².
        Hyper-priors are fixed: μ_i ~ N(0, 10), φ_i ~ N(0.85, 0.1) truncated to
-       |φ_i| < 0.999, σ_{h,i}² ~ IG(2, 0.05); the KSC offset is c = 1e-6.
+       |φ_i| < 0.999, σ_{h,i}² ~ IG(2, 0.05). The offset c_i that keeps
+       log(ν² + c_i) finite is 1e-8 times the OLS residual variance of equation i,
+       so its effect does not depend on the units of the data. The priors of μ_i,
+       a log variance, and of a_{i,j} ~ N(0, 100), in units of series i per unit
+       of series j, do: put the series on comparable scales.
     5. Multi-chain split-chain Gelman-Rubin convergence diagnostics (R̂ < 1.1),
        with jittered starting values for chains 2..n_chains.
     6. Volatility-conditioned impulse responses, posterior-predictive forecasts
@@ -1152,6 +1156,11 @@ def bvar_sv(
     n_unstable_rejections = 0
     n_stuck_iterations = 0
 
+    # Offset of the log-squared residuals, relative to the scale of each equation.
+    _ols, *_ = np.linalg.lstsq(X, Y_dep, rcond=None)
+    ols_resid_var = np.mean((Y_dep - X @ _ols) ** 2, axis=0)
+    offset = 1e-8 * np.where(ols_resid_var > 0.0, ols_resid_var, 1.0)
+
     all_chains_beta = []
     all_chains_h = []
     all_chains_a = []
@@ -1271,8 +1280,7 @@ def bvar_sv(
             # 3. Sample log-volatilities h_{i,t} via KSC (1998) + Carter-Kohn FFBS
             # -------------------------------------------------------------
             nu = U @ A_cur.T  # (T_eff, n)
-            offset = 1e-6
-            y_star = np.log(nu ** 2 + offset)
+            y_star = np.log(nu ** 2 + offset[None, :])
 
             for i in range(n):
                 s_i = _sample_mixture_indicators(y_star[:, i], h_cur[:, i], rng)

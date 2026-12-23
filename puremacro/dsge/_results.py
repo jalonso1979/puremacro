@@ -2,11 +2,89 @@
 from __future__ import annotations
 
 import copy
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+
+
+#: Above this Newton gain (log points) a reported mode is called non-stationary.
+_NEWTON_GAIN_TOL = 0.1
+
+
+def _require_laplace_curvature(kind: str | None, newton_gain: float | None) -> None:
+    """Refuse a Laplace marginal likelihood that has no curvature behind it."""
+    if kind in ("prior", "repaired"):
+        what = (
+            "the diagonal matrix of prior variances: the reported point is not at the mode, "
+            "or no Hessian could be taken there"
+            if kind == "prior" else
+            "an eigenvalue-floored repair of a Hessian that is not positive definite, so "
+            "the reported mode is not a local maximum"
+        )
+        raise ValueError(
+            f"log_mdd(method='laplace'): mode_hessian_inv is {what}. A Laplace value built "
+            "on it is not a marginal likelihood. Re-run the estimation from a point at the "
+            "posterior mode (another mode_compute, or initial_params closer to it), or use "
+            "method='harmonic'. The number returned by puremacro 7.1.1 and earlier is "
+            "puremacro.dsge.marginal.laplace_mdd(res.log_post_mode, res.mode_hessian_inv)."
+        )
+    if newton_gain is not None and newton_gain > _NEWTON_GAIN_TOL:
+        warnings.warn(
+            f"log_mdd(method='laplace'): the reported mode is not a stationary point. One "
+            f"Newton step from it would raise the log posterior by about {newton_gain:.2f}, "
+            "and the Laplace value is low by about as much. Continue the mode search from "
+            "it (initial_params=res.mode, or another mode_compute) before comparing models.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+#: Omitted log prior mass above which log_mdd warns.
+_PRIOR_MASS_TOL = 1e-3
+
+
+def _omitted_log_prior_mass(priors: Mapping[str, Any] | None, normalize: bool) -> float:
+    """The log prior mass to subtract from log p(y): 0 unless ``normalize``.
+
+    Warns when it is not going to be subtracted and is not negligible.
+    """
+    from .priors import log_prior_mass
+
+    if priors is None:
+        if normalize:
+            raise ValueError(
+                "log_mdd(normalize_prior=True) needs the priors, and this result does "
+                "not carry them; subtract sum(log_prior_mass(priors).values()) yourself"
+            )
+        return 0.0
+    try:
+        masses = log_prior_mass(priors)
+    except (KeyError, TypeError, ValueError):
+        # Priors in a form this package cannot integrate; nothing can be said.
+        if normalize:
+            raise
+        return 0.0
+    total = float(sum(masses.values()))
+    if normalize:
+        return total
+    if total < -_PRIOR_MASS_TOL:
+        worst = sorted(masses, key=lambda name: masses[name])[:3]
+        shown = ", ".join(f"{name} {np.exp(masses[name]):.3f}" for name in worst
+                          if masses[name] < -_PRIOR_MASS_TOL / len(masses))
+        warnings.warn(
+            f"log_mdd: the prior bounds leave out part of the prior mass (mass inside the "
+            f"bounds: {shown}). The untruncated densities are used inside the bounds, as in "
+            f"Dynare, so this value is {-total:.3f} log points below the marginal likelihood "
+            "under the truncated, renormalised prior, which is what the SMC samplers "
+            "report. Pass normalize_prior=True for that one, and use the same choice for "
+            "every model you compare.",
+            UserWarning,
+            stacklevel=3,
+        )
+    return 0.0
 
 
 @dataclass(frozen=True)
@@ -27,9 +105,29 @@ class DSGEPosteriorResult:
     mode : dict[str, float]
         Posterior mode (parameter name → value).
     mode_hessian_inv : ndarray, shape (n_params, n_params)
-        Inverse Hessian at the mode when scipy.optimize converges + Hessian is PD;
-        otherwise falls back to diag(prior_stds**2). Either way, this is the
-        proposal-cov foundation that random_walk_metropolis scales by c0**2.
+        The matrix the Metropolis proposal is built from (random_walk_metropolis
+        scales it by c0**2). It is the inverse Hessian of the negative log posterior
+        at the mode only when :attr:`mode_hessian_kind` is ``"hessian"``.
+    mode_hessian_kind : str or None
+        What :attr:`mode_hessian_inv` is: ``"hessian"``, an inverse Hessian taken at
+        the reported mode; ``"repaired"``, the inverse of an eigenvalue-floored Hessian
+        that was not positive definite; ``"prior"``, ``diag(prior_stds**2)``, used when no
+        Hessian could be taken or the search did not move from a point more than about one
+        log point below the mode. ``None`` when not recorded. Only the first gives a
+        Laplace marginal likelihood.
+    mode_newton_gain : float or None
+        How much one Newton step from the reported mode, in all the parameters together,
+        would raise the log posterior: ``0.5 g' H^{-1} g``. Zero at an exact mode; the
+        Laplace value is low by about this much elsewhere. ``None`` when it was not computed.
+    n_evaluations : int or None
+        Log-posterior evaluations made by the chains, burn-in included.
+    invalid_evaluations : int or None
+        How many of them had positive prior density but no likelihood: the model has no
+        unique stable solution, no steady state or a singular filter step there. They
+        are rejected, so a large share means the prior was truncated to the region
+        where the model can be solved.
+    outside_support : int or None
+        How many proposals fell where the prior density is zero.
     n_burn_in : int
         Burn-in iterations dropped (also used as proposal-scale adaptation window).
     data_n_obs : int
@@ -56,8 +154,13 @@ class DSGEPosteriorResult:
     #: rather than guessing. New in 2.6.0.
     log_post_mode: float | None = None
     priors: dict[str, Any] | None = None
+    mode_hessian_kind: str | None = None
+    mode_newton_gain: float | None = None
+    n_evaluations: int | None = None
+    invalid_evaluations: int | None = None
+    outside_support: int | None = None
 
-    def log_mdd(self, method: str = "laplace") -> float:
+    def log_mdd(self, method: str = "laplace", *, normalize_prior: bool = False) -> float:
         """Log marginal likelihood ``log p(y)``.
 
         ``method="laplace"`` needs :attr:`log_post_mode` and a
@@ -65,19 +168,35 @@ class DSGEPosteriorResult:
         Geweke's modified harmonic mean over the draws and warns when its
         estimate is not stable across truncation levels. See
         :mod:`puremacro.dsge.marginal`.
+
+        The Laplace value needs the curvature of the posterior at the mode. When none
+        was available (:attr:`mode_hessian_kind` is ``"prior"`` or ``"repaired"``) this
+        raises ``ValueError``; when the reported mode is not a stationary point it warns
+        with the size of the error.
+
+        A prior with bounds is evaluated at its untruncated density inside them
+        (:mod:`puremacro.dsge.priors`), so it integrates to less than one. With
+        ``normalize_prior=False`` (the default, and Dynare's convention) the value is the
+        integral of the likelihood against that density, and a warning says how much
+        prior mass is missing when it exceeds 0.001 in logs. ``normalize_prior=True``
+        returns the marginal likelihood under the truncated and renormalised prior, the
+        one the SMC samplers report. Use the same choice for every model compared.
         """
         from .marginal import harmonic_mean_mdd, laplace_mdd
 
+        log_mass = _omitted_log_prior_mass(self.priors, normalize_prior)
+
         if method == "laplace":
+            _require_laplace_curvature(self.mode_hessian_kind, self.mode_newton_gain)
             if self.log_post_mode is None:
                 raise ValueError(
                     "log_mdd(method='laplace') needs log_post_mode, which this "
                     "result does not carry (it predates puremacro 2.6.0). "
                     "Re-run the estimation, or use method='harmonic'."
                 )
-            return laplace_mdd(self.log_post_mode, self.mode_hessian_inv)
+            return laplace_mdd(self.log_post_mode, self.mode_hessian_inv) - log_mass
         if method == "harmonic":
-            return harmonic_mean_mdd(self.draws, self.log_posterior_trace).estimate
+            return harmonic_mean_mdd(self.draws, self.log_posterior_trace).estimate - log_mass
         raise ValueError(
             f"unknown method {method!r}; expected 'laplace' or 'harmonic'"
         )
@@ -142,7 +261,8 @@ class NUTSResult:
     tree_depths : ndarray, shape (n_chains, n_draws)
         Tree depth reached at each step.
     divergences : ndarray, shape (n_chains, n_draws)
-        Boolean divergence indicator mask.
+        Transitions whose energy error exceeded 1000: the integrator failed to follow
+        the posterior's curvature.
     energy_trace : ndarray, shape (n_chains, n_draws)
         Hamiltonian energy at each retained draw.
     mass_matrix_diag : np.ndarray
@@ -163,6 +283,15 @@ class NUTSResult:
         Log-posterior at mode.
     warmup_draws : np.ndarray | None = None
         Warmup draws if recorded.
+    max_tree_depth : int | None = None
+        The tree-depth cap the sampler ran with (10 is assumed when not recorded).
+    support_exits : np.ndarray | None = None
+        Transitions whose trajectory reached a point of zero posterior density, such as
+        a prior bound, and stopped there. They are not divergences: the draws remain
+        valid, but a high rate means short trajectories and slower mixing.
+    mode_hessian_kind, mode_newton_gain, n_evaluations, invalid_evaluations, outside_support
+        As in :class:`DSGEPosteriorResult`; the counts are of leapfrog states and are set
+        by ``estimate_dsge``.
     """
     draws: np.ndarray
     param_names: Tuple[str, ...]
@@ -182,6 +311,13 @@ class NUTSResult:
     log_post_mode: float | None = None
     warmup_draws: np.ndarray | None = None
     priors: dict[str, Any] | None = None
+    max_tree_depth: int | None = None
+    support_exits: np.ndarray | None = None
+    mode_hessian_kind: str | None = None
+    mode_newton_gain: float | None = None
+    n_evaluations: int | None = None
+    invalid_evaluations: int | None = None
+    outside_support: int | None = None
 
     @property
     def n_burn_in(self) -> int:
@@ -190,14 +326,23 @@ class NUTSResult:
 
     @property
     def diagnostics(self) -> dict[str, Any]:
-        """Summary dictionary of NUTS sampling diagnostics."""
+        """Summary dictionary of NUTS sampling diagnostics.
+
+        ``max_tree_depth_hit_rate`` is the share of transitions that reached the cap
+        ``max_tree_depth``; ``support_exit_rate`` the share that stopped at a point of
+        zero posterior density (NaN when not recorded).
+        """
         from puremacro.dsge.nuts import compute_ebfmi
         ebfmi_vals = tuple(compute_ebfmi(self.energy_trace[c]) for c in range(len(self.accept_rates)))
+        depth_cap = 10 if self.max_tree_depth is None else self.max_tree_depth
         return {
             "n_divergences": int(np.sum(self.divergences)),
             "divergence_rate": float(np.mean(self.divergences)),
+            "support_exit_rate": (float("nan") if self.support_exits is None
+                                  else float(np.mean(self.support_exits))),
             "mean_tree_depth": float(np.mean(self.tree_depths)),
-            "max_tree_depth_hit_rate": float(np.mean(self.tree_depths >= 10)),
+            "max_tree_depth": depth_cap,
+            "max_tree_depth_hit_rate": float(np.mean(self.tree_depths >= depth_cap)),
             "mean_accept_rate": float(np.mean(self.accept_rates)),
             "step_sizes": self.step_sizes,
             "ebfmi": ebfmi_vals,
@@ -260,15 +405,27 @@ class NUTSResult:
         from puremacro.reports import _df_to_typst
         return _df_to_typst(self.summary(), **kwargs)
 
-    def log_mdd(self, method: str = "harmonic") -> float:
-        """Compute log marginal data density log p(y)."""
+    def log_mdd(self, method: str = "harmonic", *, normalize_prior: bool = False) -> float:
+        """Compute log marginal data density log p(y).
+
+        ``method="laplace"`` and ``normalize_prior`` have the requirements, meaning and
+        warnings described in :meth:`DSGEPosteriorResult.log_mdd`.
+        """
         from .marginal import harmonic_mean_mdd, laplace_mdd
+
+        log_mass = _omitted_log_prior_mass(self.priors, normalize_prior)
         if method == "laplace":
             if self.log_post_mode is None or self.mode_hessian_inv is None:
-                raise ValueError("log_mdd(method='laplace') needs log_post_mode and mode_hessian_inv.")
-            return laplace_mdd(self.log_post_mode, self.mode_hessian_inv)
+                raise ValueError(
+                    "log_mdd(method='laplace') needs log_post_mode and mode_hessian_inv, and "
+                    "this result does not carry both: no usable Hessian was taken at the "
+                    "mode, or the sampler was run without a mode search. Use "
+                    "method='harmonic'."
+                )
+            _require_laplace_curvature(self.mode_hessian_kind, self.mode_newton_gain)
+            return laplace_mdd(self.log_post_mode, self.mode_hessian_inv) - log_mass
         if method == "harmonic":
-            return harmonic_mean_mdd(self.draws, self.log_posterior_trace).estimate
+            return harmonic_mean_mdd(self.draws, self.log_posterior_trace).estimate - log_mass
         raise ValueError(f"unknown method {method!r}; expected 'laplace' or 'harmonic'")
 
     def plot_trace(self, fig: Any = None, axes: Any = None, figsize: tuple[float, float] | None = None) -> tuple[Any, Any]:

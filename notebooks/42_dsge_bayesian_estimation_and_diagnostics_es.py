@@ -62,6 +62,7 @@
 # %%
 import sys
 import warnings
+from importlib.resources import files
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -215,23 +216,42 @@ assert (fc.upper.values >= fc.lower.values).all()
 # ---------------------------------------------------------------------------
 # Section 7: Marginal Data Density (MDD) & Model Comparison
 # ---------------------------------------------------------------------------
-log_mdd_lap = res_bayes.log_mdd("laplace")
-hm_res = harmonic_mean_mdd(res_bayes.draws, res_bayes.log_posterior_trace)
+# The chains above start from the file's initial values, which are not the posterior mode.
+# No Hessian is taken there, so that result offers no Laplace marginal likelihood.
+assert res_bayes.mode_hessian_kind == "prior"
 
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore")
-    res_alt = m.estimate(
-        data_sw07, priors=dict(prior_dict), mode_compute="none",
-        n_draws=50, n_chains=1, burn_in=10, seed=43, model_name="SW07_Alt"
-    )
+# The package ships an optimised SW07 mode, its inverse Hessian and 200 posterior draws.
+with np.load(files("puremacro.replication.data") / "sw07_parity_seed0_200draws.npz") as sw07_mode:
+    log_mdd_lap = laplace_mdd(float(sw07_mode["log_post_mode"]), sw07_mode["mode_hessian_inv"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        hm_res = harmonic_mean_mdd(sw07_mode["draws"], sw07_mode["log_posterior_trace"])
+print("\n--- SW07 Log Marginal Likelihood at the Optimised Mode ---")
+print(f"Laplace {log_mdd_lap:.2f} | Modified harmonic mean {hm_res.estimate:.2f} "
+      f"(spread {hm_res.spread:.2f}, converged: {hm_res.converged})")
 
-comp_table = model_comparison({"SW07_Baseline": res_bayes, "SW07_Alternative": res_alt}, method="laplace")
+# Two priors for the persistence of inflation in an AR(1), each scored at its own mode.
+AR1 = """
+var pinfobs; varexo e; parameters rho; rho = 0.5;
+model; pinfobs = rho * pinfobs(-1) + e; end;
+steady_state_model; pinfobs = 0; end;
+shocks; var e; stderr 0.3; end;
+varobs pinfobs;
+estimated_params; rho, beta_pdf, {mean}, 0.1; stderr e, inv_gamma_pdf, 0.3, 0.2; end;
+"""
+infl = data_sw07[["pinfobs"]] - data_sw07["pinfobs"].mean()
+rivals = {
+    label: load_mod(AR1.format(mean=mean)).estimate(
+        infl, n_draws=400, n_chains=1, burn_in=400, seed=1, model_name=label)
+    for label, mean in {"Persistent": 0.8, "Transitory": 0.2}.items()
+}
+comp_table = model_comparison(rivals, method="laplace")
 print("\n--- Model Comparison via Laplace Marginal Likelihood ---")
 print(comp_table.round(4).to_string())
 
-assert np.isfinite(log_mdd_lap)
+assert np.isclose(log_mdd_lap, -902.83, atol=0.05)
 assert np.isfinite(hm_res.estimate)
-assert len(comp_table) == 2
+assert comp_table.index[0] == "Persistent"
 assert np.isclose(comp_table["posterior_prob"].sum(), 1.0, atol=1e-5)
 
 # ---------------------------------------------------------------------------

@@ -801,10 +801,18 @@ class TestTier4RealWorldScenarios:
         assert fc.mean.shape == (8, 7)
         
         # Mode and Laplace MDD
-        est = sw07_model.estimate(sw07_data.iloc[:40], mode_compute="none", n_draws=4, burn_in=2, seed=42)
-        mdd = est.log_mdd(method="laplace")
-        assert np.isfinite(mdd)
-        assert mdd < 0
+        est = sw07_model.estimate(sw07_data.iloc[:40], mode_compute="none", n_draws=40, burn_in=2, seed=42)
+        # The file's initial values are not a posterior mode for these 40 quarters: the chain
+        # finds higher values. There is no curvature at a mode to build a Laplace value on.
+        assert est.log_posterior_trace.max() > est.log_post_mode + 1.0
+        with pytest.raises(ValueError, match="prior variances"):
+            est.log_mdd(method="laplace")
+        # At the optimised mode shipped with the package the value is the textbook formula.
+        with np.load(Path(rep.__file__).parent / "data" / "sw07_parity_seed0_200draws.npz") as fx:
+            lp, inv_hessian = float(fx["log_post_mode"]), fx["mode_hessian_inv"]
+        eigenvalues = np.linalg.eigvalsh(inv_hessian)
+        by_hand = lp + 0.5 * np.sum(np.log(2.0 * np.pi * eigenvalues))
+        assert laplace_mdd(lp, inv_hessian) == pytest.approx(by_hand, abs=1e-8)
 
     def test_t4_s2_pure_numpy_econometrics_vs_analytical_benchmark(self, sample_regression_data):
         """Scenario 2: Pure-NumPy Econometric Estimation vs Academic Benchmark.

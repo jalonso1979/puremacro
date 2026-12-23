@@ -28,6 +28,8 @@ Conventions shared by the diagnostics
 """
 from __future__ import annotations
 
+from typing import Sequence
+
 import numpy as np
 
 from ._mcmc_rank import mcse_mean, multichain_ess, rank_normalized_rhat
@@ -495,6 +497,29 @@ def trace_summary(chains: np.ndarray) -> dict:
     return out
 
 
+def _chain_streams(
+    seed: int | None,
+    n_chains: int,
+    chain_seeds: Sequence[int] | None = None,
+) -> list[np.random.SeedSequence]:
+    """One independent random stream per chain.
+
+    The streams are spawned from ``SeedSequence(seed)``, so no chain of a run with
+    master seed ``s`` reappears in a run with another master seed. Seeding chain ``c``
+    with ``seed + c`` does not have that property: chain 1 of seed 0 is chain 0 of
+    seed 1. ``chain_seeds`` gives the seed of every chain explicitly instead.
+    """
+    if chain_seeds is None:
+        return np.random.SeedSequence(seed).spawn(n_chains)
+    seeds = [int(s) for s in chain_seeds]
+    if len(seeds) != n_chains:
+        raise ValueError(
+            f"chain_seeds has {len(seeds)} entries for n_chains={n_chains}; "
+            "give one seed per chain"
+        )
+    return [np.random.SeedSequence(s) for s in seeds]
+
+
 def _rw_metropolis_step(
     x: np.ndarray,
     lp: float,
@@ -523,7 +548,7 @@ def random_walk_metropolis(
     proposal_cov,
     n_draws: int,
     *,
-    seed: int = 0,
+    seed: int | np.random.SeedSequence | np.random.Generator = 0,
     accept_target: float = 0.25,
     adapt_burnin: int = 0,
 ) -> dict:
@@ -541,8 +566,9 @@ def random_walk_metropolis(
         (no covariance adaptation; only scalar c).
     n_draws : int
         Post-burn-in iterations to retain.
-    seed : int
-        RNG seed.
+    seed : int, numpy.random.SeedSequence or numpy.random.Generator
+        Seed or generator of the chain (anything ``numpy.random.default_rng``
+        accepts).
     accept_target : float, default 0.25
         Adaptation target acceptance rate (only used if adapt_burnin > 0).
     adapt_burnin : int, default 0

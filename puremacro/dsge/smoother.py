@@ -25,6 +25,7 @@ builds and left the first smoothed period platform-dependent by ~3e-06.
 """
 from __future__ import annotations
 
+import warnings
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -32,7 +33,12 @@ import pandas as pd
 
 from puremacro.dsge._results import DSGEForecastResult, SmootherResult
 from puremacro.dsge.observation import make_state_space_from_varobs
-from puremacro.state_space import kalman_filter, kalman_smoother
+from puremacro.state_space import (
+    StateSpaceModel,
+    _kalman_filter,
+    _kalman_smoother,
+    _singular_innovation_message,
+)
 
 __all__ = ["smooth_model", "forecast_model"]
 
@@ -96,6 +102,64 @@ def _initial_condition(ssm, a0, P0):
     return _stationary_init(ssm)
 
 
+#: Largest misfit, relative to the standard deviation of a series, at which data
+#: are taken to satisfy the exact relations of a stochastically singular model.
+_EXACT_FIT_TOL = 1e-4
+
+
+def _check_generated_by_model(
+    caller: str, y: np.ndarray, ssm: StateSpaceModel, states: np.ndarray,
+    singular_periods: np.ndarray, names: Sequence[str],
+) -> None:
+    """Refuse, or qualify, a filter pass through a stochastically singular model.
+
+    With more observables than shocks and measurement errors, some combination of the
+    observables is an exact identity of the model. Data that violate it have zero
+    density and no smoothed shocks; data that satisfy it (simulated from the model, for
+    instance) are fitted exactly, and only the log-likelihood is undefined.
+    """
+    if not len(singular_periods):
+        return
+    assert ssm.R is not None and ssm.d is not None
+    generated = ssm.Z @ ssm.R @ ssm.Q @ ssm.R.T @ ssm.Z.T + ssm.H
+    rank = int(np.linalg.matrix_rank(generated))
+    if rank == len(names):
+        # Singular in some periods only, because of the initial condition supplied.
+        warnings.warn(_singular_innovation_message(caller, singular_periods, len(y)),
+                      UserWarning, stacklevel=4)
+        return
+    seen = np.isfinite(y)
+    misfit = np.where(seen, np.abs(y - (ssm.d + states @ ssm.Z.T)), 0.0).max(axis=0)
+    # The second term is for a series that does not move: its deviation is rounding.
+    level = np.where(seen, np.abs(y), 0.0).max(axis=0)
+    spread = np.array([np.std(y[seen[:, k], k]) if seen[:, k].any() else 0.0
+                       for k in range(y.shape[1])])
+    worst = misfit / np.maximum(np.maximum(spread, 1e-8 * level), np.finfo(float).tiny)
+    where = (
+        f"{caller}: the model is stochastically singular: {len(names)} observables "
+        f"({', '.join(names)}) are driven by shocks and measurement errors of rank {rank}"
+    )
+    remedy = (
+        "Drop observables until their number is at most the number of shocks, add shocks, "
+        "or pass measurement_error={name: standard deviation}."
+    )
+    if np.max(worst) > _EXACT_FIT_TOL:
+        k = int(np.argmax(worst))
+        raise ValueError(
+            f"{where}, and the data are not on the exact relation this implies (the best "
+            f"fit misses {names[k]!r} by up to {worst[k]:.2g} standard deviations). The model "
+            f"cannot generate these data, so they have no smoothed shocks, no filtered state "
+            f"and no likelihood. {remedy}"
+        )
+    warnings.warn(
+        f"{where}. The data satisfy the exact relation this implies, so the smoothed states "
+        "and shocks are valid, but the log-likelihood is not defined and the value reported "
+        f"only reflects a numerical regularisation. {remedy}",
+        UserWarning,
+        stacklevel=4,
+    )
+
+
 def smooth_model(
     model: Any,
     data: pd.DataFrame,
@@ -113,6 +177,14 @@ def smooth_model(
 
     ``measurement_error`` defaults to the standard deviations the model's
     ``shocks`` block calibrates for its observables; pass ``{}`` for none.
+
+    Raises
+    ------
+    ValueError
+        If the model is stochastically singular (more observables than shocks and
+        measurement errors) and the data violate the exact relation between the
+        observables that this implies. When the data satisfy it, a ``UserWarning``
+        says that only the log-likelihood is undefined.
     """
     names = _resolve_varobs(model, varobs)
     frame = _aligned_data(data, names)
@@ -125,10 +197,11 @@ def smooth_model(
     y = frame.to_numpy(dtype=float) - trend
 
     a_init, P_init = _initial_condition(ssm, a0, P0)
-    out = kalman_smoother(y, ssm, a0=a_init, P0=P_init)
+    out = _kalman_smoother(y, ssm, a0=a_init, P0=P_init)
 
     n_s = len(model.states)
     a_sm = out["a_smooth"]
+    _check_generated_by_model("smoother", y, ssm, a_sm, out["singular_periods"], names)
     fitted = (ssm.d + a_sm @ ssm.Z.T) + trend
     idx = frame.index
 
@@ -168,6 +241,9 @@ def forecast_model(
     The band of an observable includes its measurement error, which defaults to
     the one the model's ``shocks`` block calibrates, whatever other
     ``variables`` are requested.
+
+    Raises ``ValueError`` when ``data`` cannot come from the model because it has more
+    observables than shocks and measurement errors; see :func:`smooth_model`.
     """
     from scipy.stats import norm
 
@@ -199,7 +275,9 @@ def forecast_model(
         trend = _trend_matrix(observation_trends, names, len(frame))
         y = frame.to_numpy(dtype=float) - trend
         a_init, P_init = _initial_condition(ssm, a0, P0)
-        filt = kalman_filter(y, ssm, a0=a_init, P0=P_init)
+        filt = _kalman_filter(y, ssm, a_init, P_init, 1e6, None)
+        _check_generated_by_model(
+            "forecast", y, ssm, filt["a_filt"], filt["singular_periods"], names)
         a, P = filt["a_filt"][-1].copy(), filt["P_filt"][-1].copy()
         t0 = len(frame)
     else:

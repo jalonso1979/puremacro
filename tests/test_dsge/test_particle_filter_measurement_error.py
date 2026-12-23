@@ -1,0 +1,155 @@
+"""Measurement error a particle filter has to add must be visible.
+
+The model is linear and Gaussian, so the Kalman filter with the same measurement error
+gives the exact log-likelihood the particle filters approximate.
+"""
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from puremacro.dsge import load_mod
+from puremacro.dsge.particle_filter import particle_filter, tempered_particle_filter
+from puremacro.dsge.priors import BetaPrior
+from puremacro.dsge.smc import SMCSampler, bootstrap_particle_filter
+
+_MOD = """
+var x z;
+varexo ex ez;
+parameters rx rz;
+rx = 0.8; rz = 0.5;
+model;
+  x = rx * x(-1) + ex;
+  z = rz * z(-1) + 0.4 * x + ez;
+end;
+steady_state_model; x = 0; z = 0; end;
+shocks; var ex; stderr 1; var ez; stderr 0.05; end;
+varobs x z;
+"""
+_OBS = ["x", "z"]
+
+
+@pytest.fixture(scope="module")
+def model():
+    return load_mod(_MOD)
+
+
+@pytest.fixture(scope="module")
+def data():
+    rng = np.random.default_rng(3)
+    x, z = np.zeros(90), np.zeros(90)
+    for t in range(1, 90):
+        x[t] = 0.8 * x[t - 1] + rng.standard_normal()
+        z[t] = 0.5 * z[t - 1] + 0.4 * x[t] + 0.05 * rng.standard_normal()
+    return pd.DataFrame({"x": x, "z": z}).iloc[30:].reset_index(drop=True)
+
+
+@pytest.mark.parametrize("run", [particle_filter, tempered_particle_filter])
+def test_the_default_noise_is_reported_and_is_part_of_the_likelihood(model, data, run):
+    """Kalman with the reported noise is the exact value; without noise it is far away."""
+    with pytest.warns(UserWarning, match=r"no measurement_error given.*15%.*x 0\.\d+, z 0\.\d+"):
+        res = run(model, data, _OBS, n_particles=4_000, seed=0)
+    expected = 0.15 * data.to_numpy().std(axis=0)
+    np.testing.assert_allclose(res.measurement_error_std[_OBS], expected, rtol=1e-12)
+    with_noise = model.smoother(data, measurement_error=dict(zip(_OBS, expected))).loglik
+    without = model.smoother(data).loglik
+    assert res.log_likelihood == pytest.approx(with_noise, abs=1.5)
+    assert abs(with_noise - without) > 10.0
+
+
+def test_explicit_noise_is_silent_and_a_gap_is_not(model, data):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        full = particle_filter(model, data, _OBS, n_particles=500, seed=0,
+                               measurement_error={"x": 0.2, "z": 0.1})
+    with pytest.warns(UserWarning, match=r"no entry for \['z'\].*\['Z'\] match no observable"):
+        gap = particle_filter(model, data, _OBS, n_particles=500, seed=0,
+                              measurement_error={"x": 0.2, "Z": 0.3})
+    assert gap.log_likelihood == full.log_likelihood          # 0.1 is what fills the gap
+
+
+def test_a_covariance_passed_as_an_array_is_not_changed(model, data):
+    """The filter used to add its ridge to the caller's own matrix, once per call."""
+    R = np.diag([0.04, 0.01])
+    first = particle_filter(model, data, _OBS, n_particles=300, seed=0, measurement_error=R)
+    second = particle_filter(model, data, _OBS, n_particles=300, seed=0, measurement_error=R)
+    np.testing.assert_array_equal(R, np.diag([0.04, 0.01]))
+    assert first.log_likelihood == second.log_likelihood
+
+
+def test_particle_smc_says_it_once(model, data):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model.estimate(data.iloc[:25], priors={"rx": BetaPrior(0.7, 0.1)}, method="particle_smc",
+                       n_particles_pf=60, n_particles_smc=12, n_stages=2, seed=0)
+    noise = [w for w in caught if "no measurement_error given" in str(w.message)]
+    assert len(noise) == 1
+    assert "estimate_dsge(method='particle_smc')" in str(noise[0].message)
+
+
+def test_an_observation_out_of_reach_is_reported(model, data):
+    far = data.copy()
+    far.loc[10, "x"] = 500.0
+    with pytest.warns(UserWarning, match=r"in 1 period.*position 10.*cut off at -200 log points.*"
+                                         r"log_likelihood is too high"):
+        res = particle_filter(model, far, _OBS, n_particles=200, seed=0,
+                              measurement_error={"x": 0.2, "z": 0.1})
+    assert res.capped_periods == (10,)
+    assert res.log_likelihood_contributions.iloc[10] == -200.0
+
+
+def test_the_bootstrap_filter_states_its_own_cut_off():
+    """Its cut-off is -100 for the period, whatever the number of observables."""
+    class Solution:
+        state_names, control_names, shock_names = ("x", "z"), (), ("ex", "ez")
+        G, N = np.diag([0.8, 0.5]), np.eye(2)
+        F, L = np.zeros((0, 2)), np.zeros((0, 2))
+        steady_state = np.zeros(2)
+
+    y = np.random.default_rng(0).standard_normal((10, 2))
+    y[9] = 300.0
+    options = dict(n_particles=300, seed=0, measurement_error={"x": 0.2, "z": 0.1})
+    before = bootstrap_particle_filter(Solution(), y[:9], _OBS, **options)[0]
+    with pytest.warns(UserWarning, match="in 1 period.*position 9.*cut off at -100 log points"):
+        after = bootstrap_particle_filter(Solution(), y, _OBS, **options)[0]
+    assert after - before == pytest.approx(-100.0, abs=1e-9)
+
+
+def test_particle_smc_reports_observations_out_of_reach_once(model, data):
+    far = data.iloc[:25].copy()
+    far.loc[10, "x"] = 500.0
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model.estimate(far, priors={"rx": BetaPrior(0.7, 0.1)}, method="particle_smc",
+                       n_particles_pf=60, n_particles_smc=12, n_stages=2, seed=0,
+                       measurement_error={"x": 0.2, "z": 0.1})
+    cut = [str(w.message) for w in caught if "cut off" in str(w.message)]
+    assert len(cut) == 1
+    assert "estimate_dsge(method='particle_smc')" in cut[0]
+    assert "at position 10" in cut[0] and "-200 log points" in cut[0]
+
+
+def test_the_bootstrap_filter_names_an_unknown_observable(data):
+    """It used to match an unknown name with whichever variable came in that position."""
+    class Solution:
+        state_names, control_names, shock_names = ("x",), (), ("e",)
+        G, N = np.array([[0.8]]), np.eye(1)
+        F, L = np.zeros((0, 1)), np.zeros((0, 1))
+        steady_state = np.zeros(1)
+
+    with pytest.raises(ValueError, match="observable 'w' is not a variable"):
+        bootstrap_particle_filter(Solution(), data[["x"]].to_numpy(), ["w"], n_particles=20,
+                                  measurement_error={"w": 0.1})
+
+
+def test_a_ridge_that_matters_is_reported(model, data):
+    """The default ridge is a measurement error of 0.01 in the units of the data."""
+    priors = {"rx": BetaPrior(0.7, 0.1)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        SMCSampler(model, data, _OBS, priors=priors)
+    with pytest.warns(UserWarning, match="ridge adds a measurement-error variance of 0.0001"):
+        SMCSampler(model, data / 100.0, _OBS, priors=priors)

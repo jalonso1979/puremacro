@@ -24,6 +24,11 @@ before puremacro 2.5.0 are not comparable to these or to each other:
 rather than the unconditional covariance, which added an arbitrary,
 scale-dependent constant to every log-likelihood. On Smets-Wouters (2007) that
 constant is about 114 log points.
+
+Both estimators integrate the likelihood against the prior density they are
+given. A prior truncated by ``lb``/``ub`` is not renormalised (as in Dynare), so
+it integrates to less than one and the value is low by the log of the prior mass
+inside the bounds; ``log_mdd(normalize_prior=True)`` adds it back.
 """
 from __future__ import annotations
 
@@ -271,6 +276,7 @@ def model_comparison(
     *,
     model_priors: Mapping[str, float] | None = None,
     method: str = "laplace",
+    normalize_prior: bool = False,
 ) -> pd.DataFrame:
     """Posterior model probabilities from marginal likelihoods.
 
@@ -288,6 +294,11 @@ def model_comparison(
         Prior model probabilities; defaults to uniform. Normalised.
     method : {'laplace', 'harmonic'}
         The marginal-likelihood estimator, applied to every model.
+    normalize_prior : bool, default False
+        Passed to every result's ``log_mdd``. ``True`` scores each model under its
+        truncated and renormalised prior; the default keeps the untruncated densities
+        inside the prior bounds (Dynare's convention), which favours the model whose
+        bounds cut off less prior mass, and warns when that matters.
     """
     if method not in ("laplace", "harmonic"):
         raise ValueError(
@@ -311,7 +322,8 @@ def model_comparison(
     log_mdd = {}
     for name, res in results.items():
         try:
-            log_mdd[name] = float(res.log_mdd(method=method))
+            options = {"normalize_prior": True} if normalize_prior else {}
+            log_mdd[name] = float(res.log_mdd(method=method, **options))
         except Exception as exc:
             raise ValueError(
                 f"model_comparison: model {name!r} cannot supply a "

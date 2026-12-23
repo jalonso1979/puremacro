@@ -6,8 +6,8 @@ Following Herbst & Schorfheide (2014, 2016), provides:
 3. Random-Walk (RW-MH), Metropolis-Adjusted Langevin Algorithm (MALA),
    and Hamiltonian Monte Carlo (HMC) leapfrog mutation proposals driven by
    `DualArray`, Kalman, or Whittle score gradients.
-4. Exact log marginal data density ($\ln p(Y)$) and numerical standard error
-   estimation with importance-sampling diagnostics.
+4. Log marginal data density ($\ln p(Y)$) with a standard error estimated from the
+   genealogy of the particles, so that it reflects run-to-run variation.
 """
 from __future__ import annotations
 
@@ -32,6 +32,15 @@ import scipy.stats
 
 from puremacro._linalg import safe_cholesky
 from puremacro.core.protocol import DifferentiableModel
+from puremacro.dsge._smc_common import (
+    INFEASIBLE_DRAW_ERRORS,
+    raise_if_defect,
+    ancestor_weights,
+    check_prior_draws,
+    effective_ancestors,
+    evidence_variance,
+    warn_few_ancestors,
+)
 from puremacro.dsge.priors import (
     Prior,
     _sample_prior,
@@ -196,9 +205,12 @@ class SMCResult:
     stage_tempering : np.ndarray of shape (N_stages + 1,)
         Sequence of tempering stages phi_0, phi_1, ..., phi_{N_stages} = 1.0.
     log_mdd : float
-        Estimated log marginal data density ln p(Y).
+        Estimated log marginal data density ln p(Y), under the priors truncated to their
+        bounds and renormalised.
     mdd_se : float
-        Numerical standard error of log marginal data density.
+        Standard error of ``log_mdd``: its standard deviation across seeds, estimated from
+        how the final particles descend from the initial ones. It cannot exceed one, and
+        is a lower bound when ``effective_ancestors`` is small (below about 5).
     acceptance_rates : np.ndarray of shape (N_stages,)
         Mutation acceptance rates per stage.
     ess_history : np.ndarray of shape (N_stages + 1,)
@@ -211,6 +223,16 @@ class SMCResult:
         Wall-clock sampling time in seconds.
     metadata : dict[str, Any]
         Additional diagnostics.
+    mdd_se_iid : float
+        The standard error reported as ``mdd_se`` up to 7.1.1, from a formula that treats
+        the particles of every stage as independent draws. It leaves out the dependence
+        created by resampling and slow mutation and is typically several times too small.
+    effective_ancestors : float
+        How many equally weighted initial particles the final cloud amounts to. The ``ESS``
+        column of :meth:`to_dataframe` describes the weights only and does not fall when
+        resampled copies are not moved apart; this does.
+    n_evaluations, invalid_evaluations : int
+        Likelihood evaluations made, and how many of them gave no likelihood.
     """
 
     particles: np.ndarray
@@ -224,6 +246,10 @@ class SMCResult:
     param_names: tuple[str, ...]
     elapsed_seconds: float
     metadata: dict[str, Any] = field(default_factory=dict)
+    mdd_se_iid: float = float("nan")
+    effective_ancestors: float = float("nan")
+    n_evaluations: int = 0
+    invalid_evaluations: int = 0
 
     def to_dataframe(self) -> pd.DataFrame:
         """Compute weighted posterior moments table."""
@@ -347,6 +373,10 @@ class SMCResult:
 # 5. Core SMC Sampler
 # ===========================================================================
 
+#: Acceptance rates the mutation step size moves towards.
+_TARGET_ACCEPTANCE = {"rw": 0.25, "mala": 0.574, "hmc": 0.65}
+
+
 def smc_sample(
     loglik_and_grad_fn: Union[Callable[[np.ndarray], Tuple[float, np.ndarray]], DifferentiableModel],
     priors: Mapping[str, Any],
@@ -369,6 +399,10 @@ def smc_sample(
     ----------
     loglik_and_grad_fn : Callable or DifferentiableModel
         Function returning `(loglik, grad)` given parameter vector, or a DifferentiableModel.
+        A draw without a likelihood is one for which it returns a non-finite value or raises
+        ``ValueError``, ``ArithmeticError``, ``LinAlgError`` or ``RuntimeError``
+        (``BlanchardKahnError``, ``KleinResidualError``, a root finder that did not
+        converge): it gets zero weight and is counted. Any other exception propagates.
     priors : Mapping[str, Any]
         Dictionary of prior distribution specifications.
     data : array-like, optional
@@ -386,7 +420,11 @@ def smc_sample(
     leapfrog_steps : int, default 5
         Number of leapfrog integration steps (for HMC mutation).
     step_size_init : float, default 0.1
-        Initial mutation step size / proposal scaling.
+        Initial mutation step size / proposal scaling, in units of the particle standard
+        deviations. It moves by at most 5% per stage towards the acceptance target, so with
+        the usual 5 to 15 stages it stays near this value. The default is small for "rw"
+        and "mala": ``2.38 / sqrt(P)`` and about 1.2, respectively, mix much faster on a
+        near-Gaussian posterior and give a more precise evidence.
     seed : int, optional, default 0
         Random seed for reproducibility.
     batch_size : int, optional
@@ -398,6 +436,19 @@ def smc_sample(
     -------
     SMCResult
         Rich dataclass containing posterior particles, weights, log MDD, and diagnostics.
+
+    Raises
+    ------
+    RuntimeError
+        If no draw from the prior has a finite likelihood, or the tempering schedule stops
+        before reaching the posterior.
+
+    Warns
+    -----
+    UserWarning
+        When 5% or more of the prior draws have no likelihood, and when the final particles
+        descend from fewer than about five of the initial draws, in which case the evidence
+        and the posterior moments are not precise.
     """
     start_time = time.perf_counter()
     rng = np.random.default_rng(seed)
@@ -413,15 +464,27 @@ def smc_sample(
     # Unified evaluator for loglik and gradient
     is_differentiable_model = isinstance(loglik_and_grad_fn, DifferentiableModel)
 
+    counts = {"evaluations": 0, "invalid": 0}
+    last_failure: List[Optional[Exception]] = [None]
+
     def _eval_loglik_and_grad(theta: np.ndarray) -> Tuple[float, np.ndarray]:
         if np.any(theta < lb_vec) or np.any(theta > ub_vec):
             return -math.inf, np.zeros(P, dtype=float)
-        if isinstance(loglik_and_grad_fn, DifferentiableModel):
-            ll, g = loglik_and_grad_fn.loglik_and_grad(params=theta, data=data)
-        elif callable(loglik_and_grad_fn):
-            ll, g = loglik_and_grad_fn(theta)
-        else:
-            raise TypeError("loglik_and_grad_fn must be a callable or DifferentiableModel")
+        counts["evaluations"] += 1
+        try:
+            if isinstance(loglik_and_grad_fn, DifferentiableModel):
+                ll, g = loglik_and_grad_fn.loglik_and_grad(params=theta, data=data)
+            elif callable(loglik_and_grad_fn):
+                ll, g = loglik_and_grad_fn(theta)
+            else:
+                raise TypeError("loglik_and_grad_fn must be a callable or DifferentiableModel")
+        except INFEASIBLE_DRAW_ERRORS as exc:
+            raise_if_defect(exc)
+            last_failure[0] = exc
+            ll, g = -math.inf, np.zeros(P, dtype=float)
+        if not math.isfinite(float(ll)):
+            counts["invalid"] += 1
+            return -math.inf, np.zeros(P, dtype=float)
         return float(ll), np.asarray(g, dtype=float)
 
     def _eval_prior_and_grad(theta: np.ndarray) -> Tuple[float, np.ndarray]:
@@ -446,8 +509,11 @@ def smc_sample(
     for i in range(n_particles):
         logliks[i], grads_lik[i] = _eval_loglik_and_grad(particles[i])
         log_priors[i], grads_prior[i] = _eval_prior_and_grad(particles[i])
+    check_prior_draws(
+        "smc_sample", int(np.sum(~np.isfinite(logliks))), n_particles, last_failure[0])
 
     weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
+    ancestors = np.arange(n_particles)
 
     # Tempering schedule initialization
     if isinstance(schedule, AdaptiveTemperingSchedule):
@@ -457,6 +523,7 @@ def smc_sample(
         sched_mgr = None
     else:
         sched_mgr = AdaptiveTemperingSchedule(target_ess_ratio=target_ess, min_step=1e-4)
+    max_stages = len(fixed_phis) if sched_mgr is None else int(sched_mgr.max_stages)
 
     phi_curr = 0.0
     phi_history = [0.0]
@@ -473,7 +540,13 @@ def smc_sample(
         raise ValueError(f"Unknown mutation algorithm {mutation!r}; expected 'rw', 'mala', or 'hmc'")
 
     # 3. Main SMC Tempering Loop
-    while phi_curr < 1.0 - 1e-8 and stage_idx < 150:
+    while phi_curr < 1.0 - 1e-8:
+        if stage_idx >= max_stages:
+            raise RuntimeError(
+                f"smc_sample: the tempering schedule reached phi = {phi_curr:.4f} after its "
+                f"{max_stages} stages, not 1; the particles are not draws from the posterior. "
+                "Raise the schedule's max_stages."
+            )
         stage_idx += 1
 
         # Determine next phi_n
@@ -485,9 +558,11 @@ def smc_sample(
         d_phi = phi_next - phi_curr
 
         # --- Correction Step & Incremental Weights ---
+        # A particle of positive weight always has a finite likelihood here: the prior
+        # draws were checked, and a move to a point without one is never accepted.
         v = d_phi * logliks
-        v_max = float(np.max(v))
-        w_tilde = np.exp(v - v_max)
+        v_max = float(np.max(v[weights > 0.0]))
+        w_tilde = np.where(weights > 0.0, np.exp(np.minimum(v - v_max, 0.0)), 0.0)
         w_inc = weights * w_tilde
         sum_w_inc = float(np.sum(w_inc))
 
@@ -495,7 +570,7 @@ def smc_sample(
         log_c_n = v_max + math.log(max(1e-300, sum_w_inc))
         log_c_list.append(log_c_n)
 
-        # Standard error calculation term
+        # Relative variance if the particles were independent (mdd_se_iid)
         bar_w = sum_w_inc
         w_diff_sq = np.sum(weights * ((w_tilde - bar_w) ** 2)) / (n_particles * max(1e-300, bar_w ** 2))
         w_tilde_var_list.append(float(w_diff_sq))
@@ -505,6 +580,7 @@ def smc_sample(
         ess_n = float(1.0 / np.sum(weights ** 2))
         ess_history.append(ess_n)
         phi_history.append(phi_next)
+        descended = ancestor_weights(weights, ancestors)
 
         # --- Selection (Resampling) Step ---
         if ess_n <= target_ess * n_particles + 0.002 * n_particles:
@@ -514,6 +590,7 @@ def smc_sample(
             grads_lik = grads_lik[resample_idx].copy()
             log_priors = log_priors[resample_idx].copy()
             grads_prior = grads_prior[resample_idx].copy()
+            ancestors = ancestors[resample_idx]
             weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
 
         # Particle empirical covariance for mutation proposals
@@ -544,7 +621,7 @@ def smc_sample(
 
                     ll_prop, glik_prop = _eval_loglik_and_grad(th_prop)
                     lp_prop, gprior_prop = _eval_prior_and_grad(th_prop)
-                    if not math.isfinite(lp_prop):
+                    if not (math.isfinite(lp_prop) and math.isfinite(ll_prop)):
                         continue
 
                     pi_prop = phi_next * ll_prop + lp_prop
@@ -570,7 +647,7 @@ def smc_sample(
 
                     ll_prop, glik_prop = _eval_loglik_and_grad(th_prop)
                     lp_prop, gprior_prop = _eval_prior_and_grad(th_prop)
-                    if not math.isfinite(lp_prop):
+                    if not (math.isfinite(lp_prop) and math.isfinite(ll_prop)):
                         continue
 
                     pi_prop = phi_next * ll_prop + lp_prop
@@ -619,7 +696,7 @@ def smc_sample(
                         g_traj = phi_next * glik_step + gprior_step
                         p_traj += 0.5 * step_size * g_traj
 
-                    if bad_bounds or not math.isfinite(lp_step):
+                    if bad_bounds or not (math.isfinite(lp_step) and math.isfinite(ll_step)):
                         continue
 
                     pi_prop = phi_next * ll_step + lp_step
@@ -642,7 +719,7 @@ def smc_sample(
         acc_history.append(stage_acc_rate)
 
         # Adaptive step size tuning
-        target_acc = 0.574 if mutation_lower == "mala" else (0.65 if mutation_lower == "hmc" else 0.25)
+        target_acc = _TARGET_ACCEPTANCE[mutation_lower]
         step_size *= float(0.95 + 0.10 * (1.0 / (1.0 + math.exp(-16.0 * (stage_acc_rate - target_acc)))))
         step_size = max(1e-5, min(2.0, step_size))
 
@@ -650,7 +727,16 @@ def smc_sample(
 
     # 4. Final log marginal data density & standard error
     total_log_mdd = float(np.sum(log_c_list))
-    mdd_se = float(math.sqrt(max(1e-12, np.sum(w_tilde_var_list))))
+    mdd_se_iid = float(math.sqrt(max(1e-12, np.sum(w_tilde_var_list))))
+    mdd_se = math.sqrt(evidence_variance(descended))
+    n_ancestors = effective_ancestors(descended)
+    warn_few_ancestors(
+        "smc_sample", n_ancestors, n_particles,
+        "Use more particles, more mutation steps (n_steps) or another step_size_init: the "
+        f"mean acceptance rate was {float(np.mean(acc_history)):.2f} against a target of "
+        f"{_TARGET_ACCEPTANCE[mutation_lower]:g}, and a rate far above it means steps that "
+        "are too small.",
+    )
 
     elapsed_time = time.perf_counter() - start_time
 
@@ -669,4 +755,8 @@ def smc_sample(
             "n_stages": stage_idx,
             "final_step_size": step_size,
         },
+        mdd_se_iid=mdd_se_iid,
+        effective_ancestors=n_ancestors,
+        n_evaluations=counts["evaluations"],
+        invalid_evaluations=counts["invalid"],
     )

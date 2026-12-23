@@ -67,6 +67,8 @@ The Bootstrap Particle Filter propagates an empirical discrete distribution $\{x
    $$ESS_t = \frac{1}{\sum_{i=1}^N (w_t^i)^2}$$
    When $ESS_t < \tau_{\text{resample}} \cdot N$ (typically $\tau = 0.5$), resample particles using $O(N)$ systematic, stratified, or residual resampling.
 
+The density in step 3 needs a measurement-error covariance $H$, so a particle filter cannot run without measurement error, unlike the Kalman filter. Pass `measurement_error={name: standard deviation}` for every observable. Without it each observable gets 15% of its sample standard deviation, and an observable missing from the mapping gets 0.1; both cases raise a warning, and `res.measurement_error_std` holds the values used. The log-likelihood is then that of the model with this noise in it. It is comparable with `model.smoother(data, measurement_error=...).loglik` at the same values, not with a Kalman likelihood without measurement error. `estimate_dsge(method="particle_smc")` follows the same rule.
+
 ### 1.4 Auxiliary Particle Filter (APF)
 
 When measurement error is small or observations fall in the distribution tails, standard BPF proposal densities $p(x_t \mid x_{t-1}^i)$ diverge from the true posterior, causing particle depletion. The Auxiliary Particle Filter (Pitt & Shephard 1999) incorporates the current observation $y_t$ into the first-stage selection weights:

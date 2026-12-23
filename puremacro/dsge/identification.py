@@ -1369,9 +1369,9 @@ def _raw_prior_draw(prior: Any, rng: np.random.Generator) -> float:
         s_val, nu_val = pr.get("s"), pr.get("nu")
         if s_val is None or nu_val is None:
             solve = _invgamma2_s_nu if kind == "type2" else _invgamma_s_nu
-            s_val, nu_val = solve(float(pr.mean), float(pr.std))
+            s_val, nu_val = solve(float(pr.mean) - float(pr.get("shift") or 0.0), float(pr.std))
         g = float(rng.gamma(float(nu_val) / 2.0, 2.0 / float(s_val)))
-        return 1.0 / g if kind == "type2" else 1.0 / math.sqrt(g)
+        return float(pr.get("shift") or 0.0) + (1.0 / g if kind == "type2" else 1.0 / math.sqrt(g))
     if dist == "weibull":
         shift = float(pr.get("shift") or 0.0)
         shape, scale = pr.get("shape"), pr.get("scale")

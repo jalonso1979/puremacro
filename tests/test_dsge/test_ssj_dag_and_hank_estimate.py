@@ -317,3 +317,20 @@ def test_ssj_dag_genuinely_nonlinear_transition():
     assert nl_res.iterations > 1  # Genuine nonlinearity requires multi-step Newton iteration
     assert nl_res.residual_norm < 1e-11
 
+
+
+def test_whittle_standard_error_of_a_small_shock():
+    """White noise with unknown standard deviation s. With the sample demeaned the Whittle
+    likelihood is the Gaussian one, so the estimate is the sample standard deviation and its
+    standard error s / sqrt(2 T), in any units: with a fixed step of 1e-4 it came out 1
+    percent too small for s = 0.001 and 28 percent too small for s = 0.0002."""
+    T_obs = 60
+    for units in (1.0, 1e-3, 2e-4):
+        y = units * np.random.default_rng(6).standard_normal(T_obs)
+        M = np.zeros((4, 1, 1))
+        M[0, 0, 0] = 1.0
+        res = estimate_hank_whittle(
+            lambda p: (M, np.array([[p["s"] ** 2]])), y, init_params={"s": 0.8 * units},
+            bounds={"s": (0.01 * units, 10.0 * units)})
+        assert res.params["s"] == pytest.approx(y.std(), rel=1e-4)
+        assert res.se["s"] == pytest.approx(y.std() / np.sqrt(2 * T_obs), rel=1e-3)

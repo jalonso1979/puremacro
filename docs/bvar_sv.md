@@ -36,7 +36,7 @@ where:
 
 - VAR coefficients $\beta = \text{vec}(B')$: independent normal prior. With `minnesota_prior=True` (default) the Minnesota prior of the package (`lambda1`, `lambda2`, `lambda3`; own first lag centred at 1) is used; with `minnesota_prior=False` every lag coefficient gets a diffuse $\mathcal{N}(0, 100^2)$ prior. In both modes the intercepts get $\mathcal{N}(0, \texttt{intercept\_prior\_std}^2)$.
 - Contemporaneous coefficients: $a_{i,j} \sim \mathcal{N}(0, 100)$.
-- Volatility hyper-parameters (fixed hyper-priors): $\mu_i \sim \mathcal{N}(0, 10)$, $\phi_i \sim \mathcal{N}(0.85, 0.1)$ truncated to $|\phi_i| < 0.999$, $\sigma_{h,i}^2 \sim \text{IG}(2, 0.05)$. The offset in $\log(\nu_{i,t}^2 + c)$ is $c = 10^{-6}$.
+- Volatility hyper-parameters (fixed hyper-priors): $\mu_i \sim \mathcal{N}(0, 10)$, $\phi_i \sim \mathcal{N}(0.85, 0.1)$ truncated to $|\phi_i| < 0.999$, $\sigma_{h,i}^2 \sim \text{IG}(2, 0.05)$. The offset in $\log(\nu_{i,t}^2 + c_i)$, which keeps it finite, is $c_i = 10^{-8}$ times the OLS residual variance of equation $i$, so its effect does not depend on the units of the data. Up to 7.1.1 it was $10^{-6}$ in the units of the data, which raised the volatility of series measured in small units: by about 5% at an innovation standard deviation of 0.005 and 50% at 0.001. Two priors do depend on the units: that of $\mu_i$, the mean of a log variance, and that of $a_{i,j}$, which is measured in units of series $i$ per unit of series $j$. Put the series on comparable scales, for example all in percent. With series $j$ 200 times smaller than series $i$, the prior of $a_{i,j}$ pulls the coefficient towards zero and what it no longer explains shows up as volatility of equation $i$.
 
 ---
 
@@ -52,7 +52,7 @@ The model is estimated via a Gibbs sampler across sequential blocks:
    Each row $i$ of $A$ is sampled equation-by-equation (Cogley and Sargent 2005; Primiceri 2005) via a linear regression of the residual $\hat{u}_{i,t}$ on the preceding residuals $\hat{u}_{1:i-1,t}$, weighted by $\exp(-h_{i,t}/2)$.
 3. **Step 3: Kim-Shephard-Chib (1998) 7-Component Mixture Sampler**
    Transforming squared standardized residuals yields a non-Gaussian linear measurement equation:
-   $$y_{i,t}^* \equiv \log\left( (A \hat{u}_t)_i^2 + c \right) = h_{i,t} + \log(\varepsilon_{i,t}^2)$$
+   $$y_{i,t}^* \equiv \log\left( (A \hat{u}_t)_i^2 + c_i \right) = h_{i,t} + \log(\varepsilon_{i,t}^2)$$
    where $\log(\varepsilon_{i,t}^2) \sim \log(\chi_1^2)$ is approximated by a 7-component mixture of normal distributions with parameters $(q_k, m_k, v_k^2)$ from Kim, Shephard, and Chib (1998, Table 4). The mixture indicator states $s_{i,t} \in \{1, \dots, 7\}$ are sampled conditionally on $h_{i,t}$.
 4. **Step 4: Forward-Filtering Backward-Sampling (FFBS) for Volatility States ($h_{i,t}$)**
    Conditional on the mixture indicators, the state-space is conditionally Gaussian. Carter and Kohn (1994) FFBS draws the full state sequence $h_{i, 1:T}$ jointly in a single backward sweep.

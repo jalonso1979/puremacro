@@ -67,6 +67,8 @@ El Filtro de Partículas Bootstrap propaga una distribución empírica discreta 
    $$ESS_t = \frac{1}{\sum_{i=1}^N (w_t^i)^2}$$
    Cuando $ESS_t < \tau_{\text{resample}} \cdot N$ (típicamente $\tau = 0.5$), se remuestrean las partículas utilizando esquemas de $O(N)$: sistemático, estratificado o residual.
 
+La densidad del paso 3 necesita una covarianza del error de medición $H$, así que un filtro de partículas no puede funcionar sin error de medición, a diferencia del filtro de Kalman. Pasa `measurement_error={nombre: desviación típica}` para cada observable. Sin ese argumento cada observable recibe el 15% de su desviación típica muestral, y una observable que falte en el diccionario recibe 0.1; en ambos casos se emite un aviso, y `res.measurement_error_std` guarda los valores usados. La log-verosimilitud es entonces la del modelo con ese ruido incluido. Es comparable con `model.smoother(data, measurement_error=...).loglik` para los mismos valores, no con una verosimilitud de Kalman sin error de medición. `estimate_dsge(method="particle_smc")` sigue la misma regla.
+
 ### 1.4 Filtro de Partículas Auxiliar (APF)
 
 Cuando el error de medición es pequeño o las observaciones se sitúan en las colas de la distribución, la densidad de propuesta del BPF $p(x_t \mid x_{t-1}^i)$ se aparta del verdadero posterior, provocando empobrecimiento de partículas. El Filtro de Partículas Auxiliar (Pitt & Shephard 1999) incorpora la observación contemporánea $y_t$ en las ponderaciones de selección de primera etapa:

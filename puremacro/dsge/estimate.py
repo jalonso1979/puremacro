@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from dataclasses import is_dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import numpy as np
@@ -61,9 +62,9 @@ from puremacro.dsge.occbin import (
     # solve_differentiable_occbin's finite-difference gradient.
     _constrained_regime_at,
 )
-from puremacro.mcmc import random_walk_metropolis
-from puremacro.numerics import numerical_hessian
-from puremacro.state_space import StateSpaceModel, kalman_filter
+from puremacro.mcmc import _chain_streams, random_walk_metropolis
+from puremacro.numerics import _curvature_steps, numerical_hessian
+from puremacro.state_space import StateSpaceModel, _kalman_filter, _singular_innovation_message
 
 
 
@@ -171,24 +172,102 @@ def _vec_to_dict(
 
 
 class _LikelihoodFailure:
-    """Records the last exception a parameter draw raised, for diagnostics.
+    """Records what happened to infeasible parameter draws, for diagnostics.
 
     ``_make_neg_log_posterior`` has to turn every failed draw into a
     non-finite objective value, which throws away the filter's own
     diagnosis.  Keeping the last exception lets the driver re-raise it
     (chained) instead of telling the user to "pick a better starting
     point" for a model that is, say, stochastically singular.
+
+    It also counts the evaluations: ``outside`` are those with zero prior
+    density, ``invalid`` those with positive prior density and no
+    likelihood (indeterminacy, no steady state, a singular filter step).
+    The second kind truncates the prior, so its share is reported.
     """
 
-    __slots__ = ("exc", "vec")
+    __slots__ = ("exc", "vec", "evaluations", "outside", "invalid")
 
     def __init__(self) -> None:
         self.exc: BaseException | None = None
         self.vec: np.ndarray | None = None
+        self.reset_counts()
+
+    def reset_counts(self) -> None:
+        self.evaluations = 0
+        self.outside = 0
+        self.invalid = 0
 
     def record(self, exc: BaseException, vec: np.ndarray) -> None:
         self.exc = exc
         self.vec = np.array(vec, dtype=float, copy=True)
+
+    def count(self, target: Callable[[np.ndarray], float], priors: dict,
+              names: Sequence[str]) -> Callable[[np.ndarray], float]:
+        """``target`` with every evaluation classified; its value is unchanged."""
+        def counted(vec: np.ndarray) -> float:
+            value = target(vec)
+            self.note(value, vec, priors, names)
+            return value
+        return counted
+
+    def note(self, value: float, vec: np.ndarray, priors: dict, names: Sequence[str]) -> None:
+        self.evaluations += 1
+        if np.isfinite(value):
+            return
+        if np.isfinite(log_prior(_vec_to_dict(vec, names), priors)):
+            self.invalid += 1
+        else:
+            self.outside += 1
+
+
+#: Share of proposals with positive prior density but no likelihood above
+#: which ``estimate_dsge`` warns.
+_INVALID_SHARE_WARN = 0.05
+
+
+def _warn_invalid_share(failure: _LikelihoodFailure) -> None:
+    """Say how much of the prior the model could not be solved on, if it matters."""
+    inside = failure.evaluations - failure.outside
+    if inside <= 0 or failure.invalid < _INVALID_SHARE_WARN * inside:
+        return
+    last = (f" The last failure was {type(failure.exc).__name__}: {failure.exc}"
+            if failure.exc is not None else "")
+    warnings.warn(
+        f"estimate_dsge: {failure.invalid} of {inside} proposals inside the prior "
+        f"support ({failure.invalid / inside:.0%}) had no likelihood and were rejected: "
+        "the model has no unique stable solution, no steady state or a singular filter "
+        "step there. The posterior is the one under a prior truncated to the solvable "
+        "region, and a marginal likelihood counts the rest of the prior mass as zero "
+        "likelihood. If that is not intended, move the prior or its bounds into the "
+        "solvable region. Counts are in res.invalid_evaluations and res.n_evaluations."
+        + last,
+        UserWarning,
+        stacklevel=3,
+    )
+
+
+def _filter_or_refuse(
+    y: np.ndarray, ssm: StateSpaceModel, a0: np.ndarray | None, P0: np.ndarray | None,
+    caller: str,
+) -> dict:
+    """The Kalman filter, raising where the model itself has no likelihood for the data.
+
+    An innovation covariance that is singular through the sample (a shock standard
+    deviation of exactly zero, say) gives data off the exact relation it implies zero
+    density. The regularised number the filter goes on with is not a likelihood, and its
+    size depends on the units of the data. Singular periods at the start only are a matter
+    of the initial distribution (an approximately diffuse one is large enough to drown a
+    small measurement error in rounding) and are reported as ``kalman_filter`` does.
+    """
+    out = _kalman_filter(y, ssm, a0, P0, 1e6, None)
+    periods = out["singular_periods"]
+    if len(periods):
+        message = _singular_innovation_message(caller, periods, len(y))
+        if 2 * len(periods) > len(y):
+            raise np.linalg.LinAlgError(message)
+        warnings.warn(message, UserWarning, stacklevel=3)
+    return out
 
 
 def _make_neg_log_posterior(
@@ -265,12 +344,12 @@ def _make_neg_log_posterior(
                     stacklevel=2,
                 )
             if presample > 0:
-                pre = kalman_filter(y[:presample], ssm, a0=a0, P0=P0)
+                pre = _filter_or_refuse(y[:presample], ssm, a0, P0, caller)
                 # One-step-ahead state after the last presample observation.
                 a0, P0 = pre["a_pred"][-1], pre["P_pred"][-1]
-                out = kalman_filter(y[presample:], ssm, a0=a0, P0=P0)
+                out = _filter_or_refuse(y[presample:], ssm, a0, P0, caller)
             else:
-                out = kalman_filter(y, ssm, a0=a0, P0=P0)
+                out = _filter_or_refuse(y, ssm, a0, P0, caller)
             ll = out["loglik"]
         except (np.linalg.LinAlgError, ValueError, RuntimeError,
                 ZeroDivisionError, FloatingPointError) as exc:
@@ -749,6 +828,45 @@ def _find_finite_start(
     raise ValueError(msg)
 
 
+def _log_post_at(
+    neg_log_post: Callable[[np.ndarray], float], x: np.ndarray,
+) -> float | None:
+    """The log posterior at the reported mode, for the Laplace marginal likelihood.
+
+    Pass the ``+inf`` target, not the penalised one the optimiser sees: a finite
+    penalty is a device for the search, not a value.
+    """
+    value = -float(neg_log_post(x))
+    return value if np.isfinite(value) else None
+
+
+#: Newton gain (log points) below which a point the search did not move from is
+#: accepted as a mode. It bounds the error of a Laplace value taken there.
+_STATIONARY_GAIN = 0.01
+
+#: Newton gain above which the curvature at such a point is not used at all: it
+#: describes a slope, not the neighbourhood of a mode.
+_NEAR_MODE_GAIN = 1.0
+
+
+def _coordinate_newton_gains(
+    neg_log_post: Callable[[np.ndarray], float],
+    x: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Gradient at ``x``, gain of a Newton step along each coordinate, and the steps used.
+
+    The gain ``0.5 g_i^2 / H_ii`` is ``inf`` where the curvature is not positive or the
+    stencil leaves the feasible region. It never exceeds the full Newton gain
+    ``0.5 g' H^{-1} g``, and it costs ``2 n`` evaluations against the ``2 n (n + 1)`` of a
+    full Hessian, so it decides first whether the point is worth one.
+    """
+    steps, grad, curvature = _curvature_steps(neg_log_post, x)
+    gains = np.full(len(steps), np.inf)
+    up = curvature > 0.0
+    gains[up] = 0.5 * grad[up] ** 2 / curvature[up]
+    return grad, gains, steps
+
+
 def _check_stochastic_singularity(
     y: np.ndarray,
     observation_eq: Callable[[dict], StateSpaceModel],
@@ -821,6 +939,7 @@ def estimate_dsge(
     seed: int = 0,
     presample: int = 0,
     lik_init: str = "stationary",
+    chain_seeds: Sequence[int] | None = None,
     **kwargs,
 ) -> DSGEPosteriorResult | NUTSResult | SMCResult:
     """Bayesian DSGE estimation via Random-Walk Metropolis-Hastings or NUTS.
@@ -838,6 +957,19 @@ def estimate_dsge(
     Carlo with particle filtering (method="particle_smc"), and No-U-Turn
     Sampler Hamiltonian Monte Carlo (method="nuts") with exact analytic
     likelihood gradients or differentiable OccBin smooth relaxation.
+
+    The Metropolis proposal and the Laplace marginal likelihood are built from the
+    inverse Hessian at the posterior mode. When the search does not move from
+    ``initial_params`` (``mode_compute="none"``, or a start already at the mode) the
+    Hessian is taken there if one Newton step from it would gain less than one log point,
+    with a warning above 0.01: the Laplace value is low by about that gain. Farther from
+    the mode the proposal falls back to the prior variances, a warning says so, the result
+    records ``mode_hessian_kind="prior"`` and ``log_mdd("laplace")`` raises.
+
+    The chains use independent random streams spawned from ``seed``. ``chain_seeds``
+    gives the seed of each chain instead; ``chain_seeds=[seed + c for c in
+    range(n_chains)]`` is the rule of 7.1.1 and earlier, under which chain 1 of one
+    master seed was chain 0 of the next.
     """
     # 1. Validate data.
     missing = set(observed_vars) - set(data.columns)
@@ -845,6 +977,11 @@ def estimate_dsge(
         raise ValueError(f"data missing columns: {sorted(missing)}")
     if len(data) < 10:
         raise ValueError(f"data has only {len(data)} obs; need >= 10")
+    if chain_seeds is not None and method == "particle_smc":
+        raise ValueError(
+            "estimate_dsge: chain_seeds applies to the Markov chain methods; "
+            "method='particle_smc' has no chains, use seed"
+        )
     if method not in ("piecewise_kalman", "particle_smc") and constraint is None and data[list(observed_vars)].isna().any().any():
         raise ValueError("data contains NaN in observed_vars")
     y = data[list(observed_vars)].to_numpy()
@@ -894,7 +1031,9 @@ def estimate_dsge(
             penalty=_OPT_PENALTY, failure=failure,
         )
     elif method == "particle_smc":
-        from .particle_filter import particle_filter
+        from .particle_filter import (
+            CappedLikelihoodWarning, _measurement_error_covariance, particle_filter,
+        )
         from .smc import smc_estimate
 
         target_model = m_unconstrained or model_template
@@ -908,17 +1047,20 @@ def estimate_dsge(
         pf_resampling = kwargs.pop("resampling_method", "systematic")
         stoch_vol = kwargs.pop("stochastic_volatility", None)
         # Measurement-error standard deviations by observable, as in
-        # ``particle_filter``; None keeps its default (15% of each series'
-        # standard deviation).
-        pf_measurement_error = kwargs.pop("measurement_error", None)
+        # ``particle_filter``. Its default (15% of each series' standard
+        # deviation) and gaps are filled in here, so that the warning about it
+        # comes once and not at every particle.
+        pf_measurement_error = _measurement_error_covariance(
+            "estimate_dsge(method='particle_smc')", kwargs.pop("measurement_error", None),
+            list(observed_vars), y,
+        )
         n_particles_smc = int(kwargs.pop("n_particles_smc", min(n_draws, 200)))
         n_stages = int(kwargs.pop("n_stages", 15))
 
-        # ``smc_estimate`` turns every exception its likelihood raises into
-        # -inf, and this closure used to catch every exception itself and
-        # return -1e10: a model the filter could not read (every covariance of
-        # two or more shocks, before the particle_filter fix) scored the same
-        # at every particle, and the "posterior" was the prior. Only draw-level
+        # This closure used to catch every exception and return -1e10: a model
+        # the filter could not read (every covariance of two or more shocks,
+        # before the particle_filter fix) scored the same at every particle,
+        # and the "posterior" was the prior. Only draw-level
         # failures -- no unique stable solution, a steady state that cannot be
         # found, a singular or overflowing linear-algebra step -- now score
         # -inf silently. Anything else is evaluated once at initial_params
@@ -926,7 +1068,7 @@ def estimate_dsge(
         # warning when it happens at later draws.
         pf_stats: dict[str, Any] = {
             "calls": 0, "finite": 0, "other": 0,
-            "first_other": None, "last_failure": None,
+            "first_other": None, "last_failure": None, "capped": 0, "capped_at": {},
         }
 
         def _pf_log_lik_at(theta_vec_or_dict):
@@ -983,6 +1125,11 @@ def estimate_dsge(
                 stochastic_volatility=stoch_vol,
                 measurement_error=pf_measurement_error,
             )
+            capped = getattr(res, "capped_periods", ())
+            if capped:
+                pf_stats["capped"] += 1
+                for t in capped:
+                    pf_stats["capped_at"][t] = pf_stats["capped_at"].get(t, 0) + 1
             return float(res.log_likelihood)
 
         def pf_log_lik(theta_vec_or_dict, _raise_other: bool = False):
@@ -1009,25 +1156,31 @@ def estimate_dsge(
         # (a model the filter cannot read, an observable the model does not
         # have, a covariance of the wrong shape) raises here instead of
         # flattening the likelihood.
-        pf_log_lik(init_vec, _raise_other=True)
-
-        smc_res = smc_estimate(
-            pf_log_lik,
-            priors,
-            n_particles=n_particles_smc,
-            n_stages=n_stages,
-            seed=seed,
-            model_name=model_name or "dsge_particle_smc",
-            data_n_obs=len(data),
-            **kwargs,
-        )
-        if pf_stats["finite"] == 0:
+        try:
+            with warnings.catch_warnings():
+                # Counted in pf_stats and reported once below, not at every particle.
+                warnings.simplefilter("ignore", CappedLikelihoodWarning)
+                pf_log_lik(init_vec, _raise_other=True)
+                smc_res = smc_estimate(
+                    pf_log_lik,
+                    priors,
+                    n_particles=n_particles_smc,
+                    n_stages=n_stages,
+                    seed=seed,
+                    model_name=model_name or "dsge_particle_smc",
+                    data_n_obs=len(data),
+                    **kwargs,
+                )
+        except RuntimeError as smc_error:
+            if pf_stats["last_failure"] is None:
+                raise
+            # smc_estimate only saw -inf; the cause is what pf_log_lik caught.
+            last = pf_stats["last_failure"]
             raise RuntimeError(
-                f"estimate_dsge(method='particle_smc'): none of the "
-                f"{pf_stats['calls']} particle-filter likelihood evaluations "
-                "was finite, so the SMC 'posterior' is the prior. The last "
-                "failure is chained below."
-            ) from pf_stats["last_failure"]
+                f"estimate_dsge(method='particle_smc'): {smc_error} The last failure of the "
+                f"{pf_stats['calls']} particle-filter evaluations was "
+                f"{type(last).__name__}: {last}"
+            ) from last
         if pf_stats["other"]:
             exc = pf_stats["first_other"]
             warnings.warn(
@@ -1038,6 +1191,19 @@ def estimate_dsge(
                 f"algebra step) and were scored -inf. The first was "
                 f"{type(exc).__name__}: {exc}",
                 UserWarning,
+                stacklevel=2,
+            )
+        if pf_stats["capped"]:
+            worst_t = max(pf_stats["capped_at"], key=lambda t: pf_stats["capped_at"][t])
+            warnings.warn(
+                f"estimate_dsge(method='particle_smc'): in {pf_stats['capped']} of "
+                f"{pf_stats['calls']} particle-filter likelihood evaluations some observation, "
+                f"most often the one at position {worst_t}, was so far from every particle "
+                f"that its contribution was cut off at {-100.0 * len(observed_vars):g} log "
+                "points. The likelihood of those parameter draws is too high, and so may be "
+                "the evidence. Check the data for outliers, or use more particles "
+                "(n_particles_pf) or more measurement error.",
+                CappedLikelihoodWarning,
                 stacklevel=2,
             )
         return smc_res
@@ -1061,6 +1227,8 @@ def estimate_dsge(
     # 3. Mode refinement.
     mode_vec = init_vec.copy()
     converged_mle = False
+    # Why the search did not produce a better point than initial_params, if it did not.
+    no_mode_reason = ""
 
     f_init = float(neg_log_post_opt(init_vec))
     try:
@@ -1103,45 +1271,70 @@ def estimate_dsge(
             # whenever the objective is flat or non-finite around the
             # start. Reporting the caller's own initial_params back as
             # "the posterior mode" is the single most misleading thing
-            # this function can do, so it is called out explicitly.
-            warnings.warn(
-                "estimate_dsge: the mode search terminated at the starting "
-                f"point without moving ({message!r}); initial_params is "
-                "being reported as the mode but has NOT been shown to be "
-                "one. Supply a better initial_params, or treat `mode` and "
-                "`mode_hessian_inv` as descriptive only.",
-                UserWarning,
+            # this function can do, so it is called out explicitly below unless
+            # the point turns out to be a local maximum.
+            no_mode_reason = (
+                "the mode search terminated at the starting point without "
+                f"moving ({message!r})"
             )
         else:
-            warnings.warn(
-                "estimate_dsge: mode optimisation did not improve on "
-                f"initial_params ({message!r}); using the "
-                "bounds-corrected initial_params as the mode.",
-                UserWarning,
+            no_mode_reason = (
+                "mode optimisation did not improve on initial_params "
+                f"({message!r})"
             )
     except Exception as e:
+        no_mode_reason = f"mode optimisation raised {type(e).__name__}"
+
+    # 4. Hessian-based proposal cov, when the reported point is a mode or close to one.
+    use_hessian = False
+    hessian_kind = "prior"
+    newton_gain: float | None = None
+    inv_H: np.ndarray                     # scales the proposal
+    mode_inv_H: np.ndarray                # reported as mode_hessian_inv
+    grad_mode, coordinate_gains, steps = _coordinate_newton_gains(neg_log_post, mode_vec)
+
+    def not_a_mode(detail: str, consequence: str) -> None:
         warnings.warn(
-            f"estimate_dsge: mode optimisation raised {type(e).__name__}; "
-            f"using the bounds-corrected initial_params as the mode.",
+            f"estimate_dsge: {no_mode_reason}; the bounds-corrected "
+            "initial_params is being reported as the mode but is NOT one: "
+            f"{detail}. {consequence} Supply a better initial_params or another "
+            "mode_compute.",
             UserWarning,
+            stacklevel=3,
         )
 
-    # 4. Hessian-based proposal cov (only when mode converged).
-    use_hessian = False
-    inv_H: np.ndarray
-    if converged_mle:
+    no_hessian = ("No Hessian is used there: the proposal is built from the prior "
+                  "variances and log_mdd('laplace') is not available.")
+    try_hessian = converged_mle
+    if not converged_mle:
+        # The user may have supplied the mode (Dynare's mode_compute=0) or
+        # the search may have started on it. The curvature at a point within
+        # a log point of the mode is used like any other mode's; farther
+        # away a Hessian would describe a slope.
+        worst = int(np.argmax(coordinate_gains))
+        try_hessian = bool(coordinate_gains[worst] <= _NEAR_MODE_GAIN)
+        if not try_hessian:
+            not_a_mode(
+                f"a step along {names[worst]!r} alone would raise the log-posterior by "
+                f"about {coordinate_gains[worst]:.3g}"
+                if np.isfinite(coordinate_gains[worst]) else
+                f"the log-posterior is not concave and finite around it along "
+                f"{names[worst]!r}",
+                no_hessian,
+            )
+    if try_hessian:
         try:
             # numerical_hessian is inside the try: finite-differencing an
             # exploding posterior can raise OverflowError in plain-float
             # arithmetic on some platforms (not just LinAlgError later).
-            H = numerical_hessian(neg_log_post, mode_vec, h=1e-4)
+            H = numerical_hessian(neg_log_post, mode_vec, h=steps)
             if not np.all(np.isfinite(H)):
                 # Almost always a mode sitting on a prior bound, where the
                 # central-difference stencil steps outside the support.
                 at_bound = [
-                    nm for nm, v, (lo, hi) in
-                    zip(names, mode_vec, param_bounds(priors))
-                    if min(abs(v - lo), abs(hi - v)) <= 1e-4 * max(abs(v), 1.0)
+                    nm for nm, v, (lo, hi), h in
+                    zip(names, mode_vec, param_bounds(priors), steps)
+                    if min(abs(v - lo), abs(hi - v)) <= h * max(abs(v), 1.0)
                 ]
                 raise np.linalg.LinAlgError(
                     "numerical Hessian is not finite at the reported mode"
@@ -1161,19 +1354,40 @@ def estimate_dsge(
                     "posterior covariance.",
                     UserWarning,
                 )
-            # Floor the curvature at 1/max(prior variance) so that no
-            # direction of the proposal is ever more diffuse than the
-            # widest prior. Without it a repaired flat/negative direction
-            # inverts to a variance of order 1e10 and the chain never
-            # accepts anything.
-            prior_var_max = float(np.max(
-                [max(prior_stds(priors)[n] ** 2, 1e-12) for n in names]
-            ))
-            H_pd = _nearest_pd(H, floor_abs=1.0 / prior_var_max)
-            inv_H = np.linalg.inv(H_pd)
-            inv_H = 0.5 * (inv_H + inv_H.T)
-            np.linalg.cholesky(inv_H)
-            use_hessian = True
+            elif np.all(np.isfinite(grad_mode)):
+                # A coordinate step cannot see a ridge: with correlated parameters
+                # the full Newton step can gain far more than any of them.
+                newton_gain = float(0.5 * grad_mode @ np.linalg.solve(0.5 * (H + H.T), grad_mode))
+            far = newton_gain is not None and newton_gain > _NEAR_MODE_GAIN
+            if not converged_mle and newton_gain is not None and newton_gain > _STATIONARY_GAIN:
+                not_a_mode(
+                    "one Newton step from it would raise the log-posterior by about "
+                    f"{newton_gain:.3g}",
+                    no_hessian if far else
+                    "The Hessian there is positive definite and scales the proposal, but a "
+                    "Laplace marginal likelihood built on it is low by about as much.",
+                )
+            if converged_mle or not far:
+                # Floor the curvature at 1/max(prior variance) so that no
+                # direction of the proposal is ever more diffuse than the
+                # widest prior. Without it a repaired flat/negative direction
+                # inverts to a variance of order 1e10 and the chain never
+                # accepts anything.
+                prior_var_max = float(np.max(
+                    [max(prior_stds(priors)[n] ** 2, 1e-12) for n in names]
+                ))
+                H_pd = _nearest_pd(H, floor_abs=1.0 / prior_var_max)
+                inv_H = np.linalg.inv(H_pd)
+                inv_H = 0.5 * (inv_H + inv_H.T)
+                np.linalg.cholesky(inv_H)
+                mode_inv_H = inv_H
+                if not n_bad and eig_H.min() < max(1.0 / prior_var_max, 1e-10 * eig_H.max(), 1e-10):
+                    # The floors are a device for the proposal. The Laplace value
+                    # needs the Hessian itself, which is positive definite here.
+                    mode_inv_H = np.linalg.inv(0.5 * (H + H.T))
+                    mode_inv_H = 0.5 * (mode_inv_H + mode_inv_H.T)
+                use_hessian = True
+                hessian_kind = "repaired" if n_bad else "hessian"
         except (np.linalg.LinAlgError, RuntimeError, ValueError,
                 OverflowError, FloatingPointError) as e:
             warnings.warn(
@@ -1185,6 +1399,7 @@ def estimate_dsge(
     if not use_hessian:
         stds = np.array([prior_stds(priors)[n] for n in names])
         inv_H = np.diag(stds ** 2)
+        mode_inv_H = inv_H
 
     if method == "nuts":
         from puremacro.dsge.nuts import _numerical_gradient, nuts_sample
@@ -1231,10 +1446,18 @@ def estimate_dsge(
         stds = np.array([prior_stds(priors)[n] for n in names])
         init_M_inv = stds ** 2
         if use_hessian and "inv_H" in locals():
-            init_M_inv = np.clip(np.diag(inv_H), 1e-6, 1e6)
+            init_M_inv = np.diag(inv_H).copy()
 
-        return nuts_sample(
-            target_fn,
+        log_post_mode = _log_post_at(neg_log_post, mode_vec)
+        failure.reset_counts()
+
+        def counted_target(v):
+            value, gradient = target_fn(v)
+            failure.note(value, v, priors, names)
+            return value, gradient
+
+        nuts_res = nuts_sample(
+            counted_target,
             init_params=mode_vec,
             n_draws=n_draws,
             n_chains=n_chains,
@@ -1247,14 +1470,25 @@ def estimate_dsge(
             mass_matrix_diag=init_M_inv,
             param_names=names,
             seed=seed,
+            chain_seeds=chain_seeds,
             model_name=model_name,
             mode=mode_dict,
-            mode_hessian_inv=inv_H if use_hessian else None,
+            mode_hessian_inv=mode_inv_H if use_hessian else None,
+            mode_hessian_kind=hessian_kind,
+            mode_newton_gain=newton_gain,
+            log_post_mode=log_post_mode,
             data_n_obs=len(data),
             record_warmup=kwargs.get("record_warmup", False),
             bounds=bounds_list,
             priors=dict(priors),
         )
+        _warn_invalid_share(failure)
+        if is_dataclass(nuts_res):
+            nuts_res = replace(
+                nuts_res, n_evaluations=failure.evaluations,
+                invalid_evaluations=failure.invalid, outside_support=failure.outside,
+            )
+        return nuts_res
 
     # 5. Proposal scaling.
     n_params = len(names)
@@ -1266,11 +1500,14 @@ def estimate_dsge(
     log_post_arr = np.empty((n_chains, n_draws))
     accept_rates = []
 
-    def log_post_fn(vec):
-        return -neg_log_post(vec)
+    failure.reset_counts()
+    chain_target = failure.count(neg_log_post, priors, names)
 
-    for chain_idx in range(n_chains):
-        rng = np.random.default_rng(seed + chain_idx)
+    def log_post_fn(vec):
+        return -chain_target(vec)
+
+    for chain_idx, stream in enumerate(_chain_streams(seed, n_chains, chain_seeds)):
+        rng = np.random.default_rng(stream)
         try:
             perturb = rng.multivariate_normal(np.zeros(n_params), 0.0025 * inv_H)
         except np.linalg.LinAlgError:
@@ -1286,7 +1523,10 @@ def estimate_dsge(
 
         out = random_walk_metropolis(
             log_post_fn, start, proposal_cov, n_draws=n_draws,
-            seed=seed + chain_idx, accept_target=0.25, adapt_burnin=burn_in,
+            # The proposals continue the chain's own stream. With explicit
+            # chain_seeds they restart it, which is what 7.1.1 did.
+            seed=rng if chain_seeds is None else stream,
+            accept_target=0.25, adapt_burnin=burn_in,
         )
         chains_arr[chain_idx] = out["chain"]
         log_post_arr[chain_idx] = out["log_post"]
@@ -1300,13 +1540,9 @@ def estimate_dsge(
                 UserWarning,
             )
 
+    n_evaluations, n_invalid, n_outside = failure.evaluations, failure.invalid, failure.outside
+    _warn_invalid_share(failure)
     mode_dict = _vec_to_dict(mode_vec, names, fixed)
-
-    # The log posterior at the reported mode, for the Laplace marginal
-    # likelihood. Taken from the +inf target, not the penalised one the
-    # optimiser saw: a finite penalty is a device for the search, not a value.
-    raw_lp_mode = -float(neg_log_post(mode_vec))
-    lp_mode: float | None = raw_lp_mode if np.isfinite(raw_lp_mode) else None
 
     return DSGEPosteriorResult(
         draws=chains_arr,
@@ -1314,13 +1550,18 @@ def estimate_dsge(
         log_posterior_trace=log_post_arr,
         accept_rates=tuple(accept_rates),
         mode=mode_dict,
-        mode_hessian_inv=inv_H,
+        mode_hessian_inv=mode_inv_H,
         n_burn_in=burn_in,
         data_n_obs=len(data) - presample,
         seed=seed,
         model_name=model_name,
-        log_post_mode=lp_mode,
+        log_post_mode=_log_post_at(neg_log_post, mode_vec),
         priors=dict(priors),
+        mode_hessian_kind=hessian_kind,
+        mode_newton_gain=newton_gain,
+        n_evaluations=n_evaluations,
+        invalid_evaluations=n_invalid,
+        outside_support=n_outside,
     )
 
 
@@ -1355,7 +1596,15 @@ def _linear_model_estimate_with_method(
     check_identification: bool | str = False,
     **kwargs,
 ):
-    """Bayesian estimation supporting method='kalman', 'piecewise_kalman', 'particle_smc', and 'nuts' with constraints."""
+    """Bayesian estimation supporting method='kalman', 'piecewise_kalman', 'particle_smc', and 'nuts' with constraints.
+
+    ``initial_params`` ({name: value}) says where the mode search starts or, with
+    ``mode_compute="none"``, what the posterior mode is. Names left out start from their
+    declared initial value, or the prior mean; the ``mode`` of an earlier result can be
+    passed as it is; a name that is not estimated raises ``ValueError``. Up to 7.1.1 the
+    argument was ignored with ``method="kalman"`` and with ``method="nuts"`` without
+    constraints.
+    """
     # Checked here, before the method branch, so that every route rejects it
     # (the Kalman route used to be the only one): a fixed value for a name
     # the model does not have changes nothing the solver sees, and silently
@@ -1374,7 +1623,7 @@ def _linear_model_estimate_with_method(
     active_constraint = constraint or (constraints if isinstance(constraints, OccBinConstraint) else None)
 
     if method in ("piecewise_kalman", "particle_smc") or (method == "nuts" and active_constraint is not None):
-        from ._estimated_params import EstimatedParams
+        from ._estimated_params import EstimatedParams, starting_values
         from .priors import ensure_prior
 
         spec_source = self._estimated_params if priors is None else priors
@@ -1383,34 +1632,27 @@ def _linear_model_estimate_with_method(
 
         if isinstance(spec_source, EstimatedParams):
             prior_dict = spec_source.priors()
-            initial = (
-                dict(initial_params)
-                if initial_params is not None
-                else spec_source.initial_params()
-            )
+            initial = spec_source.initial_params()
         else:
             prior_dict = {k: ensure_prior(v) for k, v in dict(spec_source).items()}
-            initial = (
-                dict(initial_params)
-                if initial_params is not None
-                else {
-                    k: float(
+            initial = {
+                k: float(
+                    getattr(
+                        pr,
+                        "start",
                         getattr(
                             pr,
-                            "start",
-                            getattr(
-                                pr,
-                                "mean",
-                                (pr.lb + pr.ub) / 2.0
-                                if math.isfinite(getattr(pr, "lb", -math.inf))
-                                and math.isfinite(getattr(pr, "ub", math.inf))
-                                else 0.0,
-                            ),
-                        )
+                            "mean",
+                            (pr.lb + pr.ub) / 2.0
+                            if math.isfinite(getattr(pr, "lb", -math.inf))
+                            and math.isfinite(getattr(pr, "ub", math.inf))
+                            else 0.0,
+                        ),
                     )
-                    for k, pr in prior_dict.items()
-                }
-            )
+                )
+                for k, pr in prior_dict.items()
+            }
+        initial = starting_values(initial, initial_params, fixed_params)
 
         obs = list(varobs) if varobs is not None else (
             list(observed_vars) if observed_vars is not None else
@@ -1461,6 +1703,7 @@ def _linear_model_estimate_with_method(
         model_name=model_name,
         check_identification=check_identification,
         method=method,
+        initial_params=initial_params,
         constraint=constraint,
         tau=tau,
         **kwargs,
@@ -1505,7 +1748,9 @@ def estimate(
     tau : float, default 0.01
         Temperature parameter for differentiable OccBin relaxation.
     initial_params : dict, optional
-        Starting values for parameters.
+        Where the mode search starts or, with ``mode_compute="none"``, the posterior mode
+        itself. Parameters left out start from their declared initial value, or the prior
+        mean. The ``mode`` of an earlier result can be passed as it is.
     fixed_params : dict, optional
         Parameters held fixed during estimation.
     n_draws : int, default 1000

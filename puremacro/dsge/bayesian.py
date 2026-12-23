@@ -23,26 +23,21 @@ import pandas as pd
 from scipy import stats
 from scipy.optimize import minimize
 
+from puremacro.dsge._smc_common import INFEASIBLE_DRAW_ERRORS as _INFEASIBLE_DRAW_ERRORS
+from puremacro.dsge._smc_common import raise_if_defect
 from puremacro.dsge.priors import ensure_prior, Prior, _sample_prior, _validate_priors
 from puremacro.dsge._results import BayesianIRFResult, PriorPredictiveResult
 from puremacro.mcmc import gelman_rubin, geweke_z
+from puremacro.numerics import _curvature_steps, numerical_hessian
 
 
 # Value neg_log_posterior returns for an infeasible draw. Any Hessian
 # stencil point that hits it makes the resulting curvature meaningless.
 _NEG_LOG_POST_PENALTY = 1e20
 
-# Exceptions a log-likelihood is *allowed* to raise to mean "this draw is
-# infeasible". Anything else is a bug in the caller's function and must
-# not be swallowed into a silently degenerate result.
-_INFEASIBLE_DRAW_ERRORS = (
-    np.linalg.LinAlgError,
-    ValueError,
-    FloatingPointError,
-    ZeroDivisionError,
-    OverflowError,
-    ArithmeticError,
-)
+# _INFEASIBLE_DRAW_ERRORS are the exceptions a log-likelihood is *allowed* to
+# raise to mean "this draw is infeasible". Anything else is a bug in the
+# caller's function and must not be swallowed into a silently degenerate result.
 
 # Consecutive infeasible likelihood evaluations tolerated before giving up.
 _MAX_CONSECUTIVE_FAILURES = 500
@@ -75,7 +70,9 @@ class BayesianEstimationResult:
         Table of posterior summary statistics with columns:
         ['mean', 'std', '16%', '50%', '84%', '5%', '95%'].
     diagnostics : dict[str, float]
-        MCMC convergence diagnostics including split-Rhat and Geweke z-scores.
+        MCMC convergence diagnostics including split-Rhat and Geweke z-scores, and
+        ``infeasible_share``, the share of the chains' proposals inside the prior support
+        that had no likelihood.
     priors : dict[str, Any] | None, optional
         Dictionary of prior specifications used for estimation.
     """
@@ -322,35 +319,6 @@ class BayesianEstimationResult:
         return fig
 
 
-def _compute_numerical_hessian(
-    f: Callable[[np.ndarray], float],
-    x0: np.ndarray,
-    h_scale: float = 1e-4,
-) -> np.ndarray:
-    """Central-difference numerical Hessian scaled by parameter magnitude."""
-    x0 = np.asarray(x0, dtype=float).ravel()
-    n = len(x0)
-    H = np.zeros((n, n), dtype=float)
-    steps = np.zeros(n, dtype=float)
-    for i in range(n):
-        steps[i] = h_scale * max(abs(x0[i]), 1.0)
-
-    for i in range(n):
-        ei = np.zeros(n, dtype=float)
-        ei[i] = steps[i]
-        for j in range(i, n):
-            ej = np.zeros(n, dtype=float)
-            ej[j] = steps[j]
-            f_pp = f(x0 + ei + ej)
-            f_pm = f(x0 + ei - ej)
-            f_mp = f(x0 - ei + ej)
-            f_mm = f(x0 - ei - ej)
-            hij = (f_pp - f_pm - f_mp + f_mm) / (4.0 * steps[i] * steps[j])
-            H[i, j] = hij
-            H[j, i] = hij
-    return H
-
-
 def estimate_dsge_bayesian(
     log_likelihood_fn: Callable[[Any], float],
     priors: dict[str, Any],
@@ -439,6 +407,8 @@ def estimate_dsge_bayesian(
     # "this draw is infeasible"; everything else propagates.
     call_style: list[str | None] = [None]
     consecutive_failures = [0]
+    # Evaluations inside the prior support, and those without a likelihood.
+    n_inside, n_infeasible = [0], [0]
 
     def _call_log_likelihood(theta: np.ndarray):
         if call_style[0] is None:
@@ -472,9 +442,12 @@ def estimate_dsge_bayesian(
         for i, p in enumerate(prior_objs.values()):
             if not (p.lb <= theta[i] <= p.ub):
                 return -math.inf
+        n_inside[0] += 1
+        n_infeasible[0] += 1                   # taken back below if it has a likelihood
         try:
             val = _call_log_likelihood(theta)
         except _INFEASIBLE_DRAW_ERRORS as exc:
+            raise_if_defect(exc)
             consecutive_failures[0] += 1
             if consecutive_failures[0] >= _MAX_CONSECUTIVE_FAILURES:
                 raise RuntimeError(
@@ -487,6 +460,7 @@ def estimate_dsge_bayesian(
             return -math.inf
         if isinstance(val, (int, float, np.floating)) and np.isfinite(val):
             consecutive_failures[0] = 0
+            n_infeasible[0] -= 1
             return float(val)
         consecutive_failures[0] += 1
         if consecutive_failures[0] >= _MAX_CONSECUTIVE_FAILURES:
@@ -592,9 +566,12 @@ def estimate_dsge_bayesian(
             penalty_hits[0] += 1
         return val
 
-    H_neg = _compute_numerical_hessian(
-        _neg_log_posterior_probed, mode, h_scale=1e-4
-    )
+    # The step is shortened where 1e-4 is long against the posterior (data in
+    # decimals) and lengthened where the change over it is lost in rounding.
+    steps, _, _ = _curvature_steps(
+        neg_log_posterior, mode, 1e-4 * np.maximum(np.abs(mode), 1.0),
+        infeasible=_NEG_LOG_POST_PENALTY)
+    H_neg = numerical_hessian(_neg_log_posterior_probed, mode, h=steps)
     H_neg_sym = (H_neg + H_neg.T) / 2.0
 
     prior_vars = np.array([p.std ** 2 for p in prior_objs.values()], dtype=float)
@@ -627,7 +604,11 @@ def estimate_dsge_bayesian(
         mode_se = np.full(d, np.nan)
     else:
         try:
-            eigvals, eigvecs = np.linalg.eigh(H_neg_sym)
+            # In units of the prior standard deviations, so that what counts as
+            # flat does not depend on the units of the parameters.
+            prior_sd = np.sqrt(prior_vars)
+            eigvals, eigvecs = np.linalg.eigh(H_neg_sym * np.outer(prior_sd, prior_sd))
+            eigvecs = prior_sd[:, None] * eigvecs
             if np.all(eigvals > 1e-6):
                 inv_H = eigvecs @ np.diag(1.0 / eigvals) @ eigvecs.T
                 sigma_hat = (inv_H + inv_H.T) / 2.0
@@ -635,7 +616,8 @@ def estimate_dsge_bayesian(
                 warnings.warn(
                     "estimate_dsge_bayesian: the numerical Hessian at the "
                     f"reported mode has {int(np.sum(eigvals <= 1e-6))} of "
-                    f"{d} eigenvalues <= 1e-6 (min {eigvals.min():.3e}); "
+                    f"{d} eigenvalues <= 1e-6 (min {eigvals.min():.3e}) with "
+                    "the parameters in prior standard deviations; "
                     "that point is not a well-identified local maximum. "
                     "Eigenvalues are floored at 1e-4 to build a usable "
                     "proposal, so mode_se understates the true uncertainty "
@@ -657,7 +639,7 @@ def estimate_dsge_bayesian(
             min_eig = np.min(np.linalg.eigvalsh(sigma_hat))
             ridge = max(1e-6, -min_eig + 1e-4)
             sigma_hat = sigma_hat + ridge * np.eye(d)
-        mode_se = np.sqrt(np.maximum(np.diag(sigma_hat), 1e-12))
+        mode_se = np.sqrt(np.diag(sigma_hat))
 
     sigma_hat = (sigma_hat + sigma_hat.T) / 2.0
     try:
@@ -674,6 +656,7 @@ def estimate_dsge_bayesian(
     c_0 = 2.38 / math.sqrt(d)
     chains = np.empty((n_chains, n_draws, d), dtype=float)
     chain_accept_rates = []
+    n_inside[0] = n_infeasible[0] = 0
 
     eff_tune_interval = min(tune_interval, max(10, n_burn // 4)) if n_burn > 0 else 1
 
@@ -733,6 +716,17 @@ def estimate_dsge_bayesian(
 
         chain_accept_rates.append(chain_accepts / max(n_draws, 1))
 
+    infeasible_share = n_infeasible[0] / max(n_inside[0], 1)
+    if infeasible_share >= 0.05:
+        warnings.warn(
+            f"estimate_dsge_bayesian: {n_infeasible[0]} of {n_inside[0]} proposals inside "
+            f"the prior support ({infeasible_share:.0%}) had no likelihood and were rejected. "
+            "The posterior is the one under a prior truncated to the region where the model "
+            "can be solved. If that is not intended, move the prior or its bounds into that "
+            "region.",
+            UserWarning,
+            stacklevel=2,
+        )
     acceptance_rate = float(np.mean(chain_accept_rates))
     if not (0.05 <= acceptance_rate <= 0.60):
         warnings.warn(
@@ -782,6 +776,7 @@ def estimate_dsge_bayesian(
     # =========================================================================
     diagnostics: dict[str, float] = {
         "acceptance_rate": acceptance_rate,
+        "infeasible_share": infeasible_share,
     }
 
     half = n_draws // 2

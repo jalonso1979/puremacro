@@ -16,7 +16,8 @@ Core Capabilities:
      $c_{n+1} = c_n \\cdot (0.95 + 0.10 \\frac{\\exp(16(\\hat{\\alpha}_n - 0.25))}{1 + \\exp(16(\\hat{\\alpha}_n - 0.25))})$.
    - Exact Marginal Data Density (MDD):
      $\\ln \\hat{p}(Y) = \\sum_{n=1}^{N_\\phi} \\ln \\left( \\sum_{i=1}^{N_{part}} W_{i, n-1} \\tilde{w}_{i, n} \\right)$
-     with numerical standard error computation.
+     under the prior truncated to its bounds and renormalised, with a standard error
+     estimated from the genealogy of the particles (:mod:`puremacro.dsge._smc_common`).
 2. Bootstrap Particle Filter (`bootstrap_particle_filter`):
    - Likelihood evaluation for nonlinear order-2 and order-3 pruned state spaces.
    - Low-weight rejuvenation and robust log-sum-exp stabilization under extreme outliers.
@@ -54,6 +55,15 @@ import scipy.linalg
 import scipy.optimize
 import scipy.stats
 
+from puremacro.dsge._smc_common import (
+    INFEASIBLE_DRAW_ERRORS,
+    raise_if_defect,
+    ancestor_weights,
+    check_prior_draws,
+    effective_ancestors,
+    evidence_variance,
+    warn_few_ancestors,
+)
 from puremacro.dsge.priors import (
     BetaPrior,
     GammaPrior,
@@ -308,9 +318,13 @@ class SMCResult:
     stage_tempering : ndarray of shape (n_stages,)
         Tempering schedule phi_n from stage 0 to stage N_phi.
     mdd : float
-        Exact Marginal Data Density (MDD) ln p(Y) computed from stage normalizing constants.
+        Marginal Data Density (MDD) ln p(Y) computed from stage normalizing constants. The
+        particles start from the priors truncated to their bounds and renormalised, so it
+        corresponds to ``DSGEPosteriorResult.log_mdd(normalize_prior=True)``.
     mdd_se : float
-        Numerical standard error of the MDD estimate.
+        Standard error of the MDD estimate: its standard deviation across seeds, estimated
+        from how the final particles descend from the initial ones. It cannot exceed one,
+        and is a lower bound when ``effective_ancestors`` is small (below about 5).
     acceptance_rates : ndarray of shape (n_stages,)
         Stage-by-stage particle mutation acceptance rates.
     ess_history : ndarray of shape (n_stages,)
@@ -333,6 +347,16 @@ class SMCResult:
         Random seed used for reproducibility.
     model_name : str
         Name or descriptor of the estimated model.
+    mdd_se_iid : float
+        The standard error reported as ``mdd_se`` up to 7.1.1, from a formula that treats
+        the particles of every stage as independent draws. It leaves out the dependence
+        created by resampling and slow mutation and is typically several times too small.
+    effective_ancestors : float
+        How many equally weighted initial particles the final cloud amounts to. Unlike the
+        ESS of the weights, it falls when resampled copies are not moved apart.
+    n_evaluations, invalid_evaluations : int
+        Likelihood evaluations made, and how many of them gave no likelihood (a non-finite
+        value, or an exception that marks an infeasible draw).
     """
 
     particles: np.ndarray
@@ -351,6 +375,10 @@ class SMCResult:
     data_n_obs: int = 0
     seed: int | None = None
     model_name: str = "unknown"
+    mdd_se_iid: float = float("nan")
+    effective_ancestors: float = float("nan")
+    n_evaluations: int = 0
+    invalid_evaluations: int = 0
 
     def __post_init__(self) -> None:
         if self.log_marginal_likelihood == 0.0 and self.mdd != 0.0:
@@ -565,7 +593,11 @@ def smc_estimate(
     Parameters
     ----------
     log_lik : callable
-        Log-likelihood function accepting parameter dict or array.
+        Log-likelihood function accepting parameter dict or array. A draw without a
+        likelihood is one for which it returns a non-finite value or raises ``ValueError``,
+        ``ArithmeticError``, ``LinAlgError`` or ``RuntimeError`` (``BlanchardKahnError``,
+        ``KleinResidualError``, a root finder that did not converge): it is scored ``-inf``
+        and counted. Any other exception propagates.
     priors : dict
         Priors dictionary {param_name: Prior | dict}.
     n_particles : int, default 500
@@ -596,6 +628,20 @@ def smc_estimate(
     -------
     SMCResult
         Results object containing particles, weights, MDD estimate, and diagnostics.
+
+    Raises
+    ------
+    RuntimeError
+        If no draw from the prior has a finite likelihood.
+
+    Warns
+    -----
+    UserWarning
+        When 5% or more of the prior draws have no likelihood, and when the final particles
+        descend from fewer than about five of the initial draws, in which case the evidence
+        and the posterior moments are not precise. More particles, more mutation steps
+        (``n_steps``) or a finer schedule (a larger ``n_stages``, or
+        ``adaptive_tempering=False``, which takes smaller steps near the prior) help.
     """
     if n_particles <= 1:
         raise ValueError(f"n_particles must be > 1, got {n_particles}")
@@ -611,18 +657,52 @@ def smc_estimate(
     particles, param_names = _draw_prior_particles(parsed_priors, n_particles, rng)
     n_params = len(param_names)
 
-    # Check if log_lik accepts array or dict
-    def eval_ll(theta_vec: np.ndarray) -> float:
+    # Whether log_lik takes a dict or an array is settled by the first call that
+    # succeeds. An exception that does not mark an infeasible draw propagates: scoring a
+    # defect of log_lik as -inf would return the prior as the posterior.
+    call_style: list[str | None] = [None]
+    counts = {"evaluations": 0, "invalid": 0}
+    last_failure: list[Exception | None] = [None]
+
+    def call_log_lik(theta_vec: np.ndarray) -> float:
+        if call_style[0] == "array":
+            return float(log_lik(theta_vec))
+        par_dict = {name: float(theta_vec[j]) for j, name in enumerate(param_names)}
+        if call_style[0] == "dict":
+            return float(log_lik(par_dict))
         try:
-            par_dict = {name: float(theta_vec[j]) for j, name in enumerate(param_names)}
+            out = float(log_lik(par_dict))
+        except Exception as exc_dict:
             try:
-                res = log_lik(par_dict)
-            except (TypeError, ValueError, Exception):
-                res = log_lik(theta_vec)
-            val = float(res)
-            return val if np.isfinite(val) else -np.inf
-        except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-            return -np.inf
+                out = float(log_lik(theta_vec))
+            except Exception as exc_array:
+                for exc in (exc_dict, exc_array):
+                    if isinstance(exc, INFEASIBLE_DRAW_ERRORS):
+                        raise exc                # an infeasible draw settles nothing
+                if type(exc_dict) is type(exc_array):
+                    raise exc_dict
+                raise TypeError(
+                    "smc_estimate: log_lik accepts neither a {name: value} dict nor a 1-D "
+                    f"parameter array. Dict call raised {type(exc_dict).__name__}: "
+                    f"{exc_dict}; array call raised {type(exc_array).__name__}: {exc_array}."
+                ) from exc_dict
+            call_style[0] = "array"
+            return out
+        call_style[0] = "dict"
+        return out
+
+    def eval_ll(theta_vec: np.ndarray) -> float:
+        counts["evaluations"] += 1
+        try:
+            val = call_log_lik(theta_vec)
+        except INFEASIBLE_DRAW_ERRORS as exc:
+            raise_if_defect(exc)
+            last_failure[0] = exc
+            val = -np.inf
+        if np.isfinite(val):
+            return val
+        counts["invalid"] += 1
+        return -np.inf
 
     def eval_lp(theta_vec: np.ndarray) -> float:
         par_dict = {name: float(theta_vec[j]) for j, name in enumerate(param_names)}
@@ -635,9 +715,12 @@ def smc_estimate(
     for i in range(n_particles):
         lp_particles[i] = eval_lp(particles[i])
         ll_particles[i] = eval_ll(particles[i]) if np.isfinite(lp_particles[i]) else -np.inf
+    check_prior_draws(
+        "smc_estimate", int(np.sum(~np.isfinite(ll_particles))), n_particles, last_failure[0])
 
     # Weights initialization at stage 0 (phi_0 = 0)
     weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
+    ancestors = np.arange(n_particles)
 
     # Build schedule or prepare adaptive schedule
     if not adaptive_tempering:
@@ -678,27 +761,20 @@ def smc_estimate(
             delta_phi = phi_next - phi_curr
 
         # a. Correction (Reweighting)
+        # A particle of positive weight always has a finite likelihood here: the prior
+        # draws were checked, and a move to a point without one is never accepted.
         v = delta_phi * ll_particles
-        v_max = float(np.max(v))
-        if not np.isfinite(v_max) or v_max < -1e20:
-            v_max = 0.0
-        w_tilde = np.exp(np.clip(v - v_max, -700.0, 50.0))
+        v_max = float(np.max(v[weights > 0.0]))
+        w_tilde = np.where(weights > 0.0, np.exp(np.minimum(v - v_max, 0.0)), 0.0)
         weighted_increments = weights * w_tilde
-        sum_incr = float(np.sum(weighted_increments))
-
-        if sum_incr <= 0.0 or not np.isfinite(sum_incr):
-            log_z_n = v_max - 50.0
-            tilde_W = np.full(n_particles, 1.0 / n_particles)
-            v_n = 0.0
-        else:
-            log_z_n = v_max + float(np.log(sum_incr))
-            tilde_W = weighted_increments / sum_incr
-            # Variance for numerical standard error
-            mean_w = sum_incr
-            var_w = float(np.sum(weights * ((w_tilde - mean_w) ** 2)))
-            v_n = var_w / (n_particles * (mean_w ** 2 + 1e-30))
+        mean_w = float(np.sum(weighted_increments))
+        log_z_n = v_max + math.log(mean_w)
+        tilde_W = weighted_increments / mean_w
+        # Relative variance if the particles were independent (mdd_se_iid)
+        v_n = float(np.sum(weights * (w_tilde - mean_w) ** 2)) / (n_particles * mean_w ** 2)
 
         log_z_history.append((log_z_n, v_n))
+        descended = ancestor_weights(tilde_W, ancestors)
 
         # b. Empirical Moments for Proposal Covariance (Herbst & Schorfheide 2014)
         bar_theta = np.sum(tilde_W[:, None] * particles, axis=0)
@@ -723,6 +799,7 @@ def smc_estimate(
             particles = particles[indices].copy()
             ll_particles = ll_particles[indices].copy()
             lp_particles = lp_particles[indices].copy()
+            ancestors = ancestors[indices]
             weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
             resampled_flag = True
         else:
@@ -783,8 +860,14 @@ def smc_estimate(
 
     # 3. Compute Exact Marginal Data Density (MDD) and SE
     mdd_val = float(sum(item[0] for item in log_z_history))
-    mdd_var = float(sum(item[1] for item in log_z_history))
-    mdd_se_val = float(math.sqrt(max(mdd_var, 0.0)))
+    mdd_se_iid = math.sqrt(float(sum(item[1] for item in log_z_history)))
+    mdd_se_val = math.sqrt(evidence_variance(descended))
+    n_ancestors = effective_ancestors(descended)
+    warn_few_ancestors(
+        "smc_estimate", n_ancestors, n_particles,
+        "Use more particles, more mutation steps (n_steps), or a finer schedule (a larger "
+        "n_stages, or adaptive_tempering=False).",
+    )
 
     # 4. Compute Weighted Posterior Summary
     w_final = weights / np.sum(weights)
@@ -844,6 +927,10 @@ def smc_estimate(
         data_n_obs=data_n_obs,
         seed=seed,
         model_name=model_name,
+        mdd_se_iid=mdd_se_iid,
+        effective_ancestors=n_ancestors,
+        n_evaluations=counts["evaluations"],
+        invalid_evaluations=counts["invalid"],
     )
 
 
@@ -877,7 +964,11 @@ class SMCSampler:
     log_lik : callable, optional
         Direct likelihood callable if bypassing model Kalman recursion.
     ridge : float, default 1e-4
-        Measurement / Kalman ridge regularization.
+        Variance added to the measurement-error covariance of every observable. It is part
+        of the likelihood: the default is a measurement error with a standard deviation of
+        0.01 in the units of the data. At least 1e-5 is used, and 1e-3 with fewer shocks
+        than observables. A warning is issued in the second case, and when the ridge exceeds
+        1% of the sample variance of an observable.
     measurement_error : Mapping[str, float] or ndarray, optional
         Measurement error standard deviations.
     """
@@ -934,8 +1025,7 @@ class SMCSampler:
         """Configure DSGE Kalman filter likelihood and priors."""
         from puremacro.dsge.dynare import _resolve_dynare_model
         from puremacro.dsge.observation import make_state_space_from_varobs
-        from puremacro.state_space import kalman_filter
-        from puremacro.dsge.estimate import _stationary_init
+        from puremacro.dsge.estimate import _filter_or_refuse, _stationary_init
 
         m = self.m
         data = self.data
@@ -986,6 +1076,23 @@ class SMCSampler:
         n_shocks = len(getattr(m, "shocks", ()))
         n_obs = len(varobs)
         eff_ridge = max(self.ridge, 1e-3 if n_shocks < n_obs else 1e-5)
+        smallest = float(np.min(np.nanvar(y_arr, axis=0))) if len(y_arr) > 1 else np.inf
+        raised = n_shocks < n_obs and eff_ridge > self.ridge
+        if raised or eff_ridge > 0.01 * smallest:
+            reason = (
+                f"the model has {n_shocks} shocks for {n_obs} observables, so it has no "
+                "likelihood without measurement error" if raised else
+                f"the sample variance of an observable is only {smallest:.3g}"
+            )
+            warnings.warn(
+                f"SMCSampler: {reason}, and the ridge adds a measurement-error variance of "
+                f"{eff_ridge:g} (standard deviation {math.sqrt(eff_ridge):.3g}, in the units "
+                "of the data) to every observable, on top of measurement_error. It is part "
+                "of the likelihood. Rescale the data, set ridge= and measurement_error=, or "
+                "drop observables.",
+                UserWarning,
+                stacklevel=3,
+            )
 
         # For a build_dynare / load_mod model the particles are mapped to a
         # state space exactly as LinearModel.estimate maps its draws
@@ -1053,10 +1160,13 @@ class SMCSampler:
                 a0, P0 = _stationary_init(ssm)
                 if P0 is None:
                     P0 = 1e6 * np.eye(ssm.m)
-                kf = kalman_filter(y_arr, ssm, a0=a0, P0=P0)
+                kf = _filter_or_refuse(y_arr, ssm, a0, P0, "SMCSampler")
                 ll = float(kf["loglik"])
                 return ll if np.isfinite(ll) else -np.inf
-            except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
+            except INFEASIBLE_DRAW_ERRORS as exc:
+                raise_if_defect(exc)
+                # No unique stable solution, no steady state or a singular filter step at
+                # this draw. Anything else is a defect and propagates.
                 return -np.inf
 
         self._log_lik = dsge_log_lik
@@ -1109,7 +1219,9 @@ def bootstrap_particle_filter(
     seed : int, optional
         Random seed for reproducibility.
     measurement_error : Mapping[str, float] or ndarray, optional
-        Measurement error standard deviations.
+        Measurement error standard deviations. ``None`` and names missing from a mapping
+        are filled in, with a warning, as in
+        :func:`puremacro.dsge.particle_filter.particle_filter`.
     observation_fn : callable, optional
         Custom observation function y_t = h(x_t). If None, linear selection.
     ridge : float, default 1e-4
@@ -1156,9 +1268,13 @@ def bootstrap_particle_filter(
     for nm in obs_names:
         if nm in all_vars:
             obs_indices_list.append(all_vars.index(nm))
+        elif observation_fn is not None:
+            obs_indices_list.append(0)       # not used: observation_fn maps the states
         else:
-            # Fallback index if names not found
-            obs_indices_list.append(min(len(obs_indices_list), n_vars - 1))
+            raise ValueError(
+                f"bootstrap_particle_filter: observable {nm!r} is not a variable of the "
+                f"model: {list(all_vars)}"
+            )
     obs_indices = np.array(obs_indices_list, dtype=int)
 
     # Steady state
@@ -1220,21 +1336,14 @@ def bootstrap_particle_filter(
         L_Q = np.eye(n_e)
 
     # 3. Measurement error covariance R
-    if measurement_error is not None:
-        if isinstance(measurement_error, (dict, Mapping)):
-            me_diag = [float(measurement_error.get(nm, 0.1)) ** 2 for nm in obs_names]
-            R = np.diag(me_diag)
-        else:
-            R = np.asarray(measurement_error, dtype=float)
-            if R.ndim == 1:
-                R = np.diag(R ** 2)
-    else:
-        # Default empirical observation noise
-        std_data = np.std(y_mat, axis=0) if T > 1 else np.ones(k)
-        std_data = np.where(std_data > 0, std_data * 0.15, 0.1)
-        R = np.diag(std_data ** 2)
+    from puremacro.dsge.particle_filter import (
+        _measurement_error_covariance,
+        _warn_capped_periods,
+    )
 
-    R += ridge * np.eye(k)
+    R = _measurement_error_covariance(
+        "bootstrap_particle_filter", measurement_error, obs_names, y_mat)
+    R = R + ridge * np.eye(k)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
 
@@ -1250,6 +1359,7 @@ def bootstrap_particle_filter(
     const_log_density = -0.5 * (k * math.log(2.0 * math.pi) + log_det_R)
 
     # 5. Filter recursion over t = 0, ..., T-1
+    capped: list[int] = []
     for t in range(T):
         y_obs = y_mat[t]
 
@@ -1345,6 +1455,7 @@ def bootstrap_particle_filter(
         if not np.isfinite(max_lw) or max_lw < -600.0:
             # Low-weight rejuvenation under severe outlier observation
             log_lik_incr = max(max_lw, -100.0)
+            capped.append(t)
             weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
         else:
             w_exp = np.exp(np.clip(log_w_weighted - max_lw, -700.0, 50.0))
@@ -1374,6 +1485,7 @@ def bootstrap_particle_filter(
             x2 = x2_next.copy()
             x3 = x3_next.copy()
 
+    _warn_capped_periods("bootstrap_particle_filter", capped, -100.0)
     return float(total_loglik), filtered_trajectory
 
 

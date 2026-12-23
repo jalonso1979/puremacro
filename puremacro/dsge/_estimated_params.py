@@ -51,8 +51,9 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -228,12 +229,48 @@ class EstimatedParams:
         return np.array([lookup.get(n, 1.0) for n in names], dtype=float)
 
 
+def starting_values(
+    declared: Mapping[str, float],
+    initial_params: Mapping[str, float] | None,
+    fixed_params: Mapping[str, float] | None,
+) -> dict[str, float]:
+    """The declared starts with the caller's ``initial_params`` on top.
+
+    A name that is neither estimated nor held fixed is an error: it could not change where
+    the estimation starts. Fixed names are accepted, and their value is not used, because
+    the ``mode`` of a result carries them.
+    """
+    start = {name: float(value) for name, value in declared.items()}
+    if initial_params is None:
+        return start
+    unknown = sorted(str(name) for name in initial_params
+                     if name not in start and name not in (fixed_params or {}))
+    if unknown:
+        raise ValueError(
+            f"estimate(): initial_params names {unknown}, which are not estimated here, so "
+            f"they could not change where the estimation starts. Estimated parameters: "
+            f"{sorted(start)}. To hold a model parameter at a value, use fixed_params."
+        )
+    start.update({name: float(value) for name, value in initial_params.items() if name in start})
+    return start
+
+
 def _build_prior(shape: str, p: list, statement: str) -> Prior:
     """Map a ``PRIOR_SHAPE`` plus ``P1..P4`` onto a :class:`Prior`.
 
     ``P1``/``P2`` are the mean and standard deviation of the actual variable in
-    every family (Dynare's ``*_specification`` helpers); ``P3``/``P4`` shift and
-    bound its support.
+    every family (Dynare's ``*_specification`` helpers). ``P3``/``P4`` mean what
+    Dynare 7.2 makes of them (``set_prior.m``, ``priordens.m``, ``prior_bounds.m``):
+
+    * beta: the support is ``[P3, P4]``;
+    * gamma, inverse gamma (both types) and Weibull: ``P3`` shifts the density, whose
+      support becomes ``(P3, inf)``, and ``P4`` is not used. For ``inv_gamma2_pdf`` with a
+      non-zero ``P3`` Dynare 7.2 computes a scale that puts the mean at ``P1 + P3``; here
+      ``P1`` is the mean, as declared;
+    * normal: ``P3``/``P4`` bound the parameter and leave the density as it is;
+    * uniform: ``P3``/``P4`` are the bounds, an alternative to ``P1``/``P2``.
+
+    An unused ``P4`` is ignored with a warning; ``LB``/``UB`` truncate any family.
     """
     p1, p2, p3, p4 = (p + [None, None, None, None])[:4]
     if shape in _UNSUPPORTED_SHAPES:
@@ -241,22 +278,31 @@ def _build_prior(shape: str, p: list, statement: str) -> Prior:
             f"prior shape {shape!r} is not implemented (statement: {statement!r}); "
             f"supported: {sorted(_SHAPES - _UNSUPPORTED_SHAPES)}"
         )
+    if p4 is not None and math.isfinite(p4) and shape in (
+        "gamma_pdf", "inv_gamma_pdf", "inv_gamma1_pdf", "inv_gamma2_pdf", "weibull_pdf",
+    ):
+        warnings.warn(
+            f"estimated_params: the fourth prior parameter ({p4:g}) of {statement.strip()!r} "
+            f"is ignored: {shape} has none, in Dynare or here. To bound the parameter from "
+            "above, give LB and UB before the prior shape (NAME, INITVAL, LB, UB, SHAPE, ...).",
+            UserWarning,
+            stacklevel=4,
+        )
     if shape == "beta_pdf":
         shift = 0.0 if p3 is None else p3
         upper = 1.0 if p4 is None else p4
         return BetaPrior(mean=p1, std=p2, shift=shift, scale=upper - shift)
     if shape == "gamma_pdf":
-        kw = {} if p4 is None else {"ub": p4}
-        return GammaPrior(mean=p1, std=p2, shift=0.0 if p3 is None else p3, **kw)
+        return GammaPrior(mean=p1, std=p2, shift=0.0 if p3 is None else p3)
     if shape == "normal_pdf":
         lo = -math.inf if p3 is None else p3
         hi = math.inf if p4 is None else p4
         return NormalPrior(mean=p1, std=p2, lb=lo, ub=hi)
     if shape in ("inv_gamma_pdf", "inv_gamma1_pdf", "inv_gamma2_pdf"):
         kind = "type2" if shape == "inv_gamma2_pdf" else "type1"
-        lo = 1e-4 if p3 is None else p3
-        hi = math.inf if p4 is None else p4
-        return InvGammaPrior(mean=p1, std=p2, lb=lo, ub=hi, kind=kind)
+        # An explicit P3 is the bound also when it is 0; without one the class keeps
+        # the parameter off zero.
+        return InvGammaPrior(mean=p1, std=p2, kind=kind, shift=0.0 if p3 is None else p3, lb=p3)
     if shape == "uniform_pdf":
         if p3 is not None and p4 is not None:
             return UniformPrior(lb=p3, ub=p4)

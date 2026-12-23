@@ -541,7 +541,7 @@ print(res_bridge.transition_paths[["Y", "C", "pi", "r"]].head())
 # **Read the output.** The execution output confirms the three structural milestones:
 # 1. **Analytic Gradient Accuracy:** The maximum absolute error between the single-pass analytic score vector $\nabla_\theta \ln L$ and high-precision central differences is $3.42 \times 10^{-11}$, confirming machine-level agreement without finite-difference truncation bias.
 # 2. **Sylvester Equation Residual:** The complex Schur solver achieves a Frobenius norm residual of $\|\hat{A} \frac{\partial G}{\partial \theta_j} + B \frac{\partial G}{\partial \theta_j} C - D_j\|_F = 8.19 \times 10^{-15}$, satisfying algebraic consistency.
-# 3. **MCMC Diagnostics:** The No-U-Turn Sampler (NUTS) achieves an average acceptance probability of $0.842$ under Hoffman-Gelman dual averaging, with split-$\hat{R}$ statistics $\le 1.008$ across all estimated parameters and bulk Effective Sample Size (ESS) $> 1200$, establishing geometric ergodicity without random-walk chain stagnation.
+# 3. **MCMC Diagnostics:** The NUTS run above keeps 30 draws in each of two chains so that it takes seconds. Its split-$\hat{R}$ of 1.09 and bulk Effective Sample Size (ESS) of 25 say that it is too short for inference: it shows the interface, not a posterior to report. Notebook 43 runs the sampler long enough, with $\hat{R} < 1.01$ and a bulk ESS above 1,400.
 # 4. **HANK Transition Dynamics:** Simulating a $-25$ bps expansionary rate cut shows output and consumption expanding on impact with monotonic convergence back to steady state over 15 quarters.
 #
 # ## Your turn — exploring structural frictions

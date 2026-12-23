@@ -71,10 +71,12 @@ La gramática es posicionalmente ambigua —`NOMBRE, 0.35, beta_pdf, …` y `NOM
 | `beta_pdf` | `BetaPrior` | `P3`/`P4` dan la beta generalizada en `[P3, P4]` |
 | `gamma_pdf` | `GammaPrior` | `P3` es la cota inferior |
 | `normal_pdf` | `NormalPrior` | `P3`/`P4` truncan |
-| `inv_gamma_pdf`, `inv_gamma1_pdf` | `InvGammaPrior` | a priori sobre una desviación típica |
-| `inv_gamma2_pdf` | `InvGammaPrior(kind="type2")` | a priori sobre una varianza |
+| `inv_gamma_pdf`, `inv_gamma1_pdf` | `InvGammaPrior` | a priori sobre una desviación típica; `P3` es la cota inferior |
+| `inv_gamma2_pdf` | `InvGammaPrior(kind="type2")` | a priori sobre una varianza; `P3` es la cota inferior |
 | `uniform_pdf` | `UniformPrior` | `(P1, P2)` como media/desviación, o `(P3, P4)` como cotas |
-| `weibull_pdf` | `WeibullPrior` | |
+| `weibull_pdf` | `WeibullPrior` | `P3` es la cota inferior |
+
+Una cota inferior dada como `P3` desplaza la densidad: `x - P3` sigue la familia, y `P1` sigue siendo la media de `x`. Las densidades son las de Dynare 7.2 con una excepción: para `inv_gamma2_pdf` con un `P3` distinto de cero, Dynare 7.2 calcula una escala que sitúa la media en `P1 + P3`, y puremacro la mantiene en el `P1` declarado. En cambio, `LB` y `UB`, antes de la forma, recortan la densidad. Las familias gamma, gamma inversa y Weibull no tienen cuarto parámetro en Dynare, así que un `P4` se ignora con un aviso. Hasta la 7.1.1 puremacro leía el `P3` de una gamma inversa, y el `P4` de una gamma o gamma inversa, como puntos de truncamiento; para obtener esa distribución a priori, declara esos valores como `LB` y `UB`.
 
 En todas las familias `P1` y `P2` son la media y la desviación típica de la variable **efectiva**, desplazamiento y escala incluidos, siguiendo la convención de `beta_specification` y `gamma_specification` de Dynare. Invertirla reespecifica en silencio un bloque entero.
 
@@ -106,7 +108,7 @@ ssm = make_state_space_from_varobs(model, ["y"])
 print(ssm.T.shape, ssm.R.shape, ssm.Z.shape, ssm.d)
 ```
 
-El error de medida es **cero** por defecto, como en Dynare. Un archivo `.mod` puede calibrarlo: `var y; stderr 0.01;` en el bloque `shocks;`, para una endógena observada `y`, fija su desviación típica, y `smoother()`, `forecast()`, `shock_decomposition()`, `estimate()` e `identification()` la usan. Pasa `measurement_error={"y": 0.01}` para fijarla o sustituirla desde Python, `measurement_error={}` para ignorar los valores del archivo, o `ridge=` para puro acondicionamiento numérico. Si las observables no pueden generarse con las perturbaciones que el modelo tiene, eso se comunica como el error de especificación que es, antes de muestrear, y no como un mal punto de partida.
+El error de medida es **cero** por defecto, como en Dynare. Un archivo `.mod` puede calibrarlo: `var y; stderr 0.01;` en el bloque `shocks;`, para una endógena observada `y`, fija su desviación típica, y `smoother()`, `forecast()`, `shock_decomposition()`, `estimate()` e `identification()` la usan. Pasa `measurement_error={"y": 0.01}` para fijarla o sustituirla desde Python, `measurement_error={}` para ignorar los valores del archivo, o `ridge=` para puro acondicionamiento numérico. Si las observables no pueden generarse con las perturbaciones que el modelo tiene, eso se comunica como el error de especificación que es, antes de muestrear, y no como un mal punto de partida. `model.smoother` y `model.forecast(data=...)` lanzan el mismo tipo de error cuando los datos incumplen la relación exacta que implica un modelo así; con datos que la cumplen, por ejemplo simulados con el propio modelo, devuelven los estados suavizados y avisan de que la log-verosimilitud no está definida. Hasta la 7.1.1 devolvían perturbaciones suavizadas y una log-verosimilitud en ambos casos, sin ningún aviso.
 
 ## Suavizado y predicción con parámetros calibrados
 
@@ -167,6 +169,12 @@ print(f"Laplace  log p(y) = {res.log_mdd('laplace'):.3f}")
 ```
 
 Dos estimadores, y no son equivalentes. **Laplace** es exacto cuando la posteriori es gaussiana y, fuera de ese caso, vale exactamente lo que valga la moda: compruébala antes. La **media armónica modificada de Geweke** repondera las extracciones con una normal truncada y se evalúa en todos los niveles de truncamiento, devolviendo la dispersión entre niveles en lugar de ocultarla: el estimador debería ser invariante al truncamiento, de modo que una oscilación superior a un punto logarítmico indica que no ha convergido, y así lo declara.
+
+El valor de Laplace necesita la curvatura de la posteriori en su moda, y el resultado registra de qué dispone. `res.mode_hessian_kind` vale `"hessian"` cuando se tomó una inversa del hessiano en la moda informada. Eso incluye una moda que aportes tú, con `model.estimate(data, mode_compute="none", initial_params={...})`. Vale `"prior"` cuando no se pudo tomar el hessiano o cuando el punto que aportas está más de un punto logarítmico, aproximadamente, por debajo de la moda, y `"repaired"` cuando el hessiano no era definido positivo; en esos dos casos `log_mdd("laplace")` lanza un error en lugar de devolver un número construido con las varianzas a priori, como hacía hasta la 7.1.1. `res.mode_newton_gain` indica cuántos puntos logarítmicos añadiría a la moda informada un paso de Newton más, con todos los parámetros a la vez. El valor de Laplace queda por debajo en una cantidad similar: `estimate` avisa cuando el punto que aportas está más de 0.01 por debajo de la moda, por ejemplo una moda redondeada a dos cifras, y `log_mdd` avisa a partir de 0.1. Para continuar la búsqueda donde se detuvo una ejecución, pasa su moda como punto de partida: `initial_params=res.mode`. Los nombres que no aparezcan en `initial_params` conservan su valor inicial declarado o, si no lo hay, la media a priori, y un nombre que la estimación no tiene es un error. Hasta la 7.1.1 `model.estimate` y `puremacro.dsge.estimate` ignoraban `initial_params` con `method="kalman"` y con `method="nuts"` sin restricciones.
+
+Las cotas truncan una distribución a priori sin renormalizarla: dentro de `LB`/`UB` la densidad es la no truncada, como en Dynare. La posteriori no depende de esa constante, pero la verosimilitud marginal sí. Cuando las cotas dejan fuera más de 0.001 de masa a priori en logaritmos, `log_mdd` avisa e indica cuánto. `log_mdd(..., normalize_prior=True)` y `model_comparison(..., normalize_prior=True)` dan el valor bajo la distribución a priori truncada y renormalizada, que es también el que informan `smc_estimate` y `smc_sample`. Compara los modelos con una sola convención. Con las distribuciones a priori de Smets–Wouters incluidas en el paquete la diferencia es de 0.93 puntos logarítmicos, sobre todo por `cprobp`, cuya beta(0.5, 0.1) tiene la mitad de su masa por debajo de su cota inferior de 0.5.
+
+Las extracciones para las que el modelo no tiene solución estable única, no tiene estado estacionario o da un paso singular del filtro se rechazan. `res.invalid_evaluations` las cuenta sobre `res.n_evaluations`, y `estimate_dsge` avisa cuando superan el 5% de las propuestas dentro del soporte a priori: la posteriori es entonces la que corresponde a una distribución a priori truncada a la región con solución.
 
 `model_comparison` puntúa todos los modelos con el *mismo* estimador y se niega cuando alguno no puede aportarlo. Un valor de Laplace y uno de media armónica no están en pie de igualdad, y mezclarlos en silencio es la vía por la que un factor de Bayes se convierte en ficción.
 
@@ -446,7 +454,7 @@ Para modelos en espacio de estados no lineales —incluidas las soluciones de pe
 
 ```python
 # requires: standalone snippet
-from puremacro.dsge import particle_filter, tempered_particle_filter
+from puremacro.dsge.particle_filter import particle_filter, tempered_particle_filter
 
 pf_res = tempered_particle_filter(
     sol_order2,

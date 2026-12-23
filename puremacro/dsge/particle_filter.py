@@ -111,6 +111,70 @@ class StochasticVolatilitySpec:
 
 
 
+def _measurement_error_covariance(
+    caller: str,
+    measurement_error: Mapping[str, float] | np.ndarray | None,
+    obs_names: Sequence[str],
+    y: np.ndarray,
+    stacklevel: int = 3,
+) -> np.ndarray:
+    """Measurement-error covariance of a particle filter, saying what had to be made up.
+
+    The importance weights need a density for ``y_t`` given the state, so the filter
+    cannot run without measurement error. What the caller leaves out is filled in (15% of
+    the series' sample standard deviation without ``measurement_error``, 0.1 for a name
+    missing from a mapping) and reported.
+    """
+    why = (
+        "The likelihood is that of the model with this noise added, so it is not comparable "
+        "with a Kalman-filter likelihood without measurement error. Pass "
+        "measurement_error={name: standard deviation} for every observable to choose it."
+    )
+    k = len(obs_names)
+    if measurement_error is None:
+        spread = np.std(y, axis=0) if len(y) > 1 else np.ones(k)
+        sd = np.where(spread > 0, 0.15 * spread, 0.1)
+        shown = ", ".join(f"{nm} {v:.4g}" for nm, v in zip(obs_names, sd))
+        warnings.warn(
+            f"{caller}: no measurement_error given. A particle filter needs some, so each "
+            f"observable gets 15% of its sample standard deviation ({shown}). {why}",
+            UserWarning, stacklevel=stacklevel,
+        )
+        return np.diag(sd ** 2)
+    if isinstance(measurement_error, Mapping):
+        missing = [nm for nm in obs_names if nm not in measurement_error]
+        unknown = [str(nm) for nm in measurement_error if nm not in obs_names]
+        if missing:
+            extra = f" The entries {unknown} match no observable." if unknown else ""
+            warnings.warn(
+                f"{caller}: measurement_error has no entry for {missing}; a standard "
+                f"deviation of 0.1 is used for each.{extra} {why}",
+                UserWarning, stacklevel=stacklevel,
+            )
+        return np.diag([float(measurement_error.get(nm, 0.1)) ** 2 for nm in obs_names])
+    given = np.asarray(measurement_error, dtype=float)
+    return np.diag(given ** 2) if given.ndim == 1 else given.copy()
+
+
+class CappedLikelihoodWarning(UserWarning):
+    """An observation was out of reach of every particle, so its likelihood was cut off."""
+
+
+def _warn_capped_periods(
+    caller: str, periods: Sequence[int], cap: float, stacklevel: int = 3,
+) -> None:
+    """Say in how many periods no particle came near the observation."""
+    if len(periods):
+        warnings.warn(
+            f"{caller}: in {len(periods)} period(s), the first at position {periods[0]}, the "
+            "observation is so far from every particle that its likelihood contribution was "
+            f"cut off at {cap:g} log points and the particles were reweighted equally. "
+            "log_likelihood is too high by the amount cut off. Check the data for outliers, "
+            "or use more particles or more measurement error.",
+            CappedLikelihoodWarning, stacklevel=stacklevel,
+        )
+
+
 @dataclass(frozen=True)
 class ParticleFilterResult:
     """Standardized presentation result for DSGE particle filtering.
@@ -147,6 +211,12 @@ class ParticleFilterResult:
         Filtered mean time-varying shock standard deviations (T, n_e), if SV is active.
     filtered_volatility_std : pd.DataFrame | None
         Filtered standard deviation of time-varying shock standard deviations (T, n_e).
+    measurement_error_std : pd.Series | None
+        Measurement-error standard deviation of each observable in the likelihood, the
+        filled-in ones included.
+    capped_periods : tuple[int, ...]
+        Positions of the observations no particle came near, whose likelihood
+        contribution was cut off.
     """
 
     log_likelihood: float
@@ -165,6 +235,8 @@ class ParticleFilterResult:
     filtered_volatility: pd.DataFrame | None = None
     filtered_volatility_std: pd.DataFrame | None = None
     n_tempering_stages: pd.Series | None = None
+    measurement_error_std: pd.Series | None = None
+    capped_periods: tuple[int, ...] = ()
 
     @property
     def effective_sample_size(self) -> pd.Series:
@@ -658,7 +730,12 @@ def particle_filter(
     resampling_threshold : float, default 0.5
         Resample when ESS_t < resampling_threshold * N.
     measurement_error : Mapping[str, float] | np.ndarray | None, optional
-        Standard deviations of measurement errors by observable name.
+        Standard deviations of measurement errors by observable name (or an array of them,
+        or a covariance matrix). A particle filter needs some: with ``None`` each observable
+        gets 15% of its sample standard deviation, and a name missing from a mapping gets
+        0.1. Both raise a ``UserWarning``, because the likelihood is then that of a model
+        with this noise in it, not the one the Kalman filter evaluates without measurement
+        error. The values used are in ``ParticleFilterResult.measurement_error_std``.
     measurement_dist : {"gaussian", "student_t", "mixture"}, default "gaussian"
         Distribution of measurement errors.
     measurement_df : float, default 5.0
@@ -873,22 +950,9 @@ def particle_filter(
         L_corr = np.eye(n_e)
 
     # Measurement error covariance R
-    if measurement_error is not None:
-        if isinstance(measurement_error, (dict, Mapping)):
-            me_diag = [float(measurement_error.get(nm, 0.1)) ** 2 for nm in obs_names]
-            R = np.diag(me_diag)
-        else:
-            R_in = np.asarray(measurement_error, dtype=float)
-            if R_in.ndim == 1:
-                R = np.diag(R_in ** 2)
-            else:
-                R = R_in
-    else:
-        std_data = np.std(y_mat, axis=0) if T > 1 else np.ones(k)
-        std_data = np.where(std_data > 0, std_data * 0.15, 0.1)
-        R = np.diag(std_data ** 2)
-
-    R += ridge * np.eye(k)
+    R_declared = _measurement_error_covariance(
+        "particle_filter", measurement_error, obs_names, y_mat)
+    R = R_declared + ridge * np.eye(k)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
 
@@ -1007,6 +1071,7 @@ def particle_filter(
     const_gaussian_aux = -0.5 * (k * math.log(2.0 * math.pi) + log_det_Sigma_mu)
 
     # 5. Filter recursion over t = 0, ..., T-1
+    capped: list[int] = []
     for t in range(T):
         y_obs = y_mat[t]
 
@@ -1132,6 +1197,7 @@ def particle_filter(
             if not np.isfinite(max_lw) or max_lw < -650.0:
                 # Low-weight outlier rejuvenation
                 log_lik_incr = max(max_lw, -100.0 * k)
+                capped.append(t)
                 weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
             else:
                 w_exp = np.exp(np.clip(log_w_weighted - max_lw, -700.0, 50.0))
@@ -1214,6 +1280,7 @@ def particle_filter(
 
             if not np.isfinite(max_ll) or max_ll < -650.0:
                 log_sum_lambda = max(max_ll, -100.0 * k)
+                capped.append(t)
                 lambda_bar = np.full(n_particles, 1.0 / n_particles, dtype=float)
             else:
                 lambda_exp = np.exp(np.clip(log_lambda_unnorm - max_ll, -700.0, 50.0))
@@ -1334,6 +1401,7 @@ def particle_filter(
             max_lw2 = float(np.max(log_w2))
 
             if not np.isfinite(max_lw2) or max_lw2 < -650.0:
+                capped.append(t)
                 log_lik_incr = log_sum_lambda
                 weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
             else:
@@ -1369,6 +1437,9 @@ def particle_filter(
             x3 = x3_next.copy()
 
     total_log_likelihood = float(np.sum(log_lik_contributions))
+
+    capped_periods = tuple(sorted(set(capped)))
+    _warn_capped_periods("particle_filter", capped_periods, -100.0 * k)
 
     # Format result DataFrames
     state_cols = list(order_vars)
@@ -1408,6 +1479,8 @@ def particle_filter(
         observed_vars=tuple(obs_names),
         filtered_volatility=df_filtered_vol,
         filtered_volatility_std=df_filtered_vol_std,
+        measurement_error_std=pd.Series(np.sqrt(np.diag(R_declared)), index=obs_names),
+        capped_periods=capped_periods,
     )
 
 
@@ -1468,7 +1541,9 @@ def tempered_particle_filter(
     resampling_method : {"systematic", "stratified", "residual", "multinomial"}, default "systematic"
         Resampling algorithm.
     measurement_error : Mapping[str, float] | np.ndarray | None, optional
-        Standard deviations (or covariance matrix) of measurement errors.
+        Standard deviations (or covariance matrix) of measurement errors. ``None`` and
+        names missing from a mapping are filled in, with a warning, as in
+        :func:`particle_filter`.
     init_states : {"stationary", "steady_state"} | np.ndarray, default "stationary"
         Initialization distribution for initial particles.
     burn_in : int, default 50
@@ -1634,22 +1709,9 @@ def tempered_particle_filter(
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         L_corr = np.eye(n_e)
 
-    if measurement_error is not None:
-        if isinstance(measurement_error, (dict, Mapping)):
-            me_diag = [float(measurement_error.get(nm, 0.1)) ** 2 for nm in obs_names]
-            R = np.diag(me_diag)
-        else:
-            R_in = np.asarray(measurement_error, dtype=float)
-            if R_in.ndim == 1:
-                R = np.diag(R_in**2)
-            else:
-                R = R_in
-    else:
-        std_data = np.std(y_mat, axis=0) if T > 1 else np.ones(k)
-        std_data = np.where(std_data > 0, std_data * 0.15, 0.1)
-        R = np.diag(std_data**2)
-
-    R = R + ridge * np.eye(k)
+    R_declared = _measurement_error_covariance(
+        "tempered_particle_filter", measurement_error, obs_names, y_mat)
+    R = R_declared + ridge * np.eye(k)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
     const_gaussian_obs = -0.5 * (k * math.log(2.0 * math.pi) + log_det_R)
@@ -1936,6 +1998,7 @@ def tempered_particle_filter(
         variable_names=variable_names,
         observed_vars=tuple(obs_names),
         n_tempering_stages=s_stages,
+        measurement_error_std=pd.Series(np.sqrt(np.diag(R_declared)), index=obs_names),
     )
 
 

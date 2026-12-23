@@ -31,6 +31,7 @@ Carter, C. and Kohn, R. (1994). On Gibbs sampling for state space
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -121,6 +122,45 @@ def _inv_wishart(S, df, rng):
     return np.linalg.inv(W)
 
 
+def _residual_variances(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """OLS residual variance of each equation: the scale of its squared innovations."""
+    coef, *_ = np.linalg.lstsq(x, y, rcond=None)
+    var = np.mean((y - x @ coef) ** 2, axis=0)
+    return np.where(var > 0.0, var, 1.0)
+
+
+def _warn_prior_units(
+    caller: str,
+    resid_var: np.ndarray,
+    T_eff: int,
+    Q_prior_scale: float,
+    Sigma_prior_scale: float | None = None,
+) -> None:
+    """Warn when the default prior scales swamp data measured in small units.
+
+    The priors are in the units of the data. ``Q_prior_scale`` is the prior variance of
+    the period-to-period drift of the intercept, to be compared with the variance of the
+    innovations; ``Sigma_prior_scale`` adds to the sum of squared residuals.
+    """
+    smallest = float(np.min(resid_var))
+    if Q_prior_scale > 0.01 * smallest:
+        name, value = "Q_prior_scale", Q_prior_scale
+        effect = "lets the intercept drift enough to absorb the innovations"
+    elif Sigma_prior_scale is not None and Sigma_prior_scale > 0.5 * T_eff * smallest:
+        name, value = "Sigma_prior_scale", Sigma_prior_scale
+        effect = "outweighs the residuals in the posterior of Sigma"
+    else:
+        return
+    warnings.warn(
+        f"{caller}: {name} = {value:g} is large for these data, whose smallest innovation "
+        f"variance is about {smallest:.3g}: the prior {effect}. Scale the series to a "
+        "standard deviation of order one (growth rates in percent, not in decimals) or "
+        f"choose a smaller {name}.",
+        UserWarning,
+        stacklevel=3,
+    )
+
+
 def tvp_var_fit(
     Y: np.ndarray,
     p: int = 1,
@@ -132,6 +172,12 @@ def tvp_var_fit(
     rng: np.random.Generator | None = None,
 ) -> TVPVARResult:
     """Gibbs sampler for a TVP-VAR(p) with constant Σ.
+
+    Priors: ``β_1 ~ N(b, 4 I)`` with ``b`` the OLS estimate on the first
+    observations (up to 40; zero when they are too few),
+    ``Σ ~ IW(Sigma_prior_scale I, n + 2)`` and ``Q ~ IW(Q_prior_scale I, k + 2)``,
+    whose means are ``Sigma_prior_scale I`` and ``Q_prior_scale I``. They are in the
+    units of the data.
 
     Returns posterior draws of β_t (the time-varying coefficient path),
     Σ, and Q.
@@ -173,6 +219,9 @@ def tvp_var_fit(
 
     Sigma = Sigma_prior_scale * np.eye(n)
     Q = Q_prior_scale * np.eye(k_state)
+
+    _warn_prior_units("tvp_var_fit", _residual_variances(x, Y_dep), T_eff,
+                      Q_prior_scale, Sigma_prior_scale)
 
     keep_beta = np.empty((n_draws, T_eff, k_state))
     keep_Sigma = np.empty((n_draws, n, n))
@@ -317,6 +366,26 @@ def _kalman_ffbs_tv(Y_dep, X_full, Sigma_t, Q, a0, P0, rng):
     return beta_draw
 
 
+def _draw_impact_row(
+    u_prev: np.ndarray, u_i: np.ndarray, log_h_i: np.ndarray, rng: np.random.Generator,
+) -> np.ndarray:
+    """One draw of the free elements ``A[i, :i]`` from their conditional posterior.
+
+    Row i of ``A u_t = D_t^{1/2} eps_t`` is the regression
+    ``u_{i,t} = -sum_{j<i} A[i,j] u_{j,t} + exp(log h_{i,t} / 2) eps_{i,t}``, so with a flat
+    prior ``A[i, :i] ~ N(a_hat, (X' W X)^{-1})`` with ``a_hat`` the weighted least squares
+    estimate on ``X = -u_prev`` and weights ``W = 1 / h_{i,t}``.
+    """
+    root_w = np.exp(-0.5 * log_h_i)
+    X = -u_prev * root_w[:, None]
+    precision = X.T @ X
+    # Relative jitter, used only if two residual series are numerically collinear.
+    L = safe_cholesky(precision, name="tvp-sv impact row",
+                      jitter=1e-11 * float(np.max(np.diag(precision))))
+    mean = np.linalg.solve(L.T, np.linalg.solve(L, X.T @ (u_i * root_w)))
+    return mean + np.linalg.solve(L.T, rng.standard_normal(len(mean)))
+
+
 def tvp_var_sv_fit(
     Y: np.ndarray,
     p: int = 1,
@@ -345,10 +414,20 @@ def tvp_var_sv_fit(
     Gibbs blocks
     ------------
     1. β | y, A, h, Q  via FFBS with time-varying Σ_t = A^{-1} D_t A^{-T}.
-    2. A | y, β, h     via weighted OLS, row-by-row.
+    2. A | y, β, h     row by row, from the Gaussian posterior of the weighted
+                       regression of u_i on u_1, ..., u_{i-1}.
     3. h | ν, A, W     via mixture-of-normals + FFBS, equation-by-equation.
     4. W | h           via inverse-Gamma per i.
     5. Q | β           via inverse-Wishart on the β-increments.
+
+    Priors
+    ------
+    ``β_1 ~ N(b, 4 I)`` with ``b`` the OLS estimate on the first observations (up to 40; zero
+    when they are too few), ``log h_{i,1} ~ N(0, 10)``, a flat prior on the free elements of
+    ``A``, ``W_i ~ IG(1, W_prior_scale)`` and ``Q ~ IW(Q_prior_scale I, k + 2)``, whose mean is
+    ``Q_prior_scale I``. ``β_1``, ``Q`` and ``log h`` are in the units of the data, so scale the
+    series to a standard deviation of order one (growth rates in percent, not in decimals)
+    or choose ``Q_prior_scale`` accordingly.
 
     Returns
     -------
@@ -390,6 +469,11 @@ def tvp_var_sv_fit(
     A = np.eye(n)
     log_h = np.zeros((T_eff, n))
     W = W_prior_scale * np.ones(n)
+    # Keeps log(nu^2) finite. Relative to the innovation variance of the equation, so that its
+    # effect does not depend on the units of the data.
+    resid_var = _residual_variances(x, Y_dep)
+    offset = 1e-8 * resid_var
+    _warn_prior_units("tvp_var_sv_fit", resid_var, T_eff, Q_prior_scale)
 
     keep_beta = np.empty((n_draws, T_eff, k_state))
     keep_log_h = np.empty((n_draws, T_eff, n))
@@ -411,25 +495,14 @@ def tvp_var_sv_fit(
         # --- 2. Reduced-form residuals. ---
         u = np.array([Y_dep[t] - X_full[t] @ beta[t] for t in range(T_eff)])
 
-        # --- 3. Sample A row-by-row by weighted OLS on orthogonalised eqs.
-        # Equation i (>=1): u_{i,t} = - sum_{j<i} A[i,j] u_{j,t} + sqrt(h_i) ε.
+        # --- 3. Sample A row by row. ---
         for i in range(1, n):
-            X_a = u[:, :i]
-            y_a = u[:, i]
-            w = np.exp(-log_h[:, i])
-            Xw = X_a * np.sqrt(w[:, None])
-            yw = y_a * np.sqrt(w)
-            try:
-                a_i, *_ = np.linalg.lstsq(Xw, yw, rcond=None)
-                A[i, :i] = -a_i
-            except np.linalg.LinAlgError:
-                pass
+            A[i, :i] = _draw_impact_row(u[:, :i], u[:, i], log_h[:, i], rng)
 
         # --- 4. Orthogonalised residuals + 5. SV step per equation. ---
         nu = u @ A.T
-        offset = 1e-6
         for i in range(n):
-            y_star = np.log(nu[:, i] ** 2 + offset)
+            y_star = np.log(nu[:, i] ** 2 + offset[i])
             s = _sample_mixture_indicators(y_star, log_h[:, i], rng)
             m_t = _KSC_MEANS[s]
             v_t = _KSC_VARS[s]
@@ -441,7 +514,7 @@ def tvp_var_sv_fit(
             d_log_h = np.diff(log_h[:, i])
             ssr = float((d_log_h ** 2).sum())
             shape = (T_eff - 1) / 2 + 1.0
-            scale = ssr / 2 + 0.01
+            scale = ssr / 2 + W_prior_scale
             W[i] = scale / max(rng.gamma(shape), 1e-12)
 
         # --- 7. Q | β: inverse-Wishart on β-increments. ---

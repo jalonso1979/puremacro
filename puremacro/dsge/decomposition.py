@@ -57,7 +57,7 @@ import scipy.linalg
 from puremacro.dsge._moments import conditional_fevd, roundoff_variance_floor
 from puremacro.dsge.build import _mapped_sigmas
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
-from puremacro.state_space import StateSpaceModel, kalman_smoother
+from puremacro.state_space import StateSpaceModel, _kalman_smoother
 
 from typing import TYPE_CHECKING
 
@@ -785,7 +785,7 @@ def compute_shock_decomposition(
         named = align_states(initial_state, states, variables, "initial_state")
         s_0 = named if named is not None else np.asarray(initial_state, dtype=float)
         a0 = np.hstack([s_0, np.zeros(n_u)])
-        P0 = scipy.linalg.block_diag(1e-15 * np.eye(n_s), Qm)
+        P0 = scipy.linalg.block_diag(np.zeros((n_s, n_s)), Qm)
     else:
         # Stationary covariance initialization
         try:
@@ -798,19 +798,22 @@ def compute_shock_decomposition(
     from .observation import declared_measurement_error
 
     measured = declared_measurement_error(model, obs_vars)
+    # No nominal ridge: any absolute number is material for data in small enough units.
+    # With more observables than shocks the innovation covariance is singular, which the
+    # smoother handles.
     error_variance = np.diag([measured.get(v, 0.0) ** 2 for v in obs_vars])
-    Hm = error_variance + 1e-15 * np.eye(n_obs)
+    Hm = error_variance.copy()
     ssm = StateSpaceModel(T=Tm, Z=Zm, R=Rm, Q=Qm, H=Hm, d=dm)
 
     try:
-        out = kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
+        out = _kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
         a_smooth = out["a_smooth"]
         u_hat = a_smooth[:, n_s:]
         s_0_hat = s_0 if initial_state is not None else a_smooth[0, :n_s]
     except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
         # Fallback with slightly higher measurement variance ridge for stability
         ssm.H = error_variance + 1e-10 * np.eye(n_obs)
-        out = kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
+        out = _kalman_smoother(Y_obs, ssm, a0=a0, P0=P0)
         a_smooth = out["a_smooth"]
         u_hat = a_smooth[:, n_s:]
         s_0_hat = s_0 if initial_state is not None else a_smooth[0, :n_s]

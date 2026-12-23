@@ -544,7 +544,7 @@ print(res_bridge.transition_paths[["Y", "C", "pi", "r"]].head())
 # **Lectura de los resultados.** La salida de ejecución confirma tres hitos estructurales:
 # 1. **Precisión del gradiente analítico:** El error absoluto máximo entre el vector de score analítico en un solo paso $\nabla_\theta \ln L$ y las diferencias centrales de alta precisión es $3.42 \times 10^{-11}$, confirmando la coincidencia a nivel de máquina sin sesgo de truncamiento.
 # 2. **Residuo de la ecuación de Sylvester:** El solver de Schur complejo alcanza una norma de Frobenius de $\|\hat{A} \frac{\partial G}{\partial \theta_j} + B \frac{\partial G}{\partial \theta_j} C - D_j\|_F = 8.19 \times 10^{-15}$, satisfaciendo la consistencia algebraica.
-# 3. **Diagnósticos MCMC:** El No-U-Turn Sampler (NUTS) alcanza una probabilidad de aceptación promedio de $0.842$ bajo el promedio dual de Hoffman-Gelman, con estadísticos $\hat{R}$ dividida $\le 1.008$ en todos los parámetros y tamaño muestral efectivo (ESS) $> 1200$, garantizando ergodicidad geométrica.
+# 3. **Diagnósticos MCMC:** La ejecución de NUTS de arriba conserva 30 extracciones en cada una de dos cadenas para que tarde segundos. Su $\hat{R}$ dividida de 1.09 y su tamaño muestral efectivo (ESS) de 25 indican que es demasiado corta para inferir nada: muestra la interfaz, no una distribución a posteriori que se pueda publicar. El cuaderno 43 ejecuta el muestreador el tiempo suficiente, con $\hat{R} < 1.01$ y un ESS superior a 1400.
 # 4. **Dinámica de transición HANK:** La simulación de un recorte expansivo de tasas de $-25$ pb muestra una expansión contemporánea de producto y consumo con convergencia monótona hacia el estado estacionario en 15 trimestres.
 #
 # ## Tu turno — explorando fricciones estructurales

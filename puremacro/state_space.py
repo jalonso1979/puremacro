@@ -27,6 +27,7 @@ phase follows §5.2-5.3 (exact initial filtering and smoothing).
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional
 
@@ -217,10 +218,14 @@ def _kalman_diffuse_update(
     RQR: np.ndarray,
     n: int,
     log2pi: float,
+    P_size: np.ndarray,
     steps: Optional[list] = None,
+    singular_steps: Optional[list] = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, np.ndarray]:
     """One period of the exact-diffuse filter. If ``steps`` is a list, a
-    :class:`_UnivariateStep` is appended to it for each observation."""
+    :class:`_UnivariateStep` is appended to it for each observation. The
+    (rotated) observations whose innovation variance is zero up to rounding are
+    appended to ``singular_steps``. ``P_size`` is as in :func:`_observation_size`."""
     n_obs = Z_t.shape[0]
     a_curr = a_t.copy()
     P_curr = P_t.copy()
@@ -275,8 +280,11 @@ def _kalman_diffuse_update(
                 A_curr = A_curr @ Q_w[:, 1:]
                 ll_t += -0.5 * (log2pi + np.log(F_inf_k))
             else:
-                if F_star_k <= 0:
-                    F_star_k = 1e-10
+                if _variance_at_rounding_level(F_star_k, z_k, P_t, float(h_diag[k])):
+                    if singular_steps is not None:
+                        singular_steps.append(k)
+                    F_star_k = max(F_star_k, _SINGULAR_F_FLOOR * float(_observation_size(
+                        z_k[None], h_diag[k:k + 1], np.maximum(P_size, np.diag(P_curr)))[0]))
                 if steps is not None:
                     steps.append(_UnivariateStep(z_k, v_k, F_star_k, M_star))
                 K = M_star / F_star_k
@@ -296,6 +304,86 @@ def _kalman_diffuse_update(
     return a_filt_t, P_filt_t, a_pred_next, P_pred_next, A_inf_next, ll_t, innov_t
 
 
+def _variance_at_rounding_level(
+    variance: float, z: np.ndarray, P: np.ndarray, h: float,
+) -> bool:
+    """Whether a conditional innovation variance is zero up to rounding.
+
+    ``variance`` is what is left of ``z' P z + h`` after the other observations of the
+    period are known. Rounding in it is bounded by a multiple of eps ``|z|' |P| |z| + h``.
+    """
+    bound = float(np.abs(z) @ np.abs(P) @ np.abs(z)) + abs(h)
+    return bool(variance <= 10.0 * len(z) * np.finfo(float).eps * bound)
+
+
+#: Variance given to the directions in which an innovation covariance is singular, relative
+#: to the size of the terms it is computed from: above rounding, and otherwise arbitrary.
+_SINGULAR_F_FLOOR = 1e-12
+
+
+def _observation_size(Z: np.ndarray, h: np.ndarray, P_size: np.ndarray) -> np.ndarray:
+    """Size of the terms each variance ``z' P z + h`` is computed from.
+
+    ``P_size`` is the diagonal of the state covariance before the update that may have
+    cancelled it: a state known exactly has a variance that is rounding in those terms, not
+    zero. One for an observation with no variance at all.
+    """
+    size = (np.abs(Z) @ np.sqrt(np.maximum(P_size, 0.0))) ** 2 + np.abs(h)
+    return np.where(size > 0.0, size, 1.0)
+
+
+def _innovation_factor(
+    F: np.ndarray, Z: np.ndarray, P: np.ndarray, H: np.ndarray, P_size: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """``(F, Cholesky factor, singular)`` of an innovation covariance ``F = Z P Z' + H``.
+
+    A singular ``F`` is returned with its null directions given a small variance and the
+    others left alone, all relative to the size of each series (:func:`_observation_size`).
+    A ridge ``1e-10 I`` would depend on the units of the data: material measurement error
+    for series in small units, below rounding for series in large ones.
+    """
+    try:
+        chol = np.linalg.cholesky(F)
+        # A squared pivot is the variance of an observation given the ones before it in
+        # the period. Cholesky can succeed on an exactly singular F by rounding alone.
+        pivots = chol.diagonal() ** 2
+        small = np.flatnonzero(pivots < 1e-9 * F.diagonal())
+        if not any(_variance_at_rounding_level(float(pivots[k]), Z[k], P, float(H[k, k]))
+                   for k in small):
+            return F, chol, False
+    except np.linalg.LinAlgError:
+        pass
+    root = np.sqrt(_observation_size(Z, np.diag(H), np.maximum(P_size, np.diag(P))))
+    units = np.outer(root, root)
+    w, V = np.linalg.eigh(0.5 * (F + F.T) / units)
+    if not w[0] > -1e-9:
+        # Indefinite, or not finite: raises, naming the smallest eigenvalue.
+        return F, safe_cholesky(F, name="kalman filter F"), True
+    F = (V * np.maximum(w, _SINGULAR_F_FLOOR)) @ V.T * units
+    F = 0.5 * (F + F.T)
+    return F, np.linalg.cholesky(F), True
+
+
+def _singular_innovation_message(caller: str, periods: np.ndarray, n_periods: int) -> str:
+    return (
+        f"{caller}: the innovation covariance F_t is singular in {len(periods)} of "
+        f"{n_periods} periods (first at t = {int(periods[0])}): given the past, some "
+        "observable is an exact linear combination of the others, or is known exactly. The "
+        "model has no likelihood for such data. F_t was regularised to go on, so "
+        "loglik is not a log-likelihood, and unless the data satisfy the exact relation the "
+        "filtered and smoothed states are not meaningful either. Add measurement error (a "
+        "positive definite H), add shocks, or drop observables."
+    )
+
+
+def _warn_singular_innovations(caller: str, out: dict, n_periods: int, stacklevel: int) -> None:
+    """Turn the internal ``singular_periods`` entry of a filter dict into a warning."""
+    periods = out.pop("singular_periods")
+    if len(periods):
+        warnings.warn(_singular_innovation_message(caller, periods, n_periods),
+                      UserWarning, stacklevel=stacklevel + 1)
+
+
 def _kalman_standard_update(
     a_t: np.ndarray,
     P_t: np.ndarray,
@@ -310,15 +398,13 @@ def _kalman_standard_update(
     n: int,
     m: int,
     log2pi: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
+    P_size: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+           float, bool, np.ndarray]:
     n_obs = Z_t.shape[0]
     v = (y_t - Z_t @ a_t - d_t) if obs is None else (y_t[obs] - Z_t @ a_t - d_t)
     F = Z_t @ P_t @ Z_t.T + H_t
-    try:
-        F_chol = np.linalg.cholesky(F)
-    except np.linalg.LinAlgError:
-        F = F + 1e-10 * np.eye(n_obs)
-        F_chol = safe_cholesky(F, name="kalman filter F (augmented)")
+    F, F_chol, singular = _innovation_factor(F, Z_t, P_t, H_t, P_size)
     Zt_Pt = Z_t @ P_t.T
     P_Zt = Zt_Pt.T
     F_inv_v = np.linalg.solve(F_chol.T, np.linalg.solve(F_chol, v))
@@ -328,7 +414,8 @@ def _kalman_standard_update(
     a_filt_t = a_t + P_Zt @ F_inv_v
     P_filt_t = P_t - P_Zt @ F_inv_Zt
     a_pred_next = Tm @ a_t + c + K @ v
-    P_pred_next = Tm @ P_t @ Tm.T + RQR - (Tm @ P_Zt) @ K.T
+    P_unconditional = Tm @ P_t @ Tm.T + RQR
+    P_pred_next = P_unconditional - (Tm @ P_Zt) @ K.T
 
     if obs is None or n_obs == n:
         innov_full = v
@@ -345,7 +432,8 @@ def _kalman_standard_update(
     log_det = 2.0 * np.sum(np.log(np.diag(F_chol)))
     ll_t = -0.5 * (n_obs * log2pi + log_det + v @ F_inv_v)
 
-    return a_filt_t, P_filt_t, a_pred_next, P_pred_next, innov_full, F_full, K_full, ll_t
+    return (a_filt_t, P_filt_t, a_pred_next, P_pred_next, innov_full, F_full, K_full, ll_t,
+            singular, P_unconditional.diagonal())
 
 
 # ---------------------------------------------------------------------------
@@ -381,8 +469,18 @@ def kalman_filter(
         F      : (T, n, n)  — innovation covariances
         K      : (T, m, n)  — Kalman gains
         loglik : float       — sum of period-by-period log-likelihoods
+
+    Warns
+    -----
+    UserWarning
+        If the innovation covariance ``F_t`` is singular in some period. The recursion
+        continues with ``F_t`` regularised, but ``loglik`` is then not a log-likelihood:
+        a model with more observables than shocks and measurement errors cannot generate
+        the data.
     """
-    return _kalman_filter(y, model, a0, P0, diffuse_scale, diffuse_states)
+    out = _kalman_filter(y, model, a0, P0, diffuse_scale, diffuse_states)
+    _warn_singular_innovations("kalman_filter", out, len(out["a_filt"]), stacklevel=2)
+    return out
 
 
 def _kalman_filter(
@@ -452,6 +550,9 @@ def _kalman_filter(
     P_pred[0] = P0
     loglik = 0.0
     log2pi = np.log(2.0 * np.pi)
+    singular_periods: list[int] = []
+    # Size of the terms the diagonal of P_pred[t] was computed from (_observation_size).
+    P_size = np.diag(P_pred[0])
 
     has_nans = bool(np.isnan(y).any())
     if not has_nans and A_inf.shape[1] == 0:
@@ -469,10 +570,14 @@ def _kalman_filter(
                 F_arr[t],
                 K_arr[t],
                 ll_t,
+                singular,
+                P_size,
             ) = _kalman_standard_update(
-                a_t, P_t, y_t, None, Z_t, d_t, H_t, Tm, c, RQR, n, m, log2pi
+                a_t, P_t, y_t, None, Z_t, d_t, H_t, Tm, c, RQR, n, m, log2pi, P_size
             )
             loglik += ll_t
+            if singular:
+                singular_periods.append(t)
     else:
         for t in range(T_obs):
             a_t = a_pred[t]
@@ -485,6 +590,7 @@ def _kalman_filter(
                 P_filt[t] = P_t
                 a_pred[t + 1] = Tm @ a_t + c
                 P_pred[t + 1] = Tm @ P_t @ Tm.T + RQR
+                P_size = np.diag(P_pred[t + 1])
                 if A_inf.shape[1]:
                     if diffuse_record is not None:
                         diffuse_record.append((A_inf, []))
@@ -499,6 +605,7 @@ def _kalman_filter(
             # ---- Exact-diffuse path: process this period one obs at a time ----
             if A_inf.shape[1]:
                 steps: Optional[list] = None
+                singular_steps: list[int] = []
                 if diffuse_record is not None:
                     steps = []
                     diffuse_record.append((A_inf, steps))
@@ -512,9 +619,13 @@ def _kalman_filter(
                     innov[t],
                 ) = _kalman_diffuse_update(
                     a_t, P_t, A_inf, y_t, obs, Z_t, d_t, H_t, Tm, c, RQR, n, log2pi,
-                    steps,
+                    P_size, steps, singular_steps,
                 )
+                # A diffuse step can also enlarge the finite part.
+                P_size = np.maximum(np.diag(Tm @ P_t @ Tm.T + RQR), np.diag(P_pred[t + 1]))
                 loglik += ll_t
+                if singular_steps:
+                    singular_periods.append(t)
                 # F and K stay zero here: the period has no multivariate F
                 # and K. The smoother reads the univariate steps instead.
                 continue
@@ -529,10 +640,14 @@ def _kalman_filter(
                 F_arr[t],
                 K_arr[t],
                 ll_t,
+                singular,
+                P_size,
             ) = _kalman_standard_update(
-                a_t, P_t, y_t, obs, Z_t, d_t, H_t, Tm, c, RQR, n, m, log2pi
+                a_t, P_t, y_t, obs, Z_t, d_t, H_t, Tm, c, RQR, n, m, log2pi, P_size
             )
             loglik += ll_t
+            if singular:
+                singular_periods.append(t)
 
     return {
         "a_pred": a_pred,
@@ -543,6 +658,7 @@ def _kalman_filter(
         "F": F_arr,
         "K": K_arr,
         "loglik": float(loglik),
+        "singular_periods": np.array(singular_periods, dtype=int),
     }
 
 
@@ -630,7 +746,8 @@ def kalman_smoother(
     diffuse_states: Optional[list] = None,
 ) -> dict:
     """Filter then smooth. Returns filter dict augmented with
-    ``a_smooth`` (T, m) and ``P_smooth`` (T, m, m).
+    ``a_smooth`` (T, m) and ``P_smooth`` (T, m, m). Warns like
+    :func:`kalman_filter` when an innovation covariance is singular.
 
     The smoother is the Durbin-Koopman backward recursion (Durbin and Koopman,
     *Time Series Analysis by State Space Methods*, 2nd ed., section 4.4):
@@ -663,6 +780,20 @@ def kalman_smoother(
     the data never resolve has no proper smoothed distribution, and its
     smoothed moments are not meaningful.
     """
+    out = _kalman_smoother(y, model, a0, P0, diffuse_scale, diffuse_states)
+    _warn_singular_innovations("kalman_smoother", out, len(out["a_filt"]), stacklevel=2)
+    return out
+
+
+def _kalman_smoother(
+    y: np.ndarray,
+    model: StateSpaceModel,
+    a0: Optional[np.ndarray] = None,
+    P0: Optional[np.ndarray] = None,
+    diffuse_scale: float = 1e6,
+    diffuse_states: Optional[list] = None,
+) -> dict:
+    """:func:`kalman_smoother` without the warning; the dict has ``singular_periods``."""
     diffuse_record: list = []
     out = _kalman_filter(y, model, a0, P0, diffuse_scale, diffuse_states,
                          diffuse_record)

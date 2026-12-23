@@ -7,25 +7,34 @@ numpy, scipy, pandas, matplotlib ONLY.
 Key Features
 ------------
 1. Symplectic leapfrog integrator with kinetic energy K(p) = 0.5 * p' M^{-1} p.
-2. Recursive binary tree expansion with Betancourt (2017) generalized U-turn stopping
-   criterion and Hamiltonian divergence detection (Delta_max = 1000).
+2. Recursive binary tree expansion with multinomial sampling of the trajectory
+   states, weights exp(H0 - H) (Betancourt 2017, appendices A.2-A.3), the Hoffman-Gelman
+   (2014) no-U-turn stopping rule and Hamiltonian divergence detection
+   (Delta_max = 1000).
 3. Nesterov / Hoffman-Gelman dual averaging step size adaptation targeting delta* = 0.80.
 4. Welford online diagonal mass matrix adaptation M^{-1} ≈ Var(theta) with Stan-style
    staged warmup schedule (fast buffer, doubling slow windows, final fast buffer).
 5. MCMC diagnostics: rank-normalized split R-hat in result summaries,
    multichain bulk and tail ESS, E-BFMI, and
    NUTSResult container with visualization methods.
+
+References
+----------
+Betancourt, M. (2017). A Conceptual Introduction to Hamiltonian Monte Carlo.
+    arXiv:1701.02434.
+Hoffman, M. D. and Gelman, A. (2014). The No-U-Turn Sampler: Adaptively Setting Path
+    Lengths in Hamiltonian Monte Carlo. Journal of Machine Learning Research 15, 1593-1623.
 """
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Sequence, Tuple
+from typing import Any, Callable, NamedTuple, Sequence
 
 import numpy as np
 import pandas as pd
 
 from puremacro.dsge._results import NUTSResult
-from puremacro.mcmc import gelman_rubin, multichain_ess
+from puremacro.mcmc import _chain_streams, gelman_rubin, multichain_ess
 
 
 # ---------------------------------------------------------------------------
@@ -134,10 +143,13 @@ def _check_u_turn(
     p_plus: np.ndarray,
     M_inv: np.ndarray,
 ) -> bool:
-    r"""Check Betancourt generalized U-turn stopping criterion.
+    r"""Check the no-U-turn stopping criterion of Hoffman and Gelman (2014, eq. 9).
 
-    Returns True if trajectory is turning back on itself:
-    (theta^+ - theta^-)' M^{-1} p^+ < 0 or (theta^+ - theta^-)' M^{-1} p^- < 0.
+    Returns True when extending the trajectory at either end would shorten it, i.e. when
+    the half squared distance |theta^+ - theta^-|^2 / 2 has a negative time derivative:
+    (theta^+ - theta^-)' M^{-1} p^+ < 0 or (theta^+ - theta^-)' M^{-1} p^- < 0,
+    with M^{-1} p the velocity. The rule is a function of the trajectory alone, so it
+    leaves the target invariant for any metric.
     """
     d_theta = theta_plus - theta_minus
     return bool(
@@ -150,11 +162,40 @@ def _check_u_turn(
 # Recursive Binary Tree Building (Betancourt 2017 Multinomial NUTS)
 # ---------------------------------------------------------------------------
 
+def _log_add_exp(a: float, b: float) -> float:
+    """``log(exp(a) + exp(b))`` for scalars, either of which may be ``-inf``."""
+    hi, lo = (a, b) if a >= b else (b, a)
+    if lo == -math.inf:
+        return hi
+    return hi + math.log1p(math.exp(lo - hi))
+
+
+def _log_uniform(rng: np.random.Generator) -> float:
+    """Log of a uniform draw on (0, 1]."""
+    return math.log(1.0 - float(rng.random()))
+
+
+class _Tree(NamedTuple):
+    """A subtree of leapfrog states, in the time order of the trajectory.
+
+    ``left`` and ``right`` are the end states ``(theta, p, grad)`` and ``proposal`` is the
+    state ``(theta, log_prob, grad, H)`` drawn from the subtree with probability
+    proportional to ``exp(H0 - H)``; ``log_weight`` is the log of the sum of those weights.
+    """
+
+    left: tuple[np.ndarray, np.ndarray, np.ndarray]
+    right: tuple[np.ndarray, np.ndarray, np.ndarray]
+    proposal: tuple[np.ndarray, float, np.ndarray, float]
+    log_weight: float
+    valid: bool
+    accept_sum: float
+    n_states: int
+    divergent: bool
+    left_support: bool
+
+
 def _build_tree(
-    theta: np.ndarray,
-    p: np.ndarray,
-    grad: np.ndarray,
-    log_p: float,
+    start: tuple[np.ndarray, np.ndarray, np.ndarray],
     v: int,
     j: int,
     eps: float,
@@ -163,116 +204,115 @@ def _build_tree(
     M_inv: np.ndarray,
     delta_max: float,
     rng: np.random.Generator,
-) -> tuple[
-    np.ndarray, np.ndarray, np.ndarray,
-    np.ndarray, np.ndarray, np.ndarray,
-    np.ndarray, float, np.ndarray, float,
-    float, bool, float, int, bool
-]:
-    r"""Recursively build a binary tree of leapfrog steps in direction v \in {-1, +1}."""
+) -> _Tree:
+    r"""Recursively build 2^j leapfrog states from ``start`` in direction v \in {-1, +1}.
+
+    Every state carries the multinomial weight exp(H0 - H) of Betancourt (2017, appendix
+    A.2). The weight must not be capped at one: exp(-H) is the target density on phase
+    space, and capping it over-represents the states of higher energy, i.e. the tails.
+    """
     if j == 0:
         th_new, p_new, lp_new, g_new = leapfrog(
-            theta, p, grad, float(v) * eps, log_prob_and_grad, M_inv
+            *start, float(v) * eps, log_prob_and_grad, M_inv
         )
-        if not math.isfinite(lp_new) or not np.all(np.isfinite(p_new)) or not np.all(np.isfinite(g_new)):
-            return (
-                th_new, p_new, g_new,
-                th_new, p_new, g_new,
-                theta, log_p, grad, H0,
-                0.0, False, 0.0, 1, True
-            )
+        state = (th_new, p_new, g_new)
+        # Zero target density: the trajectory left the support. That is a property of the
+        # support, not of the integrator, so it is not a divergence.
+        left_support = bool(lp_new == -math.inf)
+        if left_support or not (
+            math.isfinite(lp_new) and np.all(np.isfinite(p_new)) and np.all(np.isfinite(g_new))
+        ):
+            return _Tree(state, state, (th_new, lp_new, g_new, math.inf), -math.inf, False,
+                         0.0, 1, not left_support, left_support)
 
-        K_new = 0.5 * float(np.sum(M_inv * (p_new ** 2)))
-        H_new = -lp_new + K_new
-        energy_diff = -H_new + H0
+        H_new = -lp_new + 0.5 * float(np.sum(M_inv * (p_new ** 2)))
+        log_weight = H0 - H_new
+        if not log_weight >= -delta_max:
+            return _Tree(state, state, (th_new, lp_new, g_new, H_new), -math.inf, False,
+                         0.0, 1, True, False)
+        return _Tree(state, state, (th_new, lp_new, g_new, H_new), log_weight, True,
+                     math.exp(min(0.0, log_weight)), 1, False, False)
 
-        divergent = bool(math.isnan(H_new) or (H_new - H0 > delta_max))
-        if divergent:
-            return (
-                th_new, p_new, g_new,
-                th_new, p_new, g_new,
-                th_new, lp_new, g_new, H_new,
-                0.0, False, 0.0, 1, True
-            )
+    first = _build_tree(start, v, j - 1, eps, H0, log_prob_and_grad, M_inv, delta_max, rng)
+    if not first.valid:
+        return first
+    second = _build_tree(
+        first.left if v == -1 else first.right,
+        v, j - 1, eps, H0, log_prob_and_grad, M_inv, delta_max, rng,
+    )
+    left = second.left if v == -1 else first.left
+    right = first.right if v == -1 else second.right
 
-        weight = float(np.exp(min(0.0, energy_diff)))
-        alpha = float(min(1.0, np.exp(energy_diff)))
-        s = True
+    # Within a subtree the two halves are combined by plain multinomial sampling.
+    log_weight = _log_add_exp(first.log_weight, second.log_weight)
+    proposal = first.proposal
+    if second.log_weight > -math.inf and _log_uniform(rng) < second.log_weight - log_weight:
+        proposal = second.proposal
 
-        return (
-            th_new, p_new, g_new,
-            th_new, p_new, g_new,
-            th_new, lp_new, g_new, H_new,
-            weight, s, alpha, 1, False
-        )
-
-    (
-        th_m, p_m, g_m,
-        th_p, p_p, g_p,
-        th_prime, lp_prime, g_prime, H_prime,
-        w_prime, s_prime, a_prime, na_prime, div1
-    ) = _build_tree(
-        theta, p, grad, log_p, v, j - 1, eps, H0,
-        log_prob_and_grad, M_inv, delta_max, rng
+    u_turn = _check_u_turn(left[0], right[0], left[1], right[1], M_inv)
+    return _Tree(
+        left, right, proposal, log_weight,
+        bool(second.valid and not u_turn),
+        first.accept_sum + second.accept_sum,
+        first.n_states + second.n_states,
+        second.divergent, second.left_support,
     )
 
-    if not s_prime:
-        return (
-            th_m, p_m, g_m,
-            th_p, p_p, g_p,
-            th_prime, lp_prime, g_prime, H_prime,
-            w_prime, False, a_prime, na_prime, div1
+
+def _nuts_transition(
+    theta: np.ndarray,
+    log_p: float,
+    grad: np.ndarray,
+    eps: float,
+    log_prob_and_grad: Callable[[np.ndarray], tuple[float, np.ndarray]],
+    M_inv: np.ndarray,
+    max_tree_depth: int,
+    delta_max: float,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, float, np.ndarray, float, int, bool, float, bool]:
+    """:func:`nuts_step`, also reporting whether the trajectory left the support."""
+    p0 = rng.standard_normal(len(theta)) / np.sqrt(M_inv)
+    H0 = -log_p + 0.5 * float(np.sum(M_inv * (p0 ** 2)))
+
+    left = right = (theta.copy(), p0, grad.copy())
+    current = (theta.copy(), log_p, grad.copy(), H0)
+    log_weight = 0.0                      # the initial state: exp(H0 - H0) = 1
+    depth = 0
+    divergent = left_support = False
+    accept_sum = 0.0
+    n_states = 0
+
+    while depth < max_tree_depth:
+        v = 1 if rng.uniform() < 0.5 else -1
+        tree = _build_tree(
+            left if v == -1 else right,
+            v, depth, eps, H0, log_prob_and_grad, M_inv, delta_max, rng,
         )
+        depth += 1
+        accept_sum += tree.accept_sum
+        n_states += tree.n_states
+        divergent = divergent or tree.divergent
+        left_support = left_support or tree.left_support
+        if not tree.valid:
+            break
+        # Biased progressive sampling (Betancourt 2017, appendix A.3.2): move to the new
+        # subtree's state with probability min(1, w_new / w_old). It leaves the multinomial
+        # distribution over the trajectory invariant and favours distant states.
+        if _log_uniform(rng) < tree.log_weight - log_weight:
+            current = tree.proposal
+        log_weight = _log_add_exp(log_weight, tree.log_weight)
+        if v == -1:
+            left = tree.left
+        else:
+            right = tree.right
+        if _check_u_turn(left[0], right[0], left[1], right[1], M_inv):
+            break
 
-    if v == -1:
-        (
-            th_mm, p_mm, g_mm,
-            th_mp, p_mp, g_mp,
-            th_2prime, lp_2prime, g_2prime, H_2prime,
-            w_2prime, s_2prime, a_2prime, na_2prime, div2
-        ) = _build_tree(
-            th_m, p_m, g_m, lp_prime, v, j - 1, eps, H0,
-            log_prob_and_grad, M_inv, delta_max, rng
-        )
-        theta_minus, p_minus, grad_minus = th_mm, p_mm, g_mm
-        theta_plus, p_plus, grad_plus = th_p, p_p, g_p
-    else:
-        (
-            th_pm, p_pm, g_pm,
-            th_pp, p_pp, g_pp,
-            th_2prime, lp_2prime, g_2prime, H_2prime,
-            w_2prime, s_2prime, a_2prime, na_2prime, div2
-        ) = _build_tree(
-            th_p, p_p, g_p, lp_prime, v, j - 1, eps, H0,
-            log_prob_and_grad, M_inv, delta_max, rng
-        )
-        theta_minus, p_minus, grad_minus = th_m, p_m, g_m
-        theta_plus, p_plus, grad_plus = th_pp, p_pp, g_pp
-
-    w_tot = w_prime + w_2prime
-    if w_tot > 0.0 and rng.uniform() < (w_2prime / w_tot):
-        cand_th = th_2prime
-        cand_lp = lp_2prime
-        cand_g = g_2prime
-        cand_H = H_2prime
-    else:
-        cand_th = th_prime
-        cand_lp = lp_prime
-        cand_g = g_prime
-        cand_H = H_prime
-
-    u_turn = _check_u_turn(theta_minus, theta_plus, p_minus, p_plus, M_inv)
-    s = bool(s_2prime and (not u_turn))
-    alpha_tot = a_prime + a_2prime
-    n_alpha_tot = na_prime + na_2prime
-    divergent = bool(div1 or div2)
-
-    return (
-        theta_minus, p_minus, grad_minus,
-        theta_plus, p_plus, grad_plus,
-        cand_th, cand_lp, cand_g, cand_H,
-        w_tot, s, alpha_tot, n_alpha_tot, divergent
-    )
+    # Statistic targeted by dual averaging: min(1, exp(H0 - H)) averaged over every state
+    # visited, rejected subtrees included (Hoffman and Gelman 2014, Algorithm 6, average it
+    # over the last doubling only; the whole trajectory is what Stan uses).
+    accept = float(min(1.0, accept_sum / max(1, n_states)))
+    return (*current, depth, divergent, accept, left_support)
 
 
 def nuts_step(
@@ -286,78 +326,25 @@ def nuts_step(
     delta_max: float = 1000.0,
     rng: np.random.Generator | None = None,
 ) -> tuple[np.ndarray, float, np.ndarray, float, int, bool, float]:
-    r"""Execute a single No-U-Turn Sampler transition."""
+    r"""Execute a single No-U-Turn Sampler transition.
+
+    The next state is drawn from the trajectory with the multinomial weights exp(H0 - H)
+    of Betancourt (2017), so the transition leaves exp(log_prob) invariant for any step
+    size and metric.
+
+    Returns
+    -------
+    theta, log_p, grad, H, tree_depth, divergent, accept_stat
+        ``divergent`` is True when the energy error exceeded ``delta_max`` or the target
+        returned a non-finite value other than ``-inf``. A trajectory that reaches a
+        point of zero density (``log_prob = -inf``, such as a prior bound) stops there
+        and is not counted as divergent.
+    """
     if rng is None:
         rng = np.random.default_rng()
-
-    p0 = rng.standard_normal(len(theta)) / np.sqrt(M_inv)
-    K0 = 0.5 * float(np.sum(M_inv * (p0 ** 2)))
-    H0 = -log_p + K0
-
-    theta_minus = theta.copy()
-    theta_plus = theta.copy()
-    p_minus = p0.copy()
-    p_plus = p0.copy()
-    grad_minus = grad.copy()
-    grad_plus = grad.copy()
-
-    theta_curr = theta.copy()
-    log_p_curr = log_p
-    grad_curr = grad.copy()
-    H_curr = H0
-
-    w = 1.0
-    s = True
-    j = 0
-    divergence = False
-    alpha_sum = 0.0
-    n_alpha_sum = 0
-
-    while s and j < max_tree_depth:
-        v = 1 if rng.uniform() < 0.5 else -1
-        if v == -1:
-            (
-                th_m, p_m, g_m,
-                _, _, _,
-                cand_th, cand_lp, cand_g, cand_H,
-                w_cand, s_cand, a_cand, na_cand, div
-            ) = _build_tree(
-                theta_minus, p_minus, grad_minus, log_p_curr, -1, j, eps, H0,
-                log_prob_and_grad, M_inv, delta_max, rng
-            )
-            theta_minus, p_minus, grad_minus = th_m, p_m, g_m
-        else:
-            (
-                _, _, _,
-                th_p, p_p, g_p,
-                cand_th, cand_lp, cand_g, cand_H,
-                w_cand, s_cand, a_cand, na_cand, div
-            ) = _build_tree(
-                theta_plus, p_plus, grad_plus, log_p_curr, 1, j, eps, H0,
-                log_prob_and_grad, M_inv, delta_max, rng
-            )
-            theta_plus, p_plus, grad_plus = th_p, p_p, g_p
-
-        if div:
-            divergence = True
-
-        if s_cand and w_cand > 0.0:
-            if rng.uniform() < (w_cand / (w + w_cand)):
-                theta_curr = cand_th
-                log_p_curr = cand_lp
-                grad_curr = cand_g
-                H_curr = cand_H
-
-        w += w_cand
-        alpha_sum += a_cand
-        n_alpha_sum += na_cand
-
-        u_turn = _check_u_turn(theta_minus, theta_plus, p_minus, p_plus, M_inv)
-        s = bool(s_cand and (not u_turn))
-        j += 1
-
-    bar_alpha = alpha_sum / max(1, n_alpha_sum)
-    return theta_curr, log_p_curr, grad_curr, H_curr, j, divergence, float(min(1.0, bar_alpha))
+    return _nuts_transition(
+        theta, log_p, grad, eps, log_prob_and_grad, M_inv, max_tree_depth, delta_max, rng,
+    )[:7]
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +479,8 @@ class WelfordVariance:
             w = self.count / (self.count + 5.0)
             reg_var = w * sample_var + (1.0 - w) * 1.0
 
-        return np.clip(reg_var, 1e-6, 1e6)
+        # Any absolute bound would tie the step size to the units of the parameters.
+        return np.maximum(reg_var, np.finfo(float).tiny)
 
     def reset(self) -> None:
         r"""Reset accumulator for next adaptation window."""
@@ -703,8 +691,28 @@ def nuts_sample(
     bounds: Sequence[tuple[float, float]] | None = None,
     vectorized_grad: bool = False,
     priors: dict[str, Any] | None = None,
+    chain_seeds: Sequence[int] | None = None,
+    log_post_mode: float | None = None,
+    mode_hessian_kind: str | None = None,
+    mode_newton_gain: float | None = None,
 ) -> NUTSResult:
-    r"""Sample posterior distribution using Hamiltonian Monte Carlo / No-U-Turn Sampler."""
+    r"""Sample posterior distribution using Hamiltonian Monte Carlo / No-U-Turn Sampler.
+
+    The chains use independent random streams spawned from ``seed``; ``chain_seeds``
+    gives the seed of each chain explicitly instead. Parameters are sampled on their own
+    scale: a trajectory that reaches a point of zero density (a prior bound, or a draw at
+    which the model has no solution) stops there, which is valid but costs acceptance, and
+    is counted in ``NUTSResult.support_exits``, not as a divergence.
+
+    ``log_post_mode``, ``mode_hessian_kind`` and ``mode_newton_gain`` describe the point
+    passed as ``mode``; they are stored on the result for ``NUTSResult.log_mdd("laplace")``.
+
+    Raises
+    ------
+    ValueError
+        If the log density is not finite at a starting point: a chain cannot start where
+        the density is zero.
+    """
     init_arr = np.asarray(init_params, dtype=float)
     if init_arr.ndim == 1:
         n_params = len(init_arr)
@@ -750,6 +758,7 @@ def nuts_sample(
     log_post_all = np.empty((n_chains, n_draws), dtype=float)
     tree_depths_all = np.empty((n_chains, n_draws), dtype=int)
     divergences_all = np.empty((n_chains, n_draws), dtype=bool)
+    support_exits_all = np.empty((n_chains, n_draws), dtype=bool)
     energy_all = np.empty((n_chains, n_draws), dtype=float)
     warmup_draws_all = np.empty((n_chains, warmup, n_params), dtype=float) if record_warmup else None
 
@@ -764,8 +773,8 @@ def nuts_sample(
         fast_init_end = warmup
         fast_final_start = warmup
 
-    for c in range(n_chains):
-        rng = np.random.default_rng(seed + c)
+    for c, stream in enumerate(_chain_streams(seed, n_chains, chain_seeds)):
+        rng = np.random.default_rng(stream)
 
         if init_arr.ndim == 2:
             theta = init_arr[c].copy()
@@ -773,13 +782,19 @@ def nuts_sample(
             if c == 0:
                 theta = init_arr.copy()
             else:
-                perturb = rng.normal(0.0, 0.01 * np.sqrt(np.clip(base_M_inv, 1e-4, 1e4)))
+                perturb = rng.normal(0.0, 0.01 * np.sqrt(base_M_inv))
                 theta = init_arr + perturb
 
         lp, grad = _wrapped_log_prob_and_grad(theta)
-        if not math.isfinite(lp):
-            theta = init_arr.copy()
+        if not math.isfinite(lp) and init_arr.ndim == 1:
+            theta = init_arr.copy()       # the perturbation left the support
             lp, grad = _wrapped_log_prob_and_grad(theta)
+        if not math.isfinite(lp):
+            raise ValueError(
+                f"nuts_sample: the log density at the starting point of chain {c}, "
+                f"{dict(zip(p_names, theta.tolist()))}, is {lp}. Start every chain "
+                "inside the support, at a point where the model can be solved."
+            )
 
         M_inv = base_M_inv.copy()
 
@@ -795,9 +810,9 @@ def nuts_sample(
         slow_window_end = fast_init_end + slow_window_size
 
         for m in range(warmup):
-            theta, lp, grad, H, depth, div, alpha = nuts_step(
+            theta, lp, grad, H, depth, div, alpha, _ = _nuts_transition(
                 theta, lp, grad, eps, _wrapped_log_prob_and_grad, M_inv,
-                max_tree_depth=max_tree_depth, rng=rng
+                max_tree_depth, 1000.0, rng,
             )
 
             if record_warmup and warmup_draws_all is not None:
@@ -826,20 +841,23 @@ def nuts_sample(
 
         alphas_retained = np.empty(n_draws, dtype=float)
         for t in range(n_draws):
-            theta, lp, grad, H, depth, div, alpha = nuts_step(
+            theta, lp, grad, H, depth, div, alpha, left_support = _nuts_transition(
                 theta, lp, grad, eps, _wrapped_log_prob_and_grad, M_inv,
-                max_tree_depth=max_tree_depth, rng=rng
+                max_tree_depth, 1000.0, rng,
             )
             draws_all[c, t] = theta
             log_post_all[c, t] = lp
             tree_depths_all[c, t] = depth
             divergences_all[c, t] = div
+            support_exits_all[c, t] = left_support
             energy_all[c, t] = H
             alphas_retained[t] = alpha
 
         accept_rates_list.append(float(np.mean(alphas_retained)))
 
-    lp_mode_raw = mode.get("log_post_mode") if mode else None
+    lp_mode_raw = log_post_mode
+    if lp_mode_raw is None and mode:
+        lp_mode_raw = mode.get("log_post_mode")
     lp_mode_val = float(lp_mode_raw) if lp_mode_raw is not None else None
 
     return NUTSResult(
@@ -861,6 +879,10 @@ def nuts_sample(
         log_post_mode=lp_mode_val,
         warmup_draws=warmup_draws_all,
         priors=dict(priors) if priors is not None else None,
+        max_tree_depth=int(max_tree_depth),
+        support_exits=support_exits_all,
+        mode_hessian_kind=mode_hessian_kind,
+        mode_newton_gain=mode_newton_gain,
     )
 
 

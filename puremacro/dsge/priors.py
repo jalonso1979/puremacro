@@ -19,8 +19,10 @@ weibull      ``shape``,          the internal pair, as an alternative to mean/st
              ``scale``,          ``shift`` is the lower bound
              ``shift``
 invgamma     ``s``, ``nu``,      internal pair; ``kind`` selects Dynare's
-             ``kind``            ``inv_gamma1_pdf`` (default, a prior on a standard
-                                 deviation) or ``inv_gamma2_pdf`` (on a variance)
+             ``kind``,           ``inv_gamma1_pdf`` (default, a prior on a standard
+             ``shift``           deviation) or ``inv_gamma2_pdf`` (on a variance);
+                                 ``shift`` is the lower bound (``PRIOR_P3``), so that
+                                 ``x - shift`` has the inverse-gamma density
 ===========  ==================  ===================================================
 
 In every case ``mean``/``std`` remain the mean and standard deviation of the
@@ -47,6 +49,17 @@ DSGE puts on a shock **standard deviation**.  Before 2.4.1 this module
 evaluated ``scipy.stats.invgamma(a=nu/2, scale=s**2*nu/2)`` on ``x``
 directly and read ``("mean", "std")`` as ``(s, nu)``; both were wrong and
 both are fixed here (see CHANGELOG).
+
+Truncation
+----------
+``lb``/``ub`` cut the support and leave the density as it is: inside the
+bounds every family except the uniform is evaluated at its untruncated
+density, so a truncated prior integrates to its mass inside the bounds, not
+to one. Dynare does the same with ``LB, UB`` in ``estimated_params``. It
+does not matter for a posterior distribution, where the constant cancels,
+but it enters a marginal likelihood one for one: see
+:func:`log_prior_mass` and the ``normalize_prior`` argument of
+``DSGEPosteriorResult.log_mdd``.
 
 This module is the engine-side complement to model-specific prior dicts
 like ``puremacro.dsge.sw07_priors.PRIORS``.
@@ -433,11 +446,11 @@ def _logpdf_for_spec(spec: dict | Prior, x: float) -> float:
         s_val, nu_val = spec.get("s"), spec.get("nu")
         if s_val is None or nu_val is None:
             solve = _invgamma2_s_nu if kind == "type2" else _invgamma_s_nu
-            s_val, nu_val = solve(float(spec["mean"]), float(spec["std"]))
+            s_val, nu_val = solve(float(spec["mean"]) - shift, float(spec["std"]))
         density = (
             _logpdf_invgamma2_s_nu if kind == "type2" else _logpdf_invgamma_s_nu
         )
-        return density(x, float(s_val), float(nu_val))
+        return density(x - shift, float(s_val), float(nu_val))
 
     if dist == "beta":
         scale_val = spec.get("scale")
@@ -604,6 +617,11 @@ class InvGammaPrior(Prior):
     Passing ``s=`` and ``nu=`` instead gives that internal pair directly;
     ``nu > 2`` is then required for the standard deviation to exist.
 
+    ``shift`` is Dynare's ``PRIOR_P3``, the lower bound of the support: ``x - shift``
+    has the inverse-gamma density, and ``mean`` stays the mean of ``x`` itself.  It
+    moves the density, unlike ``lb``, which cuts it.  ``lb`` defaults to ``1e-4``,
+    or to ``shift`` when there is one.
+
     .. versionchanged:: 2.4.1
        ``mean``/``std`` used to be stored verbatim as ``(s, nu)`` and the
        density evaluated was ``invgamma(a=nu/2, scale=s**2*nu/2)`` applied
@@ -611,19 +629,23 @@ class InvGammaPrior(Prior):
        fixed, so log-densities from this class have changed.
     """
 
-    _EXTRA_DEFAULTS = {"kind": "type1"}
+    _EXTRA_DEFAULTS = {"kind": "type1", "shift": 0.0}
 
     def __init__(
         self,
         mean: float | None = None,
         std: float | None = None,
-        lb: float = 1e-4,
+        lb: float | None = None,
         ub: float = math.inf,
         *,
         s: float | None = None,
         nu: float | None = None,
         kind: str = "type1",
+        shift: float = 0.0,
     ) -> None:
+        shift = float(shift)
+        if lb is None:
+            lb = shift if shift != 0.0 else 1e-4
         if kind not in _INVGAMMA_KINDS:
             raise ValueError(
                 f"InvGammaPrior: unknown kind {kind!r}; expected one of "
@@ -642,16 +664,17 @@ class InvGammaPrior(Prior):
                     "not both."
                 )
             moments = _invgamma2_mean_std if kind == "type2" else _invgamma_mean_std
-            val_mean, val_std = moments(float(s), float(nu))
+            base_mean, val_std = moments(float(s), float(nu))
+            val_mean = base_mean + shift
             val_s, val_nu = float(s), float(nu)
         else:
             val_mean = 0.1 if mean is None else float(mean)
             val_std = 2.0 if std is None else float(std)
             solve = _invgamma2_s_nu if kind == "type2" else _invgamma_s_nu
-            val_s, val_nu = solve(val_mean, val_std)
+            val_s, val_nu = solve(val_mean - shift, val_std)
         super().__init__(
             "invgamma", val_mean, val_std, lb, ub,
-            s=float(val_s), nu=float(val_nu), kind=kind,
+            s=float(val_s), nu=float(val_nu), kind=kind, shift=shift,
         )
 
     @property
@@ -788,9 +811,12 @@ def ensure_prior(spec: dict | Prior) -> Prior:
         s_val = spec.get("s")
         nu_val = spec.get("nu")
         kind = spec.get("kind") or "type1"
+        if shift and "lb" not in spec:
+            lb = None
+        shift = 0.0 if shift is None else shift
         if s_val is not None and nu_val is not None:
-            return InvGammaPrior(lb=lb, ub=ub, s=s_val, nu=nu_val, kind=kind)
-        return InvGammaPrior(mean=mean, std=std, lb=lb, ub=ub, kind=kind)
+            return InvGammaPrior(lb=lb, ub=ub, s=s_val, nu=nu_val, kind=kind, shift=shift)
+        return InvGammaPrior(mean=mean, std=std, lb=lb, ub=ub, kind=kind, shift=shift)
     elif dist == "normal":
         return NormalPrior(mean=mean, std=std, lb=lb, ub=ub)
     elif dist == "gamma":
@@ -879,10 +905,10 @@ def _validate_priors(priors: dict, *, caller: str = "estimate_dsge") -> None:
                         _logpdf_invgamma2_s_nu if kind == "type2"
                         else _logpdf_invgamma_s_nu
                     )
-                    density(max(mean, 1e-12), float(spec["s"]), float(spec["nu"]))
+                    density(max(mean - shift, 1e-12), float(spec["s"]), float(spec["nu"]))
                 else:
                     solve = _invgamma2_s_nu if kind == "type2" else _invgamma_s_nu
-                    solve(mean, std)
+                    solve(mean - shift, std)
             elif dist == "normal":
                 _logpdf_normal(mean, mean, std)
         except ValueError as exc:
@@ -926,6 +952,52 @@ def log_prior(params: dict, priors: dict) -> float:
             return -math.inf
         total += contrib
     return total
+
+
+def _log_prior_mass_for_spec(spec: dict | Prior) -> float:
+    """Log of the probability the untruncated prior puts on ``[lb, ub]``."""
+    prior = ensure_prior(spec)
+    dist, lb, ub = prior.dist, prior.lb, prior.ub
+    if dist == "uniform":
+        return 0.0                       # evaluated as 1 / (ub - lb)
+    shift = float(prior.get("shift") or 0.0)
+    law = None
+    if dist == "normal":
+        law = stats.norm(prior.mean, prior.std)
+    elif dist == "beta":
+        scale = float(prior.get("scale") or 1.0)
+        a, b = _beta_ab((prior.mean - shift) / scale, prior.std / scale)
+        law = stats.beta(a, b, loc=shift, scale=scale)
+    elif dist == "gamma":
+        excess = prior.mean - shift
+        law = stats.gamma((excess / prior.std) ** 2, loc=shift, scale=prior.std ** 2 / excess)
+    elif dist == "weibull":
+        law = stats.weibull_min(prior.shape, loc=shift, scale=prior.scale)
+    elif dist == "invgamma":
+        # x**power ~ InvGamma(nu/2, s/2), power 2 for type 1 and 1 for type 2.
+        power = 1.0 if prior.get("kind") == "type2" else 2.0
+        law = stats.invgamma(prior.nu / 2.0, scale=prior.s / 2.0)
+        lb = max(lb - shift, 0.0) ** power
+        ub = math.inf if math.isinf(ub) else max(ub - shift, 0.0) ** power
+    if law is None:
+        raise ValueError(f"unknown distribution {dist!r} for prior spec")
+    below, above = float(law.cdf(lb)), float(law.sf(ub))
+    if below + above < 0.5:
+        return math.log1p(-(below + above))
+    # Difference on the side of the smaller tail, which keeps its relative accuracy.
+    inside = float(law.cdf(ub)) - below if below < above else float(law.sf(lb)) - above
+    return math.log(inside) if inside > 0.0 else -math.inf
+
+
+def log_prior_mass(priors: Mapping) -> dict[str, float]:
+    """Log of the prior mass inside ``[lb, ub]``, for every parameter in ``priors``.
+
+    Zero for a prior whose bounds cut nothing off. The sum over parameters is the
+    amount by which a marginal likelihood computed with the untruncated densities
+    (Dynare's convention, and the default of ``DSGEPosteriorResult.log_mdd``) falls
+    short of the one under the truncated and renormalised prior.
+    """
+    return {str(name): _log_prior_mass_for_spec(spec) for name, spec in priors.items()}
 
 
 def _grad_logpdf_for_spec(spec: dict | Prior, x: float) -> float:
@@ -973,8 +1045,9 @@ def _grad_logpdf_for_spec(spec: dict | Prior, x: float) -> float:
         s_val, nu_val = spec.get("s"), spec.get("nu")
         if s_val is None or nu_val is None:
             solve = _invgamma2_s_nu if kind == "type2" else _invgamma_s_nu
-            s_val, nu_val = solve(float(spec["mean"]), float(spec["std"]))
+            s_val, nu_val = solve(float(spec["mean"]) - shift, float(spec["std"]))
         s, nu = float(s_val), float(nu_val)
+        x = x - shift
         if x <= 0.0:
             return -math.inf
         if kind == "type2":
@@ -1223,20 +1296,24 @@ def _sample_prior(
         nu_val = prior.get("nu")
         if s_val is None or nu_val is None:
             solve = _invgamma2_s_nu if kind == "type2" else _invgamma_s_nu
-            s_val, nu_val = solve(prior.mean, prior.std)
+            s_val, nu_val = solve(prior.mean - float(prior.get("shift") or 0.0), prior.std)
         s, nu = float(s_val), float(nu_val)
         if not (s > 0.0 and nu > 0.0):
             raise ValueError(f"_sample_prior: invgamma requires s > 0 and nu > 0, got ({s!r}, {nu!r})")
-        lo = max(0.0, prior.lb)
-        hi = prior.ub
+        shift = float(prior.get("shift") or 0.0)
+        lo = max(0.0, prior.lb - shift)
+        hi = prior.ub - shift
         if not (lo < hi):
-            raise ValueError(f"_sample_prior: empty truncated invgamma support [{lo!r}, {hi!r}]")
+            raise ValueError(
+                f"_sample_prior: empty truncated invgamma support "
+                f"[{lo + shift!r}, {hi + shift!r}]"
+            )
         power = 1.0 if kind == "type2" else 2.0
         y_lo = 0.0 if not math.isfinite(hi) else (hi ** (-power))
         y_hi = math.inf if lo <= 0.0 else (lo ** (-power))
         y = _sample_truncated_gamma(nu / 2.0, 2.0 / s, y_lo, y_hi, n, rng)
-        draws = np.power(y, -1.0 / power)
-        return _nudge_open_interval(draws, lo if lo > 0.0 else 0.0, hi)
+        draws = shift + np.power(y, -1.0 / power)
+        return _nudge_open_interval(draws, shift + lo, shift + hi)
 
     # dist == "weibull"
     shift = float(prior.get("shift") or 0.0)
@@ -1271,6 +1348,7 @@ __all__ = [
     "UniformPrior",
     "ensure_prior",
     "log_prior",
+    "log_prior_mass",
     "grad_log_prior",
     "prior_means",
     "prior_stds",

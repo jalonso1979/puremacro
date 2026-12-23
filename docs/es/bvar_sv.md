@@ -36,7 +36,7 @@ donde:
 
 - Coeficientes del VAR $\beta = \text{vec}(B')$: a priori normal independiente. Con `minnesota_prior=True` (por defecto) se usa la a priori de Minnesota del paquete (`lambda1`, `lambda2`, `lambda3`; primer retardo propio centrado en 1); con `minnesota_prior=False` cada coeficiente de retardo recibe una a priori difusa $\mathcal{N}(0, 100^2)$. En ambos modos las constantes reciben $\mathcal{N}(0, \texttt{intercept\_prior\_std}^2)$.
 - Coeficientes contemporáneos: $a_{i,j} \sim \mathcal{N}(0, 100)$.
-- Hiperparámetros de la volatilidad (hiper-a priori fijas): $\mu_i \sim \mathcal{N}(0, 10)$, $\phi_i \sim \mathcal{N}(0.85, 0.1)$ truncada a $|\phi_i| < 0.999$, $\sigma_{h,i}^2 \sim \text{IG}(2, 0.05)$. El desplazamiento en $\log(\nu_{i,t}^2 + c)$ es $c = 10^{-6}$.
+- Hiperparámetros de la volatilidad (hiper-a priori fijas): $\mu_i \sim \mathcal{N}(0, 10)$, $\phi_i \sim \mathcal{N}(0.85, 0.1)$ truncada a $|\phi_i| < 0.999$, $\sigma_{h,i}^2 \sim \text{IG}(2, 0.05)$. El desplazamiento en $\log(\nu_{i,t}^2 + c_i)$, que lo mantiene finito, es $c_i = 10^{-8}$ veces la varianza residual MCO de la ecuación $i$, de modo que su efecto no depende de las unidades de los datos. Hasta la 7.1.1 era $10^{-6}$ en las unidades de los datos, lo que elevaba la volatilidad de las series medidas en unidades pequeñas: cerca de un 5% con innovaciones de desviación típica 0.005 y de un 50% con 0.001. Dos distribuciones a priori sí dependen de las unidades: la de $\mu_i$, la media de una log-varianza, y la de $a_{i,j}$, que se mide en unidades de la serie $i$ por unidad de la serie $j$. Conviene que las series tengan escalas comparables, por ejemplo todas en porcentaje. Con la serie $j$ 200 veces más pequeña que la serie $i$, la a priori de $a_{i,j}$ empuja el coeficiente hacia cero, y lo que este deja de explicar aparece como volatilidad de la ecuación $i$.
 
 ---
 
@@ -52,7 +52,7 @@ El modelo se estima mediante un muestreador de Gibbs estructurado en bloques con
    Cada fila $i$ de $A$ se extrae ecuación por ecuación (Cogley y Sargent 2005; Primiceri 2005) mediante una regresión lineal del residuo $\hat{u}_{i,t}$ sobre los residuos previos $\hat{u}_{1:i-1,t}$, ponderada por $\exp(-h_{i,t}/2)$.
 3. **Paso 3: Mixtura gaussiana de 7 componentes de Kim, Shephard y Chib (1998)**
    La transformación logarítmica de los residuos estandarizados al cuadrado produce un sistema de medida lineal no gaussiano:
-   $$y_{i,t}^* \equiv \log\left( (A \hat{u}_t)_i^2 + c \right) = h_{i,t} + \log(\varepsilon_{i,t}^2)$$
+   $$y_{i,t}^* \equiv \log\left( (A \hat{u}_t)_i^2 + c_i \right) = h_{i,t} + \log(\varepsilon_{i,t}^2)$$
    donde la distribución del error $\log(\varepsilon_{i,t}^2) \sim \log(\chi_1^2)$ se aproxima mediante una mixtura de 7 densidades normales con ponderaciones, medias y varianzas $(q_k, m_k, v_k^2)$ tabuladas en Kim, Shephard y Chib (1998, Tabla 4). Los indicadores de mixtura $s_{i,t} \in \{1, \dots, 7\}$ se muestrean condicionados a $h_{i,t}$.
 4. **Paso 4: Filtrado hacia adelante y muestreo hacia atrás (FFBS) de Carter y Kohn (1994)**
    Condicionado a los indicadores de la mixtura, el modelo se torna condicionalmente lineal y gaussiano. El algoritmo FFBS de Carter y Kohn extrae la trayectoria completa de estados $h_{i, 1:T}$ de forma conjunta en un único barrido retrógrado.

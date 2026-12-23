@@ -33,6 +33,7 @@ import scipy.linalg
 import scipy.optimize
 
 from puremacro.dsge.ssj_dag import BlockDAG
+from puremacro.numerics import _curvature_steps, numerical_hessian
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 __all__ = [
@@ -243,29 +244,6 @@ def hank_loglik_whittle(
     return float(total_ll)
 
 
-def _numerical_hessian(fn: Callable[[np.ndarray], float], x: np.ndarray, step: float = 1e-4) -> np.ndarray:
-    n = len(x)
-    H = np.zeros((n, n), dtype=np.float64)
-    f0 = fn(x)
-    for i in range(n):
-        ei = np.zeros(n, dtype=np.float64)
-        ei[i] = step * max(1.0, abs(float(x[i])))
-        fp = fn(x + ei)
-        fm = fn(x - ei)
-        H[i, i] = (fp - 2.0 * f0 + fm) / (ei[i] ** 2)
-        for j in range(i + 1, n):
-            ej = np.zeros(n, dtype=np.float64)
-            ej[j] = step * max(1.0, abs(float(x[j])))
-            fpp = fn(x + ei + ej)
-            fpm = fn(x + ei - ej)
-            fmp = fn(x - ei + ej)
-            fmm = fn(x - ei - ej)
-            hij = (fpp - fpm - fmp + fmm) / (4.0 * ei[i] * ej[j])
-            H[i, j] = hij
-            H[j, i] = hij
-    return H
-
-
 def estimate_hank_whittle(
     ma_builder: Callable[[Mapping[str, float]], tuple[np.ndarray, np.ndarray]],
     data: np.ndarray | pd.DataFrame,
@@ -319,7 +297,9 @@ def estimate_hank_whittle(
     x_hat = np.asarray(opt.x, dtype=np.float64)
     ll_hat = -float(opt.fun)
 
-    H = _numerical_hessian(_neg_ll, x_hat)
+    steps, _, _ = _curvature_steps(
+        _neg_ll, x_hat, 1e-4 * np.maximum(np.abs(x_hat), 1.0), infeasible=1e12)
+    H = numerical_hessian(_neg_ll, x_hat, h=steps)
     try:
         vcov = np.linalg.pinv(0.5 * (H + H.T))
         se_vec = np.sqrt(np.maximum(np.diag(vcov), 0.0))

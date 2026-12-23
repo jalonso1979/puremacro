@@ -101,7 +101,7 @@ from puremacro._quality import SolutionQuality
 import copy
 import dataclasses
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Callable, Mapping, Sequence
 
@@ -1166,7 +1166,8 @@ class LinearModel(SolutionQuality):
                  n_draws: int = 10_000, n_chains: int = 2,
                  burn_in: int = 2_000, seed: int = 0, model_name=None,
                  check_identification: bool | str = False,
-                 method: str = "kalman", **kwargs):
+                 method: str = "kalman",
+                 initial_params: Mapping[str, float] | None = None, **kwargs):
         """Bayesian estimation of this model on ``data``.
 
         ``priors`` and ``varobs`` default to the ``estimated_params`` and
@@ -1198,9 +1199,16 @@ class LinearModel(SolutionQuality):
             If True or 'warn', runs pre-flight identification check and emits
             a warning if unidentified parameters are found. If 'raise', raises
             ValueError. The check runs at the point the estimation starts
-            from: every estimated parameter at its spec ``start`` (its
-            ``INITVAL`` when declared, else its prior mean), ``fixed_params``
-            and ``measurement_error`` as given, the calibration for the rest.
+            from: every estimated parameter at its ``initial_params`` value or
+            its spec ``start`` (its ``INITVAL`` when declared, else its prior
+            mean), ``fixed_params`` and ``measurement_error`` as given, the
+            calibration for the rest.
+        initial_params : Mapping[str, float], optional
+            Where the mode search starts, by estimated-parameter name; with
+            ``mode_compute="none"``, the posterior mode itself. Names left out
+            start from ``INITVAL`` or the prior mean. The ``mode`` of an earlier
+            result can be passed as it is. A name that is not estimated raises
+            ``ValueError``. Up to 7.1.1 this argument was ignored.
 
         Returns
         -------
@@ -1243,7 +1251,7 @@ class LinearModel(SolutionQuality):
         when it does; a flag that could not change that would be decoration.
         """
         from .estimate import estimate_dsge
-        from ._estimated_params import EstimatedParams
+        from ._estimated_params import EstimatedParams, starting_values
 
         spec_source = self._estimated_params if priors is None else priors
         if spec_source is None:
@@ -1305,6 +1313,7 @@ class LinearModel(SolutionQuality):
                     )
             specs = tuple(built)
             initial = {sp.name: sp.start for sp in specs}
+        initial = starting_values(initial, initial_params, fixed_params)
 
         obs = list(varobs) if varobs is not None else (
             list(self._varobs) if self._varobs else None)
@@ -1336,11 +1345,12 @@ class LinearModel(SolutionQuality):
         if check_identification:
             from .identification import identification as _identification
 
-            # Evaluated at one point: the specs' starts on top of the
+            # Evaluated at one point: the starting values on top of the
             # calibration and the fixed overrides the estimation itself uses
             # (_make_observation_eq), not at the calibration.
             ident_res = _identification(
-                self, varobs=obs, params=specs,
+                self, varobs=obs,
+                params=tuple(replace(sp, init=initial[sp.name]) for sp in specs),
                 fixed_params=fixed_params,
                 measurement_error=measurement_error,
             )

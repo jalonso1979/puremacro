@@ -18,6 +18,7 @@ log-likelihood and J is the average outer product of per-obs scores.
 """
 from __future__ import annotations
 
+import math
 from typing import Callable
 
 import numpy as np
@@ -41,26 +42,106 @@ def numerical_gradient(
 def numerical_hessian(
     f: Callable[[np.ndarray], float],
     x: np.ndarray,
-    h: float = 1e-4,
+    h: float | np.ndarray = 1e-4,
 ) -> np.ndarray:
     """Central-difference Hessian via four-point stencil.
+
+    ``h`` is the step, one for all coordinates or one for each. It must be small
+    against the scale on which ``f`` changes: for coordinates of very different
+    sizes pass a vector.
 
     Cost: O(n^2) function evaluations.
     """
     x = np.asarray(x, dtype=float).ravel()
     n = len(x)
+    step = np.broadcast_to(np.asarray(h, dtype=float), (n,))
     H = np.zeros((n, n))
     for i in range(n):
-        ei = np.zeros_like(x); ei[i] = h
+        ei = np.zeros_like(x); ei[i] = step[i]
         for j in range(i, n):
-            ej = np.zeros_like(x); ej[j] = h
+            ej = np.zeros_like(x); ej[j] = step[j]
             f_pp = float(f(x + ei + ej))
             f_pm = float(f(x + ei - ej))
             f_mp = float(f(x - ei + ej))
             f_mm = float(f(x - ei - ej))
-            H[i, j] = (f_pp - f_pm - f_mp + f_mm) / (4.0 * h * h)
+            H[i, j] = (f_pp - f_pm - f_mp + f_mm) / (4.0 * step[i] * step[j])
             H[j, i] = H[i, j]
     return H
+
+
+#: Longest finite-difference step at the minimum of an objective in log points, relative
+#: to the standard deviation the curvature implies for the coordinate.
+_LONGEST_STEP = 0.05
+
+
+def _curvature_steps(
+    f: Callable[[np.ndarray], float],
+    x: np.ndarray,
+    h: float | np.ndarray = 1e-4,
+    infeasible: float = math.inf,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(steps, gradient, own second derivatives)`` of a negative log density at ``x``.
+
+    The step of a coordinate is ``h`` unless that is long or short for it. The second
+    difference is about ``(step / sd)^2``, ``sd`` being the standard deviation of the
+    coordinate given the others, so it says which: the standard deviation of a shock to
+    data in decimals can have a posterior narrower than 1e-4, and for a parameter in large
+    units the change of ``f`` over 1e-4 is lost in rounding. Usually 2 evaluations per
+    coordinate.
+
+    Values of ``f`` from ``infeasible`` on count as infinite. A coordinate that cannot
+    move both ways by a resolvable distance (``x`` on a bound) keeps ``h``, with ``nan``
+    for its derivatives.
+    """
+    def value(point: np.ndarray) -> float:
+        try:
+            out = float(f(point))
+        except ArithmeticError:           # an exploding density in plain floats
+            return math.inf
+        return out if out < infeasible else math.inf
+
+    x = np.asarray(x, dtype=float).ravel()
+    n = len(x)
+    steps = np.array(np.broadcast_to(np.asarray(h, dtype=float), (n,)))
+    gradient, curvature = np.full(n, np.nan), np.full(n, np.nan)
+    f0 = value(x)
+    if not math.isfinite(f0):
+        return steps, gradient, curvature
+    longest = _LONGEST_STEP ** 2
+    rounding = 1e3 * float(np.finfo(float).eps) * max(1.0, abs(f0))
+
+    def differences(i: int, step: float) -> tuple[float, float]:
+        """``f(x + step) - f(x - step)`` and the second difference, or infinities."""
+        move = np.zeros(n)
+        move[i] = step
+        up, down = value(x + move), value(x - move)
+        if not (math.isfinite(up) and math.isfinite(down)):
+            return math.inf, math.inf
+        return up - down, up - 2.0 * f0 + down
+
+    for i in range(n):
+        step = float(steps[i])
+        first, second = differences(i, step)
+        if abs(second) > longest:
+            for _ in range(10):
+                step *= max(0.1, 0.5 * _LONGEST_STEP / math.sqrt(abs(second)))
+                first, second = differences(i, step)
+                if abs(second) <= longest:
+                    break
+            if not rounding < abs(second) <= longest:
+                continue
+        elif abs(second) < rounding:
+            for _ in range(8):
+                longer = differences(i, 10.0 * step)
+                if not abs(longer[1]) <= longest:
+                    break
+                step, (first, second) = 10.0 * step, longer
+                if abs(second) >= rounding:
+                    break
+        steps[i] = step
+        gradient[i] = first / (2.0 * step)
+        curvature[i] = second / (step * step)
+    return steps, gradient, curvature
 
 
 def sandwich_vcov(

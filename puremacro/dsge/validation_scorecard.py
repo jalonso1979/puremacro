@@ -697,6 +697,14 @@ def _compute_prior_moments(
         return lb, ub, p_mean, p_std, status, dist
 
     if dist == "invgamma":
+        if shift != 0.0:
+            # x - shift is a plain inverse gamma: solve that problem and move it back.
+            plain = dict(spec.to_dict() if isinstance(spec, Prior) else spec)
+            plain.update(shift=0.0, lb=lb - shift, ub=ub - shift)
+            if mean_raw is not None:
+                plain["mean"] = float(mean_raw) - shift
+            _, _, p_mean, p_std, status, _ = _compute_prior_moments(plain, name)
+            return lb, ub, p_mean + shift, p_std, status, dist
         kind = str(spec.get("kind") or "type1").lower()
         if kind not in ("type1", "type2"):
             raise ValueError(f"InvGamma prior {name!r}: unknown kind {kind!r}.")

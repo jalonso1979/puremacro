@@ -2,7 +2,7 @@
 
 # Vectorized Tempered Sequential Monte Carlo and Marginal Data Density
 
-PureMacro provides a vectorized, adaptive Sequential Monte Carlo (SMC) engine tailored for structural macroeconometrics, Bayesian DSGE estimation, and heterogeneous-agent (HANK) model inference. By combining adaptive tempering schedules with gradient-directed particle mutation (Metropolis-Adjusted Langevin Algorithm and Hamiltonian Monte Carlo) driven by machine-precision forward automatic differentiation, the engine explores multimodal parameter landscapes and computes the log marginal data density $\ln p(Y)$ with bounded sampling error.
+PureMacro provides a vectorized, adaptive Sequential Monte Carlo (SMC) engine tailored for structural macroeconometrics, Bayesian DSGE estimation, and heterogeneous-agent (HANK) model inference. By combining adaptive tempering schedules with gradient-directed particle mutation (Metropolis-Adjusted Langevin Algorithm and Hamiltonian Monte Carlo) driven by machine-precision forward automatic differentiation, the engine explores multimodal parameter landscapes and computes the log marginal data density $\ln p(Y)$ together with an estimate of its sampling error.
 
 ---
 
@@ -60,13 +60,13 @@ $$
 \theta^* = \theta^{(k)} + \frac{\epsilon^2}{2} \Sigma_n \nabla_\theta \ln \pi_n(\theta^{(k)}) + \epsilon \, \Sigma_n^{1/2} \xi, \quad \xi \sim \mathcal{N}(0, I_P)
 $$
 
-where $\Sigma_n$ is the empirical covariance matrix of the particle swarm and $\epsilon$ is adapted to target an acceptance rate of 57.4% (Roberts and Rosenthal, 1998). The proposal is accepted with probability:
+where $\Sigma_n$ is the empirical covariance matrix of the particle swarm and $\epsilon$ starts at `step_size_init` and moves by at most 5% per stage towards an acceptance rate of 57.4% (Roberts and Rosenthal, 1998). A run has few stages, so $\epsilon$ stays near its starting value; see section 2.4. The proposal is accepted with probability:
 
 $$
 \alpha_{\text{MALA}}(\theta, \theta^*) = \min\left( 1, \; \frac{\pi_n(\theta^*) \, q(\theta \mid \theta^*)}{\pi_n(\theta) \, q(\theta^* \mid \theta)} \right)
 $$
 
-### 2.3 Exact Log Marginal Data Density Accumulation
+### 2.3 Log Marginal Data Density Accumulation
 
 The log marginal data density $\ln p(Y)$ is computed as the product of the average incremental importance weights across all tempering stages:
 
@@ -74,7 +74,23 @@ $$
 \ln p(Y) = \sum_{n=1}^{N_\phi} \ln \left( \frac{1}{N} \sum_{i=1}^N \tilde{w}_n^{(i)} \right)
 $$
 
-Because each incremental ratio is bounded and evaluated over adjacent bridge distributions $\pi_{n-1} \to \pi_n$, the estimator avoids the infinite-variance pathology of harmonic mean estimators, providing a standard error $\widehat{\text{SE}}(\ln p(Y))$ based on the central limit theorem for particle filters.
+Because each incremental ratio is bounded and evaluated over adjacent bridge distributions $\pi_{n-1} \to \pi_n$, the estimator avoids the infinite-variance pathology of harmonic mean estimators. The particles start from the priors truncated to their bounds and renormalised, so the value corresponds to `log_mdd(normalize_prior=True)` of the Metropolis and NUTS results, not to their default.
+
+### 2.4 Precision of the Evidence
+
+Resampling copies particles and mutation moves the copies apart only in part, so the particles are not independent. The standard error follows their genealogy. Let $S_i$ be the final weight of all the particles that descend from the initial draw $i$. Then
+
+$$
+\widehat{\text{SE}}(\ln p(Y))^2 = \frac{N}{N-1} \sum_{i=1}^N \left( S_i - \frac{1}{N} \right)^2
+$$
+
+(Chan and Lai, 2013; Lee and Whiteley, 2018). It estimates the standard deviation of `log_mdd` across seeds. In a regression with three coefficients and 500 particles, HMC mutation gives a standard deviation across seeds of 0.17 and a reported error of 0.17, and `"rw"` with `step_size_init=1.4` gives 0.33 and 0.32. The formula used up to 7.1.1, still available as `mdd_se_iid`, treats the particles of each stage as independent and reported 0.11 in both cases.
+
+The formula cannot exceed one. When `effective_ancestors`, the number of initial draws the final cloud effectively descends from, falls below about five, the reported error is only a lower bound, the posterior means are imprecise as well, and a warning is issued. This happens at the default `step_size_init=0.1` with `"mala"` and `"rw"` when the data are informative: acceptance stays near one because the steps are tiny. Steps of about 1.2 for `"mala"` and $2.38/\sqrt{P}$ for `"rw"`, more `n_steps` or more particles fix it.
+
+### 2.5 Parameter Vectors Without a Likelihood
+
+A likelihood marks a draw at which the model cannot be solved by returning a non-finite value or by raising `ValueError`, `ArithmeticError`, `LinAlgError` or `RuntimeError`; the last covers `BlanchardKahnError`, `KleinResidualError` and a root finder such as `scipy.optimize.newton` that did not converge. The draw gets zero weight and is counted in `invalid_evaluations`, and a warning is issued when 5% or more of the prior draws are of this kind. Any other exception is a defect in the likelihood and stops the run, and so does a likelihood that is not finite at any prior draw. `smc_estimate` and `estimate_dsge_bayesian` follow the same rule.
 
 ---
 
@@ -145,6 +161,7 @@ res = smc_sample(
     priors,
     n_particles=250,
     mutation='mala',
+    step_size_init=1.2,
     target_ess=0.5,
     seed=101,
 )
@@ -185,8 +202,10 @@ The following table summarizes the arguments and outputs of the `puremacro.infer
 | `n_particles` | `int = 1000` | Number of particle configurations tracked across the tempering sequence. |
 | `mutation` | `str = "mala"` | Mutation operator: `"mala"` (Langevin), `"hmc"` (Hamiltonian), or `"rw"` (Random-Walk). |
 | `target_ess` | `float = 0.50` | Target effective sample size fraction $\alpha \in (0, 1)$ for adaptive tempering. |
+| `step_size_init` | `float = 0.1` | Mutation step in units of the particle standard deviations. See section 2.4 for values that mix faster with `"mala"` and `"rw"`. |
 | `SMCResult.log_mdd` | `float` *(property)* | Cumulative log marginal data density $\ln p(Y)$ across all tempering stages. |
-| `SMCResult.mdd_se` | `float` *(property)* | Asymptotic numerical standard error of the log marginal data density estimate. |
+| `SMCResult.mdd_se` | `float` *(property)* | Standard error of `log_mdd`: its standard deviation across seeds, estimated from the particles' genealogy. |
+| `SMCResult.effective_ancestors` | `float` *(property)* | Number of initial draws the final particles effectively descend from. |
 | `SMCResult.ess_history` | `np.ndarray` *(property)* | Array of effective sample sizes recorded at each tempering stage before resampling. |
 
 ---

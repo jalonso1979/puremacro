@@ -255,7 +255,7 @@ $$p' = \tilde{p} + \frac{\epsilon}{2} \nabla_\theta \mathcal{L}(\theta')$$
 
 El algoritmo NUTS construye recursivamente un árbol binario en el espacio de fases. En cada profundidad $j \in \{0, 1, \dots, j_{max}\}$, el integrador duplica la longitud de la trayectoria eligiendo aleatoriamente una dirección temporal $v \in \{-1, +1\}$.
 
-La expansión recursiva se detiene automáticamente en cuanto la trayectoria comienza a doblarse sobre sí misma, según el criterio generalizado de Betancourt (2017):
+La expansión recursiva se detiene automáticamente en cuanto la trayectoria comienza a doblarse sobre sí misma, según el criterio de Hoffman y Gelman (2014, ec. 9):
 
 $$(\theta^+ - \theta^-)^\top M^{-1} p^+ < 0 \quad \text{o} \quad (\theta^+ - \theta^-)^\top M^{-1} p^- < 0$$
 
@@ -263,7 +263,9 @@ Asimismo, el algoritmo detecta divergencias hamiltonianas numéricas cuando:
 
 $$\mathcal{H}(\theta', p') - \mathcal{H}(\theta, p) > \Delta_{max} \approx 1000$$
 
-registrándolas en la máscara booleana de diagnósticos.
+registrándolas en la máscara booleana de diagnósticos. Una trayectoria que llega a un punto de densidad posterior nula (una cota de la distribución a priori, o parámetros para los que el modelo no tiene solución) se detiene ahí y se informa por separado, en `diagnostics["support_exit_rate"]`: las extracciones siguen siendo válidas, pero una tasa alta significa trayectorias cortas y una mezcla más lenta.
+
+La siguiente extracción es uno de los estados de la trayectoria, elegido con probabilidad proporcional a $\exp(-\mathcal{H})$ (muestreo multinomial, Betancourt 2017, apéndice A.2). Esa es la regla dentro de cada duplicación de la trayectoria; entre duplicaciones la elección se sesga hacia la mitad nueva (apéndice A.3.2), lo que deja invariante la misma distribución y avanza más lejos. Hasta la 7.1.1 el peso de cada estado se limitaba al del estado inicial, lo que daba extracciones demasiado dispersas; el error crecía con el tamaño de paso.
 
 ### 2.3 Adaptación de tamaño de paso por promedio dual
 
@@ -297,6 +299,7 @@ $$M^{-1}_{reg} = \frac{N}{N + 5} \sigma^2_{welford} + \frac{5}{N + 5} \sigma^2_{
 - **$\hat{R}$ dividido de Gelman-Rubin (`compute_split_rhat`, sin normalización por rangos)**: divide cada cadena a la mitad para diagnosticar no estacionariedad intra-cadena y falta de mezcla inter-cadena ($\hat{R} < 1.05$).
 - **Tamaño muestral efectivo en la masa (`compute_bulk_ess`)**: estimado mediante sumas de autocorrelación con la secuencia monótona inicial de Geyer (ESS de cada cadena sumado entre cadenas; sin normalización por rangos, así que no es el ESS en la masa multicadena de Vehtari et al. 2021).
 - **Tamaño muestral efectivo en las colas (`compute_tail_ess`)**: calculado a partir de las funciones indicadoras de los cuantiles al 5% y 95%.
+- **Saturación de la profundidad del árbol (`max_tree_depth_hit_rate`)**: proporción de transiciones que alcanzaron el `max_tree_depth` de la ejecución. Una proporción alta indica que las trayectorias se cortaron antes de tiempo; conviene aumentar ese tope.
 - **Fracción bayesiana de energía ($E\text{-BFMI}$, Betancourt 2016)**: cuantifica la eficiencia con la que la distribución del momento explora el espacio de energía. Valores $E\text{-BFMI} < 0.3$ señalan un mal acondicionamiento del espacio posterior.
 
 ```python

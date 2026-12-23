@@ -211,16 +211,18 @@ $$p' = \tilde{p} + \frac{\epsilon}{2} \nabla_\theta \ln p(\theta' \mid Y)$$
 
 Symplectic leapfrog integration exactly preserves phase space volume (Liouville's theorem) and exhibits bounded energy fluctuations $\mathcal{O}(\epsilon^2)$ without secular energy drift.
 
-### 2.3 Generalized U-Turn Condition & Divergence Detection
+### 2.3 No-U-Turn Condition, State Selection & Divergence Detection
 
 At recursion depth $j$, the trajectory doubles forward ($v = +1$) or backward ($v = -1$) with equal probability. Let $\theta^-$ and $\theta^+$ denote the extreme left and right parameter coordinates of the sub-tree, and $p^-, p^+$ denote the momenta at those endpoints.
 
-The recursive tree expansion stops immediately when either endpoint turns back towards the opposite end (Betancourt 2017):
+The recursive tree expansion stops immediately when either endpoint turns back towards the opposite end (Hoffman and Gelman 2014, eq. 9):
 $$( \theta^+ - \theta^- )^\top M^{-1} p^+ < 0 \quad \text{or} \quad ( \theta^+ - \theta^- )^\top M^{-1} p^- < 0$$
 
 Furthermore, if numerical error causes Hamiltonian divergence:
 $$H(\theta', p') - H(\theta, p) > \Delta_{max} \quad (\Delta_{max} = 1000)$$
-the trajectory is immediately flagged as a **divergence**, signaling regions of extreme posterior curvature or boundary violations.
+the trajectory is immediately flagged as a **divergence**, signaling regions of extreme posterior curvature. A trajectory that reaches a point of zero posterior density (a prior bound, or parameters at which the model has no solution) stops there and is reported separately, as `diagnostics["support_exit_rate"]`: the draws remain valid, but a high rate means short trajectories and slower mixing.
+
+The next draw is one of the states of the trajectory, chosen with probability proportional to $\exp(-H)$ (multinomial sampling, Betancourt 2017, appendix A.2). That is the rule within each doubling of the trajectory; between doublings the choice is biased towards the new half (appendix A.3.2), which leaves the same distribution invariant and moves farther. Up to 7.1.1 the weight of each state was capped at that of the starting state, which made the draws too dispersed; the size of the error grew with the step size.
 
 ### 2.4 Hoffman-Gelman Dual Averaging Step-Size Adaptation
 
@@ -246,6 +248,7 @@ Every NUTS run produces an audited set of diagnostics:
 - **Split-$\hat{R}$** (Gelman-Rubin on half-chains, not rank-normalized): Splits each chain in half to detect both within-chain non-stationarity and between-chain lack of mixing; values $< 1.05$ indicate convergence.
 - **Bulk Effective Sample Size ($ESS_{bulk}$)**: Measures estimation accuracy for posterior means and medians via Geyer's initial monotone sequence (single-chain ESS summed over chains; not rank-normalized, so it is not the multi-chain bulk ESS of Vehtari, Gelman, Simpson, Carpenter and Bürkner 2021, *Bayesian Analysis* 16(2)).
 - **Tail Effective Sample Size ($ESS_{tail}$)**: Evaluates sampling quality in the tails (5% and 95% quantiles).
+- **Tree-depth saturation (`max_tree_depth_hit_rate`)**: share of transitions that reached the `max_tree_depth` of the run. A high share means the trajectories were cut short; raise the cap.
 - **Energy Bayesian Fraction of Missing Information ($E\text{-}BFMI$)**:
   $$E\text{-}BFMI = \frac{\sum_{t=1}^N (E_t - E_{t-1})^2}{(N-1) \operatorname{Var}(E)}$$
   Values $< 0.3$ warn of poor momentum energy exploration.

@@ -60,13 +60,13 @@ $$
 \theta^* = \theta^{(k)} + \frac{\epsilon^2}{2} \Sigma_n \nabla_\theta \ln \pi_n(\theta^{(k)}) + \epsilon \, \Sigma_n^{1/2} \xi, \quad \xi \sim \mathcal{N}(0, I_P)
 $$
 
-donde $\Sigma_n$ denota la matriz de covarianza empírica del enjambre de partículas y $\epsilon$ se adapta para converger a una tasa de aceptación del 57.4% (Roberts y Rosenthal, 1998). La propuesta se acepta con probabilidad:
+donde $\Sigma_n$ denota la matriz de covarianza empírica del enjambre de partículas y $\epsilon$ parte de `step_size_init` y se desplaza como mucho un 5% por etapa hacia una tasa de aceptación del 57.4% (Roberts y Rosenthal, 1998). Una ejecución tiene pocas etapas, así que $\epsilon$ se queda cerca de su valor inicial; véase la sección 2.4. La propuesta se acepta con probabilidad:
 
 $$
 \alpha_{\text{MALA}}(\theta, \theta^*) = \min\left( 1, \; \frac{\pi_n(\theta^*) \, q(\theta \mid \theta^*)}{\pi_n(\theta) \, q(\theta^* \mid \theta)} \right)
 $$
 
-### 2.3 Acumulación Exacta de la Densidad Marginal de los Datos
+### 2.3 Acumulación de la Densidad Marginal de los Datos
 
 La log-densidad marginal de los datos $\ln p(Y)$ se calcula como el producto de los ponderadores incrementales medios a través de todas las fases de temperado:
 
@@ -74,7 +74,23 @@ $$
 \ln p(Y) = \sum_{n=1}^{N_\phi} \ln \left( \frac{1}{N} \sum_{i=1}^N \tilde{w}_n^{(i)} \right)
 $$
 
-Debido a que cada cociente incremental está acotado y se evalúa entre distribuciones puente contiguas $\pi_{n-1} \to \pi_n$, este estimador evita la patología de varianza infinita de las medias armónicas, suministrando un error estándar asintótico $\widehat{\text{SE}}(\ln p(Y))$ fundamentado en el teorema central del límite para filtros de partículas.
+Debido a que cada cociente incremental está acotado y se evalúa entre distribuciones puente contiguas $\pi_{n-1} \to \pi_n$, este estimador evita la patología de varianza infinita de las medias armónicas. Las partículas parten de las previas truncadas a sus cotas y renormalizadas, de modo que el valor corresponde a `log_mdd(normalize_prior=True)` de los resultados de Metropolis y NUTS, no a su valor por defecto.
+
+### 2.4 Precisión de la Evidencia
+
+El remuestreo copia partículas y la mutación separa las copias solo en parte, así que las partículas no son independientes. El error estándar sigue su genealogía. Sea $S_i$ el peso final de todas las partículas que descienden de la extracción inicial $i$. Entonces
+
+$$
+\widehat{\text{SE}}(\ln p(Y))^2 = \frac{N}{N-1} \sum_{i=1}^N \left( S_i - \frac{1}{N} \right)^2
+$$
+
+(Chan y Lai, 2013; Lee y Whiteley, 2018). Estima la desviación típica de `log_mdd` entre semillas. En una regresión con tres coeficientes y 500 partículas, la mutación HMC da una desviación típica entre semillas de 0.17 y un error informado de 0.17, y `"rw"` con `step_size_init=1.4` da 0.33 y 0.32. La fórmula usada hasta la 7.1.1, que sigue disponible como `mdd_se_iid`, trata como independientes las partículas de cada etapa e informaba 0.11 en ambos casos.
+
+La fórmula no puede superar uno. Cuando `effective_ancestors`, el número de extracciones iniciales de las que desciende en la práctica la nube final, baja de unas cinco, el error informado es solo una cota inferior, las medias posteriores también son imprecisas y se emite un aviso. Ocurre con el valor por defecto `step_size_init=0.1` en `"mala"` y `"rw"` cuando los datos son informativos: la aceptación se queda cerca de uno porque los pasos son minúsculos. Se corrige con pasos de alrededor de 1.2 en `"mala"` y de $2.38/\sqrt{P}$ en `"rw"`, con más `n_steps` o con más partículas.
+
+### 2.5 Vectores de Parámetros sin Verosimilitud
+
+Una verosimilitud señala que el modelo no se puede resolver en una extracción devolviendo un valor no finito o lanzando `ValueError`, `ArithmeticError`, `LinAlgError` o `RuntimeError`; este último incluye `BlanchardKahnError`, `KleinResidualError` y el error de un buscador de raíces como `scipy.optimize.newton` que no converge. La extracción recibe peso cero y se cuenta en `invalid_evaluations`, y se emite un aviso cuando el 5% o más de las extracciones de la previa son de este tipo. Cualquier otra excepción es un defecto de la verosimilitud y detiene la ejecución, igual que una verosimilitud que no sea finita en ninguna extracción de la previa. `smc_estimate` y `estimate_dsge_bayesian` siguen la misma regla.
 
 ---
 
@@ -145,6 +161,7 @@ res = smc_sample(
     priors,
     n_particles=250,
     mutation='mala',
+    step_size_init=1.2,
     target_ess=0.5,
     seed=101,
 )
@@ -185,8 +202,10 @@ La siguiente tabla sintetiza los argumentos y propiedades clave del módulo `pur
 | `n_particles` | `int = 1000` | Número de partículas rastreadas a través de toda la secuencia de temperado. |
 | `mutation` | `str = "mala"` | Operador de mutación: `"mala"` (Langevin), `"hmc"` (Hamiltoniano) o `"rw"` (Paseo aleatorio). |
 | `target_ess` | `float = 0.50` | Fracción objetivo del tamaño muestral efectivo $\alpha \in (0, 1)$ para el temperado adaptativo. |
+| `step_size_init` | `float = 0.1` | Paso de mutación en unidades de la desviación típica de las partículas. La sección 2.4 da valores que mezclan más rápido con `"mala"` y `"rw"`. |
 | `SMCResult.log_mdd` | `float` *(propiedad)* | Log-densidad marginal acumulada de los datos $\ln p(Y)$ a lo largo de las etapas de temperado. |
-| `SMCResult.mdd_se` | `float` *(propiedad)* | Error estándar numérico asintótico de la estimación de la densidad marginal de los datos. |
+| `SMCResult.mdd_se` | `float` *(propiedad)* | Error estándar de `log_mdd`: su desviación típica entre semillas, estimada a partir de la genealogía de las partículas. |
+| `SMCResult.effective_ancestors` | `float` *(propiedad)* | Número de extracciones iniciales de las que descienden en la práctica las partículas finales. |
 | `SMCResult.ess_history` | `np.ndarray` *(propiedad)* | Vector del tamaño muestral efectivo registrado en cada etapa antes del remuestreo. |
 
 ---

@@ -43,7 +43,7 @@ import scipy.linalg
 
 from puremacro.dsge.priors import grad_log_prior, log_prior
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
-from puremacro.state_space import StateSpaceModel
+from puremacro.state_space import StateSpaceModel, _innovation_factor
 
 
 # ---------------------------------------------------------------------------
@@ -422,6 +422,7 @@ def kalman_score(
 
     log2pi = math.log(2.0 * math.pi)
     loglik = 0.0
+    P_size = np.diag(P_curr)
 
     # Sequential forward filter and sensitivity recursion
     for t in range(T_obs):
@@ -452,6 +453,7 @@ def kalman_score(
 
             a_curr = a_next
             P_curr = P_next
+            P_size = np.diag(P_curr)
             continue
 
         # Sub-select active observables for period t
@@ -471,17 +473,12 @@ def kalman_score(
         F = Z_t @ P_curr @ Z_t.T + H_t
         F = 0.5 * (F + F.T)
 
-        try:
-            F_chol = np.linalg.cholesky(F)
-            log_det = 2.0 * np.sum(np.log(np.diag(F_chol)))
-            F_inv_v = np.linalg.solve(F_chol.T, np.linalg.solve(F_chol, v))
-            F_inv = np.linalg.inv(F)
-        except np.linalg.LinAlgError:
-            F = F + 1e-10 * np.eye(n_obs)
-            F_chol = scipy.linalg.cholesky(F, lower=True)
-            log_det = 2.0 * np.sum(np.log(np.diag(F_chol)))
-            F_inv_v = np.linalg.solve(F_chol.T, np.linalg.solve(F_chol, v))
-            F_inv = np.linalg.inv(F)
+        # The filter's own factor, so that this log-likelihood is kalman_filter's also
+        # where F is singular.
+        F, F_chol, _ = _innovation_factor(F, Z_t, P_curr, H_t, P_size)
+        log_det = 2.0 * np.sum(np.log(np.diag(F_chol)))
+        F_inv_v = np.linalg.solve(F_chol.T, np.linalg.solve(F_chol, v))
+        F_inv = np.linalg.inv(F)
 
         quad_form = float(v @ F_inv_v)
         ll_t = -0.5 * (n_obs * log2pi + log_det + quad_form)
@@ -545,6 +542,7 @@ def kalman_score(
 
         # Update baseline filter state and covariance for t+1
         a_curr = T_mat @ a_curr + c_vec + K_t @ v
+        P_size = np.diag(T_mat @ P_curr @ T_mat.T + RQR)
         P_curr = L_t @ P_curr @ L_t.T + K_t @ H_t @ K_t.T + RQR
         P_curr = 0.5 * (P_curr + P_curr.T)
 
