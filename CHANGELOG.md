@@ -64,6 +64,9 @@ which a result was wrong and the condition under which it stands.
 - **`garch_midas`**: the fit could stop far from the maximum and still report
   convergence. With decimal returns and realized volatility as the driver,
   `theta` was always zero. Fit again, also if your returns are in percent.
+- **`tvar_fit` and `tvecm_fit` with two or more variables**: the threshold
+  depended on the units of the variables, and `tvecm_fit` dated its threshold
+  variable one period too early. Estimate again.
 
 ### Fixed
 
@@ -390,6 +393,12 @@ which a result was wrong and the condition under which it stands.
   volatility prior. Its volatilities and those of `bvar_sv` are no longer
   overstated for series in small units. `tvp_var_fit` and `tvp_var_sv_fit` warn
   when their default priors are too large for the data.
+- `tvar_fit` and `tvecm_fit` choose the threshold that minimizes the log
+  determinant of the residual covariance, so the units of the variables do not
+  matter. The sum of squared residuals used before was dominated by the
+  variables with the largest numbers. In `tvecm_fit`, `delay=1` now means the
+  error-correction term of the previous period, as documented; it used the one
+  before.
 
 **Local projections, tests and forecast evaluation**
 
@@ -577,6 +586,9 @@ appear only under Fixed have no such switch.
 - Smoother results have `smoothed_variables` and `updated_variables`, every
   model variable at its own date, and `terminal_state`, the `x0` of a
   conditional forecast. `states` keeps the state that enters each period.
+- **Threshold models**: pass `criterion='rss'` to `tvar_fit` or `tvecm_fit` for
+  the earlier rule, and `delay=d + 1` to `tvecm_fit` for the threshold variable
+  that `delay=d` used.
 - `policy_eq` takes an equation tag or row number, also in `ramsey_model` and
   `LinearModel.ramsey_policy`. `MSDSGEResult.determinacy` says whether a
   Markov-switching solution is the only stable one in mean square.

@@ -255,8 +255,8 @@ class TestTVECMFitProperties:
     def test_larger_grid_rss_leq_smaller_grid(self):
         """A finer grid can only find a threshold as good or better (≤ RSS)."""
         Y = _make_cointegrated(T=200, seed=17)
-        res_coarse = tvecm_fit(Y, p=1, delay=1, n_threshold_grid=10)
-        res_fine   = tvecm_fit(Y, p=1, delay=1, n_threshold_grid=100)
+        res_coarse = tvecm_fit(Y, p=1, delay=1, n_threshold_grid=10, criterion="rss")
+        res_fine   = tvecm_fit(Y, p=1, delay=1, n_threshold_grid=100, criterion="rss")
         # finer grid must have RSS ≤ coarser grid (grid only improves search)
         assert res_fine.rss_total <= res_coarse.rss_total + 1e-10
 
@@ -431,3 +431,76 @@ class TestTVECMFitKnownValue:
         Y = _make_cointegrated(T=200, seed=101)
         res = tvecm_fit(Y, p=1, delay=1, n_threshold_grid=20)
         assert isinstance(res.threshold, float)
+
+
+# ---------------------------------------------------------------------------
+# tvecm_fit — the choice of the threshold, the delay and the units
+# ---------------------------------------------------------------------------
+
+def _simulate_tvecm(seed, T=500, delay=1):
+    """y - x corrects its error fast when w_{t-delay} is above 0 and slowly below."""
+    rng = np.random.default_rng(seed)
+    Y = np.zeros((T, 2))
+    for t in range(1, T):
+        w = Y[t - 1, 0] - Y[t - 1, 1]
+        past = Y[max(t - delay, 0)]
+        speed = 0.9 if past[0] - past[1] > 0.0 else 0.1
+        x = rng.standard_normal() * 0.3
+        Y[t] = Y[t - 1] + [x - speed * w + 0.5 * rng.standard_normal(), x]
+    return Y
+
+
+def _brute_force_tvecm(Y, beta, p, delay, n_grid, trim, rule):
+    """Smallest value of ``rule``; row t explains dY_t with the regime of w_{t-delay}."""
+    T, n = Y.shape
+    w = Y @ beta
+    dates = range(p - 1 + max(delay, 1), T)
+    dep = np.array([Y[t] - Y[t - 1] for t in dates])
+    X = np.array([np.r_[1.0, w[t - 1], *(Y[t - j] - Y[t - j - 1] for j in range(1, p))]
+                  for t in dates])
+    z = np.array([w[t - delay] for t in dates])
+    best = (np.inf, None)
+    for c in np.quantile(z, np.linspace(trim, 1 - trim, n_grid)):
+        resid = np.zeros_like(dep)
+        for m in (z <= c, z > c):
+            resid[m] = dep[m] - X[m] @ np.linalg.lstsq(X[m], dep[m], rcond=None)[0]
+        value = rule(resid.T @ resid)
+        if value < best[0]:
+            best = (value, c)
+    return best[1], len(dep)
+
+
+class TestTVECMCriterionAndDelay:
+    @pytest.mark.parametrize("criterion, rule", [
+        ("logdet", lambda S: np.linalg.slogdet(S)[1]), ("rss", np.trace)])
+    @pytest.mark.parametrize("p, delay", [(1, 1), (1, 3), (2, 1), (3, 2)])
+    def test_matches_a_direct_search_by_date(self, criterion, rule, p, delay):
+        Y = _simulate_tvecm(1, T=200)
+        beta = np.array([1.0, -1.0])
+        res = tvecm_fit(Y, p=p, delay=delay, beta=beta, n_threshold_grid=20, criterion=criterion)
+        c, n_rows = _brute_force_tvecm(Y, beta, p, delay, 20, 0.15, rule)
+        assert res.threshold == pytest.approx(c, abs=1e-12)
+        assert res.n_low + res.n_high == n_rows
+        assert res.criterion == criterion
+
+    def test_the_true_delay_fits_best(self):
+        for true in (1, 2):
+            Y = _simulate_tvecm(3, T=1500, delay=true)
+            fits = [tvecm_fit(Y, p=1, delay=d, beta=np.array([1.0, -1.0])) for d in (1, 2, 3)]
+            assert int(np.argmin([f.rss_total for f in fits])) + 1 == true
+            assert fits[true - 1].threshold == pytest.approx(0.0, abs=0.15)
+
+    def test_units_do_not_change_the_threshold(self):
+        Y = _simulate_tvecm(4, T=200)
+        base = tvecm_fit(Y, p=2, beta=np.array([1.0, -1.0]))
+        for k in (1e-4, 1e5):
+            res = tvecm_fit(Y * [1.0, k], p=2, beta=np.array([1.0, -1.0 / k]))
+            assert res.threshold == pytest.approx(base.threshold, rel=1e-9)
+            assert res.n_low == base.n_low
+
+    def test_invalid_arguments_raise(self):
+        Y = _simulate_tvecm(5, T=120)
+        with pytest.raises(ValueError, match="delay must be at least 1"):
+            tvecm_fit(Y, p=1, delay=0)
+        with pytest.raises(ValueError, match="criterion must be"):
+            tvecm_fit(Y, p=1, criterion="bic")
