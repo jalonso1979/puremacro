@@ -120,7 +120,7 @@ class DynareParser(argparse.ArgumentParser):
             type=str,
             default=None,
             metavar="DATA_CSV",
-            help="Optional CSV dataset for calib_smoother or shock_decomposition commands.",
+            help="Optional CSV dataset for calib_smoother or shock_decomposition commands. " + _FIRST_COLUMN,
         )
         self._execute_parser.add_argument(
             "--macro-limit",
@@ -219,7 +219,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--steady-only",
         action="store_true",
-        help="Compute and display steady state without solving dynamic perturbation.",
+        help="Display the steady state and stop, without tables or responses. The model must have a stable solution.",
     )
     parser.add_argument(
         "--ordered",

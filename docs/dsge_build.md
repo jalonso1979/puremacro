@@ -364,7 +364,7 @@ puremacro-dynare rbc.mod --shock-decomp us_macro_data.csv --plot
 
 CLI options:
 - `--order {1,2}`: Perturbation approximation order (default: 1).
-- `--steady-only`: Compute and display the steady-state vector without solving dynamics.
+- `--steady-only`: Display the steady state and stop, without tables or responses. The model must have a stable solution.
 - `--irf <HORIZON>`: Compute impulse response functions up to specified horizon.
 - `--fevd`: Compute analytical forecast error variance decomposition shares.
 - `--shock-decomp <CSV>`: Perform Kalman-smoothed historical shock decomposition from observable data.
