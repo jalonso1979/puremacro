@@ -37,6 +37,7 @@ from puremacro.dsge.occbin import (
     _shock_matrix,
     OccBinConstraint,
     _extract_model_matrices,
+    _pegs,
     _resolve_switching_row,
     solve_occbin,
 )
@@ -200,7 +201,9 @@ def solve_nonlinear_occbin(
     constraint : OccBinConstraint
         Inequality constraint definition (`variable`, `threshold`, `operator`).
     shock_sequence : np.ndarray
-        Shock sequence of shape `(n_shocks,)` or `(horizon, n_shocks)`.
+        Shock sequence of shape `(n_shocks,)` or `(horizon, n_shocks)`, all known at
+        date 1, as in :func:`solve_occbin`. With shocks after the first date the curvature
+        of a nonlinear model is only approximate, and a warning says so.
     order : {1, 2, 3}, default 2
         Perturbation truncation order.
     sigma : float, default 1.0
@@ -250,13 +253,19 @@ def solve_nonlinear_occbin(
         warnings.simplefilter("ignore", UserWarning)
         shocks_mat = _shock_matrix(shock_sequence, shocks, horizon)
 
-    eq_row, _ = _resolve_switching_row(
+    eq_row, diff_rows = _resolve_switching_row(
         (A_p_0, A_0_0, A_m_0, B_u_0, c_0),
         (A_p_1, A_0_1, A_m_1, B_u_1, c_1),
         constraint,
         variables,
         caller="solve_nonlinear_occbin",
     )
+    # The rows that hold a variable exactly at its bound in the binding regime:
+    # the constrained variable's or, for a constraint on a notional variable
+    # (``eq_row`` is None), that of the variable the regime pegs instead.
+    peg_rows = [eq_row] if eq_row is not None else [
+        row for row, _, _ in _pegs((A_p_1, A_0_1, A_m_1, B_u_1, c_1), [int(r) for r in diff_rows])
+    ]
     idx_var = variables.index(constraint.variable)
     relax_idx = (
         variables.index(constraint.relax_variable)
@@ -292,9 +301,6 @@ def solve_nonlinear_occbin(
     v1_unc, v_ho_unc = _full_pruned_path(
         sol_ho, variables, shocks_mat, order=order, sigma=eff_sigma
     )
-    v_unc_total = v1_unc + v_ho_unc
-    unc_df = pd.DataFrame(v_unc_total, index=lin_occ.simulated_path.index, columns=variables)
-
     # Extract reference first-order transition matrix P_0 in `variables` ordering
     P_0 = np.zeros((n_vars, n_vars), dtype=np.float64)
     dr = reference_model.decision_rules() if hasattr(reference_model, "decision_rules") else None
@@ -309,6 +315,29 @@ def solve_nonlinear_occbin(
         for k_s, col_s in enumerate(s_idx):
             P_0[s_idx, col_s] = sol_ho.H_x[:, k_s]
             P_0[c_idx, col_s] = sol_ho.G_x[:, k_s]
+
+    if np.any(shocks_mat[1:] != 0.0):
+        # The pruned path takes each shock as a surprise. The path that binds and the
+        # linear one know them all at date 1, so this one has to know them too.
+        v1_unc = np.zeros((horizon, n_vars))
+        M_0 = A_0_0 + A_p_0 @ P_0
+        for t in range(horizon - 1, -1, -1):
+            ahead = v1_unc[t + 1] if t + 1 < horizon else np.zeros(n_vars)
+            v1_unc[t] = np.linalg.solve(M_0, -(A_p_0 @ ahead + c_0 + B_u_0 @ shocks_mat[t]))
+        for t in range(1, horizon):
+            v1_unc[t] += P_0 @ v1_unc[t - 1]
+        _, curvature = _full_pruned_path(sol_ho, variables, shocks_mat, order=order, sigma=0.0)
+        if np.max(np.abs(curvature)) > 1e-9 * np.max(np.abs(v1_unc)):
+            warnings.warn(
+                "solve_nonlinear_occbin: shock_sequence has shocks after the first date. They are "
+                "known at date 1, but the second- and third-order terms of the path are those of "
+                "shocks that arrive as surprises, so the curvature is only approximate. For the "
+                "exact path of a nonlinear model with anticipated shocks and a bound use "
+                "solve_perfect_foresight with mcp_bounds.",
+                UserWarning, stacklevel=2,
+            )
+    v_unc_total = v1_unc + v_ho_unc
+    unc_df = pd.DataFrame(v_unc_total, index=lin_occ.simulated_path.index, columns=variables)
 
     # Compute exact structural higher-order innovation forces f_ho[t] such that:
     # A_p_0 v_ho[t+1] + A_0_0 v_ho[t] + A_m_0 v_ho[t-1] + f_ho[t] = 0
@@ -377,8 +406,7 @@ def solve_nonlinear_occbin(
                 A_p, A_0, A_m, B_u, c_vec = A_p_1, A_0_1, A_m_1, B_u_1, c_1
                 ho_t = f_ho[t].copy()
                 # In the binding regime, the switching row enforces the exact peg without HO residual
-                if eq_row is not None:
-                    ho_t[eq_row] = 0.0
+                ho_t[peg_rows] = 0.0
 
             M_t = A_0 + A_p @ P_seq[t + 1]
             rhs_P = -A_m
@@ -438,13 +466,14 @@ def solve_nonlinear_occbin(
         seen_regimes.add(reg_key)
         regime = new_regime
 
-    # Measure bound violation
-    var_series = sim_X[:, idx_var]
+    # Measure bound violation. A variable that is not pegged is beyond the bound
+    # in the binding regime by construction, so only the slack dates count.
+    var_series = sim_X[:, idx_var] if eq_row is not None else sim_X[regime == 0, idx_var]
     if constraint.operator in ("<", "<="):
         viol = np.maximum(0.0, float(constraint.threshold) - var_series)
     else:
         viol = np.maximum(0.0, var_series - float(constraint.threshold))
-    max_viol = float(np.max(viol))
+    max_viol = float(np.max(viol, initial=0.0))
     if max_viol > 1e-8:
         converged = False
 

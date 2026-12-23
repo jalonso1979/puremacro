@@ -37,6 +37,11 @@ which a result was wrong and the condition under which it stands.
 - **DSGE shock decompositions and conditional forecasts** of models with unit
   roots, measurement error or log-linear units (`build()`), and smoothed shocks
   of models with unit roots: run them again.
+- **Estimation with `method="piecewise_kalman"`** (a zero lower bound or another
+  occasionally binding constraint) of any sample in which the constraint binds:
+  estimate again. Measurement error had no effect, data in levels were
+  misread, and with a right set-up the likelihood was still off in 6 of 48
+  simulated samples, by up to 21 log points.
 - **Optimal policy** when a second equation contains the policy rate, and every
   nonlinear `ramsey_model` problem: run again, with `policy_eq=` if an error
   asks for it.
@@ -226,6 +231,21 @@ which a result was wrong and the condition under which it stands.
   `max_lead` unless you pass `news_std`. OccBin solvers warn about nonzero
   shocks after the horizon, and `find_steady_state` raises on unknown exogenous
   names and warns when it finds no steady state.
+- A constraint on a notional rate that the constrained model replaces gives the
+  same path as one on the rate itself in every OccBin solver.
+  `solve_multiconstraint_occbin` and `solve_nonlinear_occbin` ended the spell too
+  early, and so did `solve_occbin` and `solve_pruned_occbin` in some models with
+  interest-rate smoothing, habits or indexation. Constrained models with a steady state of their own are linearised at
+  the one of the reference model.
+- `solve_nonlinear_occbin` at order 2 or 3 takes shocks after the first date as
+  known at date 1 also when the constraint never binds, as `solve_occbin` does;
+  they came as surprises. A warning says that the curvature is approximate with
+  such shocks.
+- `solve_differentiable_occbin` reports `converged=False` when the constraint
+  still binds at the last date.
+- OccBin solvers warn when the threshold of a constraint is not the value at
+  which the constrained model holds the variable, for example 0 instead of
+  `-i_ss` for a floor at zero.
 
 **Estimation and inference for DSGE models**
 
@@ -280,6 +300,30 @@ which a result was wrong and the condition under which it stands.
   estimation block, for example because a prior contains an expression. The
   block used to be dropped without a message. `prior_predictive()` and
   `SMCSampler` warn when they use priors that neither you nor the file gave.
+- `method="piecewise_kalman"` and `piecewise_kalman_filter` use the measurement
+  error you declare, pass or estimate, which had no effect, and read the data in
+  the units of the model, with the steady state in them. The regime of each date
+  is checked with the data of that date, and a policy rate observed at its floor
+  no longer adds a constant to the likelihood. The likelihood is the exact one
+  when the observables reveal the shocks. With measurement error it usually
+  equals that of Dynare 7.2 to four decimals; the guide says when it does not.
+- The filter warns when no sequence of regimes agrees with its own path, when a
+  constraint still binds at the end of `horizon` and when the data look like
+  deviations, a policy rate that is often below its floor included. An observation the model cannot produce gives a likelihood of zero
+  and a warning that names the series.
+- `estimate_dsge(method="piecewise_kalman", constraint=...)` uses the piecewise
+  filter; it used another likelihood without saying so. A floor at zero stays at
+  zero when an estimated parameter moves the steady state of the rate. Options
+  the method does not know raise `TypeError`, and `method="kalman"` or
+  `"particle_smc"` with a constraint raises `ValueError`.
+- `fixed_params` in `model.estimate` accepts a parameter that only the constrained
+  model declares, such as the lower bound; it raised `ValueError`.
+- `method="nuts"` with `constraint=` builds the constrained model from the policy
+  rule and not from the first equation with the rate, and uses the declared
+  measurement error and the steady state. Parameter values at which its path does
+  not converge have no likelihood, and an error says so when that happens at the
+  starting point; the likelihood used to be computed from a path that did not
+  solve the model. A sample may end at the bound.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
 - The default mode search warns when it stops short of the mode.
@@ -647,6 +691,7 @@ which a result was wrong and the condition under which it stands.
 - `load_macro_quarterly` describes its columns: `gdp_growth_annualized` is the
   growth of real GDP, not inflation as the text said, and the table has no price
   series. For prices use `load_macro_monthly`.
+- The guide to estimation with a zero lower bound (`docs/dsge_higher_order.md`, section 4.3, and its Spanish version) has an example that runs and recovers the parameters behind its simulated data. The earlier one used arguments that do not exist and a threshold in levels.
 - The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show calls that run: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13` (the tables named a removed argument order and `unit_root`, `sa.stl_sa` and `sa.x11_sa`, which do not exist).
 - The third-order example in `docs/dsge_higher_order.md` runs with the installed
   package; it read a file that only a source checkout has. `docs/dynamic_models.md`
@@ -672,6 +717,12 @@ appear only under Fixed have no such switch.
   `shock_decomposition` stop with an explanation. In Python, first-order
   responses still use a unit innovation, and other uses warn, including
   `extended_path`. Pass `shock_cov=np.eye(n)` or `sigma=1.0` for unit variances.
+- **Data in `piecewise_kalman_filter`, `method="piecewise_kalman"` and
+  `method="nuts"` with a constraint** include the steady state. Pass
+  `prefilter=True` if yours are deviations from it.
+- **Shock covariance and measurement error in `piecewise_kalman_filter`** are the
+  declared ones. Pass `Q=np.eye(n)` and `H=np.zeros((k, k))`, for `n` shocks and
+  `k` observed variables, for the earlier defaults.
 - **Measurement error in the `shocks` block**: `var y; stderr s;` for an
   observed variable is used by the smoother, forecast, estimation,
   identification and shock decomposition. Pass `measurement_error={}` to ignore

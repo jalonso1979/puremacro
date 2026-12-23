@@ -1,9 +1,14 @@
 """Tests for puremacro.dsge.occbin_nonlinear (2nd/3rd-order pruned OccBin with risk shifts)."""
 from __future__ import annotations
 
-import numpy as np
+import warnings
 
-from puremacro.dsge import OccBinConstraint, build_dynare, solve_nonlinear_occbin, solve_occbin
+import numpy as np
+import pytest
+
+from puremacro.dsge import (
+    OccBinConstraint, build_dynare, load_mod, solve_nonlinear_occbin, solve_occbin, solve_perfect_foresight,
+)
 
 
 def _build_nonlinear_nk_zlb():
@@ -138,3 +143,47 @@ def test_nonlinear_occbin_multi_period_shocks():
     assert res_multi.max_bound_violation <= 1e-10
 
 
+def test_shocks_after_the_first_date_are_known_at_the_first_whether_or_not_the_bound_binds():
+    """Up to 7.1.1 they were surprises on a path that never binds and anticipated on one that
+    does. A nonlinear perfect-foresight path is the reference: what remains is of second order."""
+    model = """
+    var y pi i a; varexo e; parameters rho; rho = 0.8;
+    model;
+      y = y(+1) - (i - pi(+1)) + a;  pi = 0.99*pi(+1) + 0.05*(exp(2*y) - 1);  RATE  a = rho*a(-1) + e;
+    end;
+    initval; y = 0; pi = 0; i = 0; a = 0; end;
+    shocks; var e; stderr 0.01; end;"""
+    m_ref = load_mod(model.replace("RATE", "i = 1.5*pi;"))
+    m_zlb = load_mod(model.replace("RATE", "i = -0.05;"), strict=False)
+    constraint = OccBinConstraint("i", -0.05, "<")
+    gaps = []
+    for size in (4e-3, 4e-4):
+        shocks = np.zeros((30, 1))
+        shocks[[0, 3], 0] = size, 2 * size
+        with pytest.warns(UserWarning, match="after the first date"):
+            res = solve_nonlinear_occbin(m_ref, m_zlb, constraint, shocks, order=2, sigma=0.0, horizon=30)
+        assert res.converged and res.binding_periods == 0
+        exact = solve_perfect_foresight(m_ref, periods=60, shocks={"e": shocks[:, 0]}, tol=1e-12).path
+        gaps.append(np.abs(res.simulated_path.to_numpy()[:20] - exact[["y", "pi", "i", "a"]].to_numpy()[:20]).max())
+    assert gaps[1] < gaps[0] / 50 and gaps[0] < 4e-4
+
+
+def test_without_curvature_order_two_is_the_linear_path_with_later_shocks():
+    model = """
+    var y pi i g; varexo e; parameters rho; rho = 0.8;
+    model(linear);
+      y = y(+1) - (i - pi(+1)) + g;  pi = 0.99*pi(+1) + 0.1*y;  RATE  g = rho*g(-1) + e;
+    end;
+    shocks; var e; stderr 0.1; end;"""
+    a = load_mod(model.replace("RATE", "i = 1.5*pi;"))
+    b = load_mod(model.replace("RATE", "i = -1;"), strict=False)
+    constraint = OccBinConstraint("i", -1.0, "<")
+    shocks = np.zeros((40, 1))
+    for first in (-0.3, -1.5):                          # slack throughout; binding
+        shocks[[0, 3], 0] = first, -0.2
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")              # no curvature, nothing to warn about
+            res = solve_nonlinear_occbin(a, b, constraint, shocks, order=2, horizon=40)
+        linear = solve_occbin(a, b, constraint, shocks, horizon=40)
+        assert res.converged and (res.binding_periods > 0) == (first < -1)
+        np.testing.assert_allclose(res.simulated_path, linear.simulated_path, atol=1e-10)

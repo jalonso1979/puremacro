@@ -113,14 +113,15 @@ shocks; var e; stderr 0.1; var u; stderr 0.2; var w; stderr 0.2; end;
 
 def _occ_setup():
     ref = load_mod(OCC)
-    # Pegged regimes (r = 3.5, s = 4.4 in levels) and the filter's constraints
-    # in deviations from the steady state at mu = 2 (r_ss = s_ss = 4).
-    peg_r = E._auto_build_pegged_model(ref, OccBinConstraint(variable="r", threshold=3.5))
-    peg_s = E._auto_build_pegged_model(ref, OccBinConstraint(variable="s", threshold=4.4))
+    # Pegged regimes at r = 3.5 and s = 4.4, given as deviations from the
+    # steady state at the calibration (r_ss = s_ss = 1), and the filter's
+    # constraints as deviations from the one at mu = 2 (r_ss = s_ss = 4).
+    peg_r = E._auto_build_pegged_model(ref, OccBinConstraint(variable="r", threshold=2.5))
+    peg_s = E._auto_build_pegged_model(ref, OccBinConstraint(variable="s", threshold=3.4))
     c_r = OccBinConstraint(variable="r", threshold=-0.5, operator="<")
     c_s = OccBinConstraint(variable="s", threshold=0.4, operator=">")
     rng = np.random.default_rng(1)
-    df = pd.DataFrame({"y": 0.15 * rng.standard_normal(60)})
+    df = pd.DataFrame({"y": 2.0 + 0.15 * rng.standard_normal(60)})    # y_ss = mu
     return ref, peg_r, peg_s, c_r, c_s, df
 
 
