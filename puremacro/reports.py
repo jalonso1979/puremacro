@@ -51,6 +51,8 @@ _LATEX_SPECIALS = {
     "}": r"\}",
     "~": r"\textasciitilde{}",
     "^": r"\textasciicircum{}",
+    "<": r"\textless{}",      # the default text font prints other characters in these places
+    ">": r"\textgreater{}",
 }
 
 # Characters that start markup inside a Typst content block ``[...]``.

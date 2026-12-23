@@ -512,11 +512,13 @@ which a result was wrong and the condition under which it stands.
   no longer treats rows on either side of missing data as consecutive.
   `spillover_index` reports missing rows and failed windows.
 
-**Data loaders and pandas versions**
+**Data loaders, tables and pandas versions**
 
 - `load_macro_quarterly`, the quarterly state and industry fetchers and
   `consensus_disagreement` work with pandas 2.0 and 2.1, which the package
   accepts. They used frequency names that exist only from pandas 2.2 on.
+- LaTeX tables print `<` and `>` in names and cells. The default text font showed
+  an inverted exclamation mark in place of `<`.
 
 **Documentation**
 

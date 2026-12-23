@@ -202,3 +202,10 @@ def test_dsge_and_dynpanel_exports():
     assert "\\begin{tabular}" in gmm.to_latex()
     assert "#table(" in gmm.to_typst()
 
+
+def test_latex_tables_print_inequalities():
+    """The default text font of LaTeX shows an inverted exclamation mark for a bare "<"."""
+    from puremacro.reports import _df_to_latex, latex_escape
+
+    assert latex_escape("p < 0.01, F > 10") == r"p \textless{} 0.01, F \textgreater{} 10"
+    assert "<" not in _df_to_latex(pd.DataFrame({"p < 0.05": ["<0.001"]}))
