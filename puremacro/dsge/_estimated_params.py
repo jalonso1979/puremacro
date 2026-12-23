@@ -52,8 +52,8 @@ from __future__ import annotations
 import math
 import re
 import warnings
-from dataclasses import dataclass
-from typing import Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
@@ -227,6 +227,45 @@ class EstimatedParams:
     def jscale_vector(self, names: Sequence[str]) -> np.ndarray:
         lookup = {s.name: s.jscale for s in self.specs}
         return np.array([lookup.get(n, 1.0) for n in names], dtype=float)
+
+
+def declared_estimation(dag: Any, reader: str) -> EstimatedParams | None:
+    """The ``estimated_params`` block that a model solved from a file carries.
+
+    As in Dynare, ``estimated_params_init`` and ``estimated_params_bounds`` replace the
+    start and the bounds of the rows they name, with the shocks of a correlation in either
+    order. A blank bound is the support of the prior. What cannot be used is left out with a
+    warning, because the model itself can still be solved.
+    """
+    declared = dag.estimated_params
+    starts = dict(dag.estimated_params_init or {})
+    bounds = dict(dag.estimated_params_bounds or {})
+    problems = [f"{block} cannot be read ({reason})" for block, reason in dag.unread_blocks.items()]
+    rows = []
+    for spec in declared.specs if declared is not None else ():
+        names = [spec.name]
+        if spec.kind == "corr_shock":
+            names.append(_named("corr", spec.target[::-1], (), ()))
+        for name in names:
+            if name in starts:
+                spec = replace(spec, init=starts.pop(name))
+            if name in bounds:
+                lower, upper = bounds.pop(name)
+                if spec.prior is not None:
+                    lower = lower if math.isfinite(lower) else spec.prior.lb
+                    upper = upper if math.isfinite(upper) else spec.prior.ub
+                spec = replace(spec, lb=lower, ub=upper)
+        rows.append(spec)
+    if "estimated_params" not in dag.unread_blocks:
+        problems += [f"{block} names {', '.join(left)}, which estimated_params does not list"
+                     for block, left in (("estimated_params_init", starts),
+                                         ("estimated_params_bounds", bounds)) if left]
+    if problems:
+        warnings.warn(
+            f"{reader}: {'; '.join(problems)}. The model is solved without it, so estimate(), "
+            "identification() and prior_predictive() do not use it either.",
+            UserWarning, stacklevel=3)
+    return EstimatedParams(tuple(rows)) if rows else None
 
 
 def starting_values(

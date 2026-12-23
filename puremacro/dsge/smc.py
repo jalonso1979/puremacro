@@ -1066,6 +1066,11 @@ class SMCSampler:
                         default_p[k] = BetaPrior(mean=val, std=min(val, 1.0 - val) * 0.25, lb=0.0, ub=1.0)
                     else:
                         default_p[k] = NormalPrior(mean=val, std=max(abs(val) * 0.25, 0.2), lb=-math.inf, ub=math.inf)
+            warnings.warn(
+                "SMCSampler: no priors were given and the model has no estimated_params block, so default "
+                f"priors centred at the calibration are used for {', '.join(default_p)}. Pass priors=... or "
+                "declare estimated_params in the .mod file.",
+                UserWarning, stacklevel=3)
             self._priors = default_p
 
         # Pre-resolve structural parameters vs shocks

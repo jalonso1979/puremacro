@@ -230,6 +230,18 @@ which a result was wrong and the condition under which it stands.
   correlation moved with every draw. A covariance declared with `var a, b = c;`
   stays constant. `identification()` follows the same rule. A draw whose
   variances and correlations do not form a covariance matrix is rejected.
+- A model solved with `read_mod(file).solve()` keeps the `estimated_params` block
+  of the file, as `load_mod(file)` does. Without it `prior_predictive()` and
+  `SMCSampler` used priors of their own, `identification()` tested every
+  parameter of the model, and `estimate()` said that the file has no such block.
+- The starts in `estimated_params_init` and the bounds in
+  `estimated_params_bounds` are used by `estimate()`, `identification()`,
+  `prior_predictive()` and `SMCSampler`, as in Dynare. They were read and then
+  ignored.
+- `load_mod` and `read_mod(file).solve()` warn when they cannot read an
+  estimation block, for example because a prior contains an expression. The
+  block used to be dropped without a message. `prior_predictive()` and
+  `SMCSampler` warn when they use priors that neither you nor the file gave.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
 - The default mode search warns when it stops short of the mode.

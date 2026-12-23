@@ -923,6 +923,8 @@ class ParsedModelDAG:
     unevaluated_parameters: dict[str, str] = field(default_factory=dict)
     # Calibrated measurement error of the observables, standard deviations.
     measurement_error: dict[str, float] = field(default_factory=dict)
+    # Estimation blocks that could not be read, and why.
+    unread_blocks: dict[str, str] = field(default_factory=dict)
     # Set when the file runs a deterministic command and has a nonlinear
     # expectation two or more periods ahead: the same model with one lead
     # auxiliary per variable, the form boundary conditions are stated in.
@@ -3166,6 +3168,7 @@ class Parser:
         estimated_params = None
         estimated_params_init = None
         estimated_params_bounds = None
+        unread_blocks: dict[str, str] = {}
         if self.raw_text:
             if "estimated_params" in self.raw_text:
                 try:
@@ -3176,22 +3179,22 @@ class Parser:
                         params=sorted(self.parameters),
                         variables=self.variables,
                     )
-                except (ValueError, ArithmeticError, np.linalg.LinAlgError, KeyError, LookupError, AssertionError, TypeError, RuntimeError, OSError, ConnectionError, Exception):
-                    pass
+                except Exception as exc:
+                    unread_blocks["estimated_params"] = str(exc)
             if "estimated_params_init" in self.raw_text:
                 try:
                     estimated_params_init = parse_estimated_params_init(
                         self.raw_text, shocks=self.shocks, varobs=self.varobs
                     )
-                except (ValueError, ArithmeticError, np.linalg.LinAlgError, KeyError, LookupError, AssertionError, TypeError, RuntimeError, OSError, ConnectionError, Exception):
-                    pass
+                except Exception as exc:
+                    unread_blocks["estimated_params_init"] = str(exc)
             if "estimated_params_bounds" in self.raw_text:
                 try:
                     estimated_params_bounds = parse_estimated_params_bounds(
                         self.raw_text, shocks=self.shocks, varobs=self.varobs
                     )
-                except (ValueError, ArithmeticError, np.linalg.LinAlgError, KeyError, LookupError, AssertionError, TypeError, RuntimeError, OSError, ConnectionError, Exception):
-                    pass
+                except Exception as exc:
+                    unread_blocks["estimated_params_bounds"] = str(exc)
 
         is_linear = self.is_linear
         if not is_linear:
@@ -3254,6 +3257,7 @@ class Parser:
             source_statements=self.source_statements,
             param_assignments=dict(self.param_assignments),
             measurement_error=measurement_error,
+            unread_blocks=unread_blocks,
             unevaluated_parameters=unevaluated,
         )
 

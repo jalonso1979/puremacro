@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from ._equations import _steady_state_adapter
+from ._estimated_params import declared_estimation
 from ._parser import (
     _auxiliary_levels,
     _check_parameter_names,
@@ -334,6 +335,11 @@ class NonlinearModel:
         observed = getattr(self._dag, "varobs", None)
         if observed:
             object.__setattr__(solved, "_varobs", tuple(observed))
+        if self._dag is not None:
+            estimation = declared_estimation(self._dag, "NonlinearModel.solve")
+            for part in (solved, getattr(solved, "first_order", None)):
+                if part is not None:
+                    object.__setattr__(part, "_estimated_params", estimation)
         if self._measurement_error:
             object.__setattr__(solved, "_measurement_error", dict(self._measurement_error))
         return solved
