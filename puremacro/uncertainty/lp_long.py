@@ -19,6 +19,7 @@ from typing import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
+from .._linalg import scaled_lstsq
 from ..lp._panel_helpers import fill_unit_gaps, period_numbers
 from ..lp.jorda import lp_hac
 from ..lp.panel_dk import panel_lp_dk
@@ -162,7 +163,7 @@ def lp_state_dependent(panel: pd.DataFrame, *, outcome: str, shock: str,
                                  *(dh[c].values for c in cols_extra)])
             y = dh["__y_lead"].values
             try:
-                beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+                beta = scaled_lstsq(X, y)
             except np.linalg.LinAlgError:
                 continue
             resid = y - X @ beta

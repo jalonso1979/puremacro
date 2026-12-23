@@ -88,7 +88,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import chi2, norm
 
-from .._linalg import inv_xtx
+from .._linalg import _column_norms, partial_out, scaled_inv_xtx
 from ..inference._ols_helpers import tsls_hac
 from ._common import check_regular_index, resolve_lp_kwargs
 from ._results import LPResult
@@ -97,7 +97,7 @@ from .iv import _compute_anderson_rubin_multi, mop_critical_values
 
 def _ols_eicker_huber(y: np.ndarray, X: np.ndarray) -> dict:
     """OLS with Eicker-Huber-White (HC0) heteroskedasticity-robust SE."""
-    XtX_inv = inv_xtx(X, name="la_lp")
+    XtX_inv = scaled_inv_xtx(X, name="la_lp")
     beta = XtX_inv @ X.T @ y
     u = y - X @ beta
     meat = (X * u[:, None]).T @ (X * u[:, None])
@@ -127,10 +127,9 @@ def _compute_white_ar_ci(
             dy, x, W_ctl_mat, Z_mat, lags=0, alpha=alpha, beta_hat=beta_hat, se_hat=se_hat
         )
 
-    W_inv = np.linalg.pinv(W_ctl_mat.T @ W_ctl_mat)
-    y_tilde = dy - W_ctl_mat @ (W_inv @ (W_ctl_mat.T @ dy))
-    x_tilde = x - W_ctl_mat @ (W_inv @ (W_ctl_mat.T @ x))
-    Z_tilde = Z_mat - W_ctl_mat @ (W_inv @ (W_ctl_mat.T @ Z_mat))
+    y_tilde = partial_out(W_ctl_mat, dy)
+    x_tilde = partial_out(W_ctl_mat, x)
+    Z_tilde = partial_out(W_ctl_mat, Z_mat)
 
     z_t = Z_tilde[:, 0]
     ztz = float(z_t @ z_t)
@@ -429,9 +428,8 @@ def la_lp(
             x_hat = X_fs @ out_fs["beta"]
 
             # Compute White-robust Montiel Olea & Pflueger effective F
-            W_inv = np.linalg.pinv(W_ctl.T @ W_ctl)
-            x_tilde = x_now - W_ctl @ (W_inv @ (W_ctl.T @ x_now))
-            Z_tilde = Z_mat - W_ctl @ (W_inv @ (W_ctl.T @ Z_mat))
+            x_tilde = partial_out(W_ctl, x_now)
+            Z_tilde = partial_out(W_ctl, Z_mat / _column_norms(Z_mat))  # F does not depend on units
             ZtZ = Z_tilde.T @ Z_tilde
             ZtZ_inv = np.linalg.pinv(ZtZ)
             pi_hat = ZtZ_inv @ (Z_tilde.T @ x_tilde)

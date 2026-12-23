@@ -24,6 +24,7 @@ import pandas as pd
 from scipy.stats import norm
 from scipy.stats import t as student_t
 
+from .._linalg import _column_norms, scaled_lstsq
 from ._results import LPResult
 from ._common import (
     _DEFAULT_ALPHA_10,
@@ -47,6 +48,10 @@ def _entity_fe_ols(sub: pd.DataFrame, y_col: str, x_cols: Sequence[str],
     proxies. We therefore demean only by entity (Pesaran 2006, eq. 12).
     """
     arr = sub[[y_col] + list(x_cols)].to_numpy(dtype=float, copy=True)
+    # Columns of length one before demeaning, so that a regressor in small units is kept
+    # and one that does not vary within entities is still dropped.
+    norms = _column_norms(arr[:, 1:])
+    arr[:, 1:] /= norms
     codes, uniques = pd.factorize(sub.index.get_level_values(entity_level), sort=False)
     n_ent = len(uniques)
     counts = np.bincount(codes, minlength=n_ent).astype(float)
@@ -72,7 +77,7 @@ def _entity_fe_ols(sub: pd.DataFrame, y_col: str, x_cols: Sequence[str],
     XtX_inv = np.linalg.pinv(XtX)
     vcov = XtX_inv @ S @ XtX_inv
     se = np.sqrt(np.maximum(np.diag(vcov), 0.0))
-    return {"beta": beta, "se": se, "n_entities": n_ent}
+    return {"beta": beta / norms, "se": se / norms, "n_entities": n_ent}
 
 
 def _validate_cce_inputs(
@@ -148,7 +153,7 @@ def _estimate_unit_cce_ols_arrays(
     rank = int(np.linalg.matrix_rank(Z_scaled))
     if rank < k_regs:
         return None, f"rank-deficient design matrix (rank {rank} < {k_regs})"
-    coef, *_ = np.linalg.lstsq(Z, y_vec, rcond=None)
+    coef = scaled_lstsq(Z, y_vec)
     beta_i = float(coef[1])
     if not np.isfinite(beta_i):
         return None, "non-finite slope estimate"

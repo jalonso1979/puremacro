@@ -1016,7 +1016,8 @@ class OLSResult:
         J = R.shape[0]
         size = np.sqrt(np.abs(np.diag(cov_c)))
         size[size == 0] = 1.0
-        if not np.isfinite(cov_c).all() or np.linalg.eigvalsh(cov_c / np.outer(size, size))[0] < -1e-8:
+        corr = cov_c / np.outer(size, size)
+        if not np.isfinite(corr).all() or np.linalg.eigvalsh(corr)[0] < -1e-8:
             warnings.warn(
                 "the covariance of these restrictions is missing or not positive definite, so there is no F test "
                 "(the result is NaN). Two-way clustering can cause it; cluster by one variable or test fewer restrictions",
@@ -1024,6 +1025,10 @@ class OLSResult:
                 stacklevel=2,
             )
             return FTestResult(fvalue=np.nan, pvalue=np.nan, df_num=J, df_denom=float(self.df_resid_inference))
+        if np.linalg.matrix_rank(corr) == J:
+            # The coefficients on GDP in dollars and on a rate differ by many orders of
+            # magnitude; without this scaling the smaller one is dropped from the test.
+            cov_c, Rbq = corr, Rbq / size
         rank = int(np.linalg.matrix_rank(cov_c))
         if rank < J:
             # Linearly dependent restrictions: statsmodels reduces the

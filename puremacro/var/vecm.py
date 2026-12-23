@@ -17,8 +17,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .._linalg import inv_xtx, scaled_lstsq
-from .._unit_root_core import _require_finite_series, mackinnon_pvalue
+from .._linalg import scaled_inv_xtx, scaled_lstsq
+from .._unit_root_core import _fits_exactly, _require_finite_series, mackinnon_pvalue
 
 
 # Johansen trace 5% critical values, keyed by n - r (the number of
@@ -106,7 +106,7 @@ def _adf_residual_test(u: np.ndarray, max_lag: int = 4) -> dict:
     rss = float(np.sum(resid ** 2))
     df = X.shape[0] - X.shape[1]
     s2 = rss / df
-    XtX_inv = inv_xtx(X, name="engle_granger_adf")
+    XtX_inv = scaled_inv_xtx(X, name="engle_granger_adf")
     se = np.sqrt(s2 * np.diag(XtX_inv))
     adf_t = beta[1] / se[1]
     return {
@@ -137,6 +137,10 @@ def engle_granger(y, x) -> dict:
     alpha = float(coefs[0])
     beta = float(coefs[1])
     resid = y - X @ coefs
+    if _fits_exactly(resid, y):
+        raise np.linalg.LinAlgError(
+            "engle_granger_adf: y is an exact combination of a constant and x, such as an accounting "
+            "identity, so there is no cointegration to test.")
     adf = _adf_residual_test(resid, max_lag=4)
     return {
         "cointegrating_beta": beta,

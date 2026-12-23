@@ -28,6 +28,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from .._linalg import scaled_lstsq
 from ..var.estimate import estimate_var
 from ..var.identify.cholesky import cholesky_factor
 from ..var.irf import fevd as compute_fevd, gfevd as compute_gfevd
@@ -144,7 +145,7 @@ def _fit_var(Y: np.ndarray, p: int) -> tuple[list[np.ndarray], np.ndarray]:
         return A_list, Sigma
     X = np.column_stack([np.ones(T - p)] + [Y[p - l: T - l] for l in range(1, p + 1)])[usable]
     target = Y[p:][usable]
-    B = np.linalg.lstsq(X, target, rcond=None)[0]
+    B = scaled_lstsq(X, target)
     resid = target - X @ B
     return [B[1 + l * n: 1 + (l + 1) * n].T for l in range(p)], resid.T @ resid / spare
 

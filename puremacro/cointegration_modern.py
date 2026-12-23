@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from ._linalg import inv_xtx, scaled_lstsq
+from ._linalg import scaled_inv_xtx, scaled_lstsq
 from ._unit_root_core import _fits_exactly
 from .inference._ols_helpers import ols_hac
 
@@ -238,7 +238,11 @@ def fm_ols(y, X, lags: int | None = None) -> FMOLSResult:
     Z_plus = Z[1:]
     Xc = X[1:] - X[1:].mean(axis=0)
     yc = y_plus - y_plus.mean()
-    XtX_inv = inv_xtx(Xc, name="fm_ols")
+    for j in range(k):
+        if _fits_exactly(Xc[:, j], X[1:, j]):
+            raise np.linalg.LinAlgError(
+                f"fm_ols: column {j} of X is constant. Drop it; the regression has an intercept.")
+    XtX_inv = scaled_inv_xtx(Xc, name="fm_ols")
     beta_fm = XtX_inv @ (Xc.T @ yc - (T - 1) * bias)
     alpha_fm = float(y_plus.mean() - X[1:].mean(axis=0) @ beta_fm)
 

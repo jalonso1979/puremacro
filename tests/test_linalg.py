@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from puremacro._linalg import dependent_column, scaled_lstsq
+from puremacro._linalg import dependent_column, scaled_inv_xtx, scaled_lstsq
 
 
 @pytest.mark.parametrize("columns", [None, 3])
@@ -29,3 +29,19 @@ def test_dependent_column_is_the_first_one_that_adds_nothing():
     assert dependent_column(np.column_stack([one, x[:, 0], 5.0 * one])) == 2
     assert dependent_column(np.column_stack([one, x, 1e9 * (x[:, 0] - x[:, 1]), one])) == 3
     assert dependent_column(np.column_stack([np.zeros(50), x])) == 0
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e6, 1e13, 1e-13])
+def test_scaled_inv_xtx_in_any_units(unit):
+    rng = np.random.default_rng(1)
+    X = np.column_stack([np.ones(80), 20.0 + rng.standard_normal(80), rng.standard_normal(80)])
+    scale = np.array([1.0, unit, 1.0])
+    inverse = scaled_inv_xtx(X * scale, name="here") * np.outer(scale, scale)
+    np.testing.assert_allclose(inverse, np.linalg.inv(X.T @ X), rtol=1e-9)
+
+
+def test_scaled_inv_xtx_names_the_redundant_columns_in_any_units():
+    x = np.random.default_rng(2).standard_normal((60, 2)) * [1e13, 1.0]
+    X = np.column_stack([np.ones(60), x, 3.0 * x[:, 1]])
+    with pytest.raises(np.linalg.LinAlgError, match=r"here: X'X is singular \(rank 3 of 4\).*\[[23]\]"):
+        scaled_inv_xtx(X, name="here")

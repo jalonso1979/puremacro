@@ -19,6 +19,7 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
+from .._linalg import scaled_pinv_xtx
 from ..lp._panel_helpers import _numbered_by_steps, period_numbers
 
 
@@ -209,7 +210,7 @@ def monthly_dl(
     y = data[response_col].to_numpy(dtype=float)
     n, k = X.shape
     # 3. OLS via pinv (rank-tolerant).
-    XtX_inv = np.linalg.pinv(X.T @ X)
+    XtX_inv = scaled_pinv_xtx(X)
     beta = XtX_inv @ X.T @ y
     residuals = y - X @ beta
     # 4. SE: HC1 for single-region; cluster-by-region for panel.

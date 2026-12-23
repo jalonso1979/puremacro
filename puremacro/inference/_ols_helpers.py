@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .._linalg import inv_xtx
+from .._linalg import scaled_inv_xtx
 
 
 def ols_hac(y, X, lags: int) -> dict:
@@ -24,7 +24,7 @@ def ols_hac(y, X, lags: int) -> dict:
     y = np.asarray(y, dtype=float).reshape(-1)
     X = np.asarray(X, dtype=float)
     T, k = X.shape
-    XtX_inv = inv_xtx(X, name="ols_hac")
+    XtX_inv = scaled_inv_xtx(X, name="ols_hac")
     beta = XtX_inv @ X.T @ y
     u = y - X @ beta
 
@@ -68,7 +68,7 @@ def tsls_hac(y, X, X_hat, lags: int) -> dict:
     if X.shape != X_hat.shape:
         raise ValueError(f"tsls_hac: X {X.shape} and X_hat {X_hat.shape} must have the same shape")
     T, _ = X_hat.shape
-    XhXh_inv = inv_xtx(X_hat, name="tsls_hac")
+    XhXh_inv = scaled_inv_xtx(X_hat, name="tsls_hac")
     beta = XhXh_inv @ X_hat.T @ y
     u = y - X @ beta
     scores = X_hat * u[:, None]

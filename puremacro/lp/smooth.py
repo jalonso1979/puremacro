@@ -47,6 +47,7 @@ import pandas as pd
 from scipy.interpolate import BSpline
 from scipy.stats import norm
 
+from .._linalg import _column_norms
 from ._common import check_regular_index
 from ._results import LPResult
 
@@ -495,7 +496,7 @@ def _prepare_lp_data(
         if key in cache:
             Zh, w_t = cache[key]
         else:
-            Zh = Z_r[idx]
+            Zh = Z_r[idx] / _column_norms(Z_r[idx])  # the projection does not depend on units
             wh = x_r[idx]
             coef_w = np.linalg.lstsq(Zh, wh, rcond=1e-12)[0]
             w_t = wh - Zh @ coef_w

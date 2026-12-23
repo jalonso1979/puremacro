@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import chi2
 
-from .._linalg import inv_xtx
+from .._linalg import _column_norms, inv_xtx, partial_out, scaled_lstsq
 from ._results import ARTestResult
 
 
@@ -369,9 +369,8 @@ def olea_pflueger_f(
                 f"olea_pflueger_f: controls rows {W.shape[0]} != z_inst rows {T}"
             )
         W_ctl = np.column_stack([np.ones(T), W])
-        W_inv = np.linalg.pinv(W_ctl.T @ W_ctl)
-        x = x - W_ctl @ (W_inv @ (W_ctl.T @ x))
-        Z = Z - W_ctl @ (W_inv @ (W_ctl.T @ Z))
+        x = partial_out(W_ctl, x)
+        Z = partial_out(W_ctl, Z)
 
     ZtZ_inv = inv_xtx(Z, name="olea_pflueger_f")
     Pi = ZtZ_inv @ (Z.T @ x)              # shape (k,)
@@ -474,9 +473,8 @@ def anderson_rubin_test(
     df_den = T - (X_r.shape[1] + df_num)
 
     if lags_int is not None:
-        W_inv = np.linalg.pinv(X_r.T @ X_r)
-        w_tilde = w - X_r @ (W_inv @ (X_r.T @ w))
-        Z_tilde = z - X_r @ (W_inv @ (X_r.T @ z))
+        w_tilde = partial_out(X_r, w)
+        Z_tilde = partial_out(X_r, z / _column_norms(z))  # the statistic does not depend on units
         ZtZ_inv = np.linalg.pinv(Z_tilde.T @ Z_tilde)
         delta = ZtZ_inv @ (Z_tilde.T @ w_tilde)
         u_hat = w_tilde - Z_tilde @ delta
@@ -502,12 +500,12 @@ def anderson_rubin_test(
             residual_ss=float(rss_u),
         )
 
-    beta_r, *_ = np.linalg.lstsq(X_r, w, rcond=None)
+    beta_r = scaled_lstsq(X_r, w)
     rss_r = float(np.sum((w - X_r @ beta_r) ** 2))
 
     # Unrestricted: w = α + (controls) γ + z δ + ε
     X_u = np.column_stack([X_r, z])
-    beta_u, *_ = np.linalg.lstsq(X_u, w, rcond=None)
+    beta_u = scaled_lstsq(X_u, w)
     rss_u = float(np.sum((w - X_u @ beta_u) ** 2))
 
     if df_den <= 0 or rss_u <= 0:
@@ -650,8 +648,7 @@ def instrument_influence(
     if valid.any():
         Xv = X_eff[valid]
         zv = z_eff[valid]
-        X_inv = np.linalg.pinv(Xv.T @ Xv)
-        z_tilde[valid] = zv - Xv @ (X_inv @ (Xv.T @ zv))
+        z_tilde[valid] = partial_out(Xv, zv)
     z_sq = z_tilde ** 2
     total = float(np.nansum(z_sq))
     share = z_sq / total if total > 0 else np.zeros_like(z_sq)
