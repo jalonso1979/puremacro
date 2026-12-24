@@ -75,13 +75,16 @@ if TYPE_CHECKING:
 from ._moments import (
     _covariance_root,
     _early_sizes,
+    _hold_still,
     _is_asymptotic,
     _LinearSystem,
     _long_run,
     _model_system,
+    _moving,
     _natural_size,
     _noise_sd,
     _ordered_impulses,
+    _product_noise,
     _rule_error,
     _state_covariance,
     check_moment_options,
@@ -158,7 +161,36 @@ def _linear_system(sol: Any) -> _LinearSystem | None:
     # error grows with the square of the step relative to the smallest one.
     small = min(1.0, float(np.min(_natural_size(_levels(sol)), initial=1.0)))
     first, second, third = system.accuracy
-    return replace(system, accuracy=(first, second / small**2, third / small**2))
+    return replace(
+        system, accuracy=(first, second / small**2, third / small**2), products=_products(sol))
+
+
+def _products(sol: Any) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], ...]:
+    """Terms of second and third order of the equations of ``sol`` (see :class:`_LinearSystem`).
+
+    The solver keeps the positions and sizes of the second and third derivatives that are not
+    zero: an equation in each row, followed by its arguments in the order (next, this and last
+    period, shocks). The second derivatives hold both orders of a pair, and the third ones each
+    set of three arguments once.
+    """
+    places, sizes = getattr(sol, "_curved", None), getattr(sol, "_curved_sizes", None)
+    if places is None or sizes is None:
+        return ()
+    names = list(sol.first_order.variables)
+    rows = [*sol.state_names, *sol.control_names]
+    where = np.array([rows.index(name) for name in names], dtype=int)
+    n = len(names)
+    terms = []
+    for place, size in zip(places, sizes):
+        arguments = place[:, 1:]
+        factors = np.where(arguments < 3 * n, where[arguments % n], arguments - 2 * n)
+        if arguments.shape[1] == 2:
+            weight = 0.5 * size
+        else:
+            same = (arguments[:, 0] == arguments[:, 1]).astype(int) + (arguments[:, 1] == arguments[:, 2])
+            weight = np.array([1.0, 0.5, 1.0 / 6.0])[same] * size
+        terms.append((place[:, 0], factors, weight))
+    return tuple(terms)
 
 
 def _levels(sol: Any) -> np.ndarray:
@@ -178,6 +210,17 @@ def _split_unit_roots(
     )
 
 
+def _reached(sol: Any, names: Sequence[str], sigma_e: np.ndarray, order: int) -> np.ndarray:
+    """Whether each of ``names`` can move in the rule of ``order`` (:func:`_moving`)."""
+    model, curvature = sol.first_order, getattr(sol, "_curved", None)
+    if (
+        model is None or tuple(model.shocks) != tuple(sol.shock_names)
+        or tuple(model.variables) != tuple(names) or (order > 1 and curvature is None)
+    ):
+        return np.ones(len(names), dtype=bool)        # assembled from its coefficients
+    return _moving(model, sigma_e, (curvature or ())[:order - 1])
+
+
 def _constant_up_to(
     sol: Any, coef: dict[str, np.ndarray], gamma_0: np.ndarray, sigma_e: np.ndarray, order: int,
     part: _StationaryPart | None = None,
@@ -188,22 +231,65 @@ def _constant_up_to(
     when ``part`` holds the stationary part of a solution with unit roots.
     """
     sd = np.sqrt(np.maximum(np.diag(gamma_0), 0.0))
-    if part is not None:
-        k = part.n_states
-        error = np.concatenate([np.zeros(k), part.error])
-        return _noise_sd(part.coef["gx"], part.coef["gu"], sd, sigma_e, error)[k:]
-    system = _linear_system(sol)
-    if system is not None:
-        # Numerical derivatives can be worse than this, but a variable that moves by more than a
-        # millionth of the terms in its equations is not reported as a constant for that reason.
-        first, second, third = (min(level, 1e-7) for level in system.accuracy)
-        system = replace(system, accuracy=(first, second, third))
     sd_u = np.sqrt(np.maximum(np.diag(sigma_e), 0.0))
-    error = _rule_error(
-        coef["gx"], coef["gu"], sd[:sol.n_states], sd_u, sd, system,
-        levels=_levels(sol), order=order,
-    )
-    return _noise_sd(coef["gx"], coef["gu"], sd, sigma_e, error)
+    system = _linear_system(sol)
+    used, k = (coef, sol.n_states) if part is None else (part.coef, part.n_states)
+    if part is not None:
+        error = np.concatenate([np.zeros(k), part.error])
+    else:
+        capped = system
+        if system is not None:
+            # Numerical derivatives can be worse than this, but a variable that moves by more than
+            # a millionth of the terms in its equations is not reported as a constant for that
+            # reason.
+            one, two, three = (min(level, 1e-7) for level in system.accuracy)
+            capped = replace(system, accuracy=(one, two, three))
+        error = _rule_error(
+            coef["gx"], coef["gu"], sd[:k], sd_u, sd, capped, levels=_levels(sol), order=order)
+    # A few periods give the size of a first-order movement, with a unit root too.
+    root = _covariance_root(sigma_e)
+    first = np.hypot(
+        _early_sizes(used["gx"][:k], (used["gu"][:k] @ root).T, used["gx"]),
+        np.linalg.norm(used["gu"] @ root, axis=1))
+    higher = _higher_terms(used, first[:k], np.maximum(first, sd)[:k], sd_u, order)
+    noise = _noise_sd(used["gx"], used["gu"], sd, sigma_e, error, higher)
+    if part is not None:
+        error, noise, first, sd = error[k:], noise[k:], first[k:], sd[k:]
+    if order > 1 and system is not None and system.products:
+        noise = np.maximum(noise, _product_noise(
+            coef["gx"], coef["gu"], first, sd, sd_u, error, noise, system, order))
+    return noise
+
+
+def _higher_terms(
+    coef: dict[str, np.ndarray], first: np.ndarray, largest: np.ndarray, sd_u: np.ndarray, order: int,
+) -> np.ndarray | float:
+    """Sum of the absolute values of the terms of second and third order of each rule.
+
+    ``first`` holds the first-order standard deviations of the states and ``largest`` bounds
+    their parts of second order. The terms are those of the pruned solution: products of
+    first-order parts, and at third order also of a first-order part with one of second order.
+    """
+    rows = coef["gx"].shape[0]
+
+    def terms(name: str, *sizes: np.ndarray) -> np.ndarray:
+        out = np.abs(coef[name]).reshape((rows, *(size.size for size in sizes)))
+        for size in reversed(sizes):
+            out = out @ size
+        return out
+
+    if order == 1:
+        return 0.0
+    x, u = first, sd_u
+    total = 0.5 * terms("gxx", x, x) + terms("gxu", x, u) + 0.5 * terms("guu", u, u)
+    if order == 3:
+        total += (
+            terms("gxx", x, largest) + terms("gxu", largest, u)
+            + terms("gxxx", x, x, x) / 6.0 + 0.5 * terms("gxxu", x, x, u)
+            + 0.5 * terms("gxuu", x, u, u) + terms("guuu", u, u, u) / 6.0
+            + 0.5 * terms("gxss", x) + 0.5 * terms("guss", u)
+        )
+    return total
 
 
 def _warn_inaccurate_mean(sol: Any, sigma_e: np.ndarray, forcing: np.ndarray) -> None:
@@ -617,7 +703,15 @@ def _solution_simulated_moments(
         sim = sol.simulate(periods=periods, sigma=sigma, seed=source, burn=burn)
         return pd.concat([sim.states, sim.controls], axis=1)
 
-    return simulated_moments(draw, names, levels, seed=seed, **options)
+    def noise(sd: np.ndarray) -> np.ndarray:
+        rows = [names.index(v) for v in (*sol.state_names, *sol.control_names)]
+        coef, sigma_e = sol._pruned_coefficients(float(sigma) ** 2), sol._sigma_u(sigma, None)
+        order = 3 if "gxxx" in coef else 2
+        limit = np.empty(len(names))
+        limit[rows] = _constant_up_to(sol, coef, np.diag(sd[rows] ** 2), sigma_e, order)
+        return np.where(_reached(sol, names, sigma_e, order), limit, np.inf)
+
+    return simulated_moments(draw, names, levels, seed=seed, noise=noise, **options)
 
 
 @dataclass(frozen=True)
@@ -1458,7 +1552,7 @@ class PrunedDSGESolution(SolutionQuality):
                     c["gx"][:k], c["gu"][:k], c["gx"], c["gu"], sigma_e, lags,
                 )
                 stationary = part.first_order
-            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 2, part)
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 2 if pruning else 1, part)
             gamma_0, gammas = _drop_nonstationary(stationary, gamma_0, gammas)
             mean_dev = np.concatenate(_ergodic_mean_parts(self, sigma, shock_cov)["total"])
             mean_vec = np.array([float(ss_base.get(v, 0.0)) for v in all_names]) + mean_dev[order]
@@ -1489,6 +1583,7 @@ class PrunedDSGESolution(SolutionQuality):
                     mean_vec[i] = base_val
         cov_mat = gamma_0[np.ix_(order, order)]
         gammas = [gamma_k[np.ix_(order, order)] for gamma_k in gammas]
+        _hold_still(_reached(self, all_names, sigma_e, 2 if pruning else 1), [cov_mat, *gammas])
 
         variances = np.diag(cov_mat)
         stds = np.sqrt(np.maximum(variances, 0.0))
@@ -2973,6 +3068,7 @@ class Order3PrunedSolution(SolutionQuality):
         all_names = list(self.variable_names or ())
         cov_mat = gamma_0[np.ix_(order, order)]
         gammas = [gamma_k[np.ix_(order, order)] for gamma_k in gammas]
+        _hold_still(_reached(self, all_names, sigma_e, 3), [cov_mat, *gammas])
 
         ss_base = (
             self.steady_state

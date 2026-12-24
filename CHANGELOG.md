@@ -114,13 +114,21 @@ which a result was wrong and the condition under which it stands.
   version 7.1.1 could be wrong or negative. The same solution of the covariance
   equation now starts the filters of estimation, the smoother, OccBin and the
   particle filters. A warning appears when rounding reaches the fourth digit of a
-  response or a variance, and the moments raise `LinAlgError` when it reaches the
-  first digit, which at order 3 happens with much smaller coefficients.
-- Two results of such models remain inaccurate. The means of second-order
-  solutions can be wrong, and a warning now gives the size of the error in
-  standard deviations. Likelihoods lose digits when the coefficients that offset
-  each other exceed about 1e4: write the model with only one of the two states
-  before you estimate it.
+  first-order response or of a variance, and the moments raise `LinAlgError` when
+  it reaches the first digit, which at order 3 happens with much smaller
+  coefficients.
+- Three results of such models remain inaccurate. The third-order terms of the
+  rule lose their fourth digit when the coefficients that offset each other are
+  about 3,000, and in the model of Kiyotaki and Moore, where they are 900,000,
+  the terms are wrong by a factor of thousands. `load_mod(order=3)`,
+  `solve(order=3)` and `solve_third_order()` now warn and give the size of the
+  error, measured by solving the model again with the steady state and the
+  derivatives of the equations moved in their last digit; `irf`, `girf` and
+  `simulate` use these terms. The means of second-order solutions can be wrong,
+  and a warning now gives the size of the error in standard deviations.
+  Likelihoods lose digits when the coefficients that offset each other exceed
+  about 1e4. In all three cases, write the model with only one of the two
+  states.
 - `gensys()` returns `eu = (0, 0)` when a shock drives an explosive root that no
   expectation error offsets. It could return `(1, 1)` with coefficients of 1e16.
   Its verdict and its rules no longer depend on the units of the equations and
@@ -217,10 +225,26 @@ which a result was wrong and the condition under which it stands.
   the decomposition splits the filtered variance, and the tables name the
   filter. A unit root inside the pass band, or a band above the Nyquist
   frequency, raises `ValueError`.
-- Variance shares are NaN, not 0 and 100%, for a variable that no shock with a
-  positive variance moves, and correlations are NaN for a variable that is
-  constant in the model. Autocorrelations no longer become NaN because a
+- A variable that does not move has no correlations, autocorrelations or
+  variance shares: they are NaN in `theoretical_moments()`, `stoch_simul` and
+  `fevd`, at orders 1 to 3 and with `hp_filter` or `bandpass_filter`. A process
+  whose shock has `stderr 0` now has a standard deviation of exactly zero; with
+  other shocks active, version 7.1.1 gave it correlations of up to 1 at order 2
+  and with filters, and shares of 0 and 100%. A ratio whose terms cancel, such
+  as the labor share with Cobb-Douglas technology, had shares of 99.9 and 0.1%
+  in one example. A product with such a constant is constant too: the squared
+  gap between the labor share and its value had a correlation of 0.02 with
+  output at order 2 with `pruning=True`. A variable also counts as constant
+  when it moves by less than about 1e-12 of the terms of its equation, which
+  cannot be told from rounding. In `stoch_simul(periods=...)` the correlations,
+  skewness and kurtosis of the simulated sample of a constant ratio are NaN
+  too. With a shock at `stderr 0` that call still stops at orders 1 and 2 with
+  NumPy's "Matrix is not positive definite", as in 7.1.1: give the shock a
+  small positive `stderr`. Autocorrelations no longer become NaN because a
   variance is below 1e-14.
+- A Ramsey model without shocks reports zero variances in
+  `theoretical_moments()`, `stoch_simul` and `fevd`. These calls stopped with
+  NumPy's message about the dimensions of a matrix product.
 - Models with a unit root keep exact risk-adjusted means and moments at orders 2
   and 3 for growth rates, constant ratios and other stationary variables.
   Variables that load on the unit root are NaN, and a warning names them.
@@ -685,7 +709,12 @@ which a result was wrong and the condition under which it stands.
 - Panel local projections and LP-DiD measure lags and horizons in periods, so an
   absent row gives the same result as a row with NaN. A period that no unit
   observes raises in most of them, and so do duplicated rows. Calendar codes
-  such as 201012, trading days and dates stored as text are understood.
+  such as 201012, trading days and dates stored as text are understood. The
+  functions that call them change in the same way: `cce_mg_panel_lp`,
+  `pooled_with_dk_se`, `run_experiment(method='panel_lp')`,
+  `teaching.panel_lm.panel_lp`, `cum_irf_block_bootstrap`,
+  `run_empirical_structural_workbench` and the commands `puremacro lp-grid` and
+  `puremacro workbench` on panel data.
 - `monthly_dl`, `make_dl_lags`, `climate_mediation_lp`, `lp_per_country`,
   `lp_state_dependent`, `derive_innovation_shock` and `build_innovation` also
   measure lags in periods. `monthly_dl` for a single region uses lags from the
@@ -873,8 +902,13 @@ appear only under Fixed have no such switch.
 - **Panel standard errors** of local projections and LP-DiD include the
   finite-sample correction of Stata and fixest (clustered) or linearmodels
   (Driscoll-Kraay), with t critical values. Pass `small_sample_correction=False`
-  for the previous numbers, and `allow_index_gaps=True` to count rows instead of
-  periods.
+  to `panel_lp`, `panel_lp_dk`, `panel_lp_iv`, `cce_panel_lp`, `cce_mg_panel_lp`,
+  `mean_group_panel_lp` or `lp_did` for the previous numbers, and
+  `allow_index_gaps=True`, where the function has it, to count rows instead of
+  periods. `pooled_with_dk_se`, `climate_annual_lp`, `climate_mediation_lp`,
+  `run_experiment(method='panel_lp')` and `run_macro_monitor` return the
+  corrected errors and do not have the first argument: call `panel_lp` or
+  `panel_lp_dk` directly for the earlier numbers.
 - **Multi-step forecast tests**: pass `kernel='bartlett'` for the old weights.
 - **Threshold models**: pass `criterion='rss'` to `tvar_fit` or `tvecm_fit` for
   the earlier rule, and `delay=d + 1` to `tvecm_fit` for the threshold variable

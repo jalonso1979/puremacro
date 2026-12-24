@@ -307,3 +307,22 @@ def test_policy_eq_without_a_rule_to_replace_raises():
         ramsey_model(text, "pi^2 + x^2", 0.99, "i", policy_eq=1)
     with pytest.raises(ValueError, match=r"instruments \['r'\] not found"):
         ramsey_model(text, "pi^2 + x^2", 0.99, "r")
+
+
+def test_a_ramsey_model_without_shocks_has_moments():
+    # The covariance of no shocks was a 1 x 1 matrix, and theoretical_moments, stoch_simul and
+    # fevd stopped with NumPy's message about the dimensions of a matrix product.
+    model = load_mod("""
+    var x pi; parameters b k lam; b = 0.99; k = 0.1; lam = 0.05;
+    model; pi = b*pi(+1) + k*x; end; initval; x = 0; pi = 0; end;
+    planner_objective pi^2 + lam*(x - 0.2)^2; ramsey_model(planner_discount=0.99, instruments=(x));
+    """)
+    assert list(model.shocks) == [] and model._shock_covariance(None).shape == (0, 0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")              # no shock: every variance share is undefined
+        moments = model.theoretical_moments()
+        tables = model.stoch_simul(irf=0)
+        shares = model.fevd()
+    assert (moments.moments["Variance"] == 0.0).all()
+    assert (tables.theoretical_moments.moments["Std.Dev."] == 0.0).all()
+    assert shares.shape[1] == 0
