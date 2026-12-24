@@ -33,6 +33,7 @@ This module hosts the helpers that were previously inlined in
 """
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from dataclasses import is_dataclass, replace
@@ -251,6 +252,47 @@ def _warn_invalid_share(failure: _LikelihoodFailure) -> None:
         UserWarning,
         stacklevel=3,
     )
+
+
+#: What the warning of ``klein_solve`` about a unit root always says.
+_UNIT_ROOT_TEXT = "were admitted to the stable block"
+
+
+class _OncePerEstimation:
+    """Shows the warning of ``klein_solve`` about a unit root once for a whole estimation.
+
+    The model is solved again at every trial point and every draw, and each solution of a
+    model with a unit root repeats that warning: hundreds of copies in one estimation, among
+    which the other warnings are lost. Only that message is held back, by its text, and only
+    where it is about to be shown, so every filter of the user applies as it did.
+    """
+
+    def __init__(self) -> None:
+        self.given = False
+
+    def __call__(self, f: Callable[..., Any]) -> Callable[..., Any]:
+        """``f`` with the copies after the first one, in any function wrapped here, not shown."""
+        @functools.wraps(f)
+        def solved(*args: Any, **kwargs: Any) -> Any:
+            show = warnings.showwarning
+            if getattr(show, "once", None) is self:        # called from another of them
+                return f(*args, **kwargs)
+
+            def first(message: Any, category: Any, filename: Any, lineno: Any,
+                      file: Any = None, line: Any = None) -> None:
+                if _UNIT_ROOT_TEXT in str(message):
+                    if self.given:
+                        return
+                    self.given = True
+                show(message, category, filename, lineno, file, line)
+
+            setattr(first, "once", self)
+            warnings.showwarning = first
+            try:
+                return f(*args, **kwargs)
+            finally:
+                warnings.showwarning = show
+        return solved
 
 
 def _filter_or_refuse(
@@ -1395,6 +1437,9 @@ def estimate_dsge(
     names = param_names(priors)
     fixed = dict(fixed_params or {})
     failure = _LikelihoodFailure()
+    once = _OncePerEstimation()
+    if observation_eq is not None:
+        observation_eq = once(observation_eq)
     init_vec = _initial_vec_from_dict(initial_params, priors,
                                       caller="estimate_dsge")
 
@@ -1569,6 +1614,8 @@ def estimate_dsge(
             pf_stats["finite"] += 1
             return val
 
+        pf_log_lik = once(pf_log_lik)
+
         # Outside smc_estimate: an error that is not a draw-level failure
         # (a model the filter cannot read, an observable the model does not
         # have, a covariance of the wrong shape) raises here instead of
@@ -1640,6 +1687,8 @@ def estimate_dsge(
         _check_stochastic_singularity(
             y, observation_eq, _vec_to_dict(init_vec, names, fixed),
         )
+
+    neg_log_post, neg_log_post_opt = once(neg_log_post), once(neg_log_post_opt)
 
     # 3. Mode refinement.
     mode_vec = init_vec.copy()
@@ -1933,7 +1982,7 @@ def estimate_dsge(
             return value, gradient
 
         nuts_res = nuts_sample(
-            counted_target,
+            once(counted_target),
             init_params=mode_vec,
             n_draws=n_draws,
             n_chains=n_chains,

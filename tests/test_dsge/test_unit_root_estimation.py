@@ -1,4 +1,4 @@
-"""The mode search and the curvature at the mode of a model with a unit root.
+"""The mode search, the curvature at the mode and the warnings of a model with a unit root.
 
 The Kalman filter starts a unit root from a variance of 1e6, which leaves the likelihood good
 to 1e-6 instead of 1e-12, and the data can be at any level. The references are the joint
@@ -306,6 +306,30 @@ def _warnings_of(call):
         warnings.simplefilter("always")
         result = call()
     return result, [str(w.message) for w in caught]
+
+
+def test_the_warning_about_the_unit_root_comes_once_per_estimation():
+    """A short run showed hundreds of copies, and the other warnings were lost among them."""
+    model = _trend_cycle(1.0)
+    data = _gdp_and_inflation(900.0, 1.0)
+
+    def run():
+        return model.estimate(data, observation_trends={"lgdp": 0.5}, n_draws=30, n_chains=2, burn_in=5, seed=1)
+
+    for _ in range(2):                    # once in each of them
+        _, texts = _warnings_of(run)
+        assert sum("klein_solve" in t for t in texts) == 1
+        assert any("diffuse P0 = 1e6*I" in t for t in texts)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warnings.filterwarnings("ignore", message="klein_solve")
+        run()
+    assert not any("klein_solve" in str(w.message) for w in caught)
+    assert any("diffuse P0 = 1e6*I" in str(w.message) for w in caught)
+    with warnings.catch_warnings():       # a filter that raises still does
+        warnings.filterwarnings("error", message="klein_solve")
+        with pytest.raises(RuntimeWarning, match="klein_solve"):
+            run()
 
 
 _ABOUT_THE_MODE = ("NOT a local maximum", "stopped before", "Newton step", "NOT one", "proposal failed")

@@ -231,7 +231,7 @@ Unit roots   : 0
 | Does the root belong to the stable block? | below $1 + 10^{-8}$, or the `qz_criterium` you pass | the solvers and `check()` |
 | Do unconditional moments exist? | below $1 - 10^{-7}$ | `theoretical_moments()`, `fevd()` at the infinite horizon, `ergodic_mean()` |
 
-The solver issues a `RuntimeWarning` for every stable root above $1 - 10^{-7}$, because the moment routines will refuse it or report NaN. Dynare's default `qz_criterium` is 1.000001. Pass that value when a trend has a random-walk growth rate: a repeated unit root is only computed to about $10^{-8}$ and can fall above the default threshold. The model remembers the value: second- and third-order solutions, `check()` and later re-solves at other parameters use it unless you pass another one.
+The solver issues a `RuntimeWarning` for every stable root above $1 - 10^{-7}$, because the moment routines will refuse it or report NaN. An estimation, which solves the model again at every draw, shows it once. Dynare's default `qz_criterium` is 1.000001. Pass that value when a trend has a random-walk growth rate: a repeated unit root is only computed to about $10^{-8}$ and can fall above the default threshold. The model remembers the value: second- and third-order solutions, `check()` and later re-solves at other parameters use it unless you pass another one.
 
 Visualizing the spectrum against the complex unit circle:
 

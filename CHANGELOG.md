@@ -398,6 +398,9 @@ which a result was wrong and the condition under which it stands.
   documented mode, 0.4 log points higher, with about one and a half times the
   likelihood evaluations. Warnings about ill-conditioned matrices at the trial
   points of the search are no longer shown; those at the reported mode are.
+- An estimation of a model with a unit root shows the `klein_solve` warning about
+  it once. Every solution of the model repeated it, hundreds of times in a short
+  run, and the other warnings were lost among the copies.
 - `mode_compute="csminwel"` searches in prior standard deviations, so it no longer
   stops far from the mode when parameters have different sizes: in the same New
   Keynesian model it stopped 437 log points short of Dynare's mode, with a warning.

@@ -231,7 +231,7 @@ Unit roots   : 0
 | ¿Pertenece la raíz al bloque estable? | menor que $1 + 10^{-8}$, o el `qz_criterium` indicado | los solucionadores y `check()` |
 | ¿Existen los momentos incondicionales? | menor que $1 - 10^{-7}$ | `theoretical_moments()`, `fevd()` en el horizonte infinito, `ergodic_mean()` |
 
-El solucionador emite un `RuntimeWarning` por cada raíz estable por encima de $1 - 10^{-7}$, porque las rutinas de momentos la rechazarán o devolverán NaN. El `qz_criterium` por defecto de Dynare es 1.000001. Conviene usar ese valor cuando la tasa de crecimiento de una tendencia es a su vez un paseo aleatorio: una raíz unitaria repetida solo se calcula con un error cercano a $10^{-8}$ y puede quedar por encima del umbral por defecto. El modelo recuerda ese valor: las soluciones de segundo y tercer orden, `check()` y las resoluciones posteriores con otros parámetros lo usan mientras no se indique otro.
+El solucionador emite un `RuntimeWarning` por cada raíz estable por encima de $1 - 10^{-7}$, porque las rutinas de momentos la rechazarán o devolverán NaN. Una estimación, que resuelve el modelo de nuevo en cada extracción, lo muestra una sola vez. El `qz_criterium` por defecto de Dynare es 1.000001. Conviene usar ese valor cuando la tasa de crecimiento de una tendencia es a su vez un paseo aleatorio: una raíz unitaria repetida solo se calcula con un error cercano a $10^{-8}$ y puede quedar por encima del umbral por defecto. El modelo recuerda ese valor: las soluciones de segundo y tercer orden, `check()` y las resoluciones posteriores con otros parámetros lo usan mientras no se indique otro.
 
 Visualización del espectro frente al círculo unitario complejo:
 
