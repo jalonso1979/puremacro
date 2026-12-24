@@ -963,7 +963,7 @@ class ParsedModelDAG:
         if conflicts:
             raise ModelError(
                 f"Cannot override parameters computed by steady_state_model: {sorted(conflicts)}. "
-                "Change their inputs instead."
+                "Change their inputs instead and leave them out; model.calibrated_parameters lists them."
             )
 
     def evaluate_calibration(

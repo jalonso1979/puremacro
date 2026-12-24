@@ -181,11 +181,14 @@ which a result was wrong and the condition under which it stands.
   evaluated again whenever the parameters change: in `load_mod(params=...)`,
   `solve(params=...)`, `steady(params=...)`, `find_steady_state(params=...)`
   and at every draw of an estimation. To change such a parameter, change the
-  ones it is computed from: a value for the parameter itself, or a prior on
-  it, raises an error. So do `osr`, `bayesian_irf`, `prior_predictive`,
+  ones it is computed from. A value for the parameter itself, or a prior on
+  it, raises an error, also when the value is the one the model already has:
+  pass only the parameters you change, or leave out the names in
+  `model.calibrated_parameters`. `osr`, `bayesian_irf`, `prior_predictive`,
   `identification`, `interactive_irf` and the gradient of
-  `solve_differentiable_occbin` when they are asked to vary it, and the lists
-  of parameters that they choose by default leave it out.
+  `solve_differentiable_occbin` raise the same error when they are asked to
+  vary it, and the lists of parameters that they choose by default leave it
+  out.
 - A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised

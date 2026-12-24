@@ -265,3 +265,15 @@ def test_default_priors_skip_it_when_it_is_declared_first():
         warnings.simplefilter("ignore")  # The sampler says that it chose the priors.
         sampler = SMCSampler(model, pd.DataFrame({"p": np.sin(np.arange(40.0))}), ["p"])
     assert set(sampler._priors) == {"b", "rr", "target"}
+
+
+def test_the_parameters_of_a_model_are_passed_back_without_the_computed_ones():
+    # A copy of every parameter holds chi as well, and the error says what to leave out.
+    model = load_mod(_HOURS.format(declared="chi = 1;"))
+    assert model.calibrated_parameters == ("chi",)
+    with pytest.raises(ModelError, match="leave them out.*calibrated_parameters"):
+        model.solve(params={**model._params, "al": 0.30})
+    own = {name: value for name, value in model._params.items() if name not in model.calibrated_parameters}
+    moved = model.solve(params={**own, "al": 0.30})
+    y, k, chi, _ = _exact(0.30)
+    assert (moved.steady_state["y"], moved.steady_state["k"], moved._params["chi"]) == pytest.approx((y, k, chi), abs=1e-9)
