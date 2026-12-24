@@ -452,19 +452,27 @@ def _parameters_of_the_shocks_block(models: Sequence[Any]) -> tuple[set[str], se
 def _warn_replaced_moments(
     caller: str, model: Any, names: Sequence[str], measurement_error: Any, regimes: Any = None,
 ) -> None:
-    """Name the estimated parameters whose only role a value given in Python takes away.
+    """Name the estimated parameters whose only role something else takes away.
 
     ``shock_cov=`` replaces the covariance of the ``shocks`` block and ``measurement_error=`` its
-    measurement errors, so a parameter that nothing but the block uses may move nothing. The
-    equations of the constrained models in ``regimes`` count as a use.
+    measurement errors, and an estimated ``SE_``, ``CORR_`` or ``ME_`` name replaces the entry of
+    the block that it names. A parameter that nothing but the block uses may then move nothing.
+    The equations of the constrained models in ``regimes`` count as a use.
     """
-    from puremacro.dsge.dynare import _declared_dag, _shock_moments_at
+    from puremacro.dsge.dynare import _declared_dag, _draw_shock_cov, _estimated_kind, _shock_moments_at
 
     if _declared_dag(model) is None:
         return
     in_the_block = set().union(*_parameters_of_the_shocks_block([model, *_regime_models(regimes)]))
     own = getattr(model, "_params", None) or {}
-    idle = []
+    kinds = {str(nm): _estimated_kind(model, str(nm)) for nm in names}
+    others = [nm for nm, kind in kinds.items() if kind is not None and kind[0] != "param"]
+    # Any value shows whether an estimated standard deviation or correlation hides the block's.
+    se = {kind[1][0]: 1.0 for kind in kinds.values() if kind is not None and kind[0] == "stderr_shock"}
+    corr = {(kind[1][0], kind[1][1]): 0.5 for kind in kinds.values()
+            if kind is not None and kind[0] == "corr_shock"}
+    measured = {kind[1][0] for kind in kinds.values() if kind is not None and kind[0] == "stderr_obs"}
+    given, drawn = [], []
     for name in (str(nm) for nm in names if str(nm) in in_the_block and str(nm) in own):
         value = float(own[name])
         moved = {**own, name: 0.999 * value if value else 1e-3}
@@ -473,16 +481,32 @@ def _warn_replaced_moments(
         same_cov = cov is cov_moved or (
             cov is not None and cov_moved is not None and np.array_equal(cov, cov_moved))
         if same_cov and (measurement_error is not None or errors == errors_moved):
-            idle.append(name)
-    if idle:
-        warnings.warn(
-            f"{caller}: {idle} appear only in the shocks block, and a value given in Python "
-            "(shock_cov= or measurement_error=) replaces what the block declares there. The "
-            "likelihood does not depend on them and their posterior is their prior. Leave the "
-            "value given in Python out, or hold these parameters fixed (fixed_params).",
-            UserWarning,
-            stacklevel=4,
-        )
+            given.append(name)
+            continue
+        if not same_cov and (se or corr) and cov is not None and cov_moved is not None:
+            one, two = (_draw_shock_cov(model, np.asarray(c, dtype=float), se, corr)
+                        for c in (cov, cov_moved))
+            same_cov = bool(np.allclose(one, two, rtol=1e-9, atol=0.0))
+        left, left_moved = ({v: sd for v, sd in (e or {}).items() if v not in measured}
+                            for e in (errors, errors_moved))
+        if same_cov and (measurement_error is not None or left == left_moved):
+            drawn.append(name)
+    for idle, cause, remedy in (
+        (given, "a value given in Python (shock_cov= or measurement_error=) replaces",
+         "Leave the value given in Python out, or do not estimate them: leave them out of priors= "
+         "or of the estimated_params block."),
+        (drawn, f"the estimated {others} replace",
+         "Estimate one or the other: leave these parameters or those names out of priors= or of "
+         "the estimated_params block."),
+    ):
+        if idle:
+            warnings.warn(
+                f"{caller}: {idle} appear only in the shocks block, and {cause} what the block "
+                "declares there. The likelihood does not depend on them and their posterior is "
+                f"their prior. {remedy}",
+                UserWarning,
+                stacklevel=4,
+            )
 
 
 def _require_resolvable(model: Any, names: Sequence[str]) -> None:
@@ -758,9 +782,9 @@ def _make_differentiable_occbin_neg_log_posterior(
         warnings.warn(
             f"estimate_dsge: {unused} scale the shocks, but the differentiable OccBin likelihood "
             "(NUTS with constraint=) conditions on the shock sequence, so it does not "
-            "depend on them and their posterior is their prior. Fix them "
-            "(fixed_params), or use method='piecewise_kalman', whose "
-            "likelihood takes the shock covariance from each draw.",
+            "depend on them and their posterior is their prior. Do not estimate them (leave "
+            "them out of priors= or of the estimated_params block), or use "
+            "method='piecewise_kalman', whose likelihood takes the shock covariance from each draw.",
             UserWarning,
             stacklevel=3,
         )

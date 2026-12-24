@@ -327,8 +327,10 @@ which a result was wrong and the condition under which it stands.
   `load_mod(params=...)` and `solve(params=...)` still keep the covariance of the
   file and warn. This holds for every `method` of `model.estimate`, the ones with
   a constraint and `"particle_smc"` included. `shock_cov=` and
-  `measurement_error=` replace the values of the block; a warning then names an
-  estimated parameter that only the block uses.
+  `measurement_error=` replace the values of the block, and an estimated
+  `SE_<shock>`, `CORR_<shock>_<shock>` or `ME_<variable>` replaces the entry that
+  it names; a warning then names an estimated parameter that only the block uses,
+  and says to leave it out of the priors.
 - A correlation declared with `corr a, b = c;` stays constant when the standard
   deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
   correlation moved with every draw. A covariance declared with `var a, b = c;`

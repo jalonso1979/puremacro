@@ -247,6 +247,8 @@ def test_nuts_with_a_constraint(quantity, monkeypatch):
     named = [w for w in caught if "their posterior is their prior" in str(w.message)]
     if quantity in _SCALES:
         assert named and f"['{name}']" in str(named[0].message)
+        # A value in fixed_params does not stop a name with a prior from being estimated.
+        assert "fixed_params" not in str(named[0].message) and "out of priors=" in str(named[0].message)
         assert got[0] == got[1]
         return
     assert not named
@@ -510,12 +512,59 @@ def test_a_parameter_whose_role_a_value_given_in_python_takes(method, given, mon
     options = {"piecewise_kalman": dict(m_constrained_dict={"floor": at_floor}, constraints={"floor": constraint}),
                "nuts+constraint": dict(m_constrained_dict=at_floor, constraint=constraint)}.get(method, {})
     errors = dict(measurement_error={"x": 0.5, "z": 0.5}) if given == "measurement_error" else {}
-    with pytest.warns(UserWarning, match=rf"\['{name}'\] appear only in the shocks block"):
+
+    def call(**priors):
         if method == "SMCSampler":
-            SMCSampler(model, data, ["x", "z"], **errors)
+            return SMCSampler(model, data, ["x", "z"], **errors, **priors)
+        sampler = method.split("+")[0]
+        return _target(monkeypatch, sampler, _estimate(model, data, sampler, **errors, **priors, **options))
+
+    with pytest.warns(UserWarning, match=rf"\['{name}'\] appear only in the shocks block") as caught:
+        call()
+    said = next(str(w.message) for w in caught if "appear only in the shocks block" in str(w.message))
+    # What it asks for: a value in fixed_params does not stop a name with a prior from being estimated.
+    assert "fixed_params" not in said and "leave them out of priors= or of the estimated_params block" in said
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        call(priors={"rho": UniformPrior(0.0, 0.9)})
+    assert not [w for w in caught if "appear only in the shocks block" in str(w.message)]
+
+
+_BOTH = {
+    "ME_z": ("stderr z", "sz", (0.2, 1.5), dict(sz=0.9)),
+    "SE_e": ("stderr e", "se", (0.5, 2.0), dict(se=1.4)),
+    "CORR_e_u": ("corr e, u", "c", (-0.6, 0.8), dict(c=-0.2)),
+}
+
+
+@pytest.mark.parametrize("other", _BOTH)
+@pytest.mark.parametrize("method", ["kalman", "nuts", "piecewise_kalman", "nuts+constraint", "particle_smc",
+                                    "SMCSampler"])
+def test_a_parameter_whose_role_an_estimated_name_takes(method, other, monkeypatch):
+    """``stderr z`` is estimated next to the ``sz`` of ``var z; stderr sz;``: ``sz`` moves nothing."""
+    row, name, values, at = _BOTH[other]
+    start = next(iter(at.values()))
+    block = (f"estimated_params; {row}, {start}, uniform_pdf, , , -0.95, 3; "
+             f"{name}, {_CALIBRATION[name]}, uniform_pdf, , , -0.95, 3; end;")
+    model, at_floor = _load(_text(block)), _load(_text(block, floor=_FLOOR), strict=False)
+    data, constraint = _sample(_FLOOR), OccBinConstraint("r", _FLOOR, "<")
+    options = {"piecewise_kalman": dict(m_constrained_dict={"floor": at_floor}, constraints={"floor": constraint}),
+               "nuts+constraint": dict(m_constrained_dict=at_floor, constraint=constraint)}.get(method, {})
+    said = rf"\['{name}'\] appear only in the shocks block, and the estimated \['{other}'\] replace"
+    with pytest.warns(UserWarning, match=said):
+        if method == "SMCSampler":
+            SMCSampler(model, data, ["x", "z"])
         else:
             sampler = method.split("+")[0]
-            _target(monkeypatch, sampler, _estimate(model, data, sampler, **errors, **options))
+            target = _target(monkeypatch, sampler, _estimate(model, data, sampler, **options))
+    if method not in ("kalman", "piecewise_kalman"):
+        return
+    # It is true: the likelihood is the exact one at the estimated name, whatever the parameter.
+    priors = model._estimated_params.priors()
+    exact = (_linear if method == "kalman" else _at_the_floor)(data, {**_CALIBRATION, **at})
+    for value in values:
+        got = target(np.array([start, value])) - log_prior({other: start, name: value}, priors)
+        assert got == pytest.approx(exact, abs=1e-5)
 
 
 def test_a_covariance_given_to_a_second_order_solution_takes_that_role_too(monkeypatch):
