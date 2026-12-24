@@ -80,7 +80,7 @@ def record(result, measured, bound, verdict):
 # %% [markdown]
 # ### 1. Verosimilitud DSGE nativa y gradientes estructurales
 #
-# Resolvemos un modelo NK de tres ecuaciones, simulamos datos explícitos y usamos sus ecuaciones y cargas de choques reales. Los parámetros seleccionados son beta, sigma y kappa. El gradiente de Kalman puede emplear diferencias finitas estructurales; no es diferenciación DualArray de extremo a extremo.
+# Resolvemos un modelo NK de tres ecuaciones, simulamos datos explícitos y usamos sus ecuaciones y cargas de choques reales. Los dos choques tienen desviación estándar 1. Los parámetros seleccionados son beta, sigma y kappa. El gradiente de Kalman puede emplear diferencias finitas estructurales; no es diferenciación DualArray de extremo a extremo.
 
 
 # %%
@@ -92,8 +92,6 @@ params_proto = {
     "phi_y": 0.125,
     "rho_r": 0.75,
     "rho_a": 0.85,
-    "sigma_a": 0.01,
-    "sigma_r": 0.005,
 }
 variables_proto = ["y", "pi", "i", "a"]
 shocks_proto = ["e_a", "e_r"]
@@ -109,7 +107,7 @@ def equations_proto(lead, curr, lag, u, p):
     ]
 
 
-dsge_raw = build_dynare(equations_proto, variables=variables_proto, shocks=shocks_proto, params=params_proto, steady_state=ss_proto)
+dsge_raw = build_dynare(equations_proto, variables=variables_proto, shocks=shocks_proto, params=params_proto, steady_state=ss_proto, shock_cov=np.eye(2))
 wrapped_model = wrap_differentiable_model(dsge_raw, param_names=["beta", "sigma", "kappa"])
 assert isinstance(wrapped_model, DifferentiableModel)
 

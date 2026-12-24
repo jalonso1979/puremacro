@@ -80,7 +80,7 @@ def record(result, measured, bound, verdict):
 # %% [markdown]
 # ### 1. Native DSGE likelihood and structural scores
 #
-# We solve a three-equation New Keynesian model, simulate explicit data and evaluate the likelihood using its actual equations and shock loadings. The selected parameters are beta, sigma and kappa. Scores use the native Kalman recursion, with structural sensitivities that may use finite differences. The derivative comparison below is a consistency check, not a claim of end-to-end DualArray differentiation.
+# We solve a three-equation New Keynesian model, simulate explicit data and evaluate the likelihood using its actual equations and shock loadings. Both shocks have a standard deviation of 1. The selected parameters are beta, sigma and kappa. Scores use the native Kalman recursion, with structural sensitivities that may use finite differences. The derivative comparison below is a consistency check, not a claim of end-to-end DualArray differentiation.
 
 
 # %%
@@ -92,8 +92,6 @@ params_proto = {
     "phi_y": 0.125,
     "rho_r": 0.75,
     "rho_a": 0.85,
-    "sigma_a": 0.01,
-    "sigma_r": 0.005,
 }
 variables_proto = ["y", "pi", "i", "a"]
 shocks_proto = ["e_a", "e_r"]
@@ -109,7 +107,7 @@ def equations_proto(lead, curr, lag, u, p):
     ]
 
 
-dsge_raw = build_dynare(equations_proto, variables=variables_proto, shocks=shocks_proto, params=params_proto, steady_state=ss_proto)
+dsge_raw = build_dynare(equations_proto, variables=variables_proto, shocks=shocks_proto, params=params_proto, steady_state=ss_proto, shock_cov=np.eye(2))
 wrapped_model = wrap_differentiable_model(dsge_raw, param_names=["beta", "sigma", "kappa"])
 assert isinstance(wrapped_model, DifferentiableModel)
 
