@@ -392,6 +392,10 @@ which a result was wrong and the condition under which it stands.
   `priors=` for any model, `build()` models included, and raises `ModelError` for
   a name that the model does not have. It ignored those that the
   `estimated_params` block of the file did not list.
+- `SMCSampler` reads `measurement_error` given as a vector of standard
+  deviations, one for each observable in the order of `varobs`. No particle had a
+  finite likelihood then, and the result was a sample from the priors. Any other
+  shape raises `ValueError`.
 - The default mode search of `model.estimate` and `estimate_dsge` goes on when it
   runs out of iterations, until it gains less than 0.001 log points. It stopped
   after 100 iterations and warned. It also goes on when a step along one parameter

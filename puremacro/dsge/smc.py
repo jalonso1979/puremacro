@@ -970,7 +970,8 @@ class SMCSampler:
         than observables. A warning is issued in the second case, and when the ridge exceeds
         1% of the sample variance of an observable.
     measurement_error : Mapping[str, float] or ndarray, optional
-        Measurement error standard deviations.
+        Measurement error standard deviations: by observable, or one for each of ``varobs``
+        in their order. By default those that the model declares.
     """
 
     def __init__(
@@ -986,7 +987,7 @@ class SMCSampler:
         priors: Mapping[str, Any] | None = None,
         log_lik: Callable[..., float] | None = None,
         ridge: float = 1e-4,
-        measurement_error: Mapping[str, float] | None = None,
+        measurement_error: Mapping[str, float] | Sequence[float] | np.ndarray | None = None,
         **kwargs: Any,
     ) -> None:
         if n_particles <= 1:
@@ -1036,6 +1037,21 @@ class SMCSampler:
         data = self.data
         varobs = self.varobs
         assert varobs is not None
+
+        me: Mapping[str, float] | None
+        given = self.measurement_error
+        if given is None or isinstance(given, Mapping):
+            me = given
+        else:
+            # A vector reached the filter as if it were a mapping, and no particle had a likelihood.
+            sd = np.asarray(given, dtype=float)
+            if sd.shape != (len(varobs),):
+                raise ValueError(
+                    "SMCSampler: measurement_error takes standard deviations, as a mapping by "
+                    f"observable or as one value for each of {list(varobs)} in that order; an array "
+                    f"of shape {sd.shape} was given."
+                )
+            me = self.measurement_error = dict(zip(varobs, sd.tolist()))
 
         if isinstance(data, pd.DataFrame):
             y_arr = data[varobs].to_numpy(dtype=float)
@@ -1097,7 +1113,7 @@ class SMCSampler:
                 f"likelihood would not depend on {moved} and their posterior would be their prior. "
                 "Pass a model from load_mod, build_dynare or build."
             )
-        _warn_replaced_moments("SMCSampler", m, param_names, self.measurement_error)
+        _warn_replaced_moments("SMCSampler", m, param_names, me)
 
         # Ridge for measurement covariance if shocks < varobs
         n_shocks = len(getattr(m, "shocks", ()))
@@ -1129,7 +1145,6 @@ class SMCSampler:
         # nothing the solver reads, so their likelihood was flat and their
         # posterior was the prior.
         obs_eq = None
-        me = self.measurement_error
         if getattr(m, "_dynare_equations", None) is not None and (
             me is None or isinstance(me, Mapping)
         ):

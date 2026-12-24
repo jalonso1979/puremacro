@@ -499,6 +499,22 @@ def test_the_sampler_moves_the_shocks_of_a_build_model():
             multivariate_normal(np.zeros(40), joint).logpdf(y), abs=1e-6)
 
 
+@pytest.mark.parametrize("name, entry, values", [("rho", "rho", (0.3, 0.85)), ("ME_z", "sz", (0.2, 1.5))])
+def test_the_sampler_takes_the_measurement_errors_as_a_vector(name, entry, values):
+    """In the order of the observables. Every particle had a likelihood of minus infinity."""
+    model, data = _load(_text()), _sample()
+    target = SMCSampler(model, data, ["x", "z"], measurement_error=np.array([0.3, 0.9]), ridge=1e-4,
+                        priors={name: UniformPrior(0.01, 3.0)})._log_lik
+    _check([target({name: value}) for value in values],
+           [_linear(data, {**_CALIBRATION, "sz": 0.9, entry: value}, noise_x=0.3, ridge=1e-4) for value in values])
+
+
+@pytest.mark.parametrize("given", [0.3, np.eye(2), np.array([0.3, 0.9, 0.1])])
+def test_the_sampler_refuses_measurement_errors_that_it_cannot_read(given):
+    with pytest.raises(ValueError, match=r"SMCSampler: measurement_error takes standard deviations.*\['x', 'z'\]"):
+        SMCSampler(_load(_text()), _sample(), ["x", "z"], measurement_error=given)
+
+
 @pytest.mark.parametrize("given", ["measurement_error", "shock_cov"])
 @pytest.mark.parametrize("method", ["kalman", "nuts", "piecewise_kalman", "nuts+constraint", "particle_smc",
                                     "SMCSampler"])
