@@ -297,7 +297,8 @@ which a result was wrong and the condition under which it stands.
   same path as one on the rate itself in every OccBin solver.
   `solve_multiconstraint_occbin` and `solve_nonlinear_occbin` ended the spell too
   early, and so did `solve_occbin` and `solve_pruned_occbin` in some models with
-  interest-rate smoothing, habits or indexation. Constrained models with a steady state of their own are linearised at
+  interest-rate smoothing, habits or indexation. `solve_differentiable_occbin`
+  let the rate go below its floor and still reported `converged=True`. Constrained models with a steady state of their own are linearised at
   the one of the reference model.
 - `solve_nonlinear_occbin` at order 2 or 3 takes shocks after the first date as
   known at date 1 also when the constraint never binds, as `solve_occbin` does;
