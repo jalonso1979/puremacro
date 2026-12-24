@@ -14,9 +14,10 @@ def synthetic_control(
 ) -> Dict[str, Any]:
     """Synthetic Control Method for micro/macro policy evaluation.
 
-    Donor weights are fitted on the pre-treatment rows by SLSQP under
-    ``w >= 0`` and ``sum(w) == 1``; the synthetic series is then carried
-    across the whole sample and the post-treatment gap averaged.
+    Donor weights minimize the squared error over the pre-treatment rows
+    under ``w >= 0`` and ``sum(w) == 1``, whatever the units of the outcome;
+    the synthetic series is then carried across the whole sample and the
+    post-treatment gap averaged.
 
     Indexing convention
     -------------------
