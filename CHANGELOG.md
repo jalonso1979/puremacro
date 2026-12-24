@@ -306,6 +306,17 @@ which a result was wrong and the condition under which it stands.
   `estimate_hank_whittle` are right for parameters in very small or very large
   units. `estimate_dsge` and `estimate_dsge_bayesian` report how many proposals
   the model could not solve and warn from 5%.
+- `mode_hessian_inv`, the Laplace value and the Metropolis proposal of a model
+  with a unit root use a curvature taken over steps that the rounding error of
+  the likelihood does not blur. That error is now measured: the filter of such a
+  model starts from a variance of 1e6, and with data in decimals its likelihood
+  is good to about 1e-6. In a growth model with random-walk technology and log
+  output in decimals the standard deviation of a persistence at the mode was up
+  to 3.6 times too small, and it changed with the order of the `var` line.
+  `mode_se` of `estimate_dsge_bayesian` takes the same steps: for an
+  autoregression in decimals filtered from a variance of 1e6 it was 4% too
+  small. Models filtered from their unconditional distribution keep their
+  numbers.
 - `mdd_se` of the SMC samplers reflects the variation between seeds; it was
   understated about 1.5 to 11 times. A warning says when the particles descend
   from only a few initial draws.

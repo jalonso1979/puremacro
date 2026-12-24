@@ -73,6 +73,28 @@ def numerical_hessian(
 #: to the standard deviation the curvature implies for the coordinate.
 _LONGEST_STEP = 0.05
 
+#: A second difference this many times the rounding error of the function gives the
+#: curvature to a few tenths of a percent.
+_RESOLVED = 1e3
+
+
+def _rounding_error(f: Callable[[np.ndarray], float], x: np.ndarray, f0: float) -> float:
+    """Size of the rounding error of ``f`` around ``x``, where its value is ``f0``.
+
+    Taken from the second and fourth differences of ``f`` over seven points so close together
+    that nothing but rounding tells them apart (Moré and Wild 2011, SIAM J. Sci. Comput. 33).
+    """
+    tiny = 1e-10 * np.maximum(np.abs(x), 1e-3)
+    for move in (tiny, -tiny, *np.diag(tiny), *np.diag(-tiny)):
+        values = [f0]
+        while len(values) < 7 and math.isfinite(values[-1]):
+            values.append(f(x + len(values) * move))
+        if math.isfinite(values[-1]):
+            second = np.diff(values, 2)
+            fourth = np.diff(second, 2)
+            return math.sqrt(max(np.mean(second ** 2) / 6.0, np.mean(fourth ** 2) / 70.0))
+    return 0.0
+
 
 def _curvature_steps(
     f: Callable[[np.ndarray], float],
@@ -86,12 +108,21 @@ def _curvature_steps(
     difference is about ``(step / sd)^2``, ``sd`` being the standard deviation of the
     coordinate given the others, so it says which: the standard deviation of a shock to
     data in decimals can have a posterior narrower than 1e-4, and for a parameter in large
-    units the change of ``f`` over 1e-4 is lost in rounding. Usually 2 evaluations per
-    coordinate.
+    units the change of ``f`` over 1e-4 is lost in rounding. The rounding error of ``f`` is
+    measured, because it can be far above that of one sum: with a unit root the filter starts
+    from a variance of 1e6, and the likelihood is good to 1e-6 instead of 1e-12. The step is
+    the first of ``h``, ``10 h``, ... whose second difference stands well above that error,
+    if the curvature over a step of some hundredths of ``sd`` is the same to 1%; else it is
+    that longer step. Usually 4 to 6 evaluations per coordinate and 6 more.
 
     Values of ``f`` from ``infeasible`` on count as infinite. A coordinate that cannot
     move both ways by a resolvable distance (``x`` on a bound) keeps ``h``, with ``nan``
     for its derivatives.
+
+    The second derivative is exactly 0 where ``f`` is flat: no step that can be taken changes
+    it by a visible amount, or the curvature over the longer step is all there is and ``f``
+    changes by less than 0.1 one standard deviation away, where a density changes by 0.5.
+    That is a parameter the function does not depend on, or one that runs off to infinity.
     """
     def value(point: np.ndarray) -> float:
         try:
@@ -108,7 +139,10 @@ def _curvature_steps(
     if not math.isfinite(f0):
         return steps, gradient, curvature
     longest = _LONGEST_STEP ** 2
-    rounding = 1e3 * float(np.finfo(float).eps) * max(1.0, abs(f0))
+    resolved = _RESOLVED * max(float(np.finfo(float).eps) * max(1.0, abs(f0)),
+                               _rounding_error(value, x, f0))
+    # What the longer step has to reach: more where rounding blurs it.
+    visible = min(max(resolved, 0.2 * longest), 0.6 * longest)
 
     def differences(i: int, step: float) -> tuple[float, float]:
         """``f(x + step) - f(x - step)`` and the second difference, or infinities."""
@@ -119,28 +153,58 @@ def _curvature_steps(
             return math.inf, math.inf
         return up - down, up - 2.0 * f0 + down
 
+    def still(i: int, sd: float) -> bool:
+        """Whether ``f`` is much the same one standard deviation away, where it exists."""
+        move = np.zeros(n)
+        move[i] = sd
+        there = [v for v in (value(x + move), value(x - move)) if math.isfinite(v)]
+        return bool(there) and max(abs(v - f0) for v in there) < 0.1
+
     for i in range(n):
         step = float(steps[i])
         first, second = differences(i, step)
-        if abs(second) > longest:
-            for _ in range(10):
-                step *= max(0.1, 0.5 * _LONGEST_STEP / math.sqrt(abs(second)))
-                first, second = differences(i, step)
-                if abs(second) <= longest:
+        for _ in range(10):
+            if abs(second) <= longest:
+                break
+            step *= max(0.1, 0.5 * _LONGEST_STEP / math.sqrt(abs(second)))
+            first, second = differences(i, step)
+        if not abs(second) <= longest:
+            continue
+        # Longer steps, until the second difference is visible or no longer step can be taken.
+        short: tuple[float, float, float] | None = None
+        blocked, limit = False, 1e16 * step
+        while True:
+            if short is None and abs(second) >= resolved:
+                short = step, first, second
+            if abs(second) >= visible or blocked or step >= limit:
+                break
+            factor = min(10.0, 0.9 * math.sqrt(longest / max(abs(second), 1e-300)))
+            for _ in range(4):
+                longer = differences(i, factor * step)
+                blocked = not abs(longer[1]) <= longest
+                if not blocked:
+                    step, (first, second) = factor * step, longer
                     break
-            if not rounding < abs(second) <= longest:
-                continue
-        elif abs(second) < rounding:
-            for _ in range(8):
-                longer = differences(i, 10.0 * step)
-                if not abs(longer[1]) <= longest:
-                    break
-                step, (first, second) = 10.0 * step, longer
-                if abs(second) >= rounding:
-                    break
-        steps[i] = step
+                factor = math.sqrt(factor)
+        flat = abs(second) < visible and not blocked
+        if blocked and abs(second) < 0.03 * resolved:
+            if step <= 1e-3 * max(1.0, abs(x[i])):
+                continue                  # next to a bound
+            flat = True
+        long, own = (step, first), second / (step * step)
+        same = False
+        if short is not None and abs(short[2] / short[0] ** 2 - own) <= 0.01 * abs(own):
+            same, (step, first, second) = True, short
+            own = second / (step * step)
+        if flat or (not same and own > 0.0 and still(i, 1.0 / math.sqrt(own))):
+            steps[i], gradient[i], curvature[i] = 0.5 * long[0], long[1] / (2.0 * long[0]), 0.0
+            continue
         gradient[i] = first / (2.0 * step)
-        curvature[i] = second / (step * step)
+        curvature[i] = own
+        # The Hessian moves twice as far as the step.
+        if not same and not math.isfinite(differences(i, 2.0 * step)[1]):
+            step *= 0.5
+        steps[i] = step
     return steps, gradient, curvature
 
 
