@@ -846,6 +846,11 @@ which a result was wrong and the condition under which it stands.
   the planted effect at the lead h = -3 as well as at h = 5, and the Spanish notebook 00 points to
   the cell that its first question changes. The warnings stored in the notebooks no longer show the
   folder of the computer that ran them.
+- Notebook 07 shows the state-dependent responses that `lp_state_dep` returns: a trough of -0.875
+  in recessions against -0.402 in expansions, with separate bands at 3 horizons. Its stored output
+  and text (-0.832 against -0.398, 2 horizons) dated from before each regime had its own intercept
+  and lag coefficients by default. Notebook 72 declares the size of the shocks of its first model
+  and no longer stores a warning; its numbers do not change.
 
 ### Changed defaults
 
