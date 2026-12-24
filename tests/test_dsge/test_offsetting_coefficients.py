@@ -367,3 +367,102 @@ def test_the_residual_is_computed_in_twice_the_working_precision():
         rest = rest - exact(b[:, n_x:]).dot(exact(x[n_x:])) - exact(target)
         gap = klein._violation(a, b, f, x, target)
         np.testing.assert_allclose(gap, rest.astype(float), rtol=1e-8, atol=1e-20 * np.abs(target).max())
+
+
+# Derivatives of land with respect to the shock in the nonlinear model. With perfect foresight
+# land follows betap k u(k) = a k(-1) after the period of the shock, with
+# u(k) = alpha (z + (Kbar - k)/m)^(alpha - 1), and one more equation holds on impact; the
+# derivatives follow from the series of both. In arithmetic of 80 digits: betap, the discount
+# factor of the farmer used with it, and the first, second and third derivative.
+LAND_ON_THE_SHOCK = {
+    "0.99": ("0.98", 93.792712564671271, -5932663.9208598955, 1117689857468.4837),
+    "0.96": ("0.95", 24.12795856029465, -104065.25291813118, 1307936186.0649339),
+    "0.90": ("0.85", 10.177150686354075, -8357.660310928535, 19127970.068078258),
+}
+THIRD_ORDER_WARNING = "the third-order terms of the rule carry a relative rounding error of about"
+
+
+def _credit_cycle(betap: str) -> str:
+    return CREDIT_CYCLE.replace("betap = 0.99; beta = 0.98;", f"betap = {betap}; beta = {LAND_ON_THE_SHOCK[betap][0]};")
+
+
+def _land_on_the_shock(solution) -> list[float]:
+    row = list(solution.variable_names).index("k")
+    return [float(np.asarray(getattr(solution, name))[row].ravel()[0]) for name in ("ghu", "ghuu", "ghuuu")]
+
+
+@pytest.mark.parametrize("betap", ["0.99", "0.96"])
+def test_third_order_terms_that_rounding_reaches_are_reported(betap):
+    # The coefficients of the rule are of 9e5 and 2e4. The third derivative of land was
+    # -4.4e15 instead of 1.1e12 in the first case and 0.15 percent off in the second, and
+    # load_mod, irf, girf and simulate returned it without a message.
+    _, first, second, third = LAND_ON_THE_SHOCK[betap]
+    with pytest.warns(RuntimeWarning, match=THIRD_ORDER_WARNING) as caught:
+        solution = load_mod(_credit_cycle(betap), order=3)
+    computed = _land_on_the_shock(solution)
+    assert computed[0] == pytest.approx(first, rel=1e-9)
+    assert computed[1] == pytest.approx(second, rel=1e-6)
+    message = next(str(w.message) for w in caught if THIRD_ORDER_WARNING in str(w.message))
+    estimate = float(message.split(THIRD_ORDER_WARNING)[1].split()[0].rstrip(",:;"))
+    error = abs(computed[2] / third - 1.0)
+    # The estimate is of the size of the error, as far as an error of 100 percent or more goes.
+    assert estimate > 1e-4 and estimate > min(error, 1.0) / 100.0
+    assert "irf, girf and simulate" in message
+
+
+def test_third_order_terms_that_rounding_does_not_reach_are_right_and_quiet():
+    # Coefficients of 1,250: the terms are solved twice, and a millionth of them changes.
+    _, first, second, third = LAND_ON_THE_SHOCK["0.90"]
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="the third-order terms")
+        solution = load_mod(_credit_cycle("0.90"), order=3)
+    computed = _land_on_the_shock(solution)
+    assert computed[0] == pytest.approx(first, rel=1e-10)
+    assert computed[1] == pytest.approx(second, rel=1e-8)
+    assert computed[2] == pytest.approx(third, rel=1e-4)
+
+
+def test_every_way_to_a_third_order_rule_reports_its_rounding():
+    model = load_mod(CREDIT_CYCLE)
+    with pytest.warns(RuntimeWarning, match=THIRD_ORDER_WARNING):
+        solution = model.solve_third_order()
+    with pytest.warns(RuntimeWarning, match=THIRD_ORDER_WARNING):
+        model.solve(order=3)
+    # The first- and second-order terms are right, so the rule is returned and can be used.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isfinite(solution.irf("ed", horizon=4).to_numpy()).all()
+        assert np.isfinite(solution.girf("ed", horizon=4).to_numpy()).all()
+        assert np.isfinite(solution.simulate(periods=20).controls.to_numpy()).all()
+
+
+def test_ordinary_models_are_solved_once_at_third_order(monkeypatch):
+    from puremacro.dsge import dynare
+    from puremacro.dsge.pruning import canonical_growth_3rd_order
+
+    calls = []
+    first_order = dynare.build_dynare
+    monkeypatch.setattr(dynare, "build_dynare", lambda *args, **options: calls.append(1) or first_order(*args, **options))
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="the third-order terms")
+        canonical_growth_3rd_order()
+    assert len(calls) == 1
+
+
+def test_a_third_order_rule_that_is_not_solved_again_is_reported():
+    from puremacro.dsge.dynare import _warn_third_order_rounding
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        solution = load_mod(_credit_cycle("0.96"), order=3)
+    moved = {}
+
+    def fails(levels):
+        moved.update(levels)
+        raise np.linalg.LinAlgError("no stable solution")
+
+    with pytest.warns(RuntimeWarning, match="cannot be trusted.*LinAlgError: no stable solution"):
+        _warn_third_order_rounding(solution, fails)
+    # Every level moved by one unit in its last digit, away from zero; a zero stays.
+    for name, level in solution.steady_state.items():
+        assert moved[name] == (np.nextafter(level, np.copysign(np.inf, level)) if level else 0.0), name

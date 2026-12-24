@@ -103,13 +103,20 @@ which a result was wrong and the condition under which it stands.
   version 7.1.1 could be wrong or negative. The same solution of the covariance
   equation now starts the filters of estimation, the smoother, OccBin and the
   particle filters. A warning appears when rounding reaches the fourth digit of a
-  response or a variance, and the moments raise `LinAlgError` when it reaches the
-  first digit, which at order 3 happens with much smaller coefficients.
-- Two results of such models remain inaccurate. The means of second-order
-  solutions can be wrong, and a warning now gives the size of the error in
-  standard deviations. Likelihoods lose digits when the coefficients that offset
-  each other exceed about 1e4: write the model with only one of the two states
-  before you estimate it.
+  first-order response or of a variance, and the moments raise `LinAlgError` when
+  it reaches the first digit, which at order 3 happens with much smaller
+  coefficients.
+- Three results of such models remain inaccurate. The third-order terms of the
+  rule lose their fourth digit when the coefficients that offset each other are
+  about 3,000, and in the model of Kiyotaki and Moore, where they are 900,000,
+  the terms are wrong by a factor of thousands. `load_mod(order=3)`,
+  `solve(order=3)` and `solve_third_order()` now warn and give the size of the
+  error, measured by solving the model again with the steady state moved in its
+  last digit; `irf`, `girf` and `simulate` use these terms. The means of
+  second-order solutions can be wrong, and a warning now gives the size of the
+  error in standard deviations. Likelihoods lose digits when the coefficients
+  that offset each other exceed about 1e4. In all three cases, write the model
+  with only one of the two states.
 - `gensys()` returns `eu = (0, 0)` when a shock drives an explosive root that no
   expectation error offsets. It could return `(1, 1)` with coefficients of 1e16.
   Its verdict and its rules no longer depend on the units of the equations and

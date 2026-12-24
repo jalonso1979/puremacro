@@ -64,6 +64,7 @@ from puremacro.dsge._qz import (  # noqa: F401  (_equilibration is imported from
     _equilibration, solver_threshold,
 )
 from puremacro.dsge.klein import KleinSolution, klein_solve
+from puremacro.dsge._moments import _early_sizes
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
 from puremacro.dsge.steady import (
     _accepted_singularity, _create_residual_evaluator, _held_levels, _level_order,
@@ -1246,6 +1247,87 @@ def solve_dynare_2nd_order(
     return sol
 
 
+class _MovedSteadyState(dict):
+    """A steady state moved in its last digit, to measure what rounding does to a rule."""
+
+
+# The third-order terms of a rule: coefficients, arguments (states x, shocks u) and the divisor
+# of the Taylor series.
+_THIRD_ORDER_TERMS = (
+    ("ghxxx", "xxx", 6.0), ("ghxxu", "xxu", 2.0), ("ghxuu", "xuu", 2.0), ("ghuuu", "uuu", 6.0),
+    ("ghxss", "x", 2.0), ("ghuss", "u", 2.0),
+)
+# First-order terms that add up to this many times the movement of their variable offset each
+# other. The credit cycle model of Kiyotaki and Moore loses the fourth digit of its third-order
+# terms at about 400.
+_OFFSETTING_TERMS = 30.0
+
+
+def _warn_third_order_rounding(
+    sol: Order3PrunedSolution, again: Callable[[dict[str, float]], Order3PrunedSolution],
+) -> None:
+    """Warn if rounding reaches the fourth digit of the third-order terms of ``sol``.
+
+    When two states always move together, the rule has large coefficients that offset each
+    other, and each order multiplies the rounding error of the one before by them: first-order
+    terms that are right to twelve digits can leave none at third order. The error is measured.
+    ``again`` solves the model with the steady state moved in its last digit, and the third-order
+    terms of both rules are compared for movements of typical size, each variable in units of
+    its own first-order movement. A rule whose first-order terms do not offset each other is
+    not solved twice.
+    """
+    sd_u = np.sqrt(np.maximum(np.diag(sol.shock_cov), 0.0))
+    sd_u = np.where(sd_u > 0.0, sd_u, 1.0)               # a response can be asked for any shock
+    impact = (sol.N * sd_u).T
+    size_x = _early_sizes(sol.G, impact)
+    size_y = np.hypot(_early_sizes(sol.G, impact, sol.ghx), np.linalg.norm(sol.ghu * sd_u, axis=1))
+    first = np.abs(sol.ghx) @ size_x + np.abs(sol.ghu) @ sd_u
+    moves = size_y > 1e-10 * first                       # the other variables are rounding error
+    if not np.any(first[moves] > _OFFSETTING_TERMS * size_y[moves]):
+        return
+
+    def third(rule: Order3PrunedSolution, other: Order3PrunedSolution | None = None) -> float:
+        """Largest third-order term of a variable, or largest difference between two rules."""
+        total = np.zeros(size_y.size)
+        for name, arguments, divisor in _THIRD_ORDER_TERMS:
+            term = np.abs(getattr(rule, name) - (0.0 if other is None else getattr(other, name)))
+            term = term.reshape((size_y.size, *(size_x.size if a == "x" else sd_u.size for a in arguments)))
+            for a in reversed(arguments):
+                term = term @ (size_x if a == "x" else sd_u)
+            total += term / divisor
+        return float(np.max(total[moves] / size_y[moves], initial=0.0))
+
+    levels = {
+        name: float(np.nextafter(level, np.copysign(np.inf, level))) if level else 0.0
+        for name, level in sol.steady_state.items()
+    }
+    cause = "two states that always move together have very large coefficients that offset each other"
+    advice = (
+        "irf, girf and simulate use these terms at order 3; the terms of first and second order "
+        "are accurate. Write the model with only one of the two states."
+    )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            moved = again(levels)
+        size, change = third(sol), third(sol, moved)
+    except Exception as exc:
+        warnings.warn(
+            "the third-order terms of the rule cannot be trusted: the model was not solved again "
+            f"with the steady state moved in its last digit ({type(exc).__name__}: {exc}). This "
+            f"happens when {cause}. {advice}",
+            RuntimeWarning, stacklevel=3,
+        )
+        return
+    if change > 1e-4 * size:
+        warnings.warn(
+            f"the third-order terms of the rule carry a relative rounding error of about "
+            f"{change / size:.0e}, because {cause}: that share of them changes when the steady "
+            f"state moves in its last digit. {advice}",
+            RuntimeWarning, stacklevel=3,
+        )
+
+
 def solve_dynare_3rd_order(
     equations: Callable,
     *,
@@ -1858,6 +1940,13 @@ def solve_dynare_3rd_order(
     # Where the second and third derivatives are not zero: a product moves if all its factors do.
     third = np.array([place for place, value in T_f.entries.items() if value], dtype=int).reshape(-1, 4)
     object.__setattr__(sol, "_curved", (np.argwhere(H_f), third))
+    if not isinstance(steady_state, _MovedSteadyState):
+        _warn_third_order_rounding(sol, lambda levels: solve_dynare_3rd_order(
+            equations, variables=variables, shocks=shocks, params=params,
+            steady_state=_MovedSteadyState(levels), states=states_list, shock_cov=sigma_u, tol=tol,
+            method=method, verify_derivatives=False, check_steady_state=False,
+            allow_singular=allow_singular, qz_criterium=qz_criterium,
+        ))
     return sol
 
 
