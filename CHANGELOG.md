@@ -43,8 +43,8 @@ which a result was wrong and the condition under which it stands.
   aversion of 7 and a consumption of 48, or levels in millions: the capital
   stock could be wrong without a message. This applies to `steady()`,
   `find_steady_state`, `read_mod(...).steady()`, `load_mod` on a file without a
-  `steady_state_model` block and `build_dynare(..., guess=...)`. Compute them
-  again.
+  `steady_state_model` block, and `build` and `build_dynare` with `guess=`.
+  Compute them again.
 - **Estimates of a parameter that the `shocks` block uses**, such as `se` in
   `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
   was its prior and the other parameters were biased. Estimate again.
