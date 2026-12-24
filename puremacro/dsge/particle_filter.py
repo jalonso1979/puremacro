@@ -185,9 +185,10 @@ def _with_density(
     size = np.sqrt(variance)
     values, vectors = np.linalg.eigh(covariance / np.outer(size, size))
     if values[0] <= 1e-12:
-        related = np.flatnonzero(np.abs(vectors[:, values <= 1e-12]).max(axis=1) > 1e-8)
+        share = np.abs(vectors[:, values <= 1e-12]).max(axis=1)
+        related = [name for name, part in zip(obs_names, share) if part > 1e-8]
         warnings.warn(
-            f"{caller}: the measurement errors of {[obs_names[i] for i in related]} are exactly "
+            f"{caller}: the measurement errors of {related} are exactly "
             "related, so their covariance has no density. A particle filter needs one, so "
             f"{ridge:g} of each variance is added to it, and few particles come near the data. "
             "Pass a larger ridge, 0.01 for example, or errors that are not exactly related.",
