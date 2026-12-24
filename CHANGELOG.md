@@ -435,6 +435,9 @@ which a result was wrong and the condition under which it stands.
   for the identified parameters, and both changed with the version of the
   numerical libraries. They no longer depend on the size of the shocks either:
   with shock standard deviations near 1e-6 every R² was reported as 0.
+  One case is still not reliable and the docstring says so: a parameter of the
+  unidentified combination that moves the moments less than about a millionth
+  as much as the others. Leave it out of `params`.
 - Particle filters and `method="particle_smc"` read logs for a log-linear
   `build()` model. The level of the steady state was used as the constant, which
   made the likelihood of log data meaningless.

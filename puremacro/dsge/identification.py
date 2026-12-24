@@ -1441,6 +1441,14 @@ def identification(
     both time and frequency domains without re-solving the rational
     expectations model.
 
+    A limit of the finite differences: when the model is not identified and a
+    structural parameter of the unidentified combination moves the moments
+    less than about a millionth as much as the parameter that moves them most
+    (the ``sensitivity`` column of ``strength``), its column is mostly rounding
+    error, and the collinearity R^2 and ``strength`` of the other parameters in
+    J2, JH and JS are not reliable. Leave that parameter out of ``params`` and
+    run again.
+
     Parameters
     ----------
     model : LinearModel
