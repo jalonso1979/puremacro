@@ -64,6 +64,10 @@ which a result was wrong and the condition under which it stands.
   measurement error with a standard deviation of 0.01 was added to every
   series, which flattened the likelihood. With series in thousandths the
   posterior was close to the prior. Estimate again.
+- **`SMCSampler` on a model with a unit root**, such as a random-walk
+  technology: no draw had a likelihood, so the posterior returned was the
+  prior, with a log marginal likelihood of -700 per tempering stage. Estimate
+  again.
 - **`synthetic_control` on outcomes of about 1 or smaller, or above about
   200**: the donor weights were not the best fit, and above 200 they were far
   from it. Run again.
@@ -427,10 +431,16 @@ which a result was wrong and the condition under which it stands.
   too low and almost flat: the posterior mean of an autoregressive coefficient
   was 0.68, near its prior mean of 0.70, where the exact value is 0.75. With
   series of order one the posterior did not move and the marginal likelihood
-  was 0.2 to 0.6 points too low. `ridge` is now used only for a model that has
+  was up to 0.6 points too low. `ridge` is now used only for a model that has
   no likelihood without it, with a warning: fewer shocks and measurement errors
   than observables, or observables that are exactly related, such as the terms
   of an identity. Those results do not change.
+- `SMCSampler` estimates models with a unit root. Every draw of such a model
+  counted as a draw without a likelihood, so the posterior returned was the
+  prior: in a test the posterior standard deviation of a coefficient was 0.16,
+  as in its prior, where it is 0.06. The first state of those draws is now
+  diffuse, as in `model.estimate`, and a warning says that the marginal
+  likelihood then depends on that choice.
 - `identification()` no longer counts rounding error as an explanation. In models
   that are not identified, `collinearity_r2` was too high and `strength` too low
   for the identified parameters, and both changed with the version of the

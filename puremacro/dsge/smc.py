@@ -963,7 +963,7 @@ def _singular_as_declared(
         ssm = make_state_space_from_varobs(m, varobs, measurement_error=noise)
         a0, P0 = _stationary_init(ssm)
         if P0 is None:
-            P0 = 1e6 * np.eye(ssm.m)
+            P0 = 1e6 * np.eye(ssm.T.shape[0])
     except Exception:
         return False
     try:
@@ -1186,6 +1186,8 @@ class SMCSampler:
                 m, tuple(specs), varobs, measurement_error=me, ridge=eff_ridge,
             )
 
+        unit_root_warned = [False]
+
         def dsge_log_lik(par_dict_or_vec: dict[str, float] | np.ndarray) -> float:
             if isinstance(par_dict_or_vec, dict):
                 p_dict = par_dict_or_vec
@@ -1221,7 +1223,18 @@ class SMCSampler:
                     )
                 a0, P0 = _stationary_init(ssm)
                 if P0 is None:
-                    P0 = 1e6 * np.eye(ssm.m)
+                    P0 = 1e6 * np.eye(ssm.T.shape[0])
+                    if not unit_root_warned[0]:
+                        unit_root_warned[0] = True
+                        warnings.warn(
+                            "SMCSampler: the model has a (near-)unit root at some draws, so "
+                            "the state has no unconditional covariance and the first state "
+                            "gets the covariance 1e6 * I, as in model.estimate. The level of "
+                            "the log-likelihood of those draws depends on that constant: do "
+                            "not compare the marginal likelihood with that of another model.",
+                            UserWarning,
+                            stacklevel=2,
+                        )
                 kf = _filter_or_refuse(y_arr, ssm, a0, P0, "SMCSampler")
                 ll = float(kf["loglik"])
                 return ll if np.isfinite(ll) else -np.inf

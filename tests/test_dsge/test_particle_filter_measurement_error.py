@@ -294,6 +294,76 @@ def test_smc_sampler_adds_nothing_to_an_identity_observed_with_error(accounts):
     assert sampler._log_lik({"rc": 0.8}) == pytest.approx(exact, abs=1e-6)
 
 
+_UNIT_ROOT = """
+var x z;
+varexo ex ez;
+parameters rz;
+rz = 0.5;
+model;
+  x = x(-1) + ex;
+  z = rz * z(-1) + 0.4 * (x - x(-1)) + ez;
+end;
+steady_state_model; x = 0; z = 0; end;
+shocks; var ex; stderr 1; var ez; stderr 0.5; end;
+varobs x z;
+"""
+
+
+def _diffuse_loglik(y, ssm, scale=1e6):
+    """Gaussian density of the whole sample when the first state has covariance scale * I."""
+    y = np.asarray(y, dtype=float)
+    n_dates, n_obs = y.shape
+    shocks = ssm.R @ ssm.Q @ ssm.R.T
+    variance = [scale * np.eye(ssm.T.shape[0])]
+    for _ in range(n_dates - 1):
+        variance.append(ssm.T @ variance[-1] @ ssm.T.T + shocks)
+    cov = np.zeros((n_dates * n_obs, n_dates * n_obs))
+    for u in range(n_dates):
+        moved = variance[u]
+        for t in range(u, n_dates):
+            block = ssm.Z @ moved @ ssm.Z.T
+            cov[t * n_obs:(t + 1) * n_obs, u * n_obs:(u + 1) * n_obs] = block
+            cov[u * n_obs:(u + 1) * n_obs, t * n_obs:(t + 1) * n_obs] = block.T
+            moved = ssm.T @ moved
+    cov += np.kron(np.eye(n_dates), ssm.H)
+    return scipy.stats.multivariate_normal(np.tile(ssm.d, n_dates), cov).logpdf(y.ravel())
+
+
+def test_smc_sampler_has_a_likelihood_for_a_model_with_a_unit_root():
+    """The first state of such a draw is diffuse, as in model.estimate.
+
+    Every draw stopped with AttributeError; up to 7.1.1 it counted as a draw without a
+    likelihood, and the posterior returned was the prior.
+    """
+    from puremacro.dsge.observation import make_state_space_from_varobs
+
+    rng = np.random.default_rng(5)
+    x, z = np.cumsum(rng.standard_normal(50)), np.zeros(50)
+    for t in range(1, 50):
+        z[t] = 0.5 * z[t - 1] + 0.4 * (x[t] - x[t - 1]) + 0.5 * rng.standard_normal()
+    walk = pd.DataFrame({"x": x, "z": z})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sampler = SMCSampler(load_mod(_UNIT_ROOT), walk, _OBS, priors={"rz": BetaPrior(0.5, 0.15)},
+                             n_particles=60, n_stages=4, seed=0)
+        solved = {rz: load_mod(_UNIT_ROOT.replace("rz = 0.5", f"rz = {rz}")) for rz in (0.3, 0.7)}
+    said = []
+    for rz, model in solved.items():
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            value = sampler._log_lik({"rz": rz})
+        said.append(sum("SMCSampler" in str(w.message) and "1e6 * I" in str(w.message)
+                        for w in seen))
+        exact = _diffuse_loglik(walk, make_state_space_from_varobs(model, _OBS))
+        assert value == pytest.approx(exact, abs=1e-5)
+    assert said == [1, 0]                                  # once, not at every draw
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = sampler.sample()
+    assert 0.2 < float(res.posterior_summary.loc["rz", "mean"]) < 0.8
+    assert float(res.posterior_summary.loc["rz", "std"]) < 0.12       # the prior has 0.15
+
+
 # --- the filters add nothing to a covariance that has a density ---------------
 #
 # Up to 7.1.1 `ridge` was a variance in the units of the data, added to every
