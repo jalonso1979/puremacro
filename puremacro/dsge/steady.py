@@ -565,11 +565,12 @@ def _last_digit_noise(
     residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, residuals: np.ndarray,
 ) -> np.ndarray:
     """How much each residual moves when the levels move in their last digits."""
-    rng = np.random.default_rng(0)
     noise = np.zeros(len(residuals))
     with np.errstate(all="ignore"):
-        for _ in range(8):
-            nearby = x * (1.0 + np.finfo(float).eps * rng.integers(-8, 9, len(x)))
+        for k in range(8):
+            # From -8 to 8 units in the last place, unequal across levels and rounds.
+            digits = np.floor(17.0 * np.modf(0.6180339887498949 * np.arange(1, len(x) + 1) + 0.4142135623730951 * k)[0]) - 8.0
+            nearby = x * (1.0 + np.finfo(float).eps * digits)
             try:
                 moved = np.abs(np.asarray(residual_fn(nearby), dtype=float) - residuals)
             except Exception:
