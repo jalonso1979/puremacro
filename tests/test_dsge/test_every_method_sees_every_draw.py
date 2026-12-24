@@ -52,6 +52,10 @@ _QUANTITIES = {
     "measurement error by name": ("stderr z", "ME_z", (0.2, 1.5), "sz"),
     "measurement error by parameter": ("sz", "sz", (0.2, 1.5), "sz"),
 }
+#: Values for the particle filter, near enough to the data for 20,000 particles: by entry of
+#: _CALIBRATION, with this error of z at the calibration and this one of x.
+_NEAR = {"rho": (-0.3, 0.8), "se": (0.6, 2.0), "su": (0.5, 2.5), "c": (-0.6, 0.6), "sz": (1.2, 2.9)}
+_NEAR_SZ, _NEAR_X = 0.8, 1.0
 #: What scales the shocks. NUTS with a constraint takes the shocks as given.
 _SCALES = [q for q, row in _QUANTITIES.items() if row[3] in ("se", "su", "c")]
 
@@ -249,6 +253,21 @@ def test_nuts_with_a_constraint(quantity, monkeypatch):
     _check(got, [_given_shocks(data, p, noise_x=0.5) for p in points], 0.05)
 
 
+@pytest.mark.parametrize("quantity", _QUANTITIES)
+def test_the_particle_filter(quantity, monkeypatch):
+    """First order, so that the exact likelihood is known, up to the error of the simulation."""
+    _, name, _, entry = _QUANTITIES[quantity]
+    model, _ = _models(quantity, noise=f"var x; stderr {_NEAR_X};", sz=_NEAR_SZ)
+    data, values = _sample(), _NEAR[entry]
+    points = [{**_CALIBRATION, "sz": _NEAR_SZ, entry: value} for value in values]
+    call = _estimate(model, data, "particle_smc", n_particles_pf=20_000)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        got = _log_likelihoods(monkeypatch, "particle_smc", name, values, call)
+    assert not [w for w in caught if "measurement_error" in str(w.message)]
+    _check(got, [_linear(data, p, noise_x=_NEAR_X) for p in points], 0.6)
+
+
 @pytest.mark.parametrize("computed, line", [
     ("k", "k = 2*b;"), ("su", "su = b + 0.1;"), ("sz", "sz = b;")])
 def test_a_parameter_computed_by_the_steady_state_block(computed, line):
@@ -289,3 +308,107 @@ def test_a_measurement_error_that_is_held_fixed_or_loaded(how, monkeypatch):
         model, data, "piecewise_kalman", m_constrained_dict={"floor": at_floor}, **constraint, **options),
         priors)
     assert got[0] == pytest.approx(exact, abs=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# Second- and third-order solutions in the particle filter
+# ---------------------------------------------------------------------------
+
+_CURVED = """
+var y a; varexo e; parameters rho g se sy; rho = 0.6; g = 0.4; se = 0.6; sy = 0.3;
+model; a = rho*a(-1) + e; y = a + g*a^2; end;
+steady_state_model; a = 0; y = 0; end;
+shocks; var e; stderr se; var y; stderr sy; end;
+varobs y;
+"""
+
+
+def _curved_data(periods=150):
+    rng = np.random.default_rng(3)
+    a, y = 0.0, []
+    for _ in range(periods):
+        a = 0.6 * a + rng.standard_normal()
+        y.append(a + 0.4 * a * a + 0.3 * rng.standard_normal())
+    return pd.DataFrame({"y": y})
+
+
+def _on_a_grid(data, *, rho=0.6, g=0.4, se=0.6, sy=0.3, points=1200):
+    """The filter of the scalar state on a grid of values. Both orders solve this model exactly."""
+    spread = se / np.sqrt(1.0 - rho ** 2)
+    a = np.linspace(-7.0 * spread, 7.0 * spread, points)
+    move = norm.pdf(a[:, None], rho * a[None, :], se) * (a[1] - a[0])
+    weight, total = norm.pdf(a, 0.0, spread), 0.0
+    weight = weight / weight.sum()
+    for y in data["y"]:
+        weight = weight * norm.pdf(y, a + g * a ** 2, sy)
+        total += np.log(weight.sum())
+        weight = move @ (weight / weight.sum())
+    return total
+
+
+@pytest.mark.parametrize("order", [2, 3])
+@pytest.mark.parametrize("name, entry, values", [
+    ("rho", "rho", (0.01, 0.6)), ("g", "g", (0.05, 0.4)), ("se", "se", (0.6, 1.1)), ("SE_e", "se", (0.6, 1.1)),
+    ("sy", "sy", (0.3, 1.2)), ("ME_y", "sy", (0.3, 1.2))])
+def test_a_higher_order_solution_is_solved_again_at_every_draw(order, name, entry, values, monkeypatch):
+    """Every particle used to go through the solution at the calibration: the posterior was the prior."""
+    from puremacro.dsge.estimate import estimate
+
+    data, solution = _curved_data(), _load(_CURVED, order=order)
+    base = {} if entry == "se" else {"SE_e": 1.0}
+    # The error that the file declares is for the parameter that sets it.
+    given = {} if name == "sy" else {"measurement_error": {"y": 0.3}}
+
+    def call():
+        estimate(solution, data, ["y"], {name: UniformPrior(0.01, 3.0)}, method="particle_smc",
+                 initial_params={name: values[0]}, fixed_params=base, n_particles_pf=8000, **given)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = _log_likelihoods(monkeypatch, "particle_smc", name, values, call)
+    exact = [_on_a_grid(data, **{"se": 1.0, entry: value}) for value in values]
+    _check(got, exact, 0.8)
+
+
+def test_the_solution_keeps_the_covariance_it_was_given(monkeypatch):
+    """A covariance given in Python stays, whatever parameter of the equations is estimated."""
+    from puremacro.dsge.estimate import estimate
+
+    data, solution = _curved_data(), _load(_CURVED, order=2, shock_cov=np.array([[1.0]]))
+    got = _log_likelihoods(monkeypatch, "particle_smc", "rho", (0.01, 0.6), lambda: estimate(
+        solution, data, ["y"], {"rho": UniformPrior(0.0, 0.95)}, method="particle_smc",
+        initial_params={"rho": 0.6}, n_particles_pf=8000))
+    _check(got, [_on_a_grid(data, se=1.0, rho=value) for value in (0.01, 0.6)], 0.8)
+
+
+def test_a_model_that_cannot_be_solved_again_is_refused():
+    from puremacro.dsge.estimate import estimate_dsge
+
+    solution = _load(_CURVED, order=2)
+    object.__setattr__(solution, "first_order", None)
+    options = dict(observed_vars=["y"], method="particle_smc", initial_params={"rho": 0.6},
+                   priors={"rho": UniformPrior(0.0, 0.95)})
+    with pytest.raises(ModelError, match=r"cannot be solved again .*\['rho'\].*observation_eq="):
+        estimate_dsge(_curved_data(), m_unconstrained=solution, **options)
+
+
+def test_the_default_error_is_for_the_observables_without_one(monkeypatch):
+    """The declared error of ``z`` stays; ``x`` gets the default and the warning names only it."""
+    model, _ = _models("measurement error by parameter")
+    with pytest.warns(UserWarning, match=r"each observable without one gets 15% .*\(x 0\.\d+\)"):
+        _target(monkeypatch, "particle_smc", _estimate(model, _sample(), "particle_smc"))
+
+
+# ---------------------------------------------------------------------------
+# Names that change nothing
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name, error, message", [
+    ("SE_x", ModelError, r"priors are given for \['SE_x'\], which are neither"),
+    ("ME_r", ValueError, r"measurement_error names \['r'\], which are not among the observables")])
+@pytest.mark.parametrize("method", ["particle_smc", "piecewise_kalman"])
+def test_a_name_that_changes_nothing_is_refused(method, name, error, message):
+    model, at_floor = _models("parameter of the equations")
+    options = {} if method == "particle_smc" else dict(m_constrained_dict={"floor": at_floor})
+    with pytest.raises(error, match=message):
+        _estimate(model, _sample(), method, priors={name: UniformPrior(0.01, 3.0)}, **options)()
