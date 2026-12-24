@@ -571,7 +571,10 @@ def find_steady_state(
     :class:`~puremacro.dsge.StructuralSingularityWarning` names it.
     """
     from puremacro.dsge.build import _Vec
-    from puremacro.dsge.steady import _keep_free_levels, _singular_policy, _warn_if_singular
+    from puremacro.dsge.steady import (
+        _keep_free_levels, _settle_small_terms, _singular_policy, _solve_in_own_units,
+        _steady_violation, _warn_if_singular,
+    )
 
     if hasattr(model_or_equations, "_dynare_equations") and model_or_equations._dynare_equations is not None:
         eqs = model_or_equations._dynare_equations
@@ -656,19 +659,31 @@ def find_steady_state(
             sol = sol_df
 
     found = np.asarray(sol.x, dtype=float)
-    residual = float(np.max(np.abs(static_fn(found)), initial=0.0))
-    if residual <= max(tol, 1e-6) and found.shape == guess_arr.shape and np.isfinite(found).all():
-        names = getattr(model_or_equations, "equation_names", None) or [
-            f"eq_{i + 1}" for i in range(len(v_list))]
-        found, info = _keep_free_levels(
-            static_fn, found, rest, dated_fn, v_list, names, max(tol, 1e-8),
-            _singular_policy(getattr(model_or_equations, "_allow_singular", None)))
-        _warn_if_singular(info)
-        residual = float(np.max(np.abs(static_fn(found)), initial=0.0))
-    if not residual <= max(tol, 1e-6):
+    left = np.abs(static_fn(found))
+    accept = max(tol, 1e-6)
+    if left.shape == found.shape == guess_arr.shape and np.isfinite(found).all():
+        # The absolute residual says little where levels are large or terms are small.
+        if np.max(_steady_violation(static_fn, found, left, tol), initial=0.0) > tol:
+            scaled = _solve_in_own_units(static_fn, (found, guess_arr), tol)
+            found = found if scaled is None else scaled
+        else:
+            found = _settle_small_terms(static_fn, found, tol)
+        left = _steady_violation(static_fn, found, static_fn(found), accept)
+        if np.max(left, initial=0.0) <= accept:
+            names = getattr(model_or_equations, "equation_names", None) or [
+                f"eq_{i + 1}" for i in range(len(v_list))]
+            found, info = _keep_free_levels(
+                static_fn, found, rest, dated_fn, v_list, names, max(tol, 1e-8),
+                _singular_policy(getattr(model_or_equations, "_allow_singular", None)))
+            _warn_if_singular(info)
+            left = _steady_violation(static_fn, found, static_fn(found), accept)
+    residual = float(np.max(left, initial=0.0))
+    if not residual <= accept:
+        tiny = float(np.max(np.abs(static_fn(found)), initial=0.0)) <= accept
         warnings.warn(
             f"find_steady_state: no steady state was found from this guess; the returned point leaves a "
-            f"static residual of {residual:.3g}. Give a better guess.",
+            f"static residual of {residual:.3g}" + (" of the size of its terms" if tiny else "")
+            + ". Give a better guess.",
             RuntimeWarning, stacklevel=2)
     return found
 
@@ -715,6 +730,8 @@ def _rolling_boundaries(
     ``expected``, which is then zero; it completes the warning that some
     exogenous variable has another level at rest.
     """
+    from .steady import _steady_violation
+
     declared = getattr(model, "steady_state", None)
     values = declared if declared is not None else getattr(model, "guess", None)
     if values is None:
@@ -730,7 +747,10 @@ def _rolling_boundaries(
     def gap(residual: Callable[[np.ndarray], np.ndarray], candidate: np.ndarray) -> float:
         with np.errstate(all="ignore"):
             try:
-                worst = float(np.max(np.abs(np.asarray(residual(candidate), dtype=float))))
+                left = np.asarray(residual(candidate), dtype=float)
+                if left.shape == candidate.shape:
+                    left = _steady_violation(residual, candidate, left, 1e-6)
+                worst = float(np.max(np.abs(left)))
             except (ArithmeticError, ValueError):
                 return float("inf")
         return worst if np.isfinite(worst) else float("inf")
@@ -751,8 +771,7 @@ def _rolling_boundaries(
         except (TypeError, ValueError, ArithmeticError, np.linalg.LinAlgError):
             solved = start
         left = gap(residual, solved)
-        found = solved.shape == start.shape and np.isfinite(solved).all() and (
-            left <= 1e-6 * max(1.0, float(np.max(np.abs(solved), initial=0.0))))
+        found = solved.shape == start.shape and np.isfinite(solved).all() and left <= 1e-6
         return solved, "solved" if found else "none", left
 
     def near_declared(point: np.ndarray) -> bool:

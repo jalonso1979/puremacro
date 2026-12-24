@@ -38,6 +38,10 @@ which a result was wrong and the condition under which it stands.
 - **`.mod` files whose `steady_state_model` block assigns a parameter**, for
   example to set hours to one third: the equations and the `shocks` block used
   the value declared above the model. Run again.
+- **Steady states from `read_mod(...).steady()`, `find_steady_state` or
+  `steady()` when marginal utility is below about 1e-9**, as with a risk
+  aversion of 7 and a consumption of 48, or with levels in millions: the capital
+  stock could be wrong without a message. Compute them again.
 - **Estimates of a parameter that the `shocks` block uses**, such as `se` in
   `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
   was its prior and the other parameters were biased. Estimate again.
@@ -135,6 +139,17 @@ which a result was wrong and the condition under which it stands.
   equation, because an Euler equation with tiny terms could pass at the wrong
   capital stock without a message. The solver tries again in the variables' own
   units and raises `SteadyStateError` if it cannot finish.
+- Every function that finds or checks a steady state judges each equation by
+  the size of its own terms, whatever the levels of its variables: `steady()`,
+  `read_mod(...).steady()`, `find_steady_state`, `build`, `build_dynare`,
+  `load_mod`, `solve_ms_dsge`, `model_diagnostics` and the rest points of
+  `extended_path` and `simulate_surprise_shocks`. The relative test used to
+  need a level above 100 in the same equation. With a risk aversion of 10 and a
+  consumption of 48, marginal utility is 1e-17, and `read_mod(...).steady()`
+  returned a capital stock up to 8 times too large without a message. A level
+  that is zero up to rounding, such as 1e-17 in `z = 0.9*z(-1)`, still counts
+  as zero. Messages about such an equation give the residual as a share of its
+  terms.
 - `solve(params=...)`, `steady(params=...)` and every estimation compute the
   steady state at the new parameters to the last digits, in any units. Without a
   `steady_state_model` block it is searched for from the calibration. A large

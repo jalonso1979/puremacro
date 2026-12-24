@@ -556,7 +556,9 @@ def build_dynare(
             worst_eq = int(np.argmax(violation))
             raise SteadyStateError(
                 f"the supplied steady state does not solve the model: "
-                f"max|f(ss, ss, 0)| = {max_err:.3e}. Worst equation: index {worst_eq}."
+                f"max|f(ss, ss, 0)| = {max_err:.3e}"
+                + (" of the size of its terms" if abs(res_0[worst_eq]) <= tol else "")
+                + f". Worst equation: index {worst_eq}."
             )
     else:
         if guess is None:
@@ -3603,6 +3605,7 @@ def load_mod(
             level = np.array([float(file_ss.get(v, 0.0)) for v in variables_list])
             with np.errstate(all="ignore"):
                 res_cand = static_residual(level)
+            off_by = res_cand
             if res_cand.shape == (len(variables_list),):
                 res_cand = _steady_violation(static_residual, level, res_cand, tol)
         except Exception:
@@ -3622,6 +3625,7 @@ def load_mod(
                     file_ss, res_cand,
                     [str(tags.get(i, {}).get("name", f"equation {i + 1}")) for i in range(len(res_cand))],
                     [v for v in variables_list if v not in block and not v.startswith("AUX_")],
+                    absolute=off_by,
                 )
 
     if final_ss is None and final_guess is None:

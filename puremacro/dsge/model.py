@@ -292,7 +292,7 @@ class NonlinearModel:
 
         residual = _steady_violation(static, y, static(y), tol)
         if np.max(residual) > tol:
-            scaled = _solve_in_own_units(static, y, tol)
+            scaled = _solve_in_own_units(static, (y,), tol)
             if scaled is not None:
                 y, residual = scaled, _steady_violation(static, scaled, static(scaled), tol)
         if not np.all(np.isfinite(y)) or np.max(residual) > tol:
@@ -323,16 +323,16 @@ class NonlinearModel:
         zero = np.zeros(len(self.shocks))
         try:
             with np.errstate(all="ignore"):
+                absolute = self.residuals(y, y, y, zero)
                 residual = _steady_violation(
-                    lambda level: self.residuals(level, level, level, zero), y,
-                    self.residuals(y, y, y, zero), 1e-8)
+                    lambda level: self.residuals(level, level, level, zero), y, absolute, 1e-8)
         except (ArithmeticError, ValueError, TypeError):
             return
         block = getattr(self._dag, "steady_state_model", None) or {}
         _warn_rejected_steady_state(
             self.steady_state, residual, self.equation_names,
             [v for v in self.variables if v not in block and not v.startswith("AUX_")],
-            stacklevel=4,
+            absolute=absolute, stacklevel=4,
         )
 
     def solve(self, *, order: int = 1, **kwargs: Any) -> Any:

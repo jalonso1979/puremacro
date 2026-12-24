@@ -248,25 +248,30 @@ def _warn_rejected_steady_state(
     equation_names: Sequence[str],
     unassigned: Sequence[str] = (),
     *,
+    absolute: np.ndarray | None = None,
     stacklevel: int = 3,
 ) -> dict[str, Any] | None:
     """Warn that a ``steady_state_model`` block is not a steady state of the model.
 
     ``residuals`` come from ``_steady_violation``, which discounts rounding in
-    large levels. Returns what was rejected, or ``None`` when they are within
-    Dynare's tolerance.
+    large levels and measures an equation with tiny terms relative to them. Dynare looks at the
+    ``absolute`` residuals only. Returns what was rejected, or ``None`` when they
+    are within Dynare's tolerance.
     """
     size = np.where(np.isfinite(residuals), np.abs(residuals), np.inf)
     if not size.size or float(np.max(size)) <= _DECLARED_STEADY_TOL:
         return None
     worst = int(np.argmax(size))
     shown = ", ".join(f"{k}={float(v):.6g}" for k, v in list(values.items())[:8])
+    tiny = absolute is not None and abs(float(absolute[worst])) <= _DECLARED_STEADY_TOL
     warnings.warn(
         "The steady_state_model block does not solve the model: equation "
-        f"{equation_names[worst]!r} is off by {float(size[worst]):.3g} at its values ({shown}"
+        f"{equation_names[worst]!r} is off by {float(size[worst]):.3g}"
+        + (" of the size of its terms, which are tiny," if tiny else "") + f" at its values ({shown}"
         + (", ..." if len(values) > 8 else "") + "). "
         + (f"It assigns no value to {list(unassigned)}, taken as 0. " if unassigned else "")
-        + "Dynare stops here. The steady state is found numerically instead, starting from "
+        + ("" if tiny else "Dynare stops here. ")
+        + "The steady state is found numerically instead, starting from "
         "those values: check the block, because a model with several steady states can end at "
         "another one.",
         UserWarning,
@@ -2103,7 +2108,7 @@ class LinearModel(SolutionQuality):
             _warn_rejected_steady_state(
                 dict(zip(self.variables, levels)), miss,
                 [str(tags.get(i, {}).get("name", f"equation {i + 1}")) for i in range(len(miss))],
-                stacklevel=stacklevel + 1)
+                absolute=self._steady_miss(levels, params, 0.0), stacklevel=stacklevel + 1)
         return levels, miss
 
     def steady(
@@ -3649,10 +3654,12 @@ def build(equations: Callable, *, variables: Sequence[str],
 
     violation = _steady_violation(static_residual, ss, resid0, tol)
     if np.max(violation) > tol:
+        worst = int(np.argmax(violation))
         raise SteadyStateError(
             f"the supplied steady state does not solve the model: "
-            f"max|f(ss, ss, 0)| = {np.max(violation):.3e} > tol = {tol:.3e}. "
-            f"Worst equation: index {int(np.argmax(violation))}."
+            f"max|f(ss, ss, 0)| = {violation[worst]:.3e}"
+            + (" of the size of its terms" if abs(resid0[worst]) <= tol else "") + f" > tol = {tol:.3e}. "
+            f"Worst equation: index {worst}."
         )
 
     # Per-variable substitution: x = ss*exp(xhat) where that is defined,

@@ -98,7 +98,6 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 import numpy as np
 import scipy.optimize
 
-from ._qz import _equilibration
 from .build import SteadyStateError
 
 _LOG = logging.getLogger(__name__)
@@ -584,6 +583,81 @@ def _last_digit_noise(
 FREE_LEVEL_TOL = 1e-10
 
 
+def _joint_terms(residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, n_eq: int) -> np.ndarray:
+    """A quick reading of the terms of each equation: its response when every level moves at once.
+
+    At most the sum of :func:`_term_sizes`, and less where the responses offset each other.
+    """
+    move = 1e-6 * np.random.default_rng(1).uniform(0.5, 1.0, len(x))
+    try:
+        with np.errstate(all="ignore"):
+            moved = np.asarray(residual_fn(x * (1.0 + move)), dtype=float) - np.asarray(
+                residual_fn(x * (1.0 - move)), dtype=float)
+    except Exception:
+        return np.zeros(n_eq)
+    return np.where(np.isfinite(moved), np.abs(moved), 0.0) / 2e-6
+
+
+def _own_levels(size: np.ndarray, level: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray]:
+    """``(own, terms)``: the levels that are not a zero with rounding, and the terms they give each equation.
+
+    ``size`` holds the derivatives of the equations, in absolute value. A level below ``tol``
+    counts when some equation sets it against another level: marginal utility of 1e-12 against
+    consumption in ``lam = c^(-gamma)``, but not ``z`` of 1e-17 in ``y = exp(z)*k^alpha``.
+    """
+    parts, own = size * level, level > tol
+    while True:
+        terms = parts[:, own].sum(axis=1)
+        joins = ~own & np.any((terms[:, None] > 0.0) & (parts > 1e-6 * terms[:, None]), axis=0)
+        if not np.any(joins):
+            return own, terms
+        own |= joins
+
+
+def _own_scales(size: np.ndarray, level: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray]:
+    """``(1/height, unit)``: the size of the terms of each equation and the unit of each variable.
+
+    The unit of a variable is its level. That of a zero is the change that would move an
+    equation by the size of its terms.
+    """
+    own, terms = _own_levels(size, level, tol)
+    weight = np.max(np.divide(size, terms[:, None], out=np.zeros_like(size), where=terms[:, None] > 0.0),
+                    axis=0, initial=0.0)
+    unit = np.where(own, level, 1.0 / np.where(weight > 0.0, weight, 1.0))
+    height = np.max(size * unit, axis=1, initial=0.0)
+    return 1.0 / np.where(height > 0.0, height, 1.0), unit
+
+
+def _levels_off(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float, *, typed: bool = True,
+) -> np.ndarray:
+    """The levels that a Newton step moves by more than 1e-6 of their size.
+
+    The step is taken in the units of the model, so it sees that the capital stock is wrong
+    where the residual of its Euler equation, in units of marginal utility, is 1e-12. A level
+    that is zero to within ``tol`` does not count and, with ``typed=True``, neither does one that
+    is right to three digits and to within ``tol``.
+    """
+    off = np.zeros(len(x), dtype=bool)
+    try:
+        with np.errstate(all="ignore"):
+            f = np.asarray(residual_fn(x), dtype=float)
+            jacobian = _difference_jacobian(residual_fn, x)
+            jacobian = np.where(np.isfinite(jacobian), jacobian, 0.0)
+            rows, cols = _own_scales(np.abs(jacobian), np.abs(x), tol)
+            u, s, vt = np.linalg.svd(rows[:, None] * jacobian * cols)
+            fixed = s > FREE_LEVEL_TOL * s[0]
+            right = x - cols * (vt[fixed].T @ ((u.T[fixed] @ (rows * f)) / s[fixed]))
+    except Exception:
+        return off
+    if not np.all(np.isfinite(right)):
+        return off
+    gap, high = np.abs(x - right), np.maximum(np.abs(x), np.abs(right))
+    own, _ = _own_levels(np.abs(jacobian), high, tol)
+    near = (gap <= tol) & (~own | (typed & (gap <= 1e-3 * np.abs(x))))
+    return (gap > 1e-6 * high) & ~near
+
+
 def _steady_violation(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x: np.ndarray,
@@ -592,24 +666,28 @@ def _steady_violation(
 ) -> np.ndarray:
     """How far each equation is from holding at ``x``, to compare with ``tol``.
 
-    The absolute residual, except where large levels make it say something
+    The absolute residual, except where the size of the terms makes it say something
     else. An accounting identity in billions cannot hold to 1e-8: a residual
     below 1e-12 of the terms of its equation, or no larger than what the last
-    digits of the levels do to it, is rounding and counts as zero. And marginal utility of a consumption in billions is 1e-9, so its Euler
-    equation "holds" to 1e-8 at any capital stock: when an equation with a
-    large level has terms smaller than one, a residual above 1e-6 of them is
-    reported relative to them. Residuals that are not finite become infinite.
+    digits of the levels do to it, is rounding and counts as zero. And marginal
+    utility is 1e-9 at a consumption in billions, or at one of 16 with a risk aversion
+    of 7.5, so its Euler equation "holds" to 1e-8 at any capital stock: when the terms of
+    an equation are smaller than one and a level in it is off (:func:`_levels_off`), a
+    residual above 1e-6 of them is reported relative to them. The equation
+    ``z = 0.9*z(-1)`` at ``z = 1e-17`` holds: that level is a zero with rounding.
+    Residuals that are not finite become infinite.
     """
     size = np.abs(np.asarray(residuals, dtype=float))
     size = np.where(np.isfinite(size), size, np.inf)
     x = np.asarray(x, dtype=float)
     above = np.isfinite(size) & (size > tol)
-    large = np.abs(x) > _LARGE_LEVEL
-    if not np.any(above) and not np.any(large):
+    if not np.any(above) and not np.any(size > 1e-7 * _joint_terms(residual_fn, x, len(size))):
         return size
     by_variable = _term_sizes(residual_fn, x, len(size))
     terms = by_variable.sum(axis=1)
-    faint = ~above & np.any(by_variable[:, large] > 0.0, axis=1) & (terms < 1.0) & (size > 1e-6 * terms)
+    faint = ~above & (terms > 0.0) & (terms < 1.0) & (size > 1e-6 * terms)
+    if np.any(faint):
+        faint &= np.any(by_variable[:, _levels_off(residual_fn, x, tol)] > 0.0, axis=1)
     rounding = above & (size <= 1e-12 * terms)
     if np.any(above & ~rounding):
         rounding |= above & (size <= 4.0 * _last_digit_noise(residual_fn, x, np.asarray(residuals, dtype=float)))
@@ -690,6 +768,27 @@ def _newton_in_own_units(
     order)``, the first variables of ``order`` that fix such a level keep their ``values``, so
     the answer does not depend on ``start``. ``regular=True`` gives ``None`` there instead.
     """
+    start = np.asarray(start, dtype=float)
+    x = _newton_steps(residual_fn, jacobian_fn, start, scales, levels=levels, regular=regular)
+    if x is None:
+        return None
+    # A level of zero that only rounding moved is zero: a positive one would be read in logs.
+    cols = scales[1]
+    x = np.where((start == 0.0) & (np.abs(x / cols) < 1e-15 * np.max(np.abs(x / cols), initial=0.0)), 0.0, x)
+    violation = _steady_violation(residual_fn, x, np.asarray(residual_fn(x), dtype=float), tol)
+    return x if np.max(violation, initial=0.0) <= tol else None
+
+
+def _newton_steps(
+    residual_fn: Callable[[np.ndarray], np.ndarray],
+    jacobian_fn: Callable[[np.ndarray], np.ndarray],
+    start: np.ndarray,
+    scales: tuple[np.ndarray, np.ndarray],
+    *,
+    levels: tuple[np.ndarray, Sequence[int]] | None = None,
+    regular: bool = False,
+) -> np.ndarray | None:
+    """Where the damped steps of :func:`_newton_in_own_units` stop, or ``None`` if they cannot start."""
     rows, cols = scales
 
     def step_at(x: np.ndarray) -> tuple[float, np.ndarray]:
@@ -711,7 +810,6 @@ def _newton_in_own_units(
             size = max(size, np.max(np.abs(off)))
         return (float(size), cols * step) if np.isfinite(size) else (np.inf, x)
 
-    start = np.asarray(start, dtype=float)
     x = start
     size, step = step_at(x)
     for _ in range(30):
@@ -730,12 +828,7 @@ def _newton_in_own_units(
         size, step = ahead
         if done:
             break
-    if not np.isfinite(size):
-        return None
-    # A level of zero that only rounding moved is zero: a positive one would be read in logs.
-    x = np.where((start == 0.0) & (np.abs(x / cols) < 1e-15 * np.max(np.abs(x / cols), initial=0.0)), 0.0, x)
-    violation = _steady_violation(residual_fn, x, np.asarray(residual_fn(x), dtype=float), tol)
-    return x if np.max(violation, initial=0.0) <= tol else None
+    return x if np.isfinite(size) else None
 
 
 def _units_at(residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -766,17 +859,66 @@ def _newton_from(
         residual_fn, lambda y: _difference_jacobian(residual_fn, y), x, (1.0 / height, unit), tol)
 
 
-def _solve_in_own_units(
+def _newton_by_terms(
     residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
 ) -> np.ndarray | None:
-    """Root of the system from ``x`` with large levels and their equations scaled to one.
+    """Damped Newton steps from ``x`` with each equation in units of its own terms, or ``None``.
 
-    ``None`` when no level is large or the scaled system does not solve either, by ``hybr``
-    or by damped Newton steps.
+    The units are taken again on the way, because the terms of an equation in marginal utility
+    can change by orders of magnitude between ``x`` and the steady state.
     """
-    x = np.asarray(x, dtype=float)
-    if not np.any(np.abs(x) > _LARGE_LEVEL) or not np.all(np.isfinite(x)):
+    def jacobian(y: np.ndarray) -> np.ndarray:
+        return _difference_jacobian(residual_fn, y)
+
+    y = np.asarray(x, dtype=float)
+    for _ in range(4):
+        with np.errstate(all="ignore"):
+            size = np.abs(jacobian(y))
+        moved = _newton_steps(
+            residual_fn, jacobian, y, _own_scales(np.where(np.isfinite(size), size, 0.0), np.abs(y), tol))
+        if moved is None:
+            return None
+        arrived = np.array_equal(moved, y)
+        y = moved
+        if arrived or not np.any(_levels_off(residual_fn, y, tol, typed=False)):
+            break
+    residuals = np.asarray(residual_fn(y), dtype=float)
+    return y if np.max(_steady_violation(residual_fn, y, residuals, tol), initial=0.0) <= tol else None
+
+
+def _solve_in_own_units(
+    residual_fn: Callable[[np.ndarray], np.ndarray], starts: Sequence[np.ndarray], tol: float,
+) -> np.ndarray | None:
+    """Root of the system with its levels and equations in units of their own, or ``None``.
+
+    ``starts`` are the point where a solver stopped and, optionally, the one it left from. First
+    large levels and their equations are scaled to one (:func:`_solve_at_large_levels`). Then
+    every equation is taken in units of its terms (:func:`_newton_by_terms`), if a level is large
+    or the residuals of the first point are within ``tol`` only because the terms are small.
+    """
+    points = [x for x in (np.asarray(start, dtype=float) for start in starts) if np.all(np.isfinite(x))]
+    large = [bool(np.any(np.abs(x) > _LARGE_LEVEL)) for x in points]
+    for x, scaled in zip(points, large):
+        found = _solve_at_large_levels(residual_fn, x, tol) if scaled else None
+        if found is not None:
+            return found
+    if not points or not (any(large) or np.max(
+            np.abs(np.asarray(residual_fn(points[0]), dtype=float)), initial=0.0) <= tol):
         return None
+    for x in points:
+        try:
+            found = _newton_by_terms(residual_fn, x, tol)
+        except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+            continue
+        if found is not None:
+            return found
+    return None
+
+
+def _solve_at_large_levels(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
+) -> np.ndarray | None:
+    """Root from ``x`` with large levels and their equations scaled to one, or ``None``."""
     height, unit = _units_at(residual_fn, x)
     try:
         with np.errstate(all="ignore"):
@@ -790,6 +932,22 @@ def _solve_in_own_units(
     except (ValueError, ArithmeticError, np.linalg.LinAlgError):
         pass
     return _newton_from(residual_fn, x, tol, (height, unit))
+
+
+def _settle_small_terms(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float,
+) -> np.ndarray:
+    """``x``, or the steady state next to it if ``tol`` left a level off by more than 1e-6 of its size.
+
+    That happens where the terms of an equation are small: a residual of 1e-10 says little about
+    a marginal utility of 1e-9.
+    """
+    size = np.abs(np.asarray(residual_fn(x), dtype=float))
+    if not np.any(size > 1e-7 * _joint_terms(residual_fn, x, len(size))) or not np.any(
+            _levels_off(residual_fn, x, tol, typed=False)):
+        return x
+    finer = _newton_by_terms(residual_fn, x, tol)
+    return x if finer is None else finer
 
 
 def _warn_if_singular(info: Mapping[str, Any]) -> None:
@@ -1263,8 +1421,8 @@ def _at_the_levels_of_the_guess(
                 by_date = _difference_jacobian(dated_fn, np.tile(start, 3)).reshape(n, 3, n)
                 blocks = [by_date[:, date] for date in range(3)]
                 order = _level_order(blocks, np.flatnonzero(np.any(blocks[2] != 0.0, axis=0)).tolist(), variables)
-                rows, cols = _equilibration(*blocks, ratio=1.0)
-                scales = (np.ones(n) if rows is None else rows, np.ones(n) if cols is None else cols)
+                size = np.max(np.abs(np.where(np.isfinite(blocks), blocks, 0.0)), axis=0)
+                scales = _own_scales(size, np.abs(start), tol)
                 held = _held_levels(_difference_jacobian(residual_fn, start), scales, order)
                 if held and np.allclose(start[held], guess[held], rtol=1e-12, atol=0.0) and np.max(
                         _steady_violation(residual_fn, start, residual_fn(start), tol)) <= tol:
@@ -1404,9 +1562,7 @@ def _solve_block_system(
             polished = True
 
     if np.max(_steady_violation(residual_fn, x_curr, r_final, tol)) > tol:
-        scaled = _solve_in_own_units(residual_fn, x_curr, tol)
-        if scaled is None:
-            scaled = _solve_in_own_units(residual_fn, x_init, tol)
+        scaled = _solve_in_own_units(residual_fn, (x_curr, x_init), tol)
         if scaled is not None:
             x_curr, polished = scaled, True
             r_final = residual_fn(x_curr)
@@ -1421,7 +1577,8 @@ def _solve_block_system(
         finer = _newton_from(residual_fn, x_curr, tol, _units_at(residual_fn, x_curr))
         if finer is not None:
             x_curr = finer
-            max_res = float(np.max(np.abs(residual_fn(x_curr))))
+    x_curr = _settle_small_terms(residual_fn, x_curr, tol)
+    max_res = float(np.max(np.abs(residual_fn(x_curr))))
 
     info = {
         "solve_algo": "block",
@@ -1458,9 +1615,7 @@ def _solve_direct_system(
     max_res = float(np.max(np.abs(sol.fun))) if (hasattr(sol, "fun") and np.all(np.isfinite(sol.fun))) else float("inf")
     x_out = np.asarray(sol.x, dtype=float)
     if not np.isfinite(max_res) or np.max(_steady_violation(residual_fn, x_out, sol.fun, tol)) > tol:
-        scaled = _solve_in_own_units(residual_fn, x_out, tol)
-        if scaled is None:
-            scaled = _solve_in_own_units(residual_fn, x0, tol)
+        scaled = _solve_in_own_units(residual_fn, (x_out, x0), tol)
         if scaled is not None:
             x_out = scaled
             max_res = float(np.max(np.abs(residual_fn(x_out))))
@@ -1468,6 +1623,8 @@ def _solve_direct_system(
         raise SteadyStateError(
             f"steady state did not converge from the supplied guess: {getattr(sol, 'message', 'tolerance not reached')}"
         )
+    x_out = _settle_small_terms(residual_fn, x_out, tol)
+    max_res = float(np.max(np.abs(residual_fn(x_out))))
 
     info = {
         "solve_algo": method,
@@ -1523,7 +1680,9 @@ def steady(
     homotopy_steps : int, default 10
         Initial number of homotopy steps.
     tol : float, default 1e-8
-        Acceptance tolerance on ``max|f|``.
+        Acceptance tolerance on ``max|f|``. An equation whose terms are smaller than one,
+        such as an Euler equation in a marginal utility of 1e-12, must also hold to 1e-6 of
+        them where a level would otherwise be off by more than 1e-6 of its size.
     max_iter : int, default 100
         Kept for API compatibility; unused.
     equation_names : sequence of str, optional
