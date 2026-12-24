@@ -1296,8 +1296,9 @@ class LinearModel(SolutionQuality):
         The steady state of a draw is the one the ``steady_state_model`` block
         of the .mod file gives there. Without a block, or where the block does
         not solve the model, it is searched for from the calibrated steady
-        state (and from the previous draw's when that search fails). A level
-        that a unit root leaves free keeps its calibrated value.
+        state, so a draw always gives the same result; if the search fails,
+        the draw is refused. A level that a unit root leaves free keeps its
+        calibrated value.
 
         There is no ``diffuse_filter`` argument. The Kalman recursion starts
         from the unconditional distribution and falls back to the diffuse

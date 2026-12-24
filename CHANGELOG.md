@@ -415,7 +415,12 @@ which a result was wrong and the condition under which it stands.
   `model.estimate`, `SMCSampler`, `identification` and `prior_predictive` kept
   those of the calibration. Dynare refuses such a file.
   `load_mod(params=...)` and `solve(params=...)` still keep the covariance of the
-  file and warn.
+  file and warn. This holds for every `method` of `model.estimate`, the ones with
+  a constraint and `"particle_smc"` included. `shock_cov=` and
+  `measurement_error=` replace the values of the block, and an estimated
+  `SE_<shock>`, `CORR_<shock>_<shock>` or `ME_<variable>` replaces the entry that
+  it names; a warning then names an estimated parameter that only the block uses,
+  and says to leave it out of the priors.
 - A correlation declared with `corr a, b = c;` stays constant when the standard
   deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
   correlation moved with every draw. A covariance declared with `var a, b = c;`
@@ -446,7 +451,8 @@ which a result was wrong and the condition under which it stands.
 - The filter warns when no sequence of regimes agrees with its own path, when a
   constraint still binds at the end of `horizon` and when the data look like
   deviations, a policy rate that is often below its floor included. An observation the model cannot produce gives a likelihood of zero
-  and a warning that names the series.
+  and a warning that names the series. The warning about a unit root also says
+  that the estimates change when the data start far from the level of the model.
 - `estimate_dsge(method="piecewise_kalman", constraint=...)` uses the piecewise
   filter; it used another likelihood without saying so. A floor at zero stays at
   zero when an estimated parameter moves the steady state of the rate. Options
@@ -461,8 +467,21 @@ which a result was wrong and the condition under which it stands.
   starting point; the likelihood used to be computed from a path that did not
   solve the model. A sample may end at the bound. The warning about parameters that
   cannot change this likelihood also names one that only the `shocks` block uses.
-- `method="particle_smc"` uses an estimated measurement error, which had no
-  effect, and gives the same result for the same `seed`.
+- `method="particle_smc"` uses the measurement error that the model declares or
+  that you estimate, neither of which had any effect. The default of 15% of the
+  standard deviation is only for the observables that have none. `prefilter`,
+  `observation_trends` and `ridge` now work as with `method="kalman"`; they were
+  dropped without a message. The same `seed` gives the same result. In
+  `estimate_dsge(method="particle_smc")`, `ridge` is this option and no longer the
+  constant that `smc_estimate` adds to the covariance of its proposals.
+- `method="particle_smc"` with a second- or third-order solution solves the model
+  again at every particle. It used the solution at the calibration, so the
+  posterior was the prior. A model that cannot be solved again raises
+  `ModelError`, and so does a prior for a name that the model does not have.
+- `SMCSampler` takes `SE_<shock>`, `CORR_<shock>_<shock>` and `ME_<variable>` in
+  `priors=` for any model, `build()` models included, and raises `ModelError` for
+  a name that the model does not have. It ignored those that the
+  `estimated_params` block of the file did not list.
 - The default mode search of `model.estimate` and `estimate_dsge` goes on when it
   runs out of iterations, until it gains less than 0.001 log points. It stopped
   after 100 iterations and warned. It also goes on when a step along one parameter

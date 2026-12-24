@@ -193,7 +193,7 @@ def test_smc_sampler_reads_a_vector_of_standard_deviations(model, data):
                              measurement_error=np.array([0.02, 0.05]))
     exact = _exact_loglik(data, *_TWO_SHOCKS, [0.02 ** 2, 0.05 ** 2])
     assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
-    with pytest.raises(ValueError, match="one standard deviation for each of the 2 observables"):
+    with pytest.raises(ValueError, match=r"measurement_error takes standard deviations.*of shape \(2, 2\)"):
         SMCSampler(model, data, _OBS, priors=_PRIOR, measurement_error=np.diag([0.02, 0.05]))
 
 

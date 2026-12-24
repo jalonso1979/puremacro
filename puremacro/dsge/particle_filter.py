@@ -118,13 +118,15 @@ def _measurement_error_covariance(
     obs_names: Sequence[str],
     y: np.ndarray,
     stacklevel: int = 3,
+    covered: Sequence[str] = (),
 ) -> np.ndarray:
     """Measurement-error covariance of a particle filter, saying what had to be made up.
 
     The importance weights need a density for ``y_t`` given the state, so the filter
     cannot run without measurement error. What the caller leaves out is filled in (15% of
     the series' sample standard deviation without ``measurement_error``, 0.1 for a name
-    missing from a mapping) and reported.
+    missing from a mapping) and reported, except for the names in ``covered``, whose error
+    the caller has from elsewhere.
     """
     why = (
         "The likelihood is that of the model with this noise added, so it is not comparable "
@@ -135,15 +137,18 @@ def _measurement_error_covariance(
     if measurement_error is None:
         spread = np.std(y, axis=0) if len(y) > 1 else np.ones(k)
         sd = np.where(spread > 0, 0.15 * spread, 0.1)
-        shown = ", ".join(f"{nm} {v:.4g}" for nm, v in zip(obs_names, sd))
-        warnings.warn(
-            f"{caller}: no measurement_error given. A particle filter needs some, so each "
-            f"observable gets 15% of its sample standard deviation ({shown}). {why}",
-            UserWarning, stacklevel=stacklevel,
-        )
+        filled = {nm: v for nm, v in zip(obs_names, sd) if nm not in covered}
+        if filled:
+            shown = ", ".join(f"{nm} {v:.4g}" for nm, v in filled.items())
+            each = "each observable" if len(filled) == k else "each observable without one"
+            warnings.warn(
+                f"{caller}: no measurement_error given. A particle filter needs some, so {each} "
+                f"gets 15% of its sample standard deviation ({shown}). {why}",
+                UserWarning, stacklevel=stacklevel,
+            )
         return np.diag(sd ** 2)
     if isinstance(measurement_error, Mapping):
-        missing = [nm for nm in obs_names if nm not in measurement_error]
+        missing = [nm for nm in obs_names if nm not in measurement_error and nm not in covered]
         unknown = [str(nm) for nm in measurement_error if nm not in obs_names]
         if missing:
             extra = f" The entries {unknown} match no observable." if unknown else ""

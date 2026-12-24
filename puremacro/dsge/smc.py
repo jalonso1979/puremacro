@@ -1012,8 +1012,8 @@ class SMCSampler:
         in ``measurement_error``. It is also the ridge of the particle covariance behind the
         proposals, which does not change the posterior.
     measurement_error : Mapping[str, float] or ndarray, optional
-        Measurement error standard deviations, by name or as a vector in the order of
-        ``varobs``.
+        Measurement error standard deviations: by observable, or one for each of ``varobs``
+        in their order. By default those that the model declares.
     """
 
     def __init__(
@@ -1029,7 +1029,7 @@ class SMCSampler:
         priors: Mapping[str, Any] | None = None,
         log_lik: Callable[..., float] | None = None,
         ridge: float = 1e-4,
-        measurement_error: Mapping[str, float] | None = None,
+        measurement_error: Mapping[str, float] | Sequence[float] | np.ndarray | None = None,
         **kwargs: Any,
     ) -> None:
         if n_particles <= 1:
@@ -1066,14 +1066,34 @@ class SMCSampler:
 
     def _setup_dsge_target(self, custom_priors: Mapping[str, Any] | None) -> None:
         """Configure DSGE Kalman filter likelihood and priors."""
-        from puremacro.dsge.dynare import _resolve_dynare_model
+        from puremacro.dsge.build import ModelError
+        from puremacro.dsge.dynare import (
+            _estimated_kind, _resolve_dynare_model, _shock_scale_overrides,
+        )
         from puremacro.dsge.observation import make_state_space_from_varobs
-        from puremacro.dsge.estimate import _filter_or_refuse, _stationary_init
+        from puremacro.dsge.estimate import (
+            _errors_of, _filter_or_refuse, _stationary_init, _warn_replaced_moments,
+        )
 
         m = self.m
         data = self.data
         varobs = self.varobs
         assert varobs is not None
+
+        me: Mapping[str, float] | None
+        given = self.measurement_error
+        if given is None or isinstance(given, Mapping):
+            me = given
+        else:
+            # A vector reached the filter as if it were a mapping, and no particle had a likelihood.
+            sd = np.asarray(given, dtype=float)
+            if sd.shape != (len(varobs),):
+                raise ValueError(
+                    "SMCSampler: measurement_error takes standard deviations, as a mapping by "
+                    f"observable or as one value for each of {list(varobs)} in that order; an array "
+                    f"of shape {sd.shape} was given."
+                )
+            me = self.measurement_error = dict(zip(varobs, sd.tolist()))
 
         if isinstance(data, pd.DataFrame):
             y_arr = data[varobs].to_numpy(dtype=float)
@@ -1120,30 +1140,33 @@ class SMCSampler:
         # Pre-resolve structural parameters vs shocks
         base_params = dict(getattr(m, "_params", {}) or {})
         param_names = list(self._priors.keys())
+        kinds = {n: _estimated_kind(m, n) for n in param_names}
+        unknown = [n for n, kind in kinds.items()
+                   if kind is None or (kind[0] == "param" and n not in base_params)]
+        if unknown:
+            raise ModelError(
+                f"SMCSampler: priors are given for {unknown}, which are neither parameters of the model "
+                "nor SE_<shock>, CORR_<shock>_<shock> or ME_<variable>, so they could not change the "
+                f"likelihood. Model parameters: {sorted(base_params)}."
+            )
+        moved = [n for n, kind in kinds.items() if kind is not None and kind[0] != "stderr_obs"]
+        if moved and getattr(m, "_dynare_equations", None) is None and getattr(m, "_equations", None) is None:
+            raise ModelError(
+                "SMCSampler: this model cannot be solved again at other parameter values, so its "
+                f"likelihood would not depend on {moved} and their posterior would be their prior. "
+                "Pass a model from load_mod, build_dynare or build."
+            )
+        _warn_replaced_moments("SMCSampler", m, param_names, me)
 
         # The likelihood is the one of the model as declared. A ridge is added only to a
         # model that has none: fewer shocks and measurement errors than observables, or
         # observables that are exactly related.
         from puremacro.dsge.observation import declared_measurement_error
 
-        me = self.measurement_error
-        if me is not None and not isinstance(me, Mapping):
-            sd = np.asarray(me, dtype=float)
-            if sd.shape != (len(varobs),):
-                raise ValueError(
-                    "SMCSampler: measurement_error must give one standard deviation for each "
-                    f"of the {len(varobs)} observables, by name in a mapping or as a vector "
-                    f"in the order of varobs; got an array of shape {sd.shape}."
-                )
-            me = dict(zip(varobs, sd.tolist()))
         noise = declared_measurement_error(m, varobs) if me is None else me
         noisy = {v for v in varobs if float(noise.get(v, 0.0)) > 0.0}
-        est = getattr(m, "_estimated_params", None)
-        if est is not None:
-            noisy |= {
-                sp.target[0] for sp in est.specs
-                if sp.kind == "stderr_obs" and sp.name in self._priors and sp.target[0] in varobs
-            }
+        noisy |= {kind[1][0] for kind in kinds.values()
+                  if kind is not None and kind[0] == "stderr_obs" and kind[1][0] in varobs}
         n_shocks = len(getattr(m, "shocks", ()))
         n_obs = len(varobs)
         too_few = n_shocks + len(noisy) < n_obs
@@ -1169,25 +1192,19 @@ class SMCSampler:
         # For a build_dynare / load_mod model the particles are mapped to a
         # state space exactly as LinearModel.estimate maps its draws
         # (build._make_observation_eq): structural names re-solve the model,
-        # while SE_/CORR_/ME_ names from the model's estimated_params block go
-        # into Q and H. Passing them as parameters, as before, changed nothing
-        # the solver reads, so their likelihood was flat and their posterior
-        # was the prior. Names that are neither are ignored, as before.
+        # while SE_/CORR_/ME_ names go into Q and H, with or without an
+        # estimated_params block. Passing them as parameters, as before, changed
+        # nothing the solver reads, so their likelihood was flat and their
+        # posterior was the prior.
         obs_eq = None
         if getattr(m, "_dynare_equations", None) is not None:
             from puremacro.dsge.build import _make_observation_eq
             from puremacro.dsge._estimated_params import EstimatedParamSpec
 
-            declared = {sp.name: sp for sp in est.specs} if est is not None else {}
-            specs = []
-            for n in param_names:
-                if n in declared and (declared[n].kind != "param" or n in base_params):
-                    specs.append(declared[n])
-                elif n in base_params:
-                    specs.append(EstimatedParamSpec(
-                        kind="param", target=(n,), name=n, prior=None, init=None,
-                        lb=-math.inf, ub=math.inf,
-                    ))
+            specs = [
+                EstimatedParamSpec(*kind, name=n, prior=None, init=None, lb=-math.inf, ub=math.inf)
+                for n, kind in kinds.items() if kind is not None
+            ]
             obs_eq = _make_observation_eq(
                 m, tuple(specs), varobs, measurement_error=me, ridge=eff_ridge,
             )
@@ -1207,24 +1224,27 @@ class SMCSampler:
                 if obs_eq is not None:
                     ssm = obs_eq(curr_params)
                 else:
+                    structural, cov = _shock_scale_overrides(m, curr_params)
                     if getattr(m, "_dynare_equations", None) is not None:
                         # The shared re-solve: the steady state follows the
                         # parameters, the declared shock covariance is kept
                         # (it used to fall back to the identity here) and a
                         # lag calibrated to 0 stays a state at every particle.
-                        solved_m = _resolve_dynare_model(m, curr_params, strict=False)
+                        solved_m = _resolve_dynare_model(m, structural, strict=False, shock_cov=cov)
                     elif getattr(m, "_equations", None) is not None:
                         # A build() model: it used to be evaluated at its
                         # calibration for every particle, a flat likelihood.
                         from puremacro.dsge.build import _resolve_build_model
 
-                        solved_m = _resolve_build_model(m, curr_params, strict=False)
+                        solved_m = _resolve_build_model(m, structural, strict=False, shock_cov=cov)
                     else:
                         solved_m = m
+                    drawn = {kind[1][0]: float(p_dict[n]) for n, kind in kinds.items()
+                             if kind is not None and kind[0] == "stderr_obs"}
                     ssm = make_state_space_from_varobs(
                         solved_m,
                         varobs,
-                        measurement_error=me,
+                        measurement_error={**_errors_of(solved_m, varobs, me), **drawn} if drawn else me,
                         ridge=eff_ridge,
                     )
                 a0, P0 = _stationary_init(ssm)

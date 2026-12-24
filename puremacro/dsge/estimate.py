@@ -33,6 +33,7 @@ This module hosts the helpers that were previously inlined in
 """
 from __future__ import annotations
 
+import copy
 import math
 import warnings
 from dataclasses import is_dataclass, replace
@@ -407,26 +408,105 @@ def _occbin_noise(
             f"ME_<variable>, so they could not change the likelihood. Model parameters: "
             f"{sorted(own | set(getattr(model, '_params', None) or {}))}."
         )
-    noise = dict(
-        declared_measurement_error(model, observed_vars) if measurement_error is None
-        else measurement_error
-    )
+    noise = _errors_of(model, observed_vars, measurement_error)
     estimated = {nm: kind[1][0] for nm, kind in kinds.items() if kind and kind[0] == "stderr_obs"}
     _measurement_covariance(observed_vars, {**noise, **dict.fromkeys(estimated.values(), 0.0)},
                             "estimate_dsge")
     return noise, estimated
 
 
-def _parameters_of_the_shocks_only(models: Sequence[Any]) -> set[str]:
-    """Parameters that the ``shocks`` block uses and no equation or steady state of ``models`` does."""
-    from puremacro.dsge._parser import _shock_block_parameters
+def _errors_of(
+    model: Any, observed_vars: Sequence[str], measurement_error: Mapping[str, float] | None,
+) -> dict[str, float]:
+    """Measurement errors given in the call or, when there are none, those ``model`` declares.
+
+    ``var y; stderr sy;`` moves with ``sy``, so ``model`` is the one solved at the draw.
+    """
+    return dict(declared_measurement_error(model, observed_vars) if measurement_error is None
+                else measurement_error)
+
+
+def _parameters_of_the_shocks_block(models: Sequence[Any]) -> tuple[set[str], set[str]]:
+    """Parameters that only the ``shocks`` block uses: those of the shocks, those of measurement errors.
+
+    No equation and no steady state of ``models`` has them. The block is that of the first model.
+    """
     from puremacro.dsge.dynare import _declared_dag
 
     dags = [dag for dag in map(_declared_dag, models) if dag is not None]
     if not dags:
-        return set()
-    expressions = [e for dag in dags for e in (*dag.equations, *(dag.steady_state_model or {}).values())]
-    return _shock_block_parameters(dags[0]) - set().union(*(e.parameters() for e in expressions))
+        return set(), set()
+    config, variables = dags[0].shocks_config, set(dags[0].variables)
+    elsewhere: set[str] = set()
+    for dag in dags:
+        for expression in (*dag.equations, *(dag.steady_state_model or {}).values()):
+            elsewhere |= expression.parameters()
+    of_errors = {name for kind in ("stderrs", "variances") for target, e in config.get(kind, {}).items()
+                 if target in variables for name in e.parameters()} - elsewhere
+    of_shocks = {name for kind in ("stderrs", "variances", "covariances", "correlations")
+                 for target, e in config.get(kind, {}).items()
+                 if target not in variables for name in e.parameters()} - elsewhere
+    return of_shocks, of_errors
+
+
+def _warn_replaced_moments(
+    caller: str, model: Any, names: Sequence[str], measurement_error: Any, regimes: Any = None,
+) -> None:
+    """Name the estimated parameters whose only role something else takes away.
+
+    ``shock_cov=`` replaces the covariance of the ``shocks`` block and ``measurement_error=`` its
+    measurement errors, and an estimated ``SE_``, ``CORR_`` or ``ME_`` name replaces the entry of
+    the block that it names. A parameter that nothing but the block uses may then move nothing.
+    The equations of the constrained models in ``regimes`` count as a use.
+    """
+    from puremacro.dsge.dynare import _declared_dag, _draw_shock_cov, _estimated_kind, _shock_moments_at
+
+    if _declared_dag(model) is None:
+        return
+    in_the_block = set().union(*_parameters_of_the_shocks_block([model, *_regime_models(regimes)]))
+    own = getattr(model, "_params", None) or {}
+    kinds = {str(nm): _estimated_kind(model, str(nm)) for nm in names}
+    others = [nm for nm, kind in kinds.items() if kind is not None and kind[0] != "param"]
+    # Any value shows whether an estimated standard deviation or correlation hides the block's.
+    se = {kind[1][0]: 1.0 for kind in kinds.values() if kind is not None and kind[0] == "stderr_shock"}
+    corr = {(kind[1][0], kind[1][1]): 0.5 for kind in kinds.values()
+            if kind is not None and kind[0] == "corr_shock"}
+    measured = {kind[1][0] for kind in kinds.values() if kind is not None and kind[0] == "stderr_obs"}
+    given, drawn = [], []
+    for name in (str(nm) for nm in names if str(nm) in in_the_block and str(nm) in own):
+        value = float(own[name])
+        moved = {**own, name: 0.999 * value if value else 1e-3}
+        (cov, errors, _), (cov_moved, errors_moved, _) = (
+            _shock_moments_at(model, at, [name]) for at in (own, moved))
+        same_cov = cov is cov_moved or (
+            cov is not None and cov_moved is not None and np.array_equal(cov, cov_moved))
+        if same_cov and (measurement_error is not None or errors == errors_moved):
+            given.append(name)
+            continue
+        if not same_cov and (se or corr) and cov is not None and cov_moved is not None:
+            one, two = (_draw_shock_cov(model, np.asarray(c, dtype=float), se, corr)
+                        for c in (cov, cov_moved))
+            same_cov = bool(np.allclose(one, two, rtol=1e-9, atol=0.0))
+        left, left_moved = ({v: sd for v, sd in (e or {}).items() if v not in measured}
+                            for e in (errors, errors_moved))
+        if same_cov and (measurement_error is not None or left == left_moved):
+            drawn.append(name)
+    for idle, cause, remedy in (
+        (given, "a value given in Python (shock_cov= or measurement_error=) replaces",
+         "Leave the value given in Python out, or do not estimate them: leave them out of priors= "
+         "or of the estimated_params block."),
+        (drawn, f"the estimated {others} replace",
+         "Estimate one or the other: leave these parameters or those names out of priors= or of "
+         "the estimated_params block."),
+    ):
+        if idle:
+            warnings.warn(
+                f"{caller}: {idle} appear only in the shocks block, and {cause} what the block "
+                "declares there. The likelihood does not depend on them and their posterior is "
+                f"their prior. {remedy}",
+                UserWarning,
+                stacklevel=4,
+            )
 
 
 def _require_resolvable(model: Any, names: Sequence[str]) -> None:
@@ -466,8 +546,11 @@ def _make_piecewise_neg_log_posterior(
     ridge: float = 0.0,
     max_regime_iter: int = 20,
 ):
-    from puremacro.dsge.dynare import _resolve_dynare_model, _shock_scale_overrides
+    from puremacro.dsge.dynare import (
+        _resolve_dynare_model, _shock_scale_overrides, _with_shocks_at_own,
+    )
 
+    m_unconstrained = _with_shocks_at_own(m_unconstrained, names)
     base_params = dict(getattr(m_unconstrained, "_params", None) or getattr(m_unconstrained, "params", None) or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
@@ -481,7 +564,7 @@ def _make_piecewise_neg_log_posterior(
     given = _resolve_user_constraints(list(regimes.items()), constraints, "estimate_dsge")
     follow = {k for k, c in given.items() if _threshold_follows_peg(c, m_unconstrained, regimes[k])}
     _require_resolvable(m_unconstrained, names)
-    noise, noise_names = _occbin_noise(
+    _, noise_names = _occbin_noise(
         m_unconstrained, regimes, names, fixed_params or {}, observed_vars, measurement_error)
 
     def filter_at(par_dict: Mapping[str, float]) -> PiecewiseKalmanResult:
@@ -518,7 +601,8 @@ def _make_piecewise_neg_log_posterior(
             k: _follow_peg(c, ref_m, cons_dict[k]) if k in follow else c
             for k, c in given.items()
         }
-        sd = {**noise, **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
+        sd = {**_errors_of(ref_m, observed_vars, measurement_error),
+              **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
 
         # The draw's shock covariance, else the declared one (a .mod
         # ``shocks;`` block), never piecewise_kalman_filter's identity
@@ -666,8 +750,11 @@ def _make_differentiable_occbin_neg_log_posterior(
     ridge: float = 0.0,
     **kwargs: Any,
 ):
-    from puremacro.dsge.dynare import _resolve_dynare_model, _shock_scale_overrides
+    from puremacro.dsge.dynare import (
+        _resolve_dynare_model, _shock_scale_overrides, _with_shocks_at_own,
+    )
 
+    m_unconstrained = _with_shocks_at_own(m_unconstrained, names)
     base_params = dict(getattr(m_unconstrained, "_params", None) or getattr(m_unconstrained, "params", None) or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
@@ -683,17 +770,21 @@ def _make_differentiable_occbin_neg_log_posterior(
     # once, by name, rather than left to look estimated.
     probe = {str(nm): 1.0 for nm in names}
     probe_structural, _ = _shock_scale_overrides(m_unconstrained, probe)
-    # The same holds for a parameter that only the shocks block uses (`var e; stderr se;`).
-    scales = _parameters_of_the_shocks_only([m_unconstrained, *_regime_models(constrained_model)])
+    # The same holds for a parameter that only scales shocks (`var e; stderr se;`), and not for one
+    # that sets a measurement error.
+    scales, of_errors = _parameters_of_the_shocks_block(
+        [m_unconstrained, *_regime_models(constrained_model)])
+    if measurement_error is None:
+        scales -= of_errors
     unused = [str(nm) for nm in names
               if str(nm) in scales or (str(nm) not in probe_structural and str(nm) not in noise_names)]
     if unused:
         warnings.warn(
             f"estimate_dsge: {unused} scale the shocks, but the differentiable OccBin likelihood "
             "(NUTS with constraint=) conditions on the shock sequence, so it does not "
-            "depend on them and their posterior is their prior. Fix them "
-            "(fixed_params), or use method='piecewise_kalman', whose "
-            "likelihood takes the shock covariance from each draw.",
+            "depend on them and their posterior is their prior. Do not estimate them (leave "
+            "them out of priors= or of the estimated_params block), or use "
+            "method='piecewise_kalman', whose likelihood takes the shock covariance from each draw.",
             UserWarning,
             stacklevel=3,
         )
@@ -807,7 +898,8 @@ def _make_differentiable_occbin_neg_log_posterior(
                 sim_mat = sim_mat + _measurement_constants(
                     ref_m, obs_list, [float(ref_m.steady_state[v]) for v in obs_list], "estimate_dsge")
 
-            sd = {**dict.fromkeys(obs_list, sigma_meas), **noise,
+            sd = {**dict.fromkeys(obs_list, sigma_meas),
+                  **_errors_of(ref_m, obs_list, measurement_error),
                   **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
             var_meas = np.array([max(1e-6, sd[v] ** 2 + float(ridge)) for v in obs_list])
             # Independent errors: a missing entry is a factor left out.
@@ -1225,6 +1317,76 @@ def _constraint_arguments(
     return None, None
 
 
+def _solver_of_draws(
+    target: Any, observation_eq: Callable[[dict], Any] | None, names: Sequence[str],
+    observed_vars: Sequence[str], measurement_error: Any,
+) -> Callable[[dict], Any]:
+    """``params -> solved model`` for the particle filter, ``None`` without a unique stable solution.
+
+    A model from ``load_mod``, ``build_dynare`` or ``build`` goes through the shared re-solves: the
+    parameters reach the equations, the steady state and the ``shocks`` block follow them, and
+    ``SE_``/``CORR_`` entries go into the shock covariance. A second- or third-order solution is
+    solved again from its first-order model, at its own order.
+    """
+    from puremacro.dsge.build import _resolve_build_model
+    from puremacro.dsge.dynare import (
+        _estimated_kind, _resolve_dynare_model, _shock_scale_overrides, _with_shocks_at_own,
+    )
+    from puremacro.dsge.pruning import Order3PrunedSolution, PrunedDSGESolution
+
+    order, model = 1, target
+    if observation_eq is None and isinstance(target, (PrunedDSGESolution, Order3PrunedSolution)):
+        order, model = (2 if isinstance(target, PrunedDSGESolution) else 3), target.first_order
+        if model is not None:
+            # The solution has the moments of the shocks, its first-order model may not.
+            model = copy.copy(model)
+            for name, value in (("_shock_cov", target.shock_cov),
+                                ("_measurement_error", getattr(target, "_measurement_error", None))):
+                object.__setattr__(model, name, value)
+
+    if isinstance(model, LinearModel) and (
+            model._dynare_equations is not None or (order == 1 and model._equations is not None)):
+        kinds = {str(nm): _estimated_kind(model, str(nm)) for nm in names}
+        unknown = [nm for nm, kind in kinds.items() if kind is None]
+        if unknown:
+            raise ModelError(
+                f"estimate_dsge: priors are given for {unknown}, which are neither parameters of the "
+                "model nor SE_<shock>, CORR_<shock>_<shock> or ME_<variable>, so they could not "
+                f"change the likelihood. Model parameters: {sorted(model._params or {})}."
+            )
+        _measurement_covariance(
+            observed_vars, {kind[1][0]: 0.0 for kind in kinds.values() if kind and kind[0] == "stderr_obs"},
+            "estimate_dsge")
+        _warn_replaced_moments("estimate_dsge(method='particle_smc')", model, names, measurement_error)
+        model = _with_shocks_at_own(model, names)
+        resolve = _resolve_build_model if model._dynare_equations is None else _resolve_dynare_model
+
+        def solve_at(params: dict) -> Any:
+            structural, cov = _shock_scale_overrides(model, params)
+            solved = resolve(model, structural, strict=False, shock_cov=cov)
+            if not solved.is_determinate:
+                return None
+            return solved if order == 1 else solved.solve(order=order, shock_cov=solved._shock_cov)
+
+        return solve_at
+    if hasattr(target, "set_params"):
+        return lambda params: target.set_params(params)
+    if hasattr(target, "params") and hasattr(getattr(target, "first_order", None), "set_params"):
+        return lambda params: target.first_order.set_params(params)
+    if observation_eq is not None:
+        return observation_eq
+    fixed_solution = [str(nm) for nm in names if str(nm) not in {f"ME_{v}" for v in observed_vars}]
+    if fixed_solution:
+        raise ModelError(
+            f"estimate_dsge(method='particle_smc'): this {type(target).__name__} cannot be solved again "
+            f"at other parameter values, so its likelihood would not depend on {fixed_solution} and "
+            "their posterior would be their prior. Pass a model from load_mod, build_dynare or "
+            "build. Or leave m_unconstrained out and pass observation_eq=, a function that takes "
+            "the parameters as a dictionary and returns the solved model."
+        )
+    return lambda params: target
+
+
 def estimate_dsge(
     data: pd.DataFrame,
     *,
@@ -1288,6 +1450,15 @@ def estimate_dsge(
     raise ``TypeError``. A parameter that only the constrained model declares, such as the
     bound itself, can be estimated or fixed like any other.
 
+    ``method="particle_smc"`` takes the model in ``m_unconstrained``: one from ``load_mod``,
+    ``build_dynare`` or ``build``, or a second- or third-order solution, which is solved again
+    at its own order at every particle. ``measurement_error``, ``ME_<variable>`` among the
+    priors, ``prefilter`` and ``ridge`` are those of ``method="piecewise_kalman"``, but the
+    filter needs some error on every observable: one that has none in the call, in the model
+    or among the estimated ones gets 15% of its sample standard deviation, with a warning.
+    A model that cannot be solved again is refused; for that case ``observation_eq`` is a
+    function that takes the parameters as a dictionary and returns the solved model.
+
     ``method="nuts"`` with ``constraint=`` conditions on the shocks, given as columns of
     ``data`` or in ``shock_sequence=``, and its path knows all of them from the first date.
     That suits an episode set off by the shocks of its first date, not a sample of
@@ -1349,6 +1520,9 @@ def estimate_dsge(
 
     active_constraint, constraints = _constraint_arguments(
         method, constraint, constraints, m_constrained_dict, occbin_regimes)
+    if active_constraint is not None or method == "piecewise_kalman":
+        _warn_replaced_moments("estimate_dsge", m_unconstrained or model_template, names,
+                               kwargs.get("measurement_error"), m_constrained_dict or occbin_regimes)
 
     if active_constraint is not None:
         cons_dict = m_constrained_dict or occbin_regimes
@@ -1399,19 +1573,31 @@ def estimate_dsge(
         pf_method = kwargs.pop("pf_method", "bootstrap")
         pf_resampling = kwargs.pop("resampling_method", "systematic")
         stoch_vol = kwargs.pop("stochastic_volatility", None)
-        # Measurement-error standard deviations by observable, as in
-        # ``particle_filter``. Its default (15% of each series' standard
-        # deviation) and gaps are filled in here, so that the warning about it
-        # comes once and not at every particle.
-        pf_measurement_error = _measurement_error_covariance(
-            "estimate_dsge(method='particle_smc')", kwargs.pop("measurement_error", None),
-            list(observed_vars), y,
-        )
-        # An estimated measurement error (`stderr` of an observable) replaces that entry at
-        # every particle.
+        pf_prefilter = bool(kwargs.pop("prefilter", False))
+        pf_ridge = float(kwargs.pop("ridge", 0.0))
+        # Measurement-error standard deviations by observable: those of the call or, as in
+        # every other method, those the model declares (`var y; stderr sy;`), at each
+        # particle. An estimated one (`stderr y` in estimated_params) replaces its entry.
+        given_error = kwargs.pop("measurement_error", None)
+        solve_at = _solver_of_draws(target_model, observation_eq, names, observed_vars, given_error)
         known = getattr(target_model, "_params", None) or {}
         pf_noise = {f"ME_{v}": i for i, v in enumerate(observed_vars)
-                    if f"ME_{v}" in names and f"ME_{v}" not in known}
+                    if (f"ME_{v}" in names or f"ME_{v}" in fixed) and f"ME_{v}" not in known}
+        pf_declared: dict[str, int] = {}
+        if given_error is None:
+            try:
+                start = solve_at(_vec_to_dict(init_vec, names, fixed))
+            except _PF_DRAW_FAILURES:
+                start = None
+            own = declared_measurement_error(target_model if start is None else start, observed_vars)
+            pf_declared = {v: i for i, v in enumerate(observed_vars)
+                           if own.get(v, 0.0) > 0.0 and f"ME_{v}" not in pf_noise}
+        # The default of ``particle_filter`` (15% of the standard deviation of the series) fills
+        # in the rest here, so that the warning about it comes once and not at every particle.
+        pf_measurement_error = _measurement_error_covariance(
+            "estimate_dsge(method='particle_smc')", given_error, list(observed_vars), y,
+            covered=[v for v in observed_vars if v in pf_declared or f"ME_{v}" in pf_noise],
+        )
         # Every filter run has its own random numbers, all of them set by ``seed``. They used
         # to come from the system, and the same call gave another result each time.
         pf_seeds = None if seed is None else np.random.default_rng([abs(int(seed)), 1])
@@ -1439,47 +1625,19 @@ def estimate_dsge(
                 theta_d = dict(theta_vec_or_dict)
                 theta_d.update(fixed)
 
-            if isinstance(target_model, LinearModel) and (
-                getattr(target_model, "_dynare_equations", None) is not None
-                or getattr(target_model, "_equations", None) is not None
-            ):
-                # The shared re-solves: the particle's parameters reach
-                # the equations, the steady state follows them, SE_/CORR_
-                # draws go into the shock covariance and the declared one
-                # is kept otherwise. LinearModel has no set_params, so
-                # every particle used to be filtered through the
-                # calibrated model: a flat likelihood.
-                from puremacro.dsge.dynare import _shock_scale_overrides
-
-                structural, cov = _shock_scale_overrides(target_model, theta_d)
-                if getattr(target_model, "_dynare_equations", None) is not None:
-                    from puremacro.dsge.dynare import _resolve_dynare_model
-
-                    solved_m = _resolve_dynare_model(
-                        target_model, structural, strict=False, shock_cov=cov,
-                    )
-                else:
-                    from puremacro.dsge.build import _resolve_build_model
-
-                    solved_m = _resolve_build_model(
-                        target_model, structural, strict=False, shock_cov=cov,
-                    )
-                if not solved_m.is_determinate:
-                    # No unique stable solution at this draw.
-                    return -np.inf
-            elif hasattr(target_model, "set_params"):
-                solved_m = target_model.set_params(theta_d)
-            elif hasattr(target_model, "params") and hasattr(target_model, "first_order") and hasattr(target_model.first_order, "set_params"):
-                solved_m = target_model.first_order.set_params(theta_d)
-            elif observation_eq is not None:
-                solved_m = observation_eq(theta_d)
-            else:
-                solved_m = target_model
+            solved_m = solve_at(theta_d)
+            if solved_m is None:
+                # No unique stable solution at this draw.
+                return -np.inf
 
             noise = pf_measurement_error.copy()
-            for name, i in pf_noise.items():
+            own = declared_measurement_error(solved_m, observed_vars)
+            errors = {i: own.get(v, 0.0) for v, i in pf_declared.items()}
+            errors.update({i: float(theta_d[name]) for name, i in pf_noise.items()})
+            for i, sd in errors.items():
                 noise[i, :] = noise[:, i] = 0.0
-                noise[i, i] = float(theta_d[name]) ** 2
+                noise[i, i] = sd ** 2
+            noise += pf_ridge * np.eye(len(noise))
             res = particle_filter(
                 solved_m,
                 data,
@@ -1489,6 +1647,7 @@ def estimate_dsge(
                 resampling_method=pf_resampling,
                 stochastic_volatility=stoch_vol,
                 measurement_error=noise,
+                prefilter=pf_prefilter,
                 seed=None if pf_seeds is None else int(pf_seeds.integers(2 ** 63)),
             )
             capped = getattr(res, "capped_periods", ())
@@ -2029,11 +2188,11 @@ def _linear_model_estimate_with_method(
     constraints.
 
     With an occasionally binding constraint (``method="piecewise_kalman"``, or
-    ``method="nuts"`` with ``constraint=``) ``measurement_error``, ``prefilter``,
-    ``observation_trends`` and ``ridge`` mean what they mean with ``method="kalman"``:
-    see :func:`estimate_dsge`. ``prefilter=True`` says that the data are deviations from
-    the steady state; the sample mean is not the steady state when the constraint binds
-    in part of the sample.
+    ``method="nuts"`` with ``constraint=``) and with ``method="particle_smc"``
+    ``measurement_error``, ``prefilter``, ``observation_trends`` and ``ridge`` mean what
+    they mean with ``method="kalman"``: see :func:`estimate_dsge`. With a constraint,
+    ``prefilter=True`` says that the data are deviations from the steady state; the sample
+    mean is not the steady state when the constraint binds in part of the sample.
     """
     # Checked here, before the method branch, so that every route rejects it
     # (the Kalman route used to be the only one): a fixed value for a name
@@ -2092,28 +2251,28 @@ def _linear_model_estimate_with_method(
             (list(self._varobs) if getattr(self, "_varobs", None) else list(data.columns))
         )
 
-        if method == "particle_smc" and measurement_error is not None:
-            # The particle filter's measurement-error standard deviations
-            # (it was dropped on this route).
-            kwargs["measurement_error"] = measurement_error
-        elif method != "particle_smc":
-            from .smoother import _trend_matrix, _warn_levels_for_logs
+        from .smoother import _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned
 
-            kwargs.update(measurement_error=measurement_error, prefilter=prefilter, ridge=ridge)
-            if observation_trends:
-                trend = _trend_matrix(observation_trends, obs, len(data))
-                data = data.copy()
-                data[obs] = data[obs].to_numpy(dtype=float) - trend
-            if all(v in data.columns for v in obs):
-                _warn_levels_for_logs("estimate", self, obs, data[obs].to_numpy(dtype=float), prefilter)
-            if check_identification:
-                warnings.warn(
-                    "estimate(): check_identification is not run with an occasionally binding "
-                    "constraint. Call identification() on the reference model: it shows what its "
-                    "linear solution identifies.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+        kwargs.update(measurement_error=measurement_error, prefilter=prefilter, ridge=ridge)
+        if observation_trends:
+            trend = _trend_matrix(observation_trends, obs, len(data))
+            data = data.copy()
+            data[obs] = data[obs].to_numpy(dtype=float) - trend
+        if all(v in data.columns for v in obs):
+            y_obs = data[obs].to_numpy(dtype=float)
+            if method == "particle_smc":        # whose filter warns about levels itself
+                _warn_not_demeaned("estimate", obs, y_obs, prefilter, observation_trends)
+            else:
+                _warn_levels_for_logs("estimate", self, obs, y_obs, prefilter)
+        if check_identification:
+            what, which = ("with method='particle_smc'", "the model") if method == "particle_smc" else (
+                "with an occasionally binding constraint", "the reference model")
+            warnings.warn(
+                f"estimate(): check_identification is not run {what}. Call identification() on "
+                f"{which}: it shows what its linear solution identifies.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         return estimate_dsge(
             data,
@@ -2136,6 +2295,9 @@ def _linear_model_estimate_with_method(
             **kwargs,
         )
 
+    spec_source = self._estimated_params if priors is None else priors
+    _warn_replaced_moments("estimate", self, [getattr(sp, "name", sp) for sp in spec_source or ()],
+                           measurement_error)
     return _orig_linear_model_estimate(
         self,
         data,

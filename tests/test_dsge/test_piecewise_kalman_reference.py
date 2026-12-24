@@ -617,3 +617,34 @@ def test_the_example_of_the_guide_recovers_the_parameters_behind_its_data(tmp_pa
         assert summary.loc[name, "q5"] < true < summary.loc[name, "q95"]
         assert abs(summary.loc[name, "mean"] - true) < summary.loc[name, "std"]
     assert not list(tmp_path.iterdir())
+
+
+_LOCAL_LEVEL = """
+var x z y r; varexo e v; parameters rho; rho = 0.5;
+model(linear); x = rho*x(-1) + e; z = z(-1) + v; y = x + z; r = {rate}; end;
+initval; x = 0; z = {level}; y = {level}; r = {bound}; end;
+shocks; var e; stderr 0.8; var v; stderr {sd}; end; varobs y;
+"""
+
+
+def test_the_warning_about_a_unit_root_says_that_the_estimates_depend_on_the_level():
+    """The filter starts with a variance of 10 around the level of the model. Data that start far
+    from it look like a large shock to the trend, and the likelihood then prefers a large one."""
+    rng = np.random.default_rng(21)
+    data = pd.DataFrame({"y": 100.0 + np.cumsum(0.6 * rng.standard_normal(80)) + rng.standard_normal(80)})
+
+    def gain(level):
+        """What a standard deviation of 5 for the trend gains over the true one, 0.6."""
+        out = []
+        for sd in (5.0, 0.6):
+            reference = load_mod(_LOCAL_LEVEL.format(rate="0.5*x", bound=0, level=level, sd=sd))
+            at_floor = load_mod(_LOCAL_LEVEL.format(rate="-50", bound=-50, level=level, sd=sd), strict=False)
+            with pytest.warns(UserWarning, match=r"a variance of 10 .* estimates change too, .* set the "
+                                                 r"level of the model near the first observations"):
+                out.append(piecewise_kalman_filter(
+                    reference, {"floor": at_floor}, data, varobs=["y"],
+                    constraints={"floor": OccBinConstraint("r", -50.0, "<")}).log_likelihood)
+        return out[0] - out[1]
+
+    assert gain(100.0) < -20.0
+    assert gain(0.0) > 20.0
