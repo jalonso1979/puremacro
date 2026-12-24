@@ -244,6 +244,56 @@ def test_smc_sampler_reports_the_ridge_of_a_model_with_too_few_shocks(data):
     assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
 
 
+_IDENTITY = """
+var c i y;
+varexo ec ei eg;
+parameters rc;
+rc = 0.8;
+model;
+  c = rc * c(-1) + ec;
+  i = 0.5 * i(-1) + ei;
+  y = c + i + 0 * eg;
+end;
+steady_state_model; c = 0; i = 0; y = 0; end;
+shocks; var ec; stderr 1; var ei; stderr 0.5; var eg; stderr 1; end;
+varobs c i y;
+"""
+_IDENTITY_MATRICES = (np.array([[0.8, 0.0, 0.0], [0.0, 0.5, 0.0], [0.8, 0.5, 0.0]]),
+                      np.array([[1.0, 0.0, 1.0], [0.0, 0.25, 0.25], [1.0, 0.25, 1.25]]))
+
+
+@pytest.fixture(scope="module")
+def accounts():
+    rng = np.random.default_rng(0)
+    c, i = np.zeros(80), np.zeros(80)
+    for t in range(1, 80):
+        c[t] = 0.8 * c[t - 1] + rng.standard_normal()
+        i[t] = 0.5 * i[t - 1] + 0.5 * rng.standard_normal()
+    return pd.DataFrame({"c": c, "i": i, "y": c + i}).iloc[20:].reset_index(drop=True)
+
+
+def test_smc_sampler_reports_the_ridge_of_an_observed_identity(accounts):
+    """Three shocks for three series, but y = c + i: no likelihood without the ridge.
+
+    The value is the one of 7.1.1, which added the ridge without a word.
+    """
+    with pytest.warns(UserWarning, match=r"exactly related.*variance of 0\.0001 "):
+        sampler = SMCSampler(load_mod(_IDENTITY), accounts, ["c", "i", "y"],
+                             priors={"rc": BetaPrior(0.7, 0.1)})
+    exact = _exact_loglik(accounts, *_IDENTITY_MATRICES, [1e-4, 1e-4, 1e-4])
+    assert sampler._log_lik({"rc": 0.8}) == pytest.approx(exact, abs=1e-6)
+
+
+def test_smc_sampler_adds_nothing_to_an_identity_observed_with_error(accounts):
+    noisy = accounts.assign(y=accounts["y"] + 0.05 * np.random.default_rng(1).standard_normal(60))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sampler = SMCSampler(load_mod(_IDENTITY), noisy, ["c", "i", "y"],
+                             priors={"rc": BetaPrior(0.7, 0.1)}, measurement_error={"y": 0.05})
+    exact = _exact_loglik(noisy, *_IDENTITY_MATRICES, [0.0, 0.0, 0.05 ** 2])
+    assert sampler._log_lik({"rc": 0.8}) == pytest.approx(exact, abs=1e-6)
+
+
 # --- the filters add nothing to a covariance that has a density ---------------
 #
 # Up to 7.1.1 `ridge` was a variance in the units of the data, added to every

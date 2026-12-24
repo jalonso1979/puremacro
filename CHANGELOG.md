@@ -427,9 +427,10 @@ which a result was wrong and the condition under which it stands.
   too low and almost flat: the posterior mean of an autoregressive coefficient
   was 0.68, near its prior mean of 0.70, where the exact value is 0.75. With
   series of order one the posterior did not move and the marginal likelihood
-  was 0.2 to 0.6 points too low. `ridge` is now used only for a model with
-  fewer shocks and measurement errors than observables, which has no likelihood
-  without it; the call warns, as before.
+  was 0.2 to 0.6 points too low. `ridge` is now used only for a model that has
+  no likelihood without it, with a warning: fewer shocks and measurement errors
+  than observables, or observables that are exactly related, such as the terms
+  of an identity. Those results do not change.
 - `identification()` no longer counts rounding error as an explanation. In models
   that are not identified, `collinearity_r2` was too high and `strength` too low
   for the identified parameters, and both changed with the version of the
@@ -927,8 +928,8 @@ appear only under Fixed have no such switch.
   only for a series with zero measurement error or for errors that are exactly
   related. To add a fixed variance, include it in `measurement_error`.
 - **`ridge` in `SMCSampler`** is added to the measurement variances only when
-  the model has fewer shocks and measurement errors than observables. To add a
-  fixed variance, include it in `measurement_error`.
+  the model has no likelihood without it. To add a fixed variance, include it
+  in `measurement_error`.
 - **Forecast comparisons with labels**: inputs whose dates differ raise. Pass
   arrays to pair them by position.
 - **Portfolio units and cash**: `periods_per_year` is read from the dates, with

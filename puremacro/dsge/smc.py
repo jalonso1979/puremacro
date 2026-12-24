@@ -47,7 +47,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -938,6 +938,45 @@ def smc_estimate(
 # SMCSampler Class Interface
 # ---------------------------------------------------------------------------
 
+def _singular_as_declared(
+    m: Any, varobs: Sequence[str], measurement_error: Any, estimated: Collection[str],
+    y: np.ndarray,
+) -> bool:
+    """Whether the Kalman filter refuses the calibrated model on ``y``.
+
+    It does when the innovations have a singular covariance through the sample, as with an
+    observed identity. An observable in ``estimated`` has a measurement error that is
+    estimated; it gets the spread of its series here. Anything else that fails is left to
+    the likelihood of each draw.
+    """
+    from puremacro.dsge.estimate import _filter_or_refuse, _stationary_init
+    from puremacro.dsge.observation import declared_measurement_error, make_state_space_from_varobs
+
+    try:
+        noise = dict(
+            declared_measurement_error(m, varobs) if measurement_error is None
+            else measurement_error)
+        spread = np.nanstd(y, axis=0) if len(y) > 1 else np.ones(len(varobs))
+        for i, v in enumerate(varobs):
+            if v in estimated and not float(noise.get(v, 0.0)) > 0.0:
+                noise[v] = float(spread[i]) if spread[i] > 0.0 else 1.0
+        ssm = make_state_space_from_varobs(m, varobs, measurement_error=noise)
+        a0, P0 = _stationary_init(ssm)
+        if P0 is None:
+            P0 = 1e6 * np.eye(ssm.m)
+    except Exception:
+        return False
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _filter_or_refuse(y, ssm, a0, P0, "SMCSampler")
+    except np.linalg.LinAlgError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 class SMCSampler:
     """Sequential Monte Carlo Sampler for DSGE models and likelihood targets.
 
@@ -964,12 +1003,14 @@ class SMCSampler:
     log_lik : callable, optional
         Direct likelihood callable if bypassing model Kalman recursion.
     ridge : float, default 1e-4
-        Used only when the model has fewer shocks and measurement errors than observables,
-        so that it has no likelihood as declared. Then this variance, at least 1e-3, in the
-        units of the data, is added to the measurement error of every observable, with a
-        warning; it is part of the likelihood. Otherwise nothing is added: to add
-        measurement error, declare it in ``measurement_error``. It is also the ridge of the
-        particle covariance behind the proposals, which does not change the posterior.
+        Used only when the model has no likelihood as declared: fewer shocks and measurement
+        errors than observables, or observables that are exactly related, as the terms of
+        an identity are. Then this variance, in the units of the data, is added to the
+        measurement error of every observable, with a warning; it is part of the likelihood.
+        At least 1e-3 is used with fewer shocks than observables and 1e-5 otherwise. When
+        the model has a likelihood nothing is added: to add measurement error, declare it
+        in ``measurement_error``. It is also the ridge of the particle covariance behind the
+        proposals, which does not change the posterior.
     measurement_error : Mapping[str, float] or ndarray, optional
         Measurement error standard deviations.
     """
@@ -1096,13 +1137,19 @@ class SMCSampler:
             }
         n_shocks = len(getattr(m, "shocks", ()))
         n_obs = len(varobs)
+        too_few = n_shocks + len(noisy) < n_obs
         eff_ridge = 0.0
-        if n_shocks + len(noisy) < n_obs:
-            eff_ridge = max(self.ridge, 1e-3)
+        if too_few or _singular_as_declared(m, varobs, me, noisy, y_arr):
+            eff_ridge = max(self.ridge, 1e-3 if n_shocks < n_obs else 1e-5)
+            reason = (
+                f"the model has {n_shocks} shocks and {len(noisy)} measurement errors for "
+                f"{n_obs} observables" if too_few else
+                "in the calibrated model some observables are exactly related, as the terms "
+                "of an identity are"
+            )
             warnings.warn(
-                f"SMCSampler: the model has {n_shocks} shocks and {len(noisy)} measurement "
-                f"errors for {n_obs} observables, so it has no likelihood as declared, and the "
-                f"ridge adds a measurement-error variance of {eff_ridge:g} (standard deviation "
+                f"SMCSampler: {reason}, so it has no likelihood as declared, and the ridge "
+                f"adds a measurement-error variance of {eff_ridge:g} (standard deviation "
                 f"{math.sqrt(eff_ridge):.3g}, in the units of the data) to every observable, "
                 "on top of measurement_error. It is part of the likelihood. Declare the "
                 "measurement errors in measurement_error=, or drop observables.",
