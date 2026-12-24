@@ -173,7 +173,7 @@ def _refine_on_support(
 
 def _solve_simplex_quadratic(
     A: np.ndarray, b: np.ndarray, ridge: float, *, intercept: bool = True,
-    what: str = "weights",
+    what: str = "weights", caller: str = "synthetic_did",
 ) -> np.ndarray:
     """Solve  min_{w, w_0} ‖A w + w_0 − b‖² + ridge ‖w‖²
     s.t.  w ≥ 0,  Σ w = 1.
@@ -194,7 +194,8 @@ def _solve_simplex_quadratic(
     ``max(objective, _GAP_FLOOR · rows)``. Otherwise it is polished by
     accelerated projected gradient; if the gap is still above
     ``_GAP_WARN_RTOL`` a ``UserWarning`` is raised and the best feasible
-    point found is returned. ``what`` names the weights in that warning.
+    point found is returned. ``what`` names the weights in that warning and
+    ``caller`` the function.
     """
     A = np.asarray(A, dtype=float)
     b = np.asarray(b, dtype=float)
@@ -268,7 +269,7 @@ def _solve_simplex_quadratic(
     gap = rel_gap(w)
     if gap > _GAP_WARN_RTOL:
         warnings.warn(
-            f"synthetic_did: the {what} solver did not reach the optimum "
+            f"{caller}: the {what} solver did not reach the optimum "
             f"(SLSQP: {res.message!s}; relative optimality gap {gap:.1e} after "
             "projected-gradient polishing). The weights returned are the best "
             "feasible point found; check the panel for near-duplicate or "

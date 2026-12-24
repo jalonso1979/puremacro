@@ -11,6 +11,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 import pandas as pd
+from scipy import sparse
 from scipy.stats import norm
 from scipy.stats import t as student_t
 
@@ -372,6 +373,33 @@ def as_panel_index(
     return df, entity_level, time_level
 
 
+def _remove_two_way_means(arr: np.ndarray, entity: np.ndarray, period: np.ndarray) -> np.ndarray:
+    """Residuals of each column of ``arr`` on entity and period dummies, solved exactly.
+
+    The effects of the shorter dimension come from its normal equations once the
+    means of the other are out; those of the other follow from its means.
+    """
+    first, second = np.unique(entity, return_inverse=True)[1], np.unique(period, return_inverse=True)[1]
+    if second.max() > first.max():
+        first, second = second, first
+    ones = np.ones(len(arr))
+    cells = sparse.csr_matrix((ones, (first, second)))
+    size = np.bincount(first)[:, None]
+
+    def total(values, codes):
+        return np.column_stack([np.bincount(codes, weights=v) for v in values.T])
+
+    def without_means(values):
+        return values - (total(values, first) / size)[first]
+
+    arr = without_means(arr)
+    # Singular by construction: the effects are defined up to a constant in each
+    # group of entities and periods that observations connect.
+    normal = np.diag(np.bincount(second).astype(float)) - (cells.T @ cells.multiply(1.0 / size)).toarray()
+    effects = np.linalg.lstsq(normal, total(arr, second), rcond=1e-12)[0]
+    return without_means(arr - effects[second])
+
+
 def two_way_fe_within(
     df_wide: pd.DataFrame,
     *,
@@ -382,10 +410,13 @@ def two_way_fe_within(
     tol: float = 1e-10,
     max_iter: int = 200,
 ) -> dict:
-    """Iteratively project out entity and time means until convergence,
-    then OLS on the within-projected data. Equivalent to linearmodels'
-    PanelOLS with entity_effects=True, time_effects=True (and works on
-    unbalanced panels because the iterative algorithm converges either way).
+    """Project out entity and time means, then OLS on the within-projected
+    data. Equivalent to linearmodels' PanelOLS with entity_effects=True,
+    time_effects=True, also on unbalanced panels. The means are removed in
+    turn until they no longer change. Panels in which each entity is seen in
+    only a few of many periods, such as a rotating survey, need thousands of
+    rounds; after ``max_iter`` of them the projection is solved exactly
+    instead.
 
     Standard errors are cluster-robust by entity (the default for two-way
     panel models in macro/finance applications).
@@ -405,7 +436,7 @@ def two_way_fe_within(
     tol : float
         Convergence tolerance for the iterative demeaning.
     max_iter : int
-        Hard cap on iterations.
+        Rounds of demeaning before the exact solution is used.
 
     Returns
     -------
@@ -435,6 +466,8 @@ def two_way_fe_within(
             arr = arr_new
             break
         arr = arr_new
+    else:
+        arr = _remove_two_way_means(raw, entity_idx, time_idx)
 
     y = arr[:, 0]
     X = arr[:, 1:]

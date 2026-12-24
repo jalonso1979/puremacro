@@ -548,7 +548,7 @@ print(res_bridge.transition_paths[["Y", "C", "pi", "r"]].head())
 #
 # ## Tu turno — explorando fricciones estructurales
 #
-# **Preguntas guiadas.** (1) Persistencia tecnológica: en el bloque de código DSGE, modifique `rho_a = 0.95` a `rho_a = 0.70` — observe cómo la respuesta de producto y consumo decae más rápidamente hacia cero. (2) Formación de hábitos y rigideces: en el bloque de estimación NUTS, examine cómo el ajuste de las distribuciones a priori altera la tasa de aceptación posterior y el tamaño efectivo de muestra. (3) Jacobianos en el espacio de secuencias: en el bloque HANK, inspeccione `J_C_r` para observar cómo difiere la elasticidad intertemporal de consumo en diferentes horizontes.
+# **Preguntas guiadas.** (1) Persistencia tecnológica: cambie `rho_a_custom` en la celda siguiente entre 0.70 y 0.99 y observe cómo la persistencia determina la vida media de las respuestas. (2) Formación de hábitos y rigideces: en el bloque de estimación NUTS, examine cómo el ajuste de las distribuciones a priori altera la tasa de aceptación posterior y el tamaño efectivo de muestra. (3) Jacobianos en el espacio de secuencias: en el bloque HANK, inspeccione `J_C_r` para observar cómo difiere la elasticidad intertemporal de consumo en diferentes horizontes.
 #
 #
 

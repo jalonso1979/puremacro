@@ -979,7 +979,7 @@ class FEMProblem:
         test_res = eval_residual(test_grid, sp_test, sn_test)
         max_euler_res = float(np.max(np.abs(test_res)))
 
-        # Approximate implied value function via linear fixed point iteration
+        # Value of following the policy: V = u + beta * V(policy), linear in the nodal values
         value_vals = np.zeros_like(nodal_policy)
         if self.return_fn is not None and self.transition_fn is not None:
             c_nodes = np.maximum(self.transition_fn(dim_nodes) - nodal_policy, 1e-12)
@@ -989,13 +989,13 @@ class FEMProblem:
             else:
                 u_nodes = (c_nodes ** (1.0 - gamma) - 1.0) / (1.0 - gamma)
 
-            value_vals = u_nodes / (1.0 - float(self.beta))
-            for _ in range(100):
-                v_next = u_nodes + float(self.beta) * np.interp(nodal_policy, dim_nodes, value_vals)
-                if np.max(np.abs(v_next - value_vals)) < 1e-8:
-                    value_vals = v_next
-                    break
-                value_vals = v_next
+            n_nodes = len(dim_nodes)
+            left = np.clip(np.searchsorted(dim_nodes, nodal_policy, side="right") - 1, 0, n_nodes - 2)
+            share = np.clip((nodal_policy - dim_nodes[left]) / (dim_nodes[left + 1] - dim_nodes[left]), 0.0, 1.0)
+            system = np.eye(n_nodes)
+            np.add.at(system, (np.arange(n_nodes), left), -float(self.beta) * (1.0 - share))
+            np.add.at(system, (np.arange(n_nodes), left + 1), -float(self.beta) * share)
+            value_vals = np.linalg.solve(system, u_nodes)
 
         elapsed = time.perf_counter() - start_time
 

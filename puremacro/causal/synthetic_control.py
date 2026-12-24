@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from typing import Dict, Any
 import numpy as np
-import scipy.optimize
+
+from ..synthetic_control import _scm_weights
 
 
 def synthetic_control(
@@ -13,9 +14,10 @@ def synthetic_control(
 ) -> Dict[str, Any]:
     """Synthetic Control Method for micro/macro policy evaluation.
 
-    Donor weights are fitted on the pre-treatment rows by SLSQP under
-    ``w >= 0`` and ``sum(w) == 1``; the synthetic series is then carried
-    across the whole sample and the post-treatment gap averaged.
+    Donor weights minimize the squared error over the pre-treatment rows
+    under ``w >= 0`` and ``sum(w) == 1``, whatever the units of the outcome;
+    the synthetic series is then carried across the whole sample and the
+    post-treatment gap averaged.
 
     Indexing convention
     -------------------
@@ -75,7 +77,6 @@ def synthetic_control(
 
     y_treated = Y_matrix[:, treated_idx]
     Y_donors = Y_matrix[:, donor_mask]
-    N_donors = Y_donors.shape[1]
 
     # treat_time is the 0-indexed first treated row, so it is also the
     # count of pre-treatment rows: [0, treat_time) fits, [treat_time, T)
@@ -85,15 +86,7 @@ def synthetic_control(
     y_pre = y_treated[:T_pre]
     Y_donors_pre = Y_donors[:T_pre, :]
 
-    def objective(w):
-        return np.sum((y_pre - Y_donors_pre @ w) ** 2)
-
-    w0 = np.ones(N_donors) / N_donors
-    bounds = [(0.0, 1.0) for _ in range(N_donors)]
-    constraints = {"type": "eq", "fun": lambda w: np.sum(w) - 1.0}
-
-    res_opt = scipy.optimize.minimize(objective, w0, bounds=bounds, constraints=constraints, method="SLSQP")
-    w_opt = res_opt.x
+    w_opt = _scm_weights(y_pre, Y_donors_pre)
 
     y_synthetic = Y_donors @ w_opt
     att_path = y_treated - y_synthetic

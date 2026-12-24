@@ -63,6 +63,7 @@ the simulated paths, in log deviations from the sigma=0 steady state.
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Literal, Optional
 
@@ -299,7 +300,7 @@ def dmp_irf(
     fp_tol : float, default 1e-6
         Convergence tolerance for the wage-path fixed point.
     fp_max_iter : int, default 50
-        Maximum fixed-point iterations.
+        Maximum fixed-point iterations. A ``RuntimeWarning`` says when they were not enough.
     fp_damping : float, default 0.3
         Relaxation parameter in (0, 1]: w_{k+1} = (1 - lam) w_k + lam * R(w_k),
         where R is the backward-sweep+Nash update map. lam=1 is the undamped
@@ -491,6 +492,13 @@ def dmp_irf(
         log_N_path = log_N_path_new
         if max(diff_w, diff_u, diff_k, diff_N) < fp_tol:
             break
+    else:
+        warnings.warn(
+            f"dmp_irf: no convergence. The wage and unemployment paths still move by "
+            f"{max(diff_w, diff_u, diff_k, diff_N):.1e} after {fp_max_iter} rounds (fp_tol is "
+            f"{fp_tol:.1e}). Raise fp_max_iter, or lower fp_damping if the change does not fall.",
+            RuntimeWarning, stacklevel=2,
+        )
 
     # Compute v_path from final theta_path and u_path.
     for t in range(T_simul + 1):

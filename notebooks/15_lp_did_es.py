@@ -256,7 +256,8 @@ assert res.estimates.set_index("h").loc[6, "n_clean"] < \
 # TWFE ingenuo (cuadrados huecos) frente a LP-DiD con su banda al 90% por
 # conglomerados, contra la verdad plantada. Los adelantos ingenuos se hunden
 # bajo cero y su estimación de impacto es demasiado baja; LP-DiD sigue de cerca
-# la verdad, y su banda la cubre en todos los horizontes salvo en $h=5$.
+# la verdad, y su banda la cubre en todos los horizontes salvo en el adelanto
+# $h=-3$ y en $h=5$.
 
 # %%
 cols = _nbstyle.palette(3)

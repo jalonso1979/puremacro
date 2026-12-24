@@ -180,7 +180,9 @@ assert np.allclose(lin["hi"] - lin["lo"], 2 * z95 * lin["se"], atol=1e-6)
 # ## 3. State-dependent IRFs: recession vs expansion
 # `lp_state_dep` with `transition="threshold"` splits the shock into a
 # high-state (recession) and low-state (expansion) interaction and returns
-# separate coefficients and HAC bands for each regime.
+# separate coefficients and HAC bands for each regime. By default each regime
+# also has its own intercept and lag coefficients, so the point estimates equal
+# those of one regression per regime.
 
 # %%
 sd = lp_state_dep(df, y="y", x="shock", state="recession",
@@ -206,9 +208,9 @@ assert gap.any(), "expected at least one horizon where the regimes separate"
 # %% [markdown]
 # **Read the output.** Now there are *two* impulse responses from a single regression.
 # `beta_H` is the recession response (high state, $I_t=1$), `beta_L` the expansion response.
-# Both are negative, but the recession trough is far deeper: −0.832 against −0.398, a ratio
-# of 2.1, where the DGP planted impact coefficients $\beta^{R}=-0.90$ and $\beta^{E}=-0.25$.
-# The economically interesting object is the *gap*: at the 2
+# Both are negative, but the recession trough is far deeper: −0.875 against −0.402, a ratio
+# of 2.2, where the DGP planted impact coefficients $\beta^{R}=-0.90$ and $\beta^{E}=-0.25$.
+# The economically interesting object is the *gap*: at the 3
 # horizons counted above, the recession 90% band sits *entirely below* the expansion band
 # (`hi_H < lo_L`), so the difference is not just a point estimate — it survives HAC
 # inference. This is the local-projection payoff: a state-dependent IRF, with regime-specific

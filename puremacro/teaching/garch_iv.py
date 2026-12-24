@@ -29,7 +29,7 @@ from typing import Any, Iterable, Sequence, cast
 import numpy as np
 import pandas as pd
 
-from ..lp._panel_helpers import fill_panel_gaps_long
+from ..lp._panel_helpers import _remove_two_way_means, fill_panel_gaps_long
 
 
 @dataclass
@@ -187,14 +187,11 @@ def panel_lp_sigma_iv(
 
     def _demean(s: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
         out = s.copy()
-        for c in cols:
-            unit_m = s.groupby(unit_col)[c].transform("mean")
-            if fe == "two-way":
-                grand = s[c].mean()
-                time_m = s.groupby(date_col)[c].transform("mean")
-                out[c] = s[c] - unit_m - time_m + grand
-            else:  # entity only
-                out[c] = s[c] - unit_m
+        if fe == "two-way":
+            out[cols] = _remove_two_way_means(
+                s[cols].to_numpy(float), s[unit_col].to_numpy(), s[date_col].to_numpy())
+        else:  # entity only
+            out[cols] = s[cols] - s.groupby(unit_col)[cols].transform("mean")
         return out
 
     rows = []
@@ -421,14 +418,11 @@ def panel_lp_two_shocks(
 
     def _demean(s: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
         out = s.copy()
-        for c in cols:
-            unit_m = s.groupby(unit_col)[c].transform("mean")
-            if fe == "two-way":
-                grand = s[c].mean()
-                time_m = s.groupby(date_col)[c].transform("mean")
-                out[c] = s[c] - unit_m - time_m + grand
-            else:
-                out[c] = s[c] - unit_m
+        if fe == "two-way":
+            out[cols] = _remove_two_way_means(
+                s[cols].to_numpy(float), s[unit_col].to_numpy(), s[date_col].to_numpy())
+        else:
+            out[cols] = s[cols] - s.groupby(unit_col)[cols].transform("mean")
         return out
 
     rows = []

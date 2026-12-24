@@ -540,3 +540,68 @@ def test_single_parameter_identification():
     assert float(res.j1_collinearity.loc["rho", "r2"]) == 0.0
     assert float(res.j2_collinearity.loc["rho", "r2"]) == 0.0
     assert res.j1_collinearity.loc["rho", "worst_partner"] == "None"
+
+
+# --- Collinearity R^2 when the other columns are themselves dependent ---------
+#
+# Up to 7.1.1 the regression had no cut-off beyond machine precision, so the rounding of
+# the finite differences counted as one more regressor for each missing rank.
+
+def _r2_on(J, j, independent):
+    """R^2 of column j on the named columns, which are linearly independent."""
+    X = J[:, independent]
+    fitted = X @ np.linalg.solve(X.T @ X, X.T @ J[:, j])
+    return float(fitted @ fitted / (J[:, j] @ J[:, j]))
+
+
+@pytest.mark.parametrize("sizes", [(1, 1, 1, 1, 1), (1e-6, 1, 1e4, 1e-3, 10), (1e-13,) * 5])
+def test_collinearity_r2_ignores_the_rounding_of_a_dependent_jacobian(sizes):
+    from puremacro.dsge.identification import _analyze_jacobian
+
+    rng = np.random.default_rng(5)
+    J = rng.integers(-4, 5, size=(9, 5)).astype(float)
+    J[:, 2] = J[:, 0] + 2.0 * J[:, 1]                   # columns 0, 1 and 2 are dependent
+    expected = [1.0, 1.0, 1.0, _r2_on(J, 3, [0, 1, 4]), _r2_on(J, 4, [0, 1, 3])]
+    assert 0.1 < expected[3] < 0.95 and 0.1 < expected[4] < 0.95
+    names = tuple("abcde")
+    for seed in range(5):
+        noise = 1e-9 * np.random.default_rng(seed).standard_normal(J.shape)
+        table = _analyze_jacobian((J + noise) * np.array(sizes), names)[-1]
+        np.testing.assert_allclose(table["r2"], expected, atol=1e-7)
+
+
+def test_strength_is_the_part_of_the_column_the_others_do_not_explain():
+    from puremacro.dsge.identification import _analyze_jacobian, _compute_ratto_strength
+
+    rng = np.random.default_rng(11)
+    J = rng.integers(-4, 5, size=(12, 4)).astype(float)
+    J[:, 1] = -3.0 * J[:, 0]
+    J *= 1e-3
+    names = ("a", "b", "c", "d")
+    noisy = J + 1e-12 * rng.standard_normal(J.shape)
+    table = _compute_ratto_strength(noisy, names, _analyze_jacobian(noisy, names)[-1], [])
+    for j, r2 in enumerate([1.0, 1.0, _r2_on(J, 2, [0, 3]), _r2_on(J, 3, [0, 2])]):
+        expected = np.linalg.norm(J[:, j]) * np.sqrt(1.0 - r2)
+        assert table.loc[names[j], "strength"] == pytest.approx(expected, rel=1e-6, abs=1e-12)
+
+
+def test_r2_does_not_depend_on_the_size_of_the_shocks():
+    """Shocks 1e7 times smaller divide every moment by 1e14 and change no R^2."""
+    def table(sd):
+        model = build_dynare(f"""
+            var x z; varexo e u;
+            parameters a b c d;
+            a = 0.5; b = 0.3; c = 0.8; d = 0.6;
+            model;
+              x = a*b*x(-1) + c*z + e;
+              z = d*z(-1) + u;
+            end;
+            shocks; var e; stderr {sd}; var u; stderr {sd}; end;
+        """)
+        res = identification(model, params=["a", "b", "c", "d"], lags=1)
+        return res.j2_collinearity["r2"]
+
+    usual = table(1.0)
+    np.testing.assert_allclose(usual[["a", "b"]], 1.0, atol=1e-9)
+    assert 0.0 < usual["c"] < 1.0
+    np.testing.assert_allclose(table(1e-7), usual, atol=1e-6)

@@ -113,3 +113,39 @@ def test_non_gaussian_svar_result_includes_diagnostics():
     # the ICA variance rescaling step inside non_gaussian_svar absorbs the
     # dof/MLE scale factor.
     assert res.consistency_check["passed"] is True
+
+
+def _white_noise_mixture(seed, T=200):
+    """Three t(5) shocks, rotated and whitened, as the columns of an n x T array."""
+    rng = np.random.default_rng(seed)
+    X = np.linalg.qr(rng.normal(size=(3, 3)))[0] @ rng.standard_t(5, size=(3, T))
+    X = X - X.mean(axis=1, keepdims=True)
+    return np.linalg.solve(np.linalg.cholesky(np.cov(X)), X)
+
+
+def _stationarity_gap(W, X):
+    """The FastICA solution makes E[g(Wx)(Wx)'] - diag(E[g'(Wx)]) symmetric."""
+    U = W @ X
+    M = np.tanh(U) @ X.T @ W.T / X.shape[1] - np.diag((1.0 - np.tanh(U) ** 2).mean(axis=1))
+    return np.max(np.abs(M - M.T))
+
+
+@pytest.mark.parametrize("seed", [57, 60, 77])
+def test_fastica_stops_at_a_solution_and_not_in_a_cycle(seed):
+    """In these samples the undamped map jumps between two matrices for ever."""
+    from puremacro.var.svar import _fastica_orthogonal
+
+    X = _white_noise_mixture(seed)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        W = ng._fast_ica(X, rng=np.random.default_rng(0))
+    np.testing.assert_allclose(W @ W.T, np.eye(3), atol=1e-12)
+    assert _stationarity_gap(W, X) < 1e-3
+    Q = _fastica_orthogonal(X.T, np.random.default_rng(0))
+    assert _stationarity_gap(Q.T, X) < 1e-3
+
+
+def test_fastica_says_when_it_did_not_converge(monkeypatch):
+    monkeypatch.setattr(ng, "_DAMPED_SWEEPS", 0)
+    with pytest.warns(RuntimeWarning, match="FastICA did not converge"):
+        ng._fast_ica(_white_noise_mixture(57), rng=np.random.default_rng(0))

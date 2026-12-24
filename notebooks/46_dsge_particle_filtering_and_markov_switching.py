@@ -482,7 +482,6 @@ res_sv = particle_filter(
     resampling_method="systematic",
     stochastic_volatility=sv_spec,
     measurement_error=measurement_sd,
-    ridge=1e-12,  # variance added for numerical stability; the default, 1e-6, exceeds the measurement variance here
     seed=42,
 )
 
@@ -534,7 +533,7 @@ print(res_sv.to_markdown())
 # 2. **Two-Asset HANK Sequence-Space Bridge**: Incorporating household portfolio allocation between liquid cash deposits ($b$) and illiquid capital equity ($a$) with quadratic adjustment costs, the general equilibrium transition under a $-25$ bps monetary policy shock converges rapidly. Aggregate consumption jumps expansionary ($C_0 > 0$), reflecting the high marginal propensity to consume among liquid-constrained households.
 # 3. **Markov-Switching Global Mean-Square Stability**: Although the Dovish monetary regime fails the standard Taylor principle ($\phi_\pi = 0.80 < 1.0$, rendering it locally indeterminate in isolation), the coupled rational expectations system achieves global Mean-Square Stability ($\rho(M_2) = 0.3643 < 1.0$, $\rho(M_1) = 0.5985 < 1.0$), and the summary reports that this is its only mean-square-stable solution. Because the ergodic probability of the Hawkish regime is $2/3$, the public's rational anticipation of eventual monetary tightening anchors expectations and stabilizes the aggregate economy.
 # 4. **Closed-Form Generalized Impulse Responses (GIRF)**: Following an unanticipated monetary tightening shock in the Hawkish regime, the nominal policy rate hikes on impact, inducing an immediate contraction in the output gap and decelerating inflation. The analytical GIRF computes exact intertemporal expectations across all future regime paths in closed form, eliminating Monte Carlo simulation noise.
-# 5. **Sequential Monte Carlo Particle Filter with Stochastic Volatility**: With $N = 2,000$ particles on a nonlinear RBC model with an autoregressive log-volatility process, the Bootstrap Particle Filter estimates a log-likelihood of $\ln \hat{L} = 334.76$. The average Effective Sample Size is $287.9 / 2,000$ and resampling is triggered in every period, because the measurement error is small. The weakest point is the first quarter: the particles start from the wide stationary distribution of capital, and only about 2 of them carry the weight. The value is an estimate with simulation error, which other seeds reveal and more particles reduce.
+# 5. **Sequential Monte Carlo Particle Filter with Stochastic Volatility**: With $N = 2,000$ particles on a nonlinear RBC model with an autoregressive log-volatility process, the Bootstrap Particle Filter estimates a log-likelihood of $\ln \hat{L} = 335.22$. The average Effective Sample Size is $290.1 / 2,000$ and resampling is triggered in every period, because the measurement error is small. The weakest point is the first quarter: the particles start from the wide stationary distribution of capital, and only about 2 of them carry the weight. The value is an estimate with simulation error, which other seeds reveal and more particles reduce.
 
 # %% [markdown]
 # ## Your turn

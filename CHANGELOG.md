@@ -65,6 +65,28 @@ which a result was wrong and the condition under which it stands.
 - **Optimal policy** when a second equation contains the policy rate, and every
   nonlinear `ramsey_model` problem: run again, with `policy_eq=` if an error
   asks for it.
+- **`solve_aiyagari_endogenous`**: every result. Hours did not satisfy the labor
+  condition, so labor was 4 to 7% too low and the interest rate up to 0.4
+  points too low. Solve again.
+- **Particle filters with small measurement errors** (standard deviations below
+  about 0.01, or 0.1 in `bootstrap_particle_filter`): a fixed amount was added
+  to the error variances, which moved the log-likelihood. Run again.
+- **`SMCSampler` on data in decimals**, such as growth rates near 0.01: a
+  measurement error with a standard deviation of 0.01 was added to every
+  series, which flattened the likelihood. With series in thousandths the
+  posterior was close to the prior. Estimate again.
+- **`SMCSampler` on a model with a unit root**, such as a random-walk
+  technology, **or with `measurement_error` given as an array**: no draw had a
+  likelihood, so the posterior returned was the prior, with a log marginal
+  likelihood of -700 per tempering stage. Estimate again.
+- **`synthetic_control` on outcomes of about 1 or smaller, or above about
+  200**: the donor weights were not the best fit, and above 200 they were far
+  from it. Run again.
+- **Panel local projections with entity and period effects on panels where
+  each entity is seen in only a few of many periods**, such as a rotating
+  survey (`panel_lp`, `panel_lp_dk`, `panel_lp_iv`), and `panel_lp_sigma_iv`,
+  `panel_lp_two_shocks` and `panel_lp_level_vs_sigma` with `fe="two-way"` on
+  any unbalanced panel: the effects were not fully removed. Estimate again.
 - **`dp` models in currency units** solved by VFI or policy iteration with
   `crra` and gamma of about 3 or more: saving choices were arbitrary. Solve
   again.
@@ -459,6 +481,46 @@ which a result was wrong and the condition under which it stands.
   report the observations that no particle comes near. They no longer modify the
   matrix passed as `measurement_error`, and `bootstrap_particle_filter` raises
   on an unknown observed variable.
+- `particle_filter`, `tempered_particle_filter` and `bootstrap_particle_filter`
+  use the measurement error you declare. `ridge` was added to its variances in
+  the units of the data: 1e-6, or 1e-4 in `bootstrap_particle_filter`, more
+  than the errors themselves in series measured in logs with little noise. It
+  is now a share and is used only when the filter cannot run without it: a
+  series declared with zero error gets that share of its sample variance and
+  errors that are exactly related get that share of their own variances, each
+  with a warning. The first states and the shocks are drawn from their exact
+  covariance, which also had a fixed amount added. With the same `seed` a
+  likelihood that was right now differs from the earlier one within its
+  simulation error.
+- `SMCSampler` uses the model and the measurement error you declare. It added a
+  measurement error with a variance of 1e-4 (a standard deviation of 0.01, in
+  the units of the data) to every observable, and at least 1e-5 whatever
+  `ridge` was. With two series in thousandths the log-likelihood was 530 points
+  too low and almost flat: the posterior mean of an autoregressive coefficient
+  was 0.68, near its prior mean of 0.70, where the exact value is 0.75. With
+  series of order one the posterior did not move and the marginal likelihood
+  was up to 0.6 points too low. `ridge` is now used only for a model that has
+  no likelihood without it, with a warning: fewer shocks and measurement errors
+  than observables, or observables that are exactly related, such as the terms
+  of an identity. Those results do not change.
+- `SMCSampler` estimates models with a unit root. Every draw of such a model
+  counted as a draw without a likelihood, so the posterior returned was the
+  prior: in a test the posterior standard deviation of a coefficient was 0.16,
+  as in its prior, instead of 0.06. The first state of those draws is now
+  diffuse, as in `model.estimate`, and a warning says that the marginal
+  likelihood then depends on that choice.
+- `SMCSampler` reads `measurement_error` given as a vector of standard
+  deviations in the order of `varobs`, as its docstring said. With an array no
+  draw had a likelihood and the posterior returned was the prior. An array of
+  another shape raises.
+- `identification()` no longer counts rounding error as an explanation. In models
+  that are not identified, `collinearity_r2` was too high and `strength` too low
+  for the identified parameters, and both changed with the version of the
+  numerical libraries. They no longer depend on the size of the shocks either:
+  with shock standard deviations near 1e-6 every R² was reported as 0.
+  One case is still not reliable and the docstring says so: a parameter of the
+  unidentified combination that moves the moments less than about a millionth
+  as much as the others. Leave it out of `params`.
 - Particle filters and `method="particle_smc"` read logs for a log-linear
   `build()` model. The level of the steady state was used as the constant, which
   made the likelihood of log data meaningless.
@@ -576,6 +638,18 @@ which a result was wrong and the condition under which it stands.
   discrete-choice EGM, collocation, splines, finite elements, Epstein-Zin
   problems and the continuous-time solver, which used to cap consumption at
   large incomes.
+- `solve_aiyagari_endogenous` solves the labor condition exactly, together with
+  the budget, for every state and choice. It took four rounds between the two
+  as the solution, so at the defaults hours were up to a third too low and
+  labor was 0.865 instead of 0.934. With `frisch=0.8` and a long asset grid the
+  interest rate was 2.4% instead of 2.7%. Log utility (`gamma=1`) works, and a
+  warning says when the value function does not converge.
+- `value()` of a `FEMProblem` solved with `method="euler"` is the value of its
+  policy. It was iterated 100 times at most: with a quarterly discount factor
+  of 0.99 it was off by up to 4% of its range.
+- `dmp_irf` warns when the wage and unemployment paths have not converged, which
+  happens with very rigid wages (`psi` above about 0.8). The last round was
+  returned as the response without a word.
 - EGM treats the top of the asset grid as an upper bound, so households near a
   binding cap no longer save too much.
 - `dp.AR1`, `ar1(...)` in model files and `vfi.tauchen` warn when a chain with
@@ -656,9 +730,25 @@ which a result was wrong and the condition under which it stands.
   error-correction term of the previous period, as documented; it used the one
   before. Its regime covariances count the lagged differences among the
   coefficients; with `p` of 2 or more they were slightly too small.
+- `non_gaussian_svar` and `svar_non_gaussian(method="fastica")` no longer end in a
+  cycle between two matrices, which happened in 5% of samples of 200
+  observations and more often with shorter samples or shocks close to normal.
+  A warning says when the search does not converge.
 
 **Local projections, tests and forecast evaluation**
 
+- `synthetic_control`, in `puremacro.synthetic_control` and `puremacro.causal`,
+  finds the best donor weights in any unit. The search stopped early with
+  outcomes of about 1 or smaller, and failed with outcomes above about 200:
+  an effect of 1 was then off by up to 7.
+- `panel_lp`, `panel_lp_dk`, `panel_lp_iv`, `estimate_distributional_lp`,
+  `spatial_lp` and `spatial_did` remove entity and period effects exactly in
+  panels where each entity is seen in only a few of many periods; the means
+  were removed 200 or 500 times at most, not enough there. `panel_lp_sigma_iv`,
+  `panel_lp_two_shocks` and `panel_lp_level_vs_sigma` with `fe="two-way"`
+  removed them once, which is right only in a balanced panel; they are now
+  exact in every panel. The example `narrative_panel_lp` did the same and is
+  corrected too.
 - `pp_test` returns the Phillips-Perron statistic of the textbook formula and no
   longer changes with the units of the series. An unknown `regression` raises.
 - ADF, Phillips-Perron, DF-GLS, Ng-Perron and Engle-Granger tests report
@@ -838,6 +928,17 @@ which a result was wrong and the condition under which it stands.
   the step of his price grid. The earlier text said the grid explained less than a third of the
   difference, because EGM saved too much at the top of a short grid. Notebook 23 uses an asset grid
   that its households do not fill; the earlier one had 0.8% of them at the top.
+- Notebook 23 shows the corrected equilibrium of `solve_aiyagari_endogenous`: an interest rate of
+  3.38% instead of 3.18% and labor of 0.908 instead of 0.861. The two closing prompts of notebook 06
+  run to the end; they stopped with an `AssertionError`. Notebook 15 says that the LP-DiD band misses
+  the planted effect at the lead h = -3 as well as at h = 5, and the Spanish notebook 00 points to
+  the cell that its first question changes. The warnings stored in the notebooks no longer show the
+  folder of the computer that ran them.
+- Notebook 07 shows the state-dependent responses that `lp_state_dep` returns: a trough of -0.875
+  in recessions against -0.402 in expansions, with separate bands at 3 horizons. Its stored output
+  and text (-0.832 against -0.398, 2 horizons) dated from before each regime had its own intercept
+  and lag coefficients by default. Notebook 72 declares the size of the shocks of its first model
+  and no longer stores the warning about them; its numbers do not change.
 
 ### Changed defaults
 
@@ -915,6 +1016,12 @@ appear only under Fixed have no such switch.
   that `delay=d` used.
 - **`ridge` in `nowcast.bates_granger`** is a fraction of the mean squared error
   of the forecasts. For the old meaning divide your value by that mean.
+- **`ridge` in the particle filters** is a share of the variances and is used
+  only for a series with zero measurement error or for errors that are exactly
+  related. To add a fixed variance, include it in `measurement_error`.
+- **`ridge` in `SMCSampler`** is added to the measurement variances only when
+  the model has no likelihood without it. To add a fixed variance, include it
+  in `measurement_error`.
 - **Forecast comparisons with labels**: inputs whose dates differ raise. Pass
   arrays to pair them by position.
 - **Portfolio units and cash**: `periods_per_year` is read from the dates, with

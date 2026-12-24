@@ -187,7 +187,10 @@ assert np.allclose(lin["hi"] - lin["lo"], 2 * z95 * lin["se"], atol=1e-6)
 # ## 3. Funciones de impulso-respuesta dependientes del estado: recesión vs. expansión
 # `lp_state_dep` con `transition="threshold"` descompone el choque en una
 # interacción con el estado alto (recesión) y el estado bajo (expansión), y
-# devuelve coeficientes y bandas HAC separadas para cada régimen.
+# devuelve coeficientes y bandas HAC separadas para cada régimen. Por defecto,
+# cada régimen tiene además su propio intercepto y sus propios coeficientes de
+# los rezagos, de modo que las estimaciones puntuales coinciden con las de una
+# regresión por régimen.
 
 # %%
 sd = lp_state_dep(df, y="y", x="shock", state="recession",
@@ -214,9 +217,9 @@ assert gap.any(), "expected at least one horizon where the regimes separate"
 # **Lectura de los resultados.** Ahora hay *dos* funciones de impulso-respuesta a partir de una sola
 # regresión. `beta_H` es la respuesta en recesión (estado alto, $I_t=1$) y `beta_L` la
 # respuesta en expansión. Ambas son negativas, pero el mínimo en recesión es mucho más
-# profundo: −0.832 frente a −0.398, una razón de 2.1, cuando el proceso generador plantó
+# profundo: −0.875 frente a −0.402, una razón de 2.2, cuando el proceso generador plantó
 # coeficientes de impacto $\beta^{R}=-0.90$ y $\beta^{E}=-0.25$. El objeto
-# económicamente interesante es la *brecha*: en los 2 horizontes contados arriba, la banda al
+# económicamente interesante es la *brecha*: en los 3 horizontes contados arriba, la banda al
 # 90% de recesión queda *enteramente por debajo* de la banda de expansión (`hi_H < lo_L`), de
 # modo que la diferencia no es solo una estimación puntual —sobrevive a la inferencia HAC.
 # Este es el rédito de las proyecciones locales: una FIR dependiente del estado, con bandas de

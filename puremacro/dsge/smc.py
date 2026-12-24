@@ -47,7 +47,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -938,6 +938,45 @@ def smc_estimate(
 # SMCSampler Class Interface
 # ---------------------------------------------------------------------------
 
+def _singular_as_declared(
+    m: Any, varobs: Sequence[str], measurement_error: Any, estimated: Collection[str],
+    y: np.ndarray,
+) -> bool:
+    """Whether the Kalman filter refuses the calibrated model on ``y``.
+
+    It does when the innovations have a singular covariance through the sample, as with an
+    observed identity. An observable in ``estimated`` has a measurement error that is
+    estimated; it gets the spread of its series here. Anything else that fails is left to
+    the likelihood of each draw.
+    """
+    from puremacro.dsge.estimate import _filter_or_refuse, _stationary_init
+    from puremacro.dsge.observation import declared_measurement_error, make_state_space_from_varobs
+
+    try:
+        noise = dict(
+            declared_measurement_error(m, varobs) if measurement_error is None
+            else measurement_error)
+        spread = np.nanstd(y, axis=0) if len(y) > 1 else np.ones(len(varobs))
+        for i, v in enumerate(varobs):
+            if v in estimated and not float(noise.get(v, 0.0)) > 0.0:
+                noise[v] = float(spread[i]) if spread[i] > 0.0 else 1.0
+        ssm = make_state_space_from_varobs(m, varobs, measurement_error=noise)
+        a0, P0 = _stationary_init(ssm)
+        if P0 is None:
+            P0 = 1e6 * np.eye(ssm.T.shape[0])
+    except Exception:
+        return False
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _filter_or_refuse(y, ssm, a0, P0, "SMCSampler")
+    except np.linalg.LinAlgError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 class SMCSampler:
     """Sequential Monte Carlo Sampler for DSGE models and likelihood targets.
 
@@ -964,13 +1003,17 @@ class SMCSampler:
     log_lik : callable, optional
         Direct likelihood callable if bypassing model Kalman recursion.
     ridge : float, default 1e-4
-        Variance added to the measurement-error covariance of every observable. It is part
-        of the likelihood: the default is a measurement error with a standard deviation of
-        0.01 in the units of the data. At least 1e-5 is used, and 1e-3 with fewer shocks
-        than observables. A warning is issued in the second case, and when the ridge exceeds
-        1% of the sample variance of an observable.
+        Used only when the model has no likelihood as declared: fewer shocks and measurement
+        errors than observables, or observables that are exactly related, as the terms of
+        an identity are. Then this variance, in the units of the data, is added to the
+        measurement error of every observable, with a warning; it is part of the likelihood.
+        At least 1e-3 is used with fewer shocks than observables and 1e-5 otherwise. When
+        the model has a likelihood nothing is added: to add measurement error, declare it
+        in ``measurement_error``. It is also the ridge of the particle covariance behind the
+        proposals, which does not change the posterior.
     measurement_error : Mapping[str, float] or ndarray, optional
-        Measurement error standard deviations.
+        Measurement error standard deviations, by name or as a vector in the order of
+        ``varobs``.
     """
 
     def __init__(
@@ -1078,24 +1121,47 @@ class SMCSampler:
         base_params = dict(getattr(m, "_params", {}) or {})
         param_names = list(self._priors.keys())
 
-        # Ridge for measurement covariance if shocks < varobs
+        # The likelihood is the one of the model as declared. A ridge is added only to a
+        # model that has none: fewer shocks and measurement errors than observables, or
+        # observables that are exactly related.
+        from puremacro.dsge.observation import declared_measurement_error
+
+        me = self.measurement_error
+        if me is not None and not isinstance(me, Mapping):
+            sd = np.asarray(me, dtype=float)
+            if sd.shape != (len(varobs),):
+                raise ValueError(
+                    "SMCSampler: measurement_error must give one standard deviation for each "
+                    f"of the {len(varobs)} observables, by name in a mapping or as a vector "
+                    f"in the order of varobs; got an array of shape {sd.shape}."
+                )
+            me = dict(zip(varobs, sd.tolist()))
+        noise = declared_measurement_error(m, varobs) if me is None else me
+        noisy = {v for v in varobs if float(noise.get(v, 0.0)) > 0.0}
+        est = getattr(m, "_estimated_params", None)
+        if est is not None:
+            noisy |= {
+                sp.target[0] for sp in est.specs
+                if sp.kind == "stderr_obs" and sp.name in self._priors and sp.target[0] in varobs
+            }
         n_shocks = len(getattr(m, "shocks", ()))
         n_obs = len(varobs)
-        eff_ridge = max(self.ridge, 1e-3 if n_shocks < n_obs else 1e-5)
-        smallest = float(np.min(np.nanvar(y_arr, axis=0))) if len(y_arr) > 1 else np.inf
-        raised = n_shocks < n_obs and eff_ridge > self.ridge
-        if raised or eff_ridge > 0.01 * smallest:
+        too_few = n_shocks + len(noisy) < n_obs
+        eff_ridge = 0.0
+        if too_few or _singular_as_declared(m, varobs, me, noisy, y_arr):
+            eff_ridge = max(self.ridge, 1e-3 if n_shocks < n_obs else 1e-5)
             reason = (
-                f"the model has {n_shocks} shocks for {n_obs} observables, so it has no "
-                "likelihood without measurement error" if raised else
-                f"the sample variance of an observable is only {smallest:.3g}"
+                f"the model has {n_shocks} shocks and {len(noisy)} measurement errors for "
+                f"{n_obs} observables" if too_few else
+                "in the calibrated model some observables are exactly related, as the terms "
+                "of an identity are"
             )
             warnings.warn(
-                f"SMCSampler: {reason}, and the ridge adds a measurement-error variance of "
-                f"{eff_ridge:g} (standard deviation {math.sqrt(eff_ridge):.3g}, in the units "
-                "of the data) to every observable, on top of measurement_error. It is part "
-                "of the likelihood. Rescale the data, set ridge= and measurement_error=, or "
-                "drop observables.",
+                f"SMCSampler: {reason}, so it has no likelihood as declared, and the ridge "
+                f"adds a measurement-error variance of {eff_ridge:g} (standard deviation "
+                f"{math.sqrt(eff_ridge):.3g}, in the units of the data) to every observable, "
+                "on top of measurement_error. It is part of the likelihood. Declare the "
+                "measurement errors in measurement_error=, or drop observables.",
                 UserWarning,
                 stacklevel=3,
             )
@@ -1108,14 +1174,10 @@ class SMCSampler:
         # the solver reads, so their likelihood was flat and their posterior
         # was the prior. Names that are neither are ignored, as before.
         obs_eq = None
-        me = self.measurement_error
-        if getattr(m, "_dynare_equations", None) is not None and (
-            me is None or isinstance(me, Mapping)
-        ):
+        if getattr(m, "_dynare_equations", None) is not None:
             from puremacro.dsge.build import _make_observation_eq
             from puremacro.dsge._estimated_params import EstimatedParamSpec
 
-            est = getattr(m, "_estimated_params", None)
             declared = {sp.name: sp for sp in est.specs} if est is not None else {}
             specs = []
             for n in param_names:
@@ -1129,6 +1191,8 @@ class SMCSampler:
             obs_eq = _make_observation_eq(
                 m, tuple(specs), varobs, measurement_error=me, ridge=eff_ridge,
             )
+
+        unit_root_warned = [False]
 
         def dsge_log_lik(par_dict_or_vec: dict[str, float] | np.ndarray) -> float:
             if isinstance(par_dict_or_vec, dict):
@@ -1165,7 +1229,18 @@ class SMCSampler:
                     )
                 a0, P0 = _stationary_init(ssm)
                 if P0 is None:
-                    P0 = 1e6 * np.eye(ssm.m)
+                    P0 = 1e6 * np.eye(ssm.T.shape[0])
+                    if not unit_root_warned[0]:
+                        unit_root_warned[0] = True
+                        warnings.warn(
+                            "SMCSampler: the model has a (near-)unit root at some draws, so "
+                            "the state has no unconditional covariance and the first state "
+                            "gets the covariance 1e6 * I, as in model.estimate. The level of "
+                            "the log-likelihood of those draws depends on that constant: do "
+                            "not compare the marginal likelihood with that of another model.",
+                            UserWarning,
+                            stacklevel=2,
+                        )
                 kf = _filter_or_refuse(y_arr, ssm, a0, P0, "SMCSampler")
                 ll = float(kf["loglik"])
                 return ll if np.isfinite(ll) else -np.inf
@@ -1231,7 +1306,9 @@ def bootstrap_particle_filter(
     observation_fn : callable, optional
         Custom observation function y_t = h(x_t). If None, linear selection.
     ridge : float, default 1e-4
-        Small ridge on measurement covariance to prevent singularity.
+        Used only if the measurement-error covariance is singular, as in
+        :func:`puremacro.dsge.particle_filter.particle_filter`: a share of the sample
+        variance of a series without error, or of the variances of exactly related errors.
 
     Returns
     -------
@@ -1336,20 +1413,18 @@ def bootstrap_particle_filter(
         Q = np.asarray(shock_cov, dtype=float)
     else:
         Q = np.eye(n_e)
-    try:
-        L_Q = scipy.linalg.cholesky(Q + 1e-10 * np.eye(n_e), lower=True)
-    except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
-        L_Q = np.eye(n_e)
-
-    # 3. Measurement error covariance R
     from puremacro.dsge.particle_filter import (
+        _covariance_factor,
         _measurement_error_covariance,
         _warn_capped_periods,
+        _with_density,
     )
 
-    R = _measurement_error_covariance(
-        "bootstrap_particle_filter", measurement_error, obs_names, y_mat)
-    R = R + ridge * np.eye(k)
+    L_Q = _covariance_factor(Q)
+
+    # 3. Measurement error covariance R
+    R = _with_density("bootstrap_particle_filter", _measurement_error_covariance(
+        "bootstrap_particle_filter", measurement_error, obs_names, y_mat), ridge, obs_names, y_mat)
     log_det_R = float(np.linalg.slogdet(R)[1])
     inv_R = np.linalg.inv(R)
 

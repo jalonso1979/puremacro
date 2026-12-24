@@ -112,7 +112,7 @@ ax2.set_title("Asset Accumulation Policy a'(a, e)")
 ax2.legend(loc="upper left", frameon=True, facecolor=_nbstyle.FONDO, edgecolor=_nbstyle.SPINE)
 
 # %% [markdown]
-# **Reading the output.** Work hours $n(a, e)$ decline with wealth $a$ due to the negative wealth effect: poorer households work longer hours to buffer against income risk, whereas wealthier households choose leisure. Higher productivity raises hours on average, through the substitution effect of a higher wage — though not at every point: at the bottom of the wealth grid the least productive households are pinned against the $n \le 1$ time endowment. The jumps in the two panels come from the numerical solution, not from the economics: in the model itself both policies are continuous in wealth.
+# **Reading the output.** Work hours $n(a, e)$ decline with wealth $a$ due to the negative wealth effect: poorer households work longer hours to buffer against income risk, whereas wealthier households choose leisure. Among households with some wealth, the more productive work longer hours, through the substitution effect of a higher wage. Households with almost no wealth work nearly all their time whatever their productivity, and the most productive stay at the time endowment, $n = 1$, up to assets of about 5. The jumps in the two panels come from the numerical solution, not from the economics: next period's assets must be a node of the grid, and the nodes are 0.2 apart, a large step next to what the least productive consume. In the model itself both policies are continuous in wealth.
 
 # %% [markdown]
 # ## Your turn — Frisch elasticity and labor market responsiveness
