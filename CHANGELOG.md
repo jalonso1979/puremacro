@@ -216,8 +216,8 @@ which a result was wrong and the condition under which it stands.
   model its `end;` or the `;` after its `end`, stops with an error that says
   what is missing and where. The messages spoke of a standard error for an
   endogenous variable, or of nine equations for four variables. Without the `;`
-  after `varexo e`, the parameters declared on the next line were read as
-  shocks, and the model was solved with wrong responses.
+  after `varexo e`, the parameters declared after it, on that line or on the
+  next, were read as shocks, and the model was solved with wrong responses.
 - `load_mod` asks for starting values, in an `initval` or `steady_state_model`
   block or in `guess=`, when the file has none and the search from zero fails. A
   model with `n = n(-1)^h*exp(e)` stopped with "array must not contain infs or

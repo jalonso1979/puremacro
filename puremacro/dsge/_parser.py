@@ -253,6 +253,8 @@ KEYWORDS = {
 # The keywords that begin a statement, not one of its options or rows.
 _STATEMENT_HEADS = frozenset(KEYWORDS) - {
     "end", "linear", "stderr", "corr", "deflator", "log_deflator", "periods", "values"}
+# Those of them that only list names.
+_NAME_LISTS = frozenset({"var", "varexo", "varexo_det", "parameters", "predetermined_variables", "varobs"})
 
 
 
@@ -2536,9 +2538,8 @@ class Parser:
                     raise error(model, "'end;' after the model", token)
             elif token.type == "KEYWORD" and token.value == "model" and following in {"SEMI", "LPAREN"}:
                 model = token
-            elif token.type == "KEYWORD" and token.value in {
-                    "var", "varexo", "varexo_det", "parameters", "predetermined_variables"}:
-                # The statement that was taken in begins a line of its own.
+            elif token.type == "KEYWORD" and token.value in _NAME_LISTS - {"varobs"}:
+                # The statement that was taken in begins a line of its own, or lists names on this one.
                 depth = 0
                 for j in range(i + 1, len(tokens)):
                     inside = tokens[j]
@@ -2546,7 +2547,9 @@ class Parser:
                         break
                     depth += (inside.type == "LPAREN") - (inside.type == "RPAREN")
                     if (depth == 0 and inside.type == "KEYWORD" and inside.value in _STATEMENT_HEADS
-                            and inside.value not in names and inside.line > tokens[j - 1].line):
+                            and inside.value not in names
+                            and (inside.line > tokens[j - 1].line
+                                 or inside.value in _NAME_LISTS and after(j + 1).type in {"IDENT", "KEYWORD"})):
                         raise error(token, f"';' at the end of the {token.value} statement", inside)
 
     def _record_statement(self, start: int, category: str, **metadata: Any) -> None:

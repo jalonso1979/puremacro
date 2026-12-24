@@ -109,3 +109,52 @@ def test_the_end_of_the_model_without_semicolon(reader, after):
 def test_the_end_and_the_last_equation_without_semicolon():
     text = TEXT.replace("a = rho*a(-1) + e;\nend;\n", "a = rho*a(-1) + e\nend\n")
     assert _fails(text).startswith("Line 10, Col 1: missing ';' after the 'end' of the model.")
+
+
+@pytest.mark.parametrize("reader", [load_mod, read_mod])
+@pytest.mark.parametrize("line, statement, word", [(1, "var", "varexo"), (2, "varexo", "parameters")])
+def test_a_declaration_without_semicolon_on_the_line_of_the_next(reader, line, statement, word):
+    rows = TEXT.splitlines()
+    rows[line - 1:line + 1] = [rows[line - 1].rstrip(";") + " " + rows[line]]
+    said = _fails("\n".join(rows), reader)
+    assert (f"Line {line}, Col 1: missing ';' at the end of the {statement} statement. "
+            f"It goes before {word!r} on line {line}.") in said
+    assert "standard error" not in said
+
+
+@pytest.mark.parametrize("first, second", [
+    ("parameters r", "var x z;"), ("var x z", "varobs x;"), ("var x z", "parameters r;"),
+    ("var x", "var z;"), ("var x z", "predetermined_variables z;")])
+def test_the_next_declaration_can_be_any_of_them(first, second):
+    rest = [s for s in ("var x z;", "varexo e;", "parameters r;") if s.split()[0] != first.split()[0]]
+    said = _fails(f"{' '.join(rest)}\n{first} {second}\nr = 0.5;\n"
+                  "model(linear); x = r*x(-1) + e; z = x(-1); end;\nshocks; var e; stderr 1; end;")
+    assert said.startswith(f"Line 2, Col 1: missing ';' at the end of the {first.split()[0]} statement. "
+                           f"It goes before {second.split()[0]!r} on line 2.")
+
+
+SHORT = ("var x z; varexo e; parameters r;\nr = 0.5;\n"
+         "model(linear); x = r*x(-1) + e; z = x(-1); end;\nshocks; var e; stderr 1; end;")
+
+
+def test_parameters_on_the_line_of_varexo_are_not_read_as_shocks():
+    """They were, and the response of x to e was 1, 0, 0. It is 1, r, r^2."""
+    assert load_mod(SHORT).irf("e", 2)["x"].tolist() == pytest.approx([1.0, 0.5, 0.25])
+    said = _fails(SHORT.replace("varexo e; parameters r;", "varexo e parameters r;"))
+    assert said.startswith("Line 1, Col 10: missing ';' at the end of the varexo statement. "
+                           "It goes before 'parameters' on line 1.")
+
+
+@pytest.mark.parametrize("word", ["var", "varexo", "parameters", "varobs", "predetermined_variables"])
+def test_a_declaration_word_on_its_line_is_a_name_when_an_equation_uses_it(word):
+    model = load_mod(f"var x {word} z;\nvarexo e; parameters r; r = 0.5;\n"
+                     f"model(linear); x = r*x(-1) + e; z = x(-1); 2*x = {word}; end;\n"
+                     "shocks; var e; stderr 1; end;")
+    assert model.irf("e", 1).loc[1].to_dict() == pytest.approx({"x": 0.5, word: 1.0, "z": 1.0})
+
+
+def test_a_declaration_word_that_ends_its_line_is_a_name():
+    """A shock that nothing uses: a statement would have names after its first word."""
+    model = load_mod(SHORT.replace("varexo e;", "varexo e parameters;"))
+    assert list(model.shocks) == ["e", "parameters"]
+    assert model.irf("e", 2)["x"].tolist() == pytest.approx([1.0, 0.5, 0.25])
