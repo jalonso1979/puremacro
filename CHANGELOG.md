@@ -227,6 +227,8 @@ which a result was wrong and the condition under which it stands.
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised
   `StructuralSingularityError` unless `allow_singular=True` was passed.
+  With steady inflation other than zero the price level has no steady state, and
+  they still raise the error.
 - The derivatives of a model with `STEADY_STATE()` terms
   (`compute_decision_rule_derivatives`, `kalman_score`, the gradient of NUTS)
   include the steady state inside those terms, which they left out.
