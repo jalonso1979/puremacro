@@ -372,6 +372,69 @@ def test_a_higher_order_solution_is_solved_again_at_every_draw(order, name, entr
     _check(got, exact, 0.8)
 
 
+_GROWTH = """
+var c k a y v; varexo e u; parameters alpha beta delta rho gam se sy sv cc;
+alpha = 0.33; beta = 0.96; delta = 0.1; rho = 0.8; gam = 2; se = {se}; sy = 0.01; sv = {sv}; cc = {cc};
+model;
+  c^(-gam) = beta*c(+1)^(-gam)*(alpha*exp(a(+1))*k^(alpha-1) + 1 - delta);
+  k = exp(a)*k(-1)^alpha + (1-delta)*k(-1) - c + v;
+  a = rho*a(-1) + e;
+  v = 0.5*v(-1) + u;
+  y = exp(a)*k(-1)^alpha;
+end;
+steady_state_model;
+  a = 0; v = 0; k = ((1/beta - 1 + delta)/alpha)^(1/(alpha-1)); y = k^alpha; c = y - delta*k;
+end;
+shocks; var e; stderr se; var u = sv^2; corr e, u = cc; var y; stderr sy; end;
+varobs y c;
+"""
+
+
+@pytest.mark.parametrize("order", [2, 3])
+@pytest.mark.parametrize("name, entry, value", [
+    ("SE_e", "se", 0.05), ("SE_u", "sv", 0.03), ("CORR_e_u", "cc", -0.4), ("sv", "sv", 0.03), ("cc", "cc", -0.5)])
+def test_a_higher_order_solution_with_correlated_shocks_is_that_of_the_file_at_the_draw(
+        order, name, entry, value, monkeypatch):
+    """Two states leave no grid to filter on: the particles must get the solution of the file written at the draw."""
+    import dataclasses
+    import importlib
+    from types import SimpleNamespace
+
+    from puremacro.dsge.estimate import estimate
+
+    calibration = dict(se=0.02, sv=0.01, cc=0.3)
+    solution = _load(_GROWTH.format(**calibration), order=order)
+    want = _load(_GROWTH.format(**{**calibration, entry: value}), order=order)
+    level = solution.first_order.steady_state
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame({v: level[v] * (1.0 + 0.01 * rng.standard_normal(12)) for v in ("y", "c")})
+    seen = []
+
+    def capture(solved, *args, **kwargs):
+        seen.append(solved)
+        return SimpleNamespace(log_likelihood=0.0)
+
+    # The package gives that name to the function, so the module is taken by its full name.
+    monkeypatch.setattr(importlib.import_module("puremacro.dsge.particle_filter"), "particle_filter", capture)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        target = _target(monkeypatch, "particle_smc", lambda: estimate(
+            solution, data, ["y", "c"], {name: UniformPrior(-0.95, 3.0)}, method="particle_smc",
+            initial_params={name: calibration[entry]}))
+        target(np.array([value]))
+    got, compared = seen[-1], 0
+    assert type(got) is type(want)
+    for field in dataclasses.fields(want):
+        expected = getattr(want, field.name)
+        if isinstance(expected, (np.ndarray, pd.Series, pd.DataFrame)):
+            np.testing.assert_allclose(np.asarray(getattr(got, field.name), dtype=float),
+                                       np.asarray(expected, dtype=float), rtol=1e-9, atol=1e-12, err_msg=field.name)
+            compared += 1
+    assert compared > 5
+    # The draw is not the calibration: the covariance of the shocks moved.
+    assert not np.allclose(want.shock_cov, solution.shock_cov, rtol=1e-3, atol=0.0)
+
+
 def test_the_solution_keeps_the_covariance_it_was_given(monkeypatch):
     """A covariance given in Python stays, whatever parameter of the equations is estimated."""
     from puremacro.dsge.estimate import estimate
