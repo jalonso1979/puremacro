@@ -386,15 +386,18 @@ which a result was wrong and the condition under which it stands.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
 - The default mode search of `model.estimate` and `estimate_dsge` goes on when it
-  runs out of iterations, when a step along one parameter would still gain more
-  than 0.01 log points, and when the log posterior is not concave along one. It
-  goes on in units of the standard deviation each parameter has at the point
-  reached, until a round gains less than 0.001 log points. One run of 100
-  iterations was all, and it could report the starting values as the mode: its
-  first step has length one in the units of the parameters, which can lead to
-  where the model has no solution. With 100 times log GDP and inflation in a
-  trend-cycle model that happened at 8 of 13 levels of the data between 0 and
-  1200, 14 log points below the mode. `estimate_sw07()` now reaches the
+  runs out of iterations, when a Newton step, along one parameter or in all of
+  them together, would still gain more than 0.01 log points, and when the log
+  posterior is not concave along one. It goes on in units of the standard
+  deviation each parameter has at the point reached, until a round gains less
+  than 0.001 log points. One run of 100 iterations was all, and it could report
+  the starting values as the mode: its first step has length one in the units
+  of the parameters, which can lead to where the model has no solution. With
+  100 times log GDP and inflation in a trend-cycle model that happened at 8 of
+  13 levels of the data between 0 and 1200, 14 log points below the mode. It
+  could also stop on a ridge between two strongly correlated parameters: in the
+  same model on 1966 to 2004 it stopped 0.39 log points below the mode, without
+  a warning. `estimate_sw07()` now reaches the
   documented mode, 0.4 log points higher, with about one and a half times the
   likelihood evaluations. Warnings about ill-conditioned matrices at the trial
   points of the search are no longer shown; those at the reported mode are.
@@ -409,7 +412,8 @@ which a result was wrong and the condition under which it stands.
 - When the reported mode is not a maximum, one warning says why: the search
   stopped early, the Hessian there is not positive definite, or one Newton step
   would gain more than 0.01 log points. It names `mode_compute="csminwel"` as
-  the next thing to try. A search that stopped early at a maximum does not warn.
+  the next thing to try, and a new start from the result only when the search
+  used all its rounds. A search that stopped early at a maximum does not warn.
 - Particle filters warn when they add measurement error you did not specify and
   report the observations that no particle comes near. They no longer modify the
   matrix passed as `measurement_error`, and `bootstrap_particle_filter` raises

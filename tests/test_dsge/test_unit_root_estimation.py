@@ -13,7 +13,7 @@ import zlib
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.optimize import minimize
+from scipy.optimize import OptimizeResult, minimize
 
 from puremacro.dsge import load_mod
 from puremacro.dsge.priors import log_prior
@@ -54,8 +54,8 @@ def _trend_cycle(units):
     return load_mod(_TREND_CYCLE.format(**{k: repr(v * units) for k, v in sizes.items()}))
 
 
-def _gdp_and_inflation(level, units):
-    us = load_sw07_data(first_obs="1984Q1", last_obs="2004Q4")
+def _gdp_and_inflation(level, units, first="1984Q1"):
+    us = load_sw07_data(first_obs=first, last_obs="2004Q4")
     return pd.DataFrame({"lgdp": units * (us["gdp_growth"].cumsum() + level), "infl": units * us["infl"]})
 
 
@@ -78,6 +78,14 @@ def _fit(model, data, **kwargs):
         return model.estimate(data, **options)
 
 
+def _warnings_of(call):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = call()
+    return result, [str(w.message) for w in caught]
+
+
+_ABOUT_THE_MODE = ("NOT a local maximum", "stopped before", "Newton step", "NOT one", "proposal failed")
 _OTHER_START = {"phi1": 1.1, "phi2": -0.2, "rpi": 0.4, "SE_e_c": 0.8, "SE_e_pi": 0.1}
 
 
@@ -91,7 +99,11 @@ def test_the_default_search_finds_the_mode_at_any_level_of_the_data(level, units
     model, data = _trend_cycle(units), _gdp_and_inflation(level, units)
     if start:
         start = {k: v * (units if k.startswith("SE") else 1.0) for k, v in start.items()}
-    fit = _fit(model, data, observation_trends={"lgdp": 0.5 * units}, initial_params=start)
+    _is_the_mode(_fit(model, data, observation_trends={"lgdp": 0.5 * units}, initial_params=start), data, units)
+
+
+def _is_the_mode(fit, data, units):
+    """The reported mode against the joint density of the data and a search of its own."""
     assert fit.mode_hessian_kind == "hessian"
     names = list(fit.param_names)
     mode, sd = np.array([fit.mode[k] for k in names]), np.sqrt(np.diag(fit.mode_hessian_inv))
@@ -109,6 +121,17 @@ def test_the_default_search_finds_the_mode_at_any_level_of_the_data(level, units
     best = minimize(minus, np.zeros(len(names)), method="BFGS", options=dict(eps=1e-5, maxiter=50))
     assert here - best.fun < 1e-3
     assert np.abs(best.x).max() < 0.05
+
+
+def test_the_default_search_goes_on_along_a_ridge():
+    """The same model on 1966 to 2004. Where the first round ends, ``phi1`` and ``phi2`` have a
+    correlation of -0.999: no step along one of them gains 0.001 log points and the Newton step
+    in all the parameters gains 0.015. The search stopped there, 0.39 below the mode."""
+    model, data = _trend_cycle(1.0), _gdp_and_inflation(900.0, 1.0, first="1966Q1")
+    fit, texts = _warnings_of(lambda: model.estimate(
+        data, observation_trends={"lgdp": 0.5}, n_draws=2, n_chains=1, burn_in=2, seed=1))
+    assert not [t for t in texts if any(phrase in t for phrase in _ABOUT_THE_MODE)]
+    _is_the_mode(fit, data, 1.0)
 
 
 # -- the curvature at the mode ----------------------------------------------------------------
@@ -301,13 +324,6 @@ def test_flat_at_a_bound_and_steep_are_told_apart():
 
 # -- the warnings -----------------------------------------------------------------------------
 
-def _warnings_of(call):
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = call()
-    return result, [str(w.message) for w in caught]
-
-
 def test_the_warning_about_the_unit_root_comes_once_per_estimation():
     """A short run showed hundreds of copies, and the other warnings were lost among them."""
     model = _trend_cycle(1.0)
@@ -332,9 +348,6 @@ def test_the_warning_about_the_unit_root_comes_once_per_estimation():
             run()
 
 
-_ABOUT_THE_MODE = ("NOT a local maximum", "stopped before", "Newton step", "NOT one", "proposal failed")
-
-
 def test_a_mode_that_is_not_one_is_reported_in_one_warning(monkeypatch):
     """With one round the search stays at the starting values, as it did at this level."""
     monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
@@ -345,3 +358,21 @@ def test_a_mode_that_is_not_one_is_reported_in_one_warning(monkeypatch):
     about = [t for t in texts if any(phrase in t for phrase in _ABOUT_THE_MODE)]
     assert len(about) == 1
     assert "NOT a local maximum" in about[0] and "mode_compute='csminwel'" in about[0]
+    # More rounds were to come: starting again from this point is worth it.
+    assert "initial_params=result.mode" in about[0]
+
+
+def test_a_search_that_ended_by_itself_does_not_offer_to_start_again(monkeypatch):
+    """The first round ends on the ridge of 1966 to 2004. With a later round that gains nothing
+    the search is over, and it would end at the same point from there."""
+    def nothing(f, start, *args):
+        return OptimizeResult(x=start, fun=float(f(start)), success=True, message="no gain")
+
+    monkeypatch.setattr("puremacro.dsge.estimate._renew_search", nothing)
+    model, data = _trend_cycle(1.0), _gdp_and_inflation(900.0, 1.0, first="1966Q1")
+    _, texts = _warnings_of(lambda: model.estimate(
+        data, observation_trends={"lgdp": 0.5}, n_draws=2, n_chains=1, burn_in=2, seed=1))
+    about = [t for t in texts if any(phrase in t for phrase in _ABOUT_THE_MODE)]
+    assert len(about) == 1
+    assert "Newton step" in about[0] and "mode_compute='csminwel'" in about[0]
+    assert "initial_params" not in about[0]
