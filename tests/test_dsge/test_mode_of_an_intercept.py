@@ -105,9 +105,10 @@ def test_the_mode_of_a_level_is_the_sample_mean(case):
     assert res.mode["m"] == pytest.approx(_CASES[case][2](data["y"]), rel=1e-6)
 
 
-def test_a_search_that_stops_short_of_the_mode_says_so():
-    """Data in units of a million: a difference over 1e-8 is lost in rounding, and the search
-    reports convergence at the starting values, 26 log points below the mode."""
+def test_the_search_reaches_the_mode_of_data_in_units_of_a_million():
+    """A difference over 1e-8 is lost in rounding there: the search reported convergence at the
+    starting values, 38 log points below the mode, with a warning. Under flat priors the mode
+    is the sample mean and standard deviation, and the curvature has a closed form."""
     model = load_mod("""
     var y z; varexo e; parameters m; m = 1.1e6;
     model(linear); y = m + e; z = 0.3*z(-1) + y; end; steady_state_model; y = m; z = m/0.7; end;
@@ -115,5 +116,12 @@ def test_a_search_that_stops_short_of_the_mode_says_so():
     estimated_params; m, 1.1e6, uniform_pdf, , , 0, 1e8;
     stderr e, 7e5, uniform_pdf, , , 1e3, 1e8; end;""")
     data = pd.DataFrame({"y": 1e6 * (1.7 + np.random.default_rng(4).standard_normal(80))})
-    with pytest.warns(UserWarning, match="mode search.*Newton step.*initial_params"):
-        model.estimate(data, n_draws=5, n_chains=1, burn_in=2, seed=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=".*accept_rate.*")
+        res = model.estimate(data, n_draws=5, n_chains=1, burn_in=2, seed=0)
+    n, mean, sd = len(data), float(data["y"].mean()), float(data["y"].std(ddof=0))
+    assert res.mode["m"] == pytest.approx(mean, rel=1e-6)
+    assert res.mode["SE_e"] == pytest.approx(sd, rel=1e-6)
+    np.testing.assert_allclose(np.sqrt(np.diag(res.mode_hessian_inv)),
+                               [sd / math.sqrt(n), sd / math.sqrt(2 * n)], rtol=1e-4)

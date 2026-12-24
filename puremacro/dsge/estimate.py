@@ -1035,11 +1035,8 @@ _JUMP_GAIN = 0.5
 
 def _search_mode(
     f: Callable[[np.ndarray], float], start: np.ndarray, method: str, priors: dict,
-    steps: np.ndarray | None = None,
 ) -> Any:
     """One search for the minimum of ``f`` from ``start``, with the bounds of the priors.
-
-    ``steps`` are the difference steps of ``lbfgs`` for each parameter, 1e-8 by default.
 
     ``csminwel`` takes a unit matrix for the first curvature, so it searches in prior
     standard deviations from ``start``: a parameter of order 1e-4 next to one of order 1
@@ -1047,8 +1044,6 @@ def _search_mode(
     """
     bounds = param_bounds(priors)
     options: dict[str, Any] = {"maxiter": 100, "maxfun": 500 * len(start)}
-    if steps is not None:
-        options["eps"] = steps
     if method != "csminwel":
         return _find_mode(f, start, method=method, bounds=bounds, options=options)
     scale = np.array(list(prior_stds(priors).values()), dtype=float)
@@ -1064,9 +1059,65 @@ def _search_mode(
     return found
 
 
-#: The default mode search starts again from where it ran out of iterations, or from where a
-#: step along one parameter still gains more than ``_STATIONARY_GAIN``, up to this many rounds
-#: in all, until one of them gains no more than ``_MODE_SEARCH_GAIN`` log points.
+#: How much worse than its start, in log points, a renewed search takes a point without a
+#: likelihood to be.
+_RENEWED_PENALTY = 1e3
+
+
+def _renew_search(
+    f: Callable[[np.ndarray], float], start: np.ndarray, lower: np.ndarray, upper: np.ndarray,
+    scale: np.ndarray, steps: np.ndarray,
+) -> Any:
+    """L-BFGS-B from ``start`` in units of ``scale``, a standard deviation for each parameter.
+
+    The first move of L-BFGS-B has length one. In the units of the parameters that can be
+    many standard deviations, to where the model has no likelihood, and the way back from
+    a penalty of 1e10 ends within rounding of the start: the search reports convergence
+    where it began. Here a point without a likelihood is ``_RENEWED_PENALTY`` worse than the
+    start, and the slope is taken over ``steps``, in the units of the parameters, which
+    :func:`_curvature_steps` made long enough for the rounding error of ``f``.
+    """
+    ceiling = float(f(start)) + _RENEWED_PENALTY
+
+    def at(z: np.ndarray) -> np.ndarray:
+        return np.clip(start + scale * z, lower, upper)
+
+    def value(x: np.ndarray) -> float:
+        out = float(f(x))
+        return out if out < ceiling else ceiling
+
+    def slope(z: np.ndarray) -> np.ndarray:
+        """Central differences, one-sided next to a point without a likelihood."""
+        x, here = at(z), None
+        out = np.zeros(len(x))
+        for i in range(len(x)):
+            up, down = x.copy(), x.copy()
+            up[i], down[i] = min(x[i] + steps[i], upper[i]), max(x[i] - steps[i], lower[i])
+            high, low = value(up), value(down)
+            if (high == ceiling) != (low == ceiling):
+                here = value(x) if here is None else here
+                if high == ceiling:
+                    up, high = x, here
+                else:
+                    down, low = x, here
+            if up[i] > down[i]:
+                out[i] = scale[i] * (high - low) / (up[i] - down[i])
+        return out
+
+    found = _find_mode(lambda z: value(at(z)), np.zeros(len(start)), method="lbfgs", jac=slope,
+                       options={"maxiter": 100, "maxfun": 500 * len(start)},
+                       bounds=list(zip((lower - start) / scale, (upper - start) / scale)))
+    found.x = at(np.asarray(found.x, dtype=float))
+    # After a line search that fails, scipy can return the value of a trial point with the
+    # point before it.
+    found.fun = value(found.x)
+    return found
+
+
+#: The default mode search starts again from where it ran out of iterations, from where a
+#: step along one parameter still gains more than ``_STATIONARY_GAIN`` and from where the log
+#: posterior is not concave along one, up to this many rounds in all, until one of them gains
+#: no more than ``_MODE_SEARCH_GAIN`` log points.
 _MODE_SEARCH_ROUNDS = 5
 _MODE_SEARCH_GAIN = 1e-3
 
@@ -1593,7 +1644,9 @@ def estimate_dsge(
     # 3. Mode refinement.
     mode_vec = init_vec.copy()
     converged_mle = False
-    stopped_early = False                   # the search says so itself, and the user is told
+    # What the search says of itself when it ends before converging. The user is told below,
+    # in the one warning about a reported mode that is not one.
+    stopped = ""
     # Why the search did not produce a better point than initial_params, if it did not.
     no_mode_reason = ""
 
@@ -1604,38 +1657,42 @@ def estimate_dsge(
         # it was before the menu existed — which is what keeps the frozen SW07
         # parity fixture valid. See puremacro/dsge/mode.py for the menu.
         # A search that runs out of iterations goes on from where it stopped,
-        # with a new approximation of the curvature, while that is worth it.
-        # One that reports convergence on a slope took the rounding of the
-        # likelihood for its derivatives: it goes on with longer steps.
-        opt: Any = None
-        settled = False
-        longer: np.ndarray | None = None
+        # and so does one that reports convergence on a slope: its first step,
+        # of length one, left the support, or it took the rounding of the
+        # likelihood for its derivatives. The next rounds work in units of the
+        # standard deviation each parameter has there.
         with warnings.catch_warnings():
             # A trial point says nothing about the mode, which is evaluated
             # with every warning on below.
             warnings.simplefilter("ignore", LinAlgWarning)
             warnings.filterwarnings("ignore", message=".*innovation covariance F_t is singular")
-            for _ in range(_MODE_SEARCH_ROUNDS if mode_compute == "lbfgs" else 1):
-                last = _search_mode(
-                    neg_log_post_opt, init_vec if opt is None else np.asarray(opt.x, dtype=float),
-                    mode_compute, priors, longer,
-                )
-                first = opt is None
-                gain = f_init - float(last.fun) if first else float(opt.fun) - float(last.fun)
-                if first or gain > 0.0:
-                    opt = last
-                    settled = bool(last.success) or (not first and gain <= _MODE_SEARCH_GAIN)
-                else:
-                    settled = settled or bool(last.success)
-                if not gain > 0.0 and not (first and settled):
+            opt: Any = _search_mode(neg_log_post_opt, init_vec, mode_compute, priors)
+            settled = bool(opt.success)
+            here, reached = np.asarray(opt.x, dtype=float), float(opt.fun)
+            lower, upper = np.array(param_bounds(priors), dtype=float).T
+            wide = np.array([prior_stds(priors)[n] for n in names], dtype=float)
+            wide[~(np.isfinite(wide) & (wide > 0.0))] = 1.0
+            for round_ in range(_MODE_SEARCH_ROUNDS - 1 if mode_compute == "lbfgs" else 0):
+                if not round_:
+                    # After a line search that fails, scipy can return the value of a
+                    # trial point with the point before it.
+                    opt.fun = reached = float(neg_log_post(here))
+                    if not reached <= f_init:
+                        here, reached = init_vec, f_init
+                if not reached < _OPT_PENALTY:
                     break
-                if settled:
-                    if mode_compute != "lbfgs":
-                        break
-                    _, along, longer = _coordinate_newton_gains(
-                        neg_log_post, np.asarray(opt.x, dtype=float))
-                    if not np.any(along[np.isfinite(along)] > _STATIONARY_GAIN):
-                        break
+                steps, slope, curvature = _curvature_steps(neg_log_post, here)
+                known = curvature > 0.0
+                along = 0.5 * slope[known] ** 2 / curvature[known]
+                if settled and not (np.any(along > _STATIONARY_GAIN) or np.any(curvature < 0.0)):
+                    break
+                units = np.where(known, 1.0 / np.sqrt(np.where(known, curvature, 1.0)), wide)
+                last = _renew_search(neg_log_post, here, lower, upper, units, steps)
+                gain = reached - float(last.fun)
+                if not gain > 0.0:
+                    break
+                opt, here, reached = last, np.asarray(last.x, dtype=float), float(last.fun)
+                settled = gain <= _MODE_SEARCH_GAIN
         opt_x = np.asarray(opt.x, dtype=float)
         opt_f = float(opt.fun)
         moved = float(np.max(np.abs(opt_x - init_vec)))
@@ -1650,17 +1707,9 @@ def estimate_dsge(
             # Smets-Wouters (2007).
             mode_vec = opt_x
             converged_mle = True
-            stopped_early = not settled
-            if stopped_early:
-                warnings.warn(
-                    "estimate_dsge: the mode search stopped before "
-                    f"converging ({message!r}) after improving the "
-                    f"log-posterior by {improved:.2f}. The best point found "
-                    "is returned as `mode`, but it is not a verified "
-                    "stationary point. Start again from it "
-                    "(initial_params=result.mode) if you need the actual mode.",
-                    UserWarning,
-                )
+            if not settled:
+                stopped = (f"the mode search stopped before converging ({message!r}) after "
+                           f"improving the log-posterior by {improved:.2f}")
         elif moved == 0.0:
             # scipy reports success at iteration 0/1 without taking a step
             # whenever the objective is flat or non-finite around the
@@ -1708,6 +1757,12 @@ def estimate_dsge(
 
     no_hessian = ("No Hessian is used there: the proposal is built from the prior "
                   "variances and log_mdd('laplace') is not available.")
+    if mode_compute == "none":
+        remedy = ("Supply a better initial_params, or search for the mode with "
+                  "mode_compute='lbfgs' or 'csminwel'.")
+    else:
+        remedy = (f"Try mode_compute={'cmaes' if mode_compute == 'csminwel' else 'csminwel'!r}, or "
+                  "start again from it (initial_params=result.mode).")
     try_hessian = converged_mle
     if not converged_mle:
         # The user may have supplied the mode (Dynare's mode_compute=0) or
@@ -1746,18 +1801,7 @@ def estimate_dsge(
                 )
             eig_H = np.linalg.eigvalsh(0.5 * (H + H.T))
             n_bad = int(np.sum(eig_H <= 0.0))
-            if n_bad:
-                warnings.warn(
-                    f"estimate_dsge: the numerical Hessian at the reported "
-                    f"mode has {n_bad} of {len(eig_H)} non-positive "
-                    f"eigenvalues (min {eig_H.min():.3e}), so that point is "
-                    "NOT a local maximum of the log-posterior. The proposal "
-                    "covariance is built from an eigenvalue-floored repair "
-                    "of it; mode_hessian_inv must not be read as a Laplace "
-                    "posterior covariance.",
-                    UserWarning,
-                )
-            elif np.all(np.isfinite(grad_mode)):
+            if not n_bad and np.all(np.isfinite(grad_mode)):
                 # A coordinate step cannot see a ridge: with correlated parameters
                 # the full Newton step can gain far more than any of them.
                 newton_gain = float(0.5 * grad_mode @ np.linalg.solve(0.5 * (H + H.T), grad_mode))
@@ -1770,15 +1814,26 @@ def estimate_dsge(
                     "The Hessian there is positive definite and scales the proposal, but a "
                     "Laplace marginal likelihood built on it is low by about as much.",
                 )
-            if (converged_mle and not stopped_early
-                    and newton_gain is not None and newton_gain > stationary_gain):
+            # Everything that says the reported point is not a maximum, in one warning.
+            reasons = [stopped] if stopped else []
+            if n_bad:
+                reasons.append(f"the numerical Hessian there has {n_bad} of {len(eig_H)} "
+                               f"non-positive eigenvalues (min {eig_H.min():.3e})")
+            elif converged_mle and newton_gain is not None and newton_gain > stationary_gain:
+                reasons.append("one Newton step from it would raise the log-posterior by about "
+                               f"{newton_gain:.3g}")
+            elif newton_gain is not None:
+                reasons = []                # a maximum, however the search ended
+            if reasons:
+                stopped = ""
                 warnings.warn(
-                    f"estimate_dsge: the mode search (mode_compute={mode_compute!r}) reported "
-                    "convergence, but one Newton step from its result would raise the "
-                    f"log-posterior by about {newton_gain:.3g}, so `mode` is not the mode, and "
-                    "what is computed there is not computed at the mode. Start again from it "
-                    "(initial_params=result.mode), try another mode_compute, or measure the "
-                    "parameters and the data in units near one.",
+                    "estimate_dsge: the reported mode is NOT a local maximum of the "
+                    f"log-posterior: {'; '.join(reasons)}. {remedy} "
+                    + ("The proposal covariance is built from an eigenvalue-floored repair of "
+                       "the Hessian; mode_hessian_inv must not be read as a Laplace posterior "
+                       "covariance." if n_bad else
+                       "What is computed there, such as log_mdd('laplace'), is not computed at "
+                       "the mode."),
                     UserWarning,
                     stacklevel=3,
                 )
@@ -1806,8 +1861,8 @@ def estimate_dsge(
         except (np.linalg.LinAlgError, RuntimeError, ValueError,
                 OverflowError, FloatingPointError) as e:
             warnings.warn(
-                f"estimate_dsge: Hessian-based proposal failed "
-                f"({type(e).__name__}: {e}); falling back to "
+                "estimate_dsge: " + (f"{stopped}. {remedy} " if stopped else "")
+                + f"Hessian-based proposal failed ({type(e).__name__}: {e}); falling back to "
                 "diag(prior_stds**2).",
                 UserWarning,
             )

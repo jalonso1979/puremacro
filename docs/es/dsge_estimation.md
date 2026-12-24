@@ -154,7 +154,7 @@ Llevar la innovación dentro del estado hace que la covarianza predicha sea estr
 
 ## Comprobar la moda
 
-`estimate_dsge` hacía una única ejecución acotada de L-BFGS-B, y una auditoría en la 2.5.0 la sorprendió devolviendo los valores iniciales mientras informaba convergencia. `mode_compute` selecciona ahora entre `lbfgs` (por defecto), `simplex`, `csminwel`, `cmaes` y `none`. La búsqueda por defecto continúa desde el punto alcanzado cuando agota las iteraciones, o cuando un paso en un solo parámetro ganaría todavía más de 0.01 puntos logarítmicos; hace hasta cinco rondas, o se detiene cuando una gana menos de 0.001. Si aun así avisa que se detuvo antes de converger, vuelva a empezar desde su resultado con `initial_params=fit.mode`.
+`estimate_dsge` hacía una única ejecución acotada de L-BFGS-B, y una auditoría en la 2.5.0 la sorprendió devolviendo los valores iniciales mientras informaba convergencia. `mode_compute` selecciona ahora entre `lbfgs` (por defecto), `simplex`, `csminwel`, `cmaes` y `none`. La búsqueda por defecto continúa desde el punto alcanzado cuando agota las iteraciones, cuando un paso en un solo parámetro ganaría todavía más de 0.01 puntos logarítmicos, o cuando el logaritmo de la posteriori no es cóncavo en la dirección de alguno. Las rondas siguientes trabajan en unidades de la desviación estándar que cada parámetro tiene en ese punto; hace hasta cinco rondas en total, o se detiene cuando una gana menos de 0.001. Si el resultado aún no es un máximo, un solo aviso dice por qué. En ese caso pruebe `mode_compute="csminwel"`, o vuelva a empezar desde el resultado con `initial_params=fit.mode`.
 
 La forma más barata de ver que una moda declarada no lo es consiste en mirarla parámetro a parámetro:
 

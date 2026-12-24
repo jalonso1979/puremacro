@@ -1,8 +1,8 @@
-"""The curvature at the mode of a model with a unit root.
+"""The mode search and the curvature at the mode of a model with a unit root.
 
 The Kalman filter starts a unit root from a variance of 1e6, which leaves the likelihood good
-to 1e-6 instead of 1e-12. The references are the joint normal density of all the
-observations, taken without the filter in ``_joint_density``.
+to 1e-6 instead of 1e-12, and the data can be at any level. The references are the joint
+normal density of all the observations, taken without the filter in ``_joint_density``.
 """
 from __future__ import annotations
 
@@ -13,12 +13,62 @@ import zlib
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.optimize import minimize
 
 from puremacro.dsge import load_mod
 from puremacro.dsge.priors import log_prior
+from puremacro.dsge.sw07_data import load_sw07_data
 from puremacro.numerics import _curvature_steps, numerical_hessian
 
 from ._joint_density import log_density
+
+_TREND_CYCLE = """
+var lgdp tau c infl;
+varexo e_tau e_c e_pi;
+parameters phi1 phi2 kap rpi pibar;
+phi1 = 1.3; phi2 = -0.4; kap = 0.05; rpi = 0.7; pibar = {pibar};
+model(linear);
+lgdp = tau + c;
+tau = tau(-1) + e_tau;
+c = phi1*c(-1) + phi2*c(-2) + e_c;
+infl = (1-rpi)*pibar + rpi*infl(-1) + kap*c + e_pi;
+end;
+steady_state_model; tau = 0; c = 0; lgdp = 0; infl = pibar; end;
+shocks; var e_tau; stderr {tau}; var e_c; stderr {c}; var e_pi; stderr {pi}; end;
+varobs lgdp infl;
+estimated_params;
+phi1, 1.3, normal_pdf, 1.3, 0.2;
+phi2, -0.4, normal_pdf, -0.4, 0.2;
+kap, 0.05, gamma_pdf, 0.05, 0.03;
+rpi, 0.7, beta_pdf, 0.6, 0.15;
+pibar, {pibar}, normal_pdf, {pibar}, {pibar_sd};
+stderr e_tau, {tau}, inv_gamma_pdf, {tau}, {wide};
+stderr e_c, {c}, inv_gamma_pdf, {c}, {wide};
+stderr e_pi, {pi}, inv_gamma_pdf, {pi}, {wide};
+end;
+"""
+
+
+def _trend_cycle(units):
+    sizes = dict(pibar=0.6, pibar_sd=0.15, tau=0.4, c=0.4, pi=0.2, wide=2.0)
+    return load_mod(_TREND_CYCLE.format(**{k: repr(v * units) for k, v in sizes.items()}))
+
+
+def _gdp_and_inflation(level, units):
+    us = load_sw07_data(first_obs="1984Q1", last_obs="2004Q4")
+    return pd.DataFrame({"lgdp": units * (us["gdp_growth"].cumsum() + level), "infl": units * us["infl"]})
+
+
+def _trend_cycle_log_likelihood(p, data, growth):
+    """The trend-cycle model solved by hand: the states are ``tau``, ``c``, ``c(-1)`` and
+    inflation less its mean."""
+    phi1, phi2, kap, rpi = p["phi1"], p["phi2"], p["kap"], p["rpi"]
+    T = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, phi1, phi2, 0.0], [0.0, 1.0, 0.0, 0.0],
+                  [0.0, kap * phi1, kap * phi2, rpi]])
+    R = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [0.0, kap, 1.0]])
+    Z = np.array([[1.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
+    y = np.column_stack([data["lgdp"] - growth * np.arange(len(data)), data["infl"] - p["pibar"]])
+    return log_density(y, Z, T, R, np.array([p["SE_e_tau"], p["SE_e_c"], p["SE_e_pi"]]))
 
 
 def _fit(model, data, **kwargs):
@@ -27,6 +77,41 @@ def _fit(model, data, **kwargs):
         warnings.simplefilter("ignore")
         return model.estimate(data, **options)
 
+
+_OTHER_START = {"phi1": 1.1, "phi2": -0.2, "rpi": 0.4, "SE_e_c": 0.8, "SE_e_pi": 0.1}
+
+
+@pytest.mark.parametrize("level, units, start", [
+    (0.0, 1.0, None), (300.0, 1.0, None), (400.0, 1.0, None), (900.0, 1.0, None), (1200.0, 1.0, None),
+    (900.0, 1.0, _OTHER_START), (900.0, 0.01, None), (500.0, 0.01, _OTHER_START),
+])
+def test_the_default_search_finds_the_mode_at_any_level_of_the_data(level, units, start):
+    """100 log GDP and inflation, in percent and in decimals. The search stayed at the starting
+    values, 14 log points below the mode, at levels 300, 900 and 1200, and 2.7 below it at 400."""
+    model, data = _trend_cycle(units), _gdp_and_inflation(level, units)
+    if start:
+        start = {k: v * (units if k.startswith("SE") else 1.0) for k, v in start.items()}
+    fit = _fit(model, data, observation_trends={"lgdp": 0.5 * units}, initial_params=start)
+    assert fit.mode_hessian_kind == "hessian"
+    names = list(fit.param_names)
+    mode, sd = np.array([fit.mode[k] for k in names]), np.sqrt(np.diag(fit.mode_hessian_inv))
+
+    def minus(z):
+        p = dict(zip(names, mode + sd * z))
+        prior = log_prior(p, fit.priors)
+        if not math.isfinite(prior):
+            return 1e6
+        return -prior - _trend_cycle_log_likelihood(p, data, 0.5 * units)
+
+    here = minus(np.zeros(len(names)))
+    assert fit.log_post_mode == pytest.approx(-here, abs=1e-4)
+    # No higher point nearby, by a search of its own from the reported mode.
+    best = minimize(minus, np.zeros(len(names)), method="BFGS", options=dict(eps=1e-5, maxiter=50))
+    assert here - best.fun < 1e-3
+    assert np.abs(best.x).max() < 0.05
+
+
+# -- the curvature at the mode ----------------------------------------------------------------
 
 _LEVEL = """
 var {order};
@@ -212,3 +297,27 @@ def test_flat_at_a_bound_and_steep_are_told_apart():
     assert curvature(lambda p: 0.5 * (p[0] - 3e6) ** 2 / 1e12, 3e6) == pytest.approx(1e-12, rel=1e-3)
     assert curvature(lambda p: 0.5 * (p[0] - 3e-9) ** 2 / 1e-18, 3e-9) == pytest.approx(1e18, rel=1e-6)
     assert curvature(lambda p: -0.5 * (p[0] - 3.0) ** 2, 3.0) == pytest.approx(-1.0, rel=1e-6)
+
+
+# -- the warnings -----------------------------------------------------------------------------
+
+def _warnings_of(call):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = call()
+    return result, [str(w.message) for w in caught]
+
+
+_ABOUT_THE_MODE = ("NOT a local maximum", "stopped before", "Newton step", "NOT one", "proposal failed")
+
+
+def test_a_mode_that_is_not_one_is_reported_in_one_warning(monkeypatch):
+    """With one round the search stays at the starting values, as it did at this level."""
+    monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
+    model, data = _trend_cycle(1.0), _gdp_and_inflation(900.0, 1.0)
+    fit, texts = _warnings_of(lambda: model.estimate(
+        data, observation_trends={"lgdp": 0.5}, n_draws=2, n_chains=1, burn_in=2, seed=1))
+    assert fit.mode["SE_e_pi"] == pytest.approx(0.2, abs=1e-6)          # the start
+    about = [t for t in texts if any(phrase in t for phrase in _ABOUT_THE_MODE)]
+    assert len(about) == 1
+    assert "NOT a local maximum" in about[0] and "mode_compute='csminwel'" in about[0]

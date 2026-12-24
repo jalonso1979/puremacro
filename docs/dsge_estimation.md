@@ -154,7 +154,7 @@ Carrying the innovation in the state makes the predicted covariance structurally
 
 ## Checking the mode
 
-`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`. The default search goes on from the point it reached when it runs out of iterations, or when a step along one parameter would still gain more than 0.01 log points, for up to five rounds or until a round gains less than 0.001. If it still warns that it stopped before converging, start again from its result with `initial_params=fit.mode`.
+`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`. The default search goes on from the point it reached when it runs out of iterations, when a step along one parameter would still gain more than 0.01 log points, or when the log posterior is not concave along one. The later rounds work in units of the standard deviation each parameter has at that point, for up to five rounds in all or until a round gains less than 0.001. If the result is still not a maximum, one warning says why. Then try `mode_compute="csminwel"`, or start again from the result with `initial_params=fit.mode`.
 
 The cheapest way to see that a reported mode is not one is to look at it along each parameter:
 
