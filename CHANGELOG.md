@@ -31,9 +31,10 @@ which a result was wrong and the condition under which it stands.
 - **Estimates of a model with a unit root and an observed level**, such as log
   output: the likelihood of a parameter vector depended on the vectors evaluated
   before it. Estimate again.
-- **Models with a unit root and no `steady_state_model` block, solved at other
-  parameters** with `load_mod(params=...)` or `solve(params=...)`: the levels
-  could depend on the order of the `var` line. Solve again.
+- **Models with a unit root and no `steady_state_model` block**, when `initval`
+  is not the exact steady state or the model is solved at other parameters with
+  `load_mod(params=...)` or `solve(params=...)`: the levels could depend on the
+  order of the `var` line. Solve again.
 - **`.mod` files whose `steady_state_model` block assigns a parameter**, for
   example to set hours to one third: the equations and the `shocks` block used
   the value declared above the model. Run again.
@@ -141,11 +142,14 @@ which a result was wrong and the condition under which it stands.
   can still fail, or reach another steady state if there are several: write the
   block for a model you estimate.
 - In a model with a unit root and no `steady_state_model` block, the variable with
-  the unit root keeps its level when the parameters change, and the levels that
-  depend on it follow. `load_mod(params=...)`, `solve(params=...)` and
-  `steady(params=...)` moved it, by an amount that depended on the order of the
-  `var` line. A warning names the variable, and so does
-  `steady_state_info["levels_kept"]`, which `solve(params=...)` now fills in.
+  the unit root keeps the level of `initval`, and the levels that depend on it
+  follow. `load_mod`, `read_mod(file).steady()` and `find_steady_state` moved it
+  when `initval` was not the exact steady state, and `load_mod(params=...)`,
+  `solve(params=...)` and `steady(params=...)` when the parameters changed, by
+  an amount that depended on the order of the `var` line. A warning names the
+  variable, and so does `steady_state_info["levels_kept"]`, which
+  `solve(params=...)` now fills in. Without a guess, `find_steady_state` starts
+  from the `initval` of a model from `read_mod`, not from ones.
 - Parameters at which an equation has no real value, such as a fractional power
   of a negative number, raise `SteadyStateError`. `solve(params=...)` and
   `load_mod(params=...)` could raise a `TypeError` about complex numbers.

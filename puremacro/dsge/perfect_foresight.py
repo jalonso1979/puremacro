@@ -564,8 +564,14 @@ def find_steady_state(
     tol: float = 1e-10,
     solve_algo: str = "block",
 ) -> np.ndarray:
-    """Statically compute steady state under permanent exogenous shocks or parameter values."""
+    """Statically compute steady state under permanent exogenous shocks or parameter values.
+
+    Where the model has a unit root, the variable that carries it keeps the level of ``guess``
+    (by default the model's own ``steady_state`` or ``initval``), and a
+    :class:`~puremacro.dsge.StructuralSingularityWarning` names it.
+    """
     from puremacro.dsge.build import _Vec
+    from puremacro.dsge.steady import _keep_free_levels, _singular_policy, _warn_if_singular
 
     if hasattr(model_or_equations, "_dynare_equations") and model_or_equations._dynare_equations is not None:
         eqs = model_or_equations._dynare_equations
@@ -606,26 +612,37 @@ def find_steady_state(
         exo_arr = np.zeros(len(s_list), dtype=float)
 
     # Initial guess
+    from_ones = False
     if isinstance(guess, Mapping):
         guess_arr = np.array([float(guess.get(v, 0.0)) for v in v_list], dtype=float)
     elif guess is not None:
         guess_arr = np.asarray(guess, dtype=float).ravel()
     elif hasattr(model_or_equations, "steady_state") and model_or_equations.steady_state is not None:
         guess_arr = np.array([float(model_or_equations.steady_state[v]) for v in v_list], dtype=float)
+    elif isinstance(getattr(model_or_equations, "guess", None), Mapping):
+        guess_arr = np.array([float(model_or_equations.guess.get(v, 0.0)) for v in v_list], dtype=float)
     else:
         guess_arr = np.ones(len(v_list), dtype=float)
+        from_ones = True
+    # A .mod file without initval starts at zero, so that is where a level left free stays.
+    rest = np.zeros(len(v_list)) if from_ones and getattr(
+        model_or_equations, "_dag", None) is not None else guess_arr
 
     p_vec = _Vec(list(p_dict.keys()), list(p_dict.values()), what="parameter")
     e_vec = _Vec(s_list, exo_arr, what="shock")
 
-    def static_fn(y_val: np.ndarray) -> np.ndarray:
+    def dated_fn(levels: np.ndarray) -> np.ndarray:
+        """Residuals at the lead, current and lagged levels, one after the other."""
+        dates = np.reshape(levels, (3, -1))
         try:
-            y_v = _Vec(v_list, y_val, what="variable")
-            out = eqs(y_v, y_v, y_v, e_vec, p_vec)
+            out = eqs(*(_Vec(v_list, y_val, what="variable") for y_val in dates), e_vec, p_vec)
         except TypeError:
             eps_val = exo_arr if len(s_list) > 1 else (exo_arr[0] if len(exo_arr) else 0.0)
-            out = eqs(y_val, y_val, y_val, eps_val)
+            out = eqs(*dates, eps_val)
         return np.asarray(out, dtype=float).ravel()
+
+    def static_fn(y_val: np.ndarray) -> np.ndarray:
+        return dated_fn(np.tile(y_val, 3))
 
     # Try hybr, then lm, then df-sane
     sol = scipy.optimize.root(static_fn, guess_arr, method="hybr", tol=tol)
@@ -638,13 +655,22 @@ def find_steady_state(
         if sol_df.success and np.max(np.abs(static_fn(sol_df.x))) < np.max(np.abs(static_fn(sol.x))):
             sol = sol_df
 
-    residual = float(np.max(np.abs(static_fn(sol.x)), initial=0.0))
+    found = np.asarray(sol.x, dtype=float)
+    residual = float(np.max(np.abs(static_fn(found)), initial=0.0))
+    if residual <= max(tol, 1e-6) and found.shape == guess_arr.shape and np.isfinite(found).all():
+        names = getattr(model_or_equations, "equation_names", None) or [
+            f"eq_{i + 1}" for i in range(len(v_list))]
+        found, info = _keep_free_levels(
+            static_fn, found, rest, dated_fn, v_list, names, max(tol, 1e-8),
+            _singular_policy(getattr(model_or_equations, "_allow_singular", None)))
+        _warn_if_singular(info)
+        residual = float(np.max(np.abs(static_fn(found)), initial=0.0))
     if not residual <= max(tol, 1e-6):
         warnings.warn(
             f"find_steady_state: no steady state was found from this guess; the returned point leaves a "
             f"static residual of {residual:.3g}. Give a better guess.",
             RuntimeWarning, stacklevel=2)
-    return np.asarray(sol.x, dtype=float)
+    return found
 
 
 def _static_residual(model: Any, names: Sequence[str],

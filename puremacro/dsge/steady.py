@@ -1279,6 +1279,33 @@ def _at_the_levels_of_the_guess(
     return None
 
 
+def _keep_free_levels(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, guess: np.ndarray,
+    dated_fn: Callable[[np.ndarray], np.ndarray], variables: Sequence[str], equation_names: Sequence[str],
+    tol: float, allow_singular: bool | None,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """``x``, the point where a root finder stopped, with the level that a unit root leaves free at ``guess``.
+
+    For :func:`~puremacro.dsge.find_steady_state` and ``read_mod(...).steady()``, which would
+    otherwise move that level, unlike :func:`steady`. The second result is what ``info`` says of
+    a unit root, and is empty where there is none. The policy of ``allow_singular`` applies to
+    unit roots only: another singular structure is returned as it was found.
+    """
+    structure = _structure_at(residual_fn, x, len(variables))
+    if structure[3] == len(variables):
+        return x, {}
+    kind, report, diagnosis = _singularity_kind(structure, x, variables, equation_names, (dated_fn, 3))
+    if kind == "general":
+        return x, {}
+    kept = _at_the_levels_of_the_guess(residual_fn, (x, guess), guess, dated_fn, variables, tol)
+    held: list[int] = []
+    if kept is not None:
+        x, held = kept
+    return x, _accepted_singularity(
+        kind, report, diagnosis, allow_singular, x, float(np.max(np.abs(residual_fn(x)))),
+        "the level of the guess (initval)", [variables[j] for j in held])
+
+
 def _solve_block_system(
     residual_fn: Callable[[np.ndarray], np.ndarray],
     x_init: np.ndarray,
