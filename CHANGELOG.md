@@ -38,10 +38,13 @@ which a result was wrong and the condition under which it stands.
 - **`.mod` files whose `steady_state_model` block assigns a parameter**, for
   example to set hours to one third: the equations and the `shocks` block used
   the value declared above the model. Run again.
-- **Steady states from `read_mod(...).steady()`, `find_steady_state` or
-  `steady()` when marginal utility is below about 1e-9**, as with a risk
-  aversion of 7 and a consumption of 48, or with levels in millions: the capital
-  stock could be wrong without a message. Compute them again.
+- **Steady states found numerically when marginal utility is below about
+  0.01**, as with a risk aversion of 2 and a consumption above 10, a risk
+  aversion of 7 and a consumption of 48, or levels in millions: the capital
+  stock could be wrong without a message. This applies to `steady()`,
+  `find_steady_state`, `read_mod(...).steady()`, `load_mod` on a file without a
+  `steady_state_model` block and `build_dynare(..., guess=...)`. Compute them
+  again.
 - **Estimates of a parameter that the `shocks` block uses**, such as `se` in
   `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
   was its prior and the other parameters were biased. Estimate again.
