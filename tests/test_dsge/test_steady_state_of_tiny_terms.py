@@ -5,6 +5,7 @@ accepted any capital stock. The growth model used here has a closed form.
 """
 from __future__ import annotations
 
+import re
 import warnings
 
 import numpy as np
@@ -231,3 +232,131 @@ def test_a_zero_with_rounding_and_a_typed_level_are_accepted():
     # One that is 5% away is not a rounding of it, whatever the tolerance on its residual.
     away = np.array([1.3e-6, 1.0])
     assert np.max(_steady_violation(price, away, price(away), 1e-6)) == pytest.approx(0.05, abs=0.001)
+
+
+# ---------------------------------------------------------------------------
+# The boundary of a perfect-foresight path
+# ---------------------------------------------------------------------------
+_EULER = {
+    # Consumption in the Euler equation.
+    "c": ("c k y z", "c^(-gam) = bet*c(+1)^(-gam)*(1 + alp*y(+1)/k - del);"),
+    # Marginal utility as a variable; output also has a lead.
+    "lam": ("c k y z lam", "lam = c^(-gam);\nlam = bet*lam(+1)*(1 + alp*y(+1)/k - del);"),
+    # Marginal utility is the only variable with a lead, in an equation with tiny terms...
+    "known": ("c k y z lam R", "lam = c^(-gam);\nlam = bet*lam(+1)*R;\nR = 1 + alp*B*exp(0.9*z)*k^(alp-1) - del;"),
+    # ...and in one whose terms are of order one.
+    "ratio": ("c k y z lam R", "lam = c^(-gam);\n1 = bet*lam(+1)/lam*R;\nR = 1 + alp*B*exp(0.9*z)*k^(alp-1) - del;"),
+    # Consumption as a power of marginal utility, which has no value below zero.
+    "power": ("c k y z lam", "c = lam^(-1/gam);\nlam = bet*lam(+1)*(1 + alp*y(+1)/k - del);"),
+}
+_PATH_MODEL = """
+var {names};
+varexo e;
+parameters alp bet del gam B;
+alp = 0.36; bet = 0.985; del = 0.02; gam = {gam}; B = {B};
+model;
+{euler}
+y = B*exp(z)*k(-1)^alp;
+k = y - c + (1 - del)*k(-1);
+z = 0.9*z(-1) + e;
+end;
+"""
+# Marginal utility is 4e-3, 4e-9, 2e-12 and 1e-17, and 2e-12 with output of a million.
+_SIZES = [(2.0, 3.0), (5.0, 6.0), (7.0, 6.0), (10.0, 6.0), (2.0, 3000.0)]
+
+
+def _point(gam, B, capital=1.0):
+    """The levels that hold every equation but the Euler equation with capital at ``capital`` times its value."""
+    k = capital * _exact(gam, B)["k"]
+    y = B * k**_ALPHA
+    c = y - _DELTA * k
+    return {"c": c, "k": k, "y": y, "z": 0.0, "lam": c**-gam, "R": 1.0 + _ALPHA * y / k - _DELTA}
+
+
+def _path_model(form, gam, B):
+    names, euler = _EULER[form]
+    return read_mod(_PATH_MODEL.format(names=names, euler=euler, gam=gam, B=B)), names.split()
+
+
+def _rest_warnings(call, *args, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        call(*args, **kwargs)
+    return [str(w.message) for w in caught if "is not a rest point" in str(w.message)]
+
+
+@pytest.mark.parametrize("form", list(_EULER))
+@pytest.mark.parametrize("gam, B", _SIZES)
+def test_perfect_foresight_warns_when_the_boundary_is_not_the_steady_state(form, gam, B):
+    # The absolute residual of the Euler equation is below 1e-9 at any capital stock when
+    # marginal utility is tiny, and the path then ended 20% away from the steady state in silence.
+    from puremacro.dsge import solve_perfect_foresight
+
+    model, names = _path_model(form, gam, B)
+    exact = _point(gam, B)
+    for boundary in (_point(gam, B, 1.2), {name: 1.2 * value for name, value in exact.items()}):
+        end = {name: boundary[name] for name in names}
+        told = _rest_warnings(solve_perfect_foresight, model, shocks={"e": [0.01]}, periods=40,
+                              y_init=end, y_end=end)
+        assert len(told) == 1, (form, gam, B)
+        # The distance in the message is the true one.
+        name, distance = re.search(r"'(\w+)' is about (\S+) away from rest", told[0]).groups()
+        assert float(distance) == pytest.approx(abs(boundary[name] - exact[name]), rel=1e-2)
+
+
+@pytest.mark.parametrize("form", list(_EULER))
+@pytest.mark.parametrize("gam, B", _SIZES)
+def test_perfect_foresight_is_silent_at_the_steady_state(form, gam, B):
+    from puremacro.dsge import solve_perfect_foresight
+
+    model, names = _path_model(form, gam, B)
+    exact = _point(gam, B)
+    for digits in (17, 6):
+        end = {name: float(f"{exact[name]:.{digits - 1}e}") for name in names}
+        assert not _rest_warnings(solve_perfect_foresight, model, shocks={"e": [0.01]}, periods=40,
+                                  y_init=end, y_end=end), (form, gam, B, digits)
+
+
+def test_a_file_whose_starting_values_or_block_are_wrong_is_reported_by_the_path_solver():
+    from puremacro.dsge import solve_perfect_foresight
+
+    wrong = _point(8.0, 6.0, 1.2)
+    for block in ("initval", "steady_state_model"):
+        text = _MODEL.format(order=_ORDERS[0], gam=8.0, B=6.0, steady=f"{block};\n" + "\n".join(
+            f"{name} = {wrong.get(name, _ALPHA * wrong['y'] / wrong['k'])!r};"
+            for name in _ORDERS[0].split()) + "\nend;")
+        told = _rest_warnings(solve_perfect_foresight, read_mod(text), shocks={"e": [0.02]}, periods=40)
+        assert len(told) == 1, block
+
+
+def test_the_rolling_and_the_transition_solvers_report_the_same_boundary():
+    from puremacro.dsge import solve_transition
+
+    model, names = _path_model("c", 8.0, 6.0)
+    wrong = {name: _point(8.0, 6.0, 1.2)[name] for name in names}
+    right = {name: _point(8.0, 6.0)[name] for name in names}
+    zeros = np.zeros((3, 1))
+    assert _rest_warnings(extended_path, model, periods=3, horizon=20, shocks=zeros, y_init=right, y_ss=wrong)
+    assert not _rest_warnings(extended_path, model, periods=3, horizon=20, shocks=zeros, y_init=right, y_ss=right)
+    shocks = np.r_[0.01, np.zeros(39)][:, None]
+    assert _rest_warnings(solve_transition, model, y_init=right, y_end=wrong, shocks=shocks)
+    assert not _rest_warnings(solve_transition, model, y_init=right, y_end=right, shocks=shocks)
+
+
+def test_a_boundary_next_to_zero_is_still_a_rest_point():
+    # In deviations every term is tiny next to zero, and 1e-6 from rest is rest.
+    from puremacro.dsge import solve_perfect_foresight
+
+    model = read_mod("""
+        var x p i; varexo e;
+        model;
+        x = x(+1) - (i - p(+1)) + e;
+        p = 0.99*p(+1) + 0.1*x;
+        i = 1.5*p + 0.5*x;
+        end;
+    """)
+    for end in ([0.0, 0.0, 0.0], [1e-6, -2e-6, 1e-6], [1e-12, 1e-12, -1e-12]):
+        assert not _rest_warnings(solve_perfect_foresight, model, shocks={"e": [0.01]}, periods=30,
+                                  y_init=end, y_end=end), end
+    assert _rest_warnings(solve_perfect_foresight, model, shocks={"e": [0.01]}, periods=30,
+                          y_init=[0.0, 0.0, 0.0], y_end=[0.01, 0.0, 0.0])

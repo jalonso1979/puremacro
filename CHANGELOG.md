@@ -142,14 +142,17 @@ which a result was wrong and the condition under which it stands.
 - Every function that finds or checks a steady state judges each equation by
   the size of its own terms, whatever the levels of its variables: `steady()`,
   `read_mod(...).steady()`, `find_steady_state`, `build`, `build_dynare`,
-  `load_mod`, `solve_ms_dsge`, `model_diagnostics` and the rest points of
-  `extended_path` and `simulate_surprise_shocks`. The relative test used to
+  `load_mod`, `solve_ms_dsge`, `model_diagnostics`, the rest points of
+  `extended_path` and `simulate_surprise_shocks`, and the warning of
+  `solve_perfect_foresight`, `solve_transition` and `extended_path(y_ss=...)`
+  that the end of a path is not a rest point. The relative test used to
   need a level above 100 in the same equation. With a risk aversion of 10 and a
   consumption of 48, marginal utility is 1e-17, and `read_mod(...).steady()`
-  returned a capital stock up to 8 times too large without a message. A level
-  that is zero up to rounding, such as 1e-17 in `z = 0.9*z(-1)`, still counts
-  as zero. Messages about such an equation give the residual as a share of its
-  terms.
+  returned a capital stock up to 8 times too large without a message. The
+  warning about the end of a path compares a level far below one, such as
+  marginal utility, with its own size. A level that is zero up to rounding,
+  such as 1e-17 in `z = 0.9*z(-1)`, still counts as zero. Messages about such
+  an equation give the residual as a share of its terms.
 - `solve(params=...)`, `steady(params=...)` and every estimation compute the
   steady state at the new parameters to the last digits, in any units. Without a
   `steady_state_model` block it is searched for from the calibration. A large
