@@ -183,7 +183,16 @@ def _with_density(
         covariance = covariance.copy()
         covariance[exact, exact] = variance[exact]
     size = np.sqrt(variance)
-    if np.linalg.eigvalsh(covariance / np.outer(size, size))[0] <= 1e-12:
+    values, vectors = np.linalg.eigh(covariance / np.outer(size, size))
+    if values[0] <= 1e-12:
+        related = np.flatnonzero(np.abs(vectors[:, values <= 1e-12]).max(axis=1) > 1e-8)
+        warnings.warn(
+            f"{caller}: the measurement errors of {[obs_names[i] for i in related]} are exactly "
+            "related, so their covariance has no density. A particle filter needs one, so "
+            f"{ridge:g} of each variance is added to it, and few particles come near the data. "
+            "Pass a larger ridge, 0.01 for example, or errors that are not exactly related.",
+            UserWarning, stacklevel=stacklevel,
+        )
         covariance = covariance + ridge * np.diag(variance)
     return covariance
 
@@ -824,8 +833,8 @@ def particle_filter(
         Custom observation function mapping particles (N, n_vars) to observables (N, k).
     ridge : float, default 1e-6
         Used only if the measurement-error covariance is singular. The variance of a
-        series with zero error is then this share of its sample variance, with a warning,
-        and the variances of exactly related errors are raised by this share. Any other
+        series with zero error is then this share of its sample variance, and the variances
+        of exactly related errors are raised by this share, each with a warning. Any other
         covariance is used as given.
     seed : int | None, optional
         Random seed for reproducibility.
@@ -1618,8 +1627,8 @@ def tempered_particle_filter(
         Custom observation function mapping particles ``(N, n_vars)`` to observables ``(N, k)``.
     ridge : float, default 1e-6
         Used only if the measurement-error covariance is singular. The variance of a
-        series with zero error is then this share of its sample variance, with a warning,
-        and the variances of exactly related errors are raised by this share. Any other
+        series with zero error is then this share of its sample variance, and the variances
+        of exactly related errors are raised by this share, each with a warning. Any other
         covariance is used as given.
     seed : int | None, optional
         Random seed for reproducibility.

@@ -320,6 +320,40 @@ def test_exactly_related_errors_get_a_share_of_their_own_variances(model, data):
                                np.diag(R) * (1.0 + 1e-4), rtol=1e-12)
 
 
+@pytest.mark.parametrize("name", list(_FILTERS) + ["bootstrap_particle_filter"])
+def test_exactly_related_errors_are_reported(model, data, name):
+    """Their covariance has no density. The share that is added was not mentioned."""
+    R = np.outer([0.2, 0.1], [0.2, 0.1])
+    with pytest.warns(UserWarning, match=r"measurement errors of \['x', 'z'\] are exactly "
+                                         r"related.*1e-06 of each variance.*ridge") as seen:
+        if name == "bootstrap_particle_filter":
+            solution = SimpleNamespace(
+                state_names=("x", "z"), control_names=(), shock_names=("ex", "ez"),
+                G=np.array([[0.8, 0.0], [0.32, 0.5]]), N=np.array([[1.0, 0.0], [0.4, 1.0]]),
+                F=np.zeros((0, 2)), L=np.zeros((0, 2)), steady_state=np.zeros(2),
+                shock_cov=np.diag([1.0, 0.05 ** 2]))
+            bootstrap_particle_filter(solution, data.to_numpy(), _OBS, n_particles=100, seed=0,
+                                      measurement_error=R, ridge=1e-6)
+        else:
+            _FILTERS[name](model, data, _OBS, n_particles=100, seed=0, measurement_error=R)
+    assert sum("exactly related" in str(w.message) for w in seen) == 1
+
+
+def test_only_the_related_errors_are_named_and_others_are_left_alone():
+    from puremacro.dsge.particle_filter import _with_density
+    y = np.random.default_rng(0).standard_normal((30, 3))
+    R = np.zeros((3, 3))
+    R[:2, :2] = np.outer([0.2, 1e-3], [0.2, 1e-3])
+    R[2, 2] = 0.3 ** 2
+    with pytest.warns(UserWarning, match=r"measurement errors of \['a', 'b'\] are exactly"):
+        out = _with_density("particle_filter", R, 0.01, ["a", "b", "c"], y)
+    np.testing.assert_allclose(out, R + 0.01 * np.diag(np.diag(R)), rtol=1e-12)
+    full = np.array([[0.04, 0.019], [0.019, 0.01]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _with_density("particle_filter", full, 0.01, ["a", "b"], y[:, :2]) is full
+
+
 def test_covariance_factor_reproduces_singular_covariances():
     from puremacro.dsge.particle_filter import _covariance_factor
     rng = np.random.default_rng(0)

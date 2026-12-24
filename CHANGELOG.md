@@ -414,9 +414,9 @@ which a result was wrong and the condition under which it stands.
   the units of the data: 1e-6, or 1e-4 in `bootstrap_particle_filter`, more
   than the errors themselves in series measured in logs with little noise. It
   is now a share and is used only when the filter cannot run without it: a
-  series declared with zero error gets that share of its sample variance, with
-  a warning, and errors that are exactly related get that share of their own
-  variances. The first states and the shocks are drawn from their exact
+  series declared with zero error gets that share of its sample variance and
+  errors that are exactly related get that share of their own variances, each
+  with a warning. The first states and the shocks are drawn from their exact
   covariance, which also had a fixed amount added. With the same `seed` a
   likelihood that was right now differs from the earlier one within its
   simulation error.
