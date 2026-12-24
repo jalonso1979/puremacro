@@ -385,10 +385,10 @@ which a result was wrong and the condition under which it stands.
   cannot change this likelihood also names one that only the `shocks` block uses.
 - `method="particle_smc"` uses an estimated measurement error, which had no
   effect, and gives the same result for the same `seed`.
-- The default mode search of `model.estimate` and `estimate_dsge` goes on when it
-  runs out of iterations, when a Newton step, along one parameter or in all of
-  them together, would still gain more than 0.01 log points, and when the log
-  posterior is not concave along one. It goes on in units of the standard
+- The default mode search of `model.estimate` and `estimate_dsge` goes on once
+  from where its first run ended, and again when it runs out of iterations, when
+  a step along one parameter would still gain more than 0.01 log points, and when
+  the log posterior is not concave along one. It goes on in units of the standard
   deviation each parameter has at the point reached, until a round gains less
   than 0.001 log points. One run of 100 iterations was all, and it could report
   the starting values as the mode: its first step has length one in the units

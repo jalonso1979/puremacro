@@ -123,14 +123,21 @@ def _is_the_mode(fit, data, units):
     assert np.abs(best.x).max() < 0.05
 
 
-def test_the_default_search_goes_on_along_a_ridge():
+_THIRD_START = {"phi1": 1.4, "phi2": -0.5, "kap": 0.03, "rpi": 0.8, "pibar": 0.5,
+                "SE_e_tau": 0.25, "SE_e_c": 0.25, "SE_e_pi": 0.12}
+
+
+@pytest.mark.parametrize("start", [None, _THIRD_START])
+def test_the_default_search_goes_on_along_a_ridge(start):
     """The same model on 1966 to 2004. Where the first round ends, ``phi1`` and ``phi2`` have a
-    correlation of -0.999: no step along one of them gains 0.001 log points and the Newton step
-    in all the parameters gains 0.015. The search stopped there, 0.39 below the mode."""
+    correlation of -0.999: no step along one of them gains 0.001 log points, and the Newton step
+    in all the parameters gains 0.015 from one start and 0.005 from the other. The search
+    stopped there, 0.39 and 0.37 below the mode, the second time without a warning."""
     model, data = _trend_cycle(1.0), _gdp_and_inflation(900.0, 1.0, first="1966Q1")
     fit, texts = _warnings_of(lambda: model.estimate(
-        data, observation_trends={"lgdp": 0.5}, n_draws=2, n_chains=1, burn_in=2, seed=1))
+        data, observation_trends={"lgdp": 0.5}, initial_params=start, n_draws=2, n_chains=1, burn_in=2, seed=1))
     assert not [t for t in texts if any(phrase in t for phrase in _ABOUT_THE_MODE)]
+    assert fit.log_post_mode == pytest.approx(-221.661, abs=2e-3)       # csminwel: -221.6613
     _is_the_mode(fit, data, 1.0)
 
 

@@ -1156,8 +1156,8 @@ def _renew_search(
     return found
 
 
-#: The default mode search starts again from where it ran out of iterations, from where a
-#: Newton step, along one parameter or in all of them, still gains more than
+#: The default mode search starts again from where its first round ended, and then from where
+#: it ran out of iterations, from where a step along one parameter still gains more than
 #: ``_STATIONARY_GAIN`` and from where the log posterior is not concave along one, up to this
 #: many rounds in all, until one of them gains no more than ``_MODE_SEARCH_GAIN`` log points.
 _MODE_SEARCH_ROUNDS = 5
@@ -1689,31 +1689,6 @@ def estimate_dsge(
         )
 
     neg_log_post, neg_log_post_opt = once(neg_log_post), once(neg_log_post_opt)
-    hessians: dict[bytes, np.ndarray] = {}
-
-    def hessian_at(point: np.ndarray, steps: np.ndarray) -> np.ndarray:
-        """The Hessian of the negative log posterior, taken once for a point and its steps."""
-        key = point.tobytes() + steps.tobytes()
-        if key not in hessians:
-            hessians[key] = numerical_hessian(neg_log_post, point, h=steps)
-        return hessians[key]
-
-    def on_a_ridge(point: np.ndarray, grad: np.ndarray, steps: np.ndarray) -> bool:
-        """Whether the Newton step in all the parameters gains more than ``_STATIONARY_GAIN``.
-
-        A step along one parameter cannot see a ridge: with two parameters whose correlation
-        is -0.999 it can gain a thousandth of what the step in both does. The check of the
-        reported mode takes the same Hessian, and what fails here is reported there.
-        """
-        try:
-            H = hessian_at(point, steps)
-            H = 0.5 * (H + H.T)
-            if not (np.all(np.isfinite(H)) and np.all(np.isfinite(grad))
-                    and np.linalg.eigvalsh(H).min() > 0.0):
-                return False
-            return bool(0.5 * grad @ np.linalg.solve(H, grad) > _STATIONARY_GAIN)
-        except Exception:
-            return False
 
     # 3. Mode refinement.
     mode_vec = init_vec.copy()
@@ -1734,9 +1709,9 @@ def estimate_dsge(
         # parity fixture valid. See puremacro/dsge/mode.py for the menu.
         # A search that runs out of iterations goes on from where it stopped,
         # and so does one that reports convergence on a slope: its first step,
-        # of length one, left the support, it took the rounding of the
-        # likelihood for its derivatives, or it stopped on a ridge. The next
-        # rounds work in units of the standard deviation each parameter has there.
+        # of length one, left the support, or it took the rounding of the
+        # likelihood for its derivatives. The next rounds work in units of the
+        # standard deviation each parameter has there.
         with warnings.catch_warnings():
             # A trial point says nothing about the mode, which is evaluated
             # with every warning on below.
@@ -1760,15 +1735,17 @@ def estimate_dsge(
                 steps, slope, curvature = _curvature_steps(neg_log_post, here)
                 known = curvature > 0.0
                 along = 0.5 * slope[known] ** 2 / curvature[known]
-                if settled and not (np.any(along > _STATIONARY_GAIN) or np.any(curvature < 0.0)):
-                    # The mode of the piecewise filter is checked over other steps, and a
-                    # Newton step from it may gain up to ``_JUMP_GAIN``.
-                    if method == "piecewise_kalman" or not on_a_ridge(here, slope, steps):
-                        break
+                at_rest = settled and not (np.any(along > _STATIONARY_GAIN) or np.any(curvature < 0.0))
+                if at_rest and round_:
+                    break
+                # The first round can come to rest on a ridge between correlated parameters,
+                # where no step along one of them gains anything and the mode is far along
+                # it. Its point stands if a round in standard deviations gains no more than
+                # ``_MODE_SEARCH_GAIN`` from there.
                 units = np.where(known, 1.0 / np.sqrt(np.where(known, curvature, 1.0)), wide)
                 last = _renew_search(neg_log_post, here, lower, upper, units, steps)
                 gain = reached - float(last.fun)
-                if not gain > 0.0:
+                if not gain > (_MODE_SEARCH_GAIN if at_rest else 0.0):
                     break
                 opt, here, reached = last, np.asarray(last.x, dtype=float), float(last.fun)
                 settled = gain <= _MODE_SEARCH_GAIN
@@ -1867,7 +1844,7 @@ def estimate_dsge(
             # numerical_hessian is inside the try: finite-differencing an
             # exploding posterior can raise OverflowError in plain-float
             # arithmetic on some platforms (not just LinAlgError later).
-            H = hessian_at(mode_vec, steps)
+            H = numerical_hessian(neg_log_post, mode_vec, h=steps)
             if not np.all(np.isfinite(H)):
                 # Almost always a mode sitting on a prior bound, where the
                 # central-difference stencil steps outside the support.
