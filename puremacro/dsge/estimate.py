@@ -394,9 +394,11 @@ def _occbin_noise(
     ``measurement_error`` or, when it is ``None``, what the model declares, as
     in ``method="kalman"``; ``{"ME_y": "y"}`` for each ``stderr`` of an
     observable among the names. A name that neither the model nor the constrained
-    ones in ``regimes`` have is an error: its posterior would be its prior.
+    ones in ``regimes`` have is an error: its posterior would be its prior. So is a
+    name that the ``steady_state_model`` block of one of them computes, as in
+    ``method="kalman"``: the block would replace every value given for it.
     """
-    from puremacro.dsge.dynare import _estimated_kind
+    from puremacro.dsge.dynare import _declared_dag, _estimated_kind
 
     kinds = {str(nm): _estimated_kind(model, str(nm)) for nm in [*names, *fixed]}
     own = _regime_parameters(regimes)
@@ -408,6 +410,9 @@ def _occbin_noise(
             f"ME_<variable>, so they could not change the likelihood. Model parameters: "
             f"{sorted(own | set(getattr(model, '_params', None) or {}))}."
         )
+    for dag in map(_declared_dag, [model, *_regime_models(regimes)]):
+        if getattr(dag, "calibrated_parameters", ()):
+            dag.validate_overrides({nm: 0.0 for nm in kinds if nm in dag.parameters})
     noise = _errors_of(model, observed_vars, measurement_error)
     estimated = {nm: kind[1][0] for nm, kind in kinds.items() if kind and kind[0] == "stderr_obs"}
     _measurement_covariance(observed_vars, {**noise, **dict.fromkeys(estimated.values(), 0.0)},
@@ -429,7 +434,9 @@ def _errors_of(
 def _parameters_of_the_shocks_block(models: Sequence[Any]) -> tuple[set[str], set[str]]:
     """Parameters that only the ``shocks`` block uses: those of the shocks, those of measurement errors.
 
-    No equation and no steady state of ``models`` has them. The block is that of the first model.
+    No equation and no steady state of ``models`` has them. A parameter whose only use is to
+    compute such a parameter in a ``steady_state_model`` block is one of them. The block is that
+    of the first model.
     """
     from puremacro.dsge.dynare import _declared_dag
 
@@ -438,15 +445,30 @@ def _parameters_of_the_shocks_block(models: Sequence[Any]) -> tuple[set[str], se
         return set(), set()
     config, variables = dags[0].shocks_config, set(dags[0].variables)
     elsewhere: set[str] = set()
+    computed: dict[str, set[str]] = {}      # a parameter that a block computes: what it is computed from
     for dag in dags:
-        for expression in (*dag.equations, *(dag.steady_state_model or {}).values()):
+        for expression in dag.equations:
             elsewhere |= expression.parameters()
+        for target, expression in (dag.steady_state_model or {}).items():
+            if target in getattr(dag, "calibrated_parameters", ()):
+                computed.setdefault(target, set()).update(expression.parameters())
+            else:
+                elsewhere |= expression.parameters()
     of_errors = {name for kind in ("stderrs", "variances") for target, e in config.get(kind, {}).items()
-                 if target in variables for name in e.parameters()} - elsewhere
+                 if target in variables for name in e.parameters()}
     of_shocks = {name for kind in ("stderrs", "variances", "covariances", "correlations")
                  for target, e in config.get(kind, {}).items()
-                 if target not in variables for name in e.parameters()} - elsewhere
-    return of_shocks, of_errors
+                 if target not in variables for name in e.parameters()}
+
+    def moved_by(name: str, seen: frozenset[str] = frozenset()) -> set[str]:
+        """``name`` and the computed parameters that follow it."""
+        follow = {target for target, inputs in computed.items() if name in inputs and target not in seen}
+        return {name}.union(*(moved_by(target, seen | {name}) for target in follow))
+
+    reach = {name: moved_by(name) for name in of_errors | of_shocks | set().union(*computed.values())}
+    only = {name for name, moved in reach.items() if not moved & elsewhere}
+    return ({name for name in only if reach[name] & of_shocks},
+            {name for name in only if reach[name] & of_errors})
 
 
 def _warn_replaced_moments(

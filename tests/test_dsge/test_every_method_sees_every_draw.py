@@ -739,3 +739,42 @@ def test_a_covariance_given_to_a_second_order_solution_takes_that_role_too(monke
         _target(monkeypatch, "particle_smc", lambda: estimate(
             solution, _curved_data(), ["y"], {"se": UniformPrior(0.01, 3.0)}, method="particle_smc",
             initial_params={"se": 0.6}, n_particles_pf=50))
+
+
+# ---------------------------------------------------------------------------
+# A prior, or a fixed value, for a parameter that the steady_state_model block computes
+# ---------------------------------------------------------------------------
+
+def _with_the_floor(at_floor, sampler="piecewise_kalman"):
+    constraint = OccBinConstraint("r", _FLOOR, "<")
+    if sampler == "nuts":
+        return dict(method="nuts", m_constrained_dict=at_floor, constraint=constraint, tau=1e-4, sigma_meas=0.5)
+    return dict(method="piecewise_kalman", m_constrained_dict={"floor": at_floor}, constraints={"floor": constraint})
+
+
+@pytest.mark.parametrize("method, how", [
+    (method, how) for method in ("kalman", "nuts", "piecewise_kalman", "nuts+constraint", "particle_smc", "SMCSampler")
+    for how in ("prior", "fixed") if (method, how) != ("SMCSampler", "fixed")])        # which has no fixed_params
+def test_a_value_for_a_computed_parameter_is_refused(method, how, monkeypatch):
+    """``k = 2*b;`` in the block: with a constraint every value given for ``k`` was replaced by it in silence."""
+    model, at_floor = _models("computed parameter of the equations")
+    data, constraint = _sample(_FLOOR), OccBinConstraint("r", _FLOOR, "<")
+    options = {"piecewise_kalman": dict(m_constrained_dict={"floor": at_floor}, constraints={"floor": constraint}),
+               "nuts+constraint": dict(m_constrained_dict=at_floor, constraint=constraint)}.get(method, {})
+    given = (dict(priors={"k": UniformPrior(0.01, 3.0)}) if how == "prior" else
+             dict(priors={"rho": UniformPrior(0.0, 0.9)}, fixed_params={"k": 1.2}))
+    with pytest.raises(ModelError, match=r"computed by steady_state_model: \['k'\]"):
+        if method == "SMCSampler":
+            SMCSampler(model, data, ["x", "z"], **given)._log_lik({"k": 1.2})
+        else:
+            sampler = method.split("+")[0]
+            _target(monkeypatch, sampler, _estimate(model, data, sampler, **given, **options))
+
+
+def test_a_prior_for_a_parameter_that_the_model_at_the_floor_computes_is_refused(monkeypatch):
+    """Only the file of the floor computes ``k``: its regime took the computed value at every draw."""
+    model = _load(_text())
+    at_floor = _load(_text(floor=_FLOOR, block="k = 2*b;"), strict=False)
+    with pytest.raises(ModelError, match=r"computed by steady_state_model: \['k'\]"):
+        _target(monkeypatch, "piecewise_kalman", _estimate(
+            model, _sample(_FLOOR), priors={"k": UniformPrior(0.01, 3.0)}, **_with_the_floor(at_floor)))

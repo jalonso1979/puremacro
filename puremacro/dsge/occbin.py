@@ -1079,7 +1079,10 @@ def _constrained_regime_at(m_k: Any, ref_m: Any, par_dict: Mapping[str, float],
     and the piecewise filter spliced all of those rows into the binding regime
     as if the constraint had rewritten them (or, with two constraints, refused
     the overlap). ``par_dict`` overrides the regime's own parameters (or
-    ``base_params`` when it has none). A ``m_k`` that is not a
+    ``base_params`` when it has none). Parameters that a ``steady_state_model``
+    block computes follow the draw as well: those of the regime's own block are
+    computed again, and a name that the block of the reference computes too
+    takes the value of the reference. A ``m_k`` that is not a
     ``build_dynare`` / ``load_mod`` model (a callable) is returned unchanged:
     :func:`_extract_model_matrices` already differentiates it at the
     reference's steady state and parameters.
@@ -1093,6 +1096,13 @@ def _constrained_regime_at(m_k: Any, ref_m: Any, par_dict: Mapping[str, float],
         return m_k
     k_params = dict(getattr(m_k, "_params", None) or getattr(m_k, "params", None) or base_params)
     k_params.update(par_dict)
+    # They kept the value of the calibration here while the reference followed the draw.
+    k_dag = getattr(m_k, "_dag", None)
+    if k_dag is not None and k_dag.calibrated_parameters:
+        k_params = k_dag.evaluate_calibration(k_params)[0]
+    ref_params = getattr(ref_m, "_params", None) or {}
+    k_params.update({name: float(ref_params[name]) for name in getattr(ref_m, "calibrated_parameters", ())
+                     if name in k_params and name in ref_params})
     variables = list(m_k.variables)
     ref_ss = pd.Series(ref_m.steady_state).reindex(variables)
     if ref_ss.isna().any():
