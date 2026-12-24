@@ -212,6 +212,17 @@ which a result was wrong and the condition under which it stands.
   `sigma=`, for a parameter without a value, and for a moment in the `shocks`
   block of a variable that is neither a shock nor observed. Expressions that
   reach for Python (attribute access, imports, built-in functions) are refused.
+- A `.mod` file in which `var`, `varexo` or `parameters` lacks its `;`, or the
+  model its `end;`, stops with an error that says what is missing and before
+  which line. The messages spoke of a standard error for an endogenous variable,
+  or of nine equations for four variables. Without the `;` after `varexo e`, the
+  parameters declared on the next line were read as shocks, and the model was
+  solved with wrong responses.
+- `load_mod` asks for starting values, in an `initval` or `steady_state_model`
+  block or in `guess=`, when the file has none and the search from zero fails. A
+  model with `n = n(-1)^h*exp(e)` stopped with "array must not contain infs or
+  NaNs"; the error now names the equation whose derivatives are not finite and
+  the steady state where that happens.
 - The warning about an `observation_trends` block of a `.mod` file quotes the block
   and gives the argument that does its work, with the slopes at the values of the
   parameters, for example `observation_trends={'y': 0.7}` in `estimate()`,

@@ -250,6 +250,10 @@ KEYWORDS = {
     "simul",
 }
 
+# The keywords that begin a statement, not one of its options or rows.
+_STATEMENT_HEADS = frozenset(KEYWORDS) - {
+    "end", "linear", "stderr", "corr", "deflator", "log_deflator", "periods", "values"}
+
 
 
 # Text built with f"{value!r}" from a NumPy scalar: np.float64(0.05) since NumPy 2.
@@ -2489,6 +2493,60 @@ class Parser:
     # Main Parsing Entry Point
     # -------------------------------------------------------------------------
 
+    def _check_statement_ends(self) -> None:
+        """Name a declaration without its ``;`` or a model without its ``end;``.
+
+        Either one takes in the statement that follows: ``var c k`` before ``varexo e;``
+        declares the variables ``varexo`` and ``e``. A keyword can be the name of a
+        variable here, so a name is a keyword that the file uses in an expression.
+        """
+        tokens = self.tokens
+        operators = {"ASSIGN", "PLUS", "MINUS", "STAR", "SLASH", "CARET", "EQUAL", "NOT_EQUAL",
+                     "LESS", "LESS_EQUAL", "GREATER", "GREATER_EQUAL"}
+
+        def after(i: int) -> Token:
+            return tokens[min(i, len(tokens) - 1)]
+
+        names = {t.value for i, t in enumerate(tokens) if t.type == "KEYWORD" and (
+            after(i + 1).type in operators or (i and tokens[i - 1].type in operators)
+            or (after(i + 1).type == "LPAREN" and after(i + 2).type in {"PLUS", "MINUS", "NUMBER"})
+            or (i and tokens[i - 1].type in {"LPAREN", "COMMA"} and after(i + 1).type in {"RPAREN", "COMMA"}))}
+
+        def error(head: Token, missing: str, word: Token) -> _StrictParseError:
+            return _StrictParseError(f"missing {missing}. It goes before {word.value!r} on line {word.line}.",
+                                     head.line, head.col)
+
+        model: Token | None = None
+        begins = True
+        for i, token in enumerate(tokens):
+            first, begins = begins, token.type == "SEMI"
+            following = after(i + 1).type
+            if (token.type == "KEYWORD" and token.value == "end" and following == "SEMI"
+                    and (first or tokens[i - 1].type not in operators)):
+                model = None            # Also where the last equation has no ';'.
+            if not first or token.value in names:
+                continue
+            if model is not None:
+                if (token.type == "KEYWORD" and token.value in _STATEMENT_HEADS
+                        and (following in {"SEMI", "IDENT", "KEYWORD"}
+                             or following == "LPAREN" and after(i + 2).type in {"IDENT", "KEYWORD"})
+                        or token.type == "IDENT" and token.value in {"check", "resid"} and following == "SEMI"):
+                    raise error(model, "'end;' after the model", token)
+            elif token.type == "KEYWORD" and token.value == "model" and following in {"SEMI", "LPAREN"}:
+                model = token
+            elif token.type == "KEYWORD" and token.value in {
+                    "var", "varexo", "varexo_det", "parameters", "predetermined_variables"}:
+                # The statement that was taken in begins a line of its own.
+                depth = 0
+                for j in range(i + 1, len(tokens)):
+                    inside = tokens[j]
+                    if inside.type == "SEMI":
+                        break
+                    depth += (inside.type == "LPAREN") - (inside.type == "RPAREN")
+                    if (depth == 0 and inside.type == "KEYWORD" and inside.value in _STATEMENT_HEADS
+                            and inside.value not in names and inside.line > tokens[j - 1].line):
+                        raise error(token, f"';' at the end of the {token.value} statement", inside)
+
     def _record_statement(self, start: int, category: str, **metadata: Any) -> None:
         first, last = self.tokens[start], self.tokens[max(start, self.pos - 1)]
         self.source_statements.append(dict(
@@ -2499,6 +2557,7 @@ class Parser:
         ))
 
     def parse(self) -> ParsedModelDAG:
+        self._check_statement_ends()
         while self._curr().type != "EOF":
             start = self.pos
             self._skipped = False
