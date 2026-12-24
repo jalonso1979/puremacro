@@ -406,5 +406,8 @@ def test_a_search_that_ended_by_itself_does_not_offer_to_start_again(monkeypatch
         data, observation_trends={"lgdp": 0.5}, n_draws=2, n_chains=1, burn_in=2, seed=1))
     about = [t for t in texts if any(phrase in t for phrase in _ABOUT_THE_MODE)]
     assert len(about) == 1
-    assert "Newton step" in about[0] and "mode_compute='csminwel'" in about[0]
+    # Where on the ridge the round ends depends on the processor, and with it the reason given:
+    # the gain of a Newton step, or a non-positive eigenvalue of the Hessian.
+    assert "NOT a local maximum" in about[0] and "mode_compute='csminwel'" in about[0]
+    assert "Newton step" in about[0] or "non-positive eigenvalues" in about[0]
     assert "initial_params" not in about[0]
