@@ -215,9 +215,12 @@ which a result was wrong and the condition under which it stands.
 - A `.mod` file in which `var`, `varexo` or `parameters` lacks its `;`, or the
   model its `end;` or the `;` after its `end`, stops with an error that says
   what is missing and where. The messages spoke of a standard error for an
-  endogenous variable, or of nine equations for four variables. Without the `;`
-  after `varexo e`, the parameters declared after it, on that line or on the
-  next, were read as shocks, and the model was solved with wrong responses.
+  endogenous variable, of nine equations for four variables, or of a parameter
+  that the file does not declare. Without the `;` after `varexo e`, the
+  parameters that follow, declared on that line or on the next or given a value
+  as in `rho = 0.9;`, were read as shocks, and the model was solved with wrong
+  responses. A value inside the statement, as in `parameters rho = 0.9;`, has its
+  own error.
 - `load_mod` asks for starting values, in an `initval` or `steady_state_model`
   block or in `guess=`, when the file has none and the search from zero fails. A
   model with `n = n(-1)^h*exp(e)` stopped with "array must not contain infs or

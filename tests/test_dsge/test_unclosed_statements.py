@@ -158,3 +158,38 @@ def test_a_declaration_word_that_ends_its_line_is_a_name():
     model = load_mod(SHORT.replace("varexo e;", "varexo e parameters;"))
     assert list(model.shocks) == ["e", "parameters"]
     assert model.irf("e", 2)["x"].tolist() == pytest.approx([1.0, 0.5, 0.25])
+
+
+@pytest.mark.parametrize("reader", [load_mod, read_mod])
+@pytest.mark.parametrize("statement", ["parameters", "varexo"])
+def test_a_declaration_without_semicolon_before_an_assignment(reader, statement):
+    """The name that gets the value was read as one more name of the list."""
+    rows = TEXT.splitlines()
+    if statement == "varexo":
+        rows[1:3] = rows[2], rows[1]
+    rows[2] = rows[2].rstrip(";")
+    said = _fails("\n".join(rows), reader)
+    assert (f"Line 3, Col 1: missing ';' at the end of the {statement} statement. "
+            "It goes before 'beta' on line 4.") in said
+    assert "does not declare" not in said
+
+
+def test_a_parameter_after_varexo_is_not_read_as_a_shock():
+    """It was, with the value zero, and the response of x to e was 1, 0, 0. It is 1, r, r^2."""
+    said = _fails(SHORT.replace("varexo e; parameters r;\nr = 0.5;", "parameters r; varexo e\nr = 0.5;"))
+    assert said.startswith("Line 1, Col 24: missing ';' at the end of the varexo statement. "
+                           "It goes before 'r' on line 2.")
+
+
+def test_a_value_in_the_declaration_of_a_parameter():
+    """Dynare has no such form: the names are declared first."""
+    said = _fails(SHORT.replace("parameters r;\nr = 0.5;", "parameters r = 0.5;"))
+    assert said.startswith("Line 1, Col 20: the parameters statement gives a value to 'r'. It only lists names: "
+                           "end it with ';' and assign the value in a statement of its own.")
+
+
+def test_a_variance_in_the_shocks_block_is_not_such_an_assignment():
+    """Var(x) = 0.25/(1 - r^2)."""
+    model = load_mod(SHORT.replace("var e; stderr 1;", "var e = 0.25;"))
+    moments = model.stoch_simul(order=1, irf=0).theoretical_moments.moments
+    assert moments.loc["x", "Variance"] == pytest.approx(1 / 3)

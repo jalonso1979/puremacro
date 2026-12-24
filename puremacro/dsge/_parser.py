@@ -2546,6 +2546,14 @@ class Parser:
                     if inside.type == "SEMI":
                         break
                     depth += (inside.type == "LPAREN") - (inside.type == "RPAREN")
+                    if depth == 0 and inside.type == "ASSIGN" and token.value != "var":
+                        # A value for the last name. Not for var, which gives a variance in a shocks block.
+                        if j == i + 2:
+                            raise _StrictParseError(
+                                f"the {token.value} statement gives a value to {tokens[j - 1].value!r}. It only "
+                                "lists names: end it with ';' and assign the value in a statement of its own.",
+                                token.line, token.col)
+                        raise error(token, f"';' at the end of the {token.value} statement", tokens[j - 1])
                     if (depth == 0 and inside.type == "KEYWORD" and inside.value in _STATEMENT_HEADS
                             and inside.value not in names
                             and (inside.line > tokens[j - 1].line
