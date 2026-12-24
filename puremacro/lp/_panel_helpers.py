@@ -410,12 +410,13 @@ def two_way_fe_within(
     tol: float = 1e-10,
     max_iter: int = 200,
 ) -> dict:
-    """Project out entity and time means, then OLS on the within-projected data. Equivalent to linearmodels'
-    PanelOLS with entity_effects=True, time_effects=True, also on unbalanced
-    panels. The means are removed in turn until they no longer change. Panels
-    in which each entity is seen in only a few of many periods, such as a
-    rotating survey, need thousands of rounds; after ``max_iter`` of them the
-    projection is solved exactly instead.
+    """Project out entity and time means, then OLS on the within-projected
+    data. Equivalent to linearmodels' PanelOLS with entity_effects=True,
+    time_effects=True, also on unbalanced panels. The means are removed in
+    turn until they no longer change. Panels in which each entity is seen in
+    only a few of many periods, such as a rotating survey, need thousands of
+    rounds; after ``max_iter`` of them the projection is solved exactly
+    instead.
 
     Standard errors are cluster-robust by entity (the default for two-way
     panel models in macro/finance applications).

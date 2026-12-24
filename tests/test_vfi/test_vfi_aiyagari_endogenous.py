@@ -130,7 +130,6 @@ def test_hours_solve_the_labor_condition_for_every_state_and_choice(gamma, frisc
     unearned = (1.0 + r) * A_GRID[:, None, None] - A_GRID[None, :, None] + 0.0 * E_GRID
     we = np.broadcast_to(w * E_GRID, unearned.shape)
     feasible = unearned + we > 0.0                      # affordable with full-time work
-    assert np.array_equal(u > -np.inf, feasible)
     assert np.all((c[feasible] > 0.0) & (n[feasible] > 0.0) & (n[feasible] <= 1.0))
     np.testing.assert_allclose(c[feasible], (unearned + we * n)[feasible],
                                rtol=1e-12, atol=1e-13 * 30.0)
@@ -144,6 +143,7 @@ def test_hours_solve_the_labor_condition_for_every_state_and_choice(gamma, frisc
     felicity = (np.log(c[feasible]) if gamma == 1.0
                 else c[feasible] ** (1.0 - gamma) / (1.0 - gamma))
     np.testing.assert_allclose(u[feasible], felicity - hours_cost, rtol=1e-12)
+    assert np.array_equal(u > -np.inf, feasible)        # and no other cell can be chosen
 
 
 def test_hours_match_the_closed_form_with_log_utility_and_unit_elasticity():
