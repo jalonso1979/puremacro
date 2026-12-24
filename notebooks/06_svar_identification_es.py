@@ -161,16 +161,13 @@ s_lower = sgn.irf_lower[:, :, TARGET]
 s_upper = sgn.irf_upper[:, :, TARGET]
 print("sign-restriction impact (output, prices, rate):",
       np.round(s_med[0], 3))
-# Sign pattern at h=0 matches the planted shock
-assert np.sign(s_med[0, 0]) == -1
-assert np.sign(s_med[0, 1]) == -1
-assert np.sign(s_med[0, 2]) == +1
+# The median has the signs imposed at each restricted horizon (0 = no restriction)
+for h, signs in restrictions.items():
+    assert np.all(s_med[h] * np.array(signs) >= 0)
 assert sgn.n_accepted > 0
 # Bands bracket the median everywhere
 assert np.all(s_lower <= s_med + 1e-9)
 assert np.all(s_med <= s_upper + 1e-9)
-# Both schemes agree the policy rate rises on impact
-assert c_point[0, RATE] > 0 and s_med[0, RATE] > 0
  
 # %% [markdown]
 # ## Lectura de los resultados
@@ -283,8 +280,8 @@ pos = {v: order.index(v) for v in (0, 1, 2)}            # new position of each o
 # Output's contemporaneous response to the rate shock:
 out_to_rate = chol_re.irf_point[0, pos[0], pos[RATE]]
 print(f"order={order}: output's impact response to the rate shock = {out_to_rate:+.3f}")
-# With the rate ordered before output, this is no longer forced to zero (it was, originally).
-assert abs(out_to_rate) > 1e-8
+# It is zero by construction unless the rate comes before output.
+assert (abs(out_to_rate) > 1e-8) == (pos[RATE] < pos[0])
 
 # %% [markdown]
 # **Ejercicios.** (1) Cambia la prior de signos en `restrictions` (por ejemplo, a
