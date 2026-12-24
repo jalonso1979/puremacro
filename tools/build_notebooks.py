@@ -14,6 +14,7 @@ Usage:
     python tools/build_notebooks.py --list               # list discovered sources
     python tools/build_notebooks.py --check              # execute to temp, validate outputs, fail on error
     python tools/build_notebooks.py --validate-only      # validate existing .ipynb artifacts without running
+    python tools/build_notebooks.py --clean-text 01_wealth_inequality  # shorten stored warnings without running
 
 Requires the ``notebooks`` extra: pip install -e ".[notebooks]"
 Kernel cwd is resolved per-suite (``notebooks/`` or ``curso/notebooks/``)
@@ -27,6 +28,7 @@ import base64
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,6 +99,33 @@ def _jupytext(args: list[str], *, cwd: Path | None = None, env: dict | None = No
     if env:
         run_env.update(env)
     return subprocess.run(cmd, cwd=cwd or NB_DIR, env=run_env).returncode
+
+
+#: The folder at the start of a warning, ``/tmp/ipykernel_123/456.py:7: UserWarning: ...``.
+_WARNING_FOLDER = re.compile(
+    r"^(?:[A-Za-z]:)?(?:[/\\]|ipykernel_)[^\n:]*[/\\](?=[^/\\\n:]+\.py:\d+: )", re.MULTILINE)
+
+
+def clean_stored_text(nb_path: Path) -> int:
+    """Leave only the file name in the warnings stored in a notebook; return how many changed.
+
+    The folder is one of the computer that ran the notebook, so it means nothing to the
+    reader and changes in every build.
+    """
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    changed = 0
+    for cell in nb.get("cells", []):
+        for out in cell.get("outputs", []):
+            if out.get("output_type") != "stream":
+                continue
+            stored = out["text"]
+            text, found = _WARNING_FOLDER.subn("", "".join(stored))
+            if found:
+                out["text"] = text if isinstance(stored, str) else text.splitlines(keepends=True)
+                changed += found
+    if changed:
+        nb_path.write_text(json.dumps(nb, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    return changed
 
 
 def validate_notebook_node(nb_path: Path) -> list[str]:
@@ -216,6 +245,7 @@ def build_one(src: Path, *, check: bool = False, theme: str | None = None) -> in
         if rc == 0:
             out_file = src.parent / f"{src.stem}.ipynb"
             if out_file.exists():
+                clean_stored_text(out_file)
                 errors = validate_notebook_node(out_file)
                 if errors:
                     print(f"Validation warning/error for {out_file.name}:", file=sys.stderr)
@@ -242,6 +272,7 @@ def build_one(src: Path, *, check: bool = False, theme: str | None = None) -> in
                 return rc
         rc = _jupytext([*base, rel], cwd=run_path, env=env)
         if rc == 0:
+            clean_stored_text(src)
             errors = validate_notebook_node(src)
             if errors:
                 print(f"Validation warning/error for {src.name}:", file=sys.stderr)
@@ -267,6 +298,8 @@ def main(argv=None) -> int:
     ap.add_argument("--list", action="store_true", help="list discovered sources and exit")
     ap.add_argument("--check", action="store_true", help="execute to temp, validate outputs, fail on error")
     ap.add_argument("--validate-only", action="store_true", help="validate committed .ipynb files without executing")
+    ap.add_argument("--clean-text", action="store_true",
+                    help="remove folders from the warnings stored in committed .ipynb files without executing")
     ns = ap.parse_args(argv)
 
     srcs = discover_sources(ns.suite)
@@ -280,6 +313,14 @@ def main(argv=None) -> int:
     if ns.list:
         for s in srcs:
             print(s.relative_to(PROJ_ROOT))
+        return 0
+
+    if ns.clean_text:
+        for s in srcs:
+            target_ipynb = s.with_suffix(".ipynb")
+            changed = clean_stored_text(target_ipynb) if target_ipynb.exists() else 0
+            if changed:
+                print(f"{target_ipynb.relative_to(PROJ_ROOT)}: {changed} warnings shortened")
         return 0
 
     if ns.validate_only:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -42,3 +43,41 @@ def test_cli_list_runs():
         cwd=PROJ, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     assert rc.returncode == 0, rc.stderr
+
+
+def test_stored_warnings_keep_no_folder(tmp_path):
+    bn = _load(PROJ / "tools" / "build_notebooks.py", "build_notebooks_clean")
+    lines = [
+        "/private/var/folders/ab/T/ipykernel_12/345.py:7: UserWarning: a/b.py:3: is kept\n",
+        "  plt.show()\n",
+        "C:\\Users\\some one\\Temp\\ipykernel_12\\345.py:8: RuntimeWarning: x\n",
+        "ipykernel_12/345.py:9: FutureWarning: y\n",
+        "/home/some one/puremacro/dsge/smc.py:10: UserWarning: z\n",
+        "Saved in /home/user/figure.png\n",
+    ]
+    nb = {"cells": [{"cell_type": "code", "source": ["open('/tmp/a.py')"], "outputs": [
+        {"output_type": "stream", "name": "stderr", "text": lines},
+        {"output_type": "display_data", "data": {"text/plain": ["á"]}}]}], "nbformat": 4}
+    path = tmp_path / "n.ipynb"
+    path.write_text(json.dumps(nb), encoding="utf-8")
+    assert bn.clean_stored_text(path) == 4
+    new = json.loads(path.read_text(encoding="utf-8"))
+    assert new["cells"][0]["outputs"][0]["text"] == [
+        "345.py:7: UserWarning: a/b.py:3: is kept\n", lines[1], "345.py:8: RuntimeWarning: x\n",
+        "345.py:9: FutureWarning: y\n", "smc.py:10: UserWarning: z\n", lines[5]]
+    new["cells"][0]["outputs"][0]["text"] = lines
+    assert new == nb                       # nothing else changed
+    before = path.read_bytes()
+    assert bn.clean_stored_text(path) == 0
+    assert path.read_bytes() == before
+
+
+def test_committed_notebooks_store_no_folder_of_the_computer_that_ran_them():
+    bn = _load(PROJ / "tools" / "build_notebooks.py", "build_notebooks_committed")
+    for source in bn.discover_sources("all"):
+        path = source.with_suffix(".ipynb")
+        if path.exists():
+            for cell in json.loads(path.read_text(encoding="utf-8"))["cells"]:
+                for out in cell.get("outputs", []):
+                    text = "".join(out.get("text", []))
+                    assert not bn._WARNING_FOLDER.search(text), (path.name, text[:200])
