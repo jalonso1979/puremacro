@@ -545,7 +545,7 @@ def smooth_model(
         trend_all[:, every.index(v)] = trend[:, i]
     _warn_unpinned("smoother", [
         v for v, hit in zip(
-            every, _loadings(ssm, ssm_all.Z, out["A_inf_next"]).any(axis=1)) if hit
+            every, np.asarray(_loadings(ssm, ssm_all.Z, out["A_inf_next"]).any(axis=1))) if hit
     ])
 
     return SmootherResult(
@@ -666,7 +666,7 @@ def forecast_model(
         if A_inf.shape[1]:
             sd[h, _loadings(ssm, ssm_out.Z, A_inf).any(axis=1)] = np.inf
             A_inf = ssm.T @ A_inf
-    unbounded = [v for v, hit in zip(report, np.isinf(sd).any(axis=0)) if hit]
+    unbounded = [v for v, hit in zip(report, np.asarray(np.isinf(sd).any(axis=0))) if hit]
     if unbounded:
         warnings.warn(
             f"forecast: the level of {unbounded} has a unit root and the "

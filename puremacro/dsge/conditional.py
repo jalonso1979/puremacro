@@ -279,7 +279,7 @@ def conditional_forecast(
 
     # 10. Shock inversion: u = gain @ b, for the controlled shocks stacked by
     # period. The bands use the same gain.
-    gain = np.zeros((H * n_ctrl, K))
+    gain: np.ndarray = np.zeros((H * n_ctrl, K))
     weighted = method == "covariance_weighted"
     if K > 0:
         rank_A = int(np.sum(scipy.linalg.svdvals(A) > 1e-11))

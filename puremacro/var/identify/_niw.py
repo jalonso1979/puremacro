@@ -46,7 +46,7 @@ def chol_xtx_inverse(X: np.ndarray, *, name: str) -> np.ndarray:
             "does not exist. Drop the redundant variable or use fewer lags."
         )
     # (X'X)^{-1} = D^{-1} R^{-1} R^{-T} D^{-1}; a QR of R^{-T} gives its triangular root.
-    L = np.linalg.qr(np.linalg.inv(R).T, mode="r").T
+    L = np.asarray(np.linalg.qr(np.linalg.inv(R).T, mode="r")).T
     return L * np.where(np.diag(L) >= 0, 1.0, -1.0) / scale[:, None]
 
 

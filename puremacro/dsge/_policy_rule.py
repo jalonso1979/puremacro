@@ -145,10 +145,11 @@ class _Determination:
         self.own_expectation = own_expectation.any(axis=1)
         self._can = np.where(self.own_expectation[:, None], own_expectation, now) | (ahead & ~now)
         # Variables without dynamics of their own: a lending rate, a real rate, hours.
-        self._static = ~(now & (ahead | behind)).any(axis=0)
+        self._static: np.ndarray = np.asarray(~(now & (ahead | behind)).any(axis=0))
         self._static[instrument] = False
-        self._never_expected = ~ahead.any(axis=0)
-        self._now, self._dated = now, ahead.any(axis=1) | behind.any(axis=1)
+        self._never_expected: np.ndarray = np.asarray(~ahead.any(axis=0))
+        self._now = now
+        self._dated: np.ndarray = np.asarray(ahead.any(axis=1) | behind.any(axis=1))
 
     def _covered(self, rows: np.ndarray) -> int:
         block = self._can[np.ix_(rows, self._static)]

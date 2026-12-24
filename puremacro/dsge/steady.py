@@ -1250,7 +1250,7 @@ def _dates_determine_every_variable(
     """
     n = len(x)
     by_date = numeric_incidence_matrix(dated_fn, np.tile(x, n_dates), n_points=5)
-    incidence = by_date.reshape(n, n_dates, n).any(axis=1)
+    incidence = np.asarray(by_date.reshape(n, n_dates, n).any(axis=1))
     pairs, _ = hopcroft_karp(n, n, [list(np.flatnonzero(row)) for row in incidence])
     return all(match is not None for match in pairs.values())
 

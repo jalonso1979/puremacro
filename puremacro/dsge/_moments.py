@@ -289,7 +289,7 @@ def _past_responses(
                 break
             settled = bool(np.all(np.linalg.norm(later, axis=0) <= 3e-9 * size))     # 1e-17 of X
             if len(responses) > n:
-                responses = np.linalg.qr(responses, mode="r")
+                responses = np.asarray(np.linalg.qr(responses, mode="r"))
             if settled:
                 return responses, largest
             if exact:
