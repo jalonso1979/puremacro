@@ -429,7 +429,7 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
     overrides = {str(k): float(v) for k, v in (params or {}).items()}
     _check_parameter_names(overrides, dag.parameters, "read_mod")
     merged = {**dag.parameter_values, **overrides}
-    _warn_unused_statements(dag, "read_mod")
+    _warn_unused_statements(dag, "read_mod", values=merged)
     _require_calibrated(dag, merged)
     _warn_block_parameters(dag, "read_mod", merged)
     if not all(np.isfinite(v) for v in merged.values()):

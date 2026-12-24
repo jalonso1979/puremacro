@@ -3517,7 +3517,7 @@ def load_mod(
         if shock_cov is None and read_dag is not None:
             _warn_kept_shock_scale(read_dag, params, "load_mod")
     if read_dag is not None:
-        _warn_unused_statements(read_dag, "load_mod")
+        _warn_unused_statements(read_dag, "load_mod", values=merged_params)
         _warn_constant_regime(read_dag, "load_mod")
         _require_calibrated(read_dag, merged_params)
         _warn_block_parameters(read_dag, "load_mod", merged_params)

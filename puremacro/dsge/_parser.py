@@ -2460,6 +2460,31 @@ class Parser:
         self._match("SEMI")
         return True
 
+    def _observation_trends(self, start: int) -> dict[str, Any]:
+        """The text and the slopes of the ``observation_trends`` block from token ``start`` to here.
+
+        No reader applies the block; the warning about it gives the argument that does.
+        """
+        stop = self.pos
+        first, last = self.tokens[start], self.tokens[stop - 1]
+        lines = self.raw_text.splitlines()[first.line - 1:last.line]
+        lines[-1] = lines[-1][:last.col]
+        lines[0] = lines[0][first.col - 1:]
+        slopes: dict[str, Node] = {}
+        self.pos = start + 1
+        try:
+            self._expect("SEMI")
+            while self._curr().value != "end":
+                name = str(self._advance().value)
+                self._expect("LPAREN")
+                slopes[name] = self.parse_expression()
+                self._expect("RPAREN")
+                self._expect("SEMI")
+        except Exception:
+            slopes = {}             # The warning then quotes the block without its values.
+        self.pos = stop
+        return {"block": " ".join(" ".join(lines).split()), "slopes": slopes}
+
     # -------------------------------------------------------------------------
     # Main Parsing Entry Point
     # -------------------------------------------------------------------------
@@ -2712,6 +2737,8 @@ class Parser:
                 if 0 < t.line <= len(source):
                     end = last.col + len(str(last.value)) if last.line == t.line else None
                     metadata["text"] = source[t.line - 1][t.col - 1:end].strip()
+                if t.value == "observation_trends":
+                    metadata.update(self._observation_trends(start))
             if self._pending_command is not None:
                 explicit_options, requested_variables = self._pending_command
                 metadata.update({"command": str(t.value), "options": explicit_options,
@@ -3307,12 +3334,45 @@ _STOCH_SIMUL_OPTIONS = frozenset({
 _APPROXIMATION_OPTIONS = frozenset({"loglinear", "partial_information"})
 
 
-def _warn_unused_statements(dag: ParsedModelDAG, reader: str, *, stacklevel: int = 3) -> None:
+def _unapplied_trends(dag: ParsedModelDAG, record: Mapping[str, Any], reader: str,
+                      values: Mapping[str, float]) -> str:
+    """What to pass in place of an ``observation_trends`` block, which no reader applies."""
+    slopes = []
+    for name, expression in record["slopes"].items():
+        try:
+            slope = float(expression.eval({}, values))
+        except Exception:
+            slope = float("nan")
+        slopes.append(f"{name!r}: {float(f'{slope:.10g}') if np.isfinite(slope) else 'SLOPE'}")
+    text = record["block"]
+    said = (f"{reader} does not apply the observation_trends block (line {record['line']}: "
+            f"{text[:200] + '...' if len(text) > 200 else text}). Pass "
+            f"observation_trends={{{', '.join(slopes) or 'VARIABLE: SLOPE'}}} to estimate(), smoother() and "
+            "forecast(): without it they use no trend. The trend is the slope times t, with t = 0 in the "
+            "first row of the data; Dynare starts at t = 1.")
+    used = set().union(*(expression.parameters() for expression in (
+        *dag.equations, *(dag.steady_state_model or {}).values(), *dag.local_variables.values(),
+        *dag.param_assignments.values(),
+        *(e for key in ("stderrs", "variances", "covariances", "correlations")
+          for e in dag.shocks_config.get(key, {}).values()))))
+    here = set().union(*(expression.parameters() for expression in record["slopes"].values()))
+    only = [spec.name for spec in getattr(dag.estimated_params, "specs", ()) if spec.name in here - used]
+    if only:
+        said += (f" estimated_params lists {', '.join(only)}, which only this block uses: the data would not "
+                 "move it, and its posterior would be its prior. Remove it from estimated_params.")
+    return said
+
+
+def _warn_unused_statements(dag: ParsedModelDAG, reader: str, *,
+                            values: Mapping[str, float] | None = None, stacklevel: int = 3) -> None:
     """Name what a reader leaves out of the file and could change its results."""
     problems = []
     touching = {"M_", "options_", "set_param_value", *dag.parameters}
     for record in dag.source_statements:
-        if record["category"] == "external/script statement" and record["name"] not in _INERT_STATEMENTS:
+        if "slopes" in record:
+            warnings.warn(_unapplied_trends(dag, record, reader, values or dag.parameter_values),
+                          UserWarning, stacklevel=stacklevel)
+        elif record["category"] == "external/script statement" and record["name"] not in _INERT_STATEMENTS:
             text = record.get("text") or record["name"]
             if record.get("script_variable") and "set_param_value" not in record.get("symbols", ()):
                 continue  # It can read the model but not change it.

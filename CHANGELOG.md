@@ -212,6 +212,12 @@ which a result was wrong and the condition under which it stands.
   `sigma=`, for a parameter without a value, and for a moment in the `shocks`
   block of a variable that is neither a shock nor observed. Expressions that
   reach for Python (attribute access, imports, built-in functions) are refused.
+- The warning about an `observation_trends` block of a `.mod` file quotes the block
+  and gives the argument that does its work, with the slopes at the values of the
+  parameters, for example `observation_trends={'y': 0.7}` in `estimate()`,
+  `smoother()` and `forecast()`. It also names an estimated parameter that only
+  this block uses, whose posterior would be its prior. Up to 7.1.1 the block was
+  skipped without a message.
 - Loaders warn about statements they skip and blocks they do not use, about a
   `states=` list that omits a lagged variable, and about a `steady_state_model`
   block that does not solve the model. Lags with a zero coefficient count as
