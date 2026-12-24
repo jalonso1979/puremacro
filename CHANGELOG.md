@@ -294,6 +294,11 @@ which a result was wrong and the condition under which it stands.
 - `model.estimate`, `puremacro.dsge.estimate` and `estimate_dsge` refuse a
   `method=` they do not have and list the valid names. `method="ml"` or a
   misspelled name used to run the Bayesian estimation without a message.
+- `model.estimate`, `puremacro.dsge.estimate` and `estimate_dsge` warn about an
+  option that the chosen method does not read: the warning names it, says that it
+  has no effect and gives the closest name. `measurment_error={"y": 0.1}` used to
+  estimate the model without measurement error, and `draws=100` to run the
+  default 10,000 draws, without a message.
 - `model.estimate(observed_vars=[...])` uses those observables with every method.
   `method="kalman"`, and `method="nuts"` without a constraint, used the `varobs`
   of the file.
