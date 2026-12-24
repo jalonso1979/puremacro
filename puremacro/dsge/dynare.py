@@ -613,6 +613,9 @@ def build_dynare(
             equations, variables, shocks, par_vec, ss_arr, method,
             verify=verify_derivatives,
         )
+    if isinstance(steady_state, _MovedSteadyState):
+        # The derivatives are rounded too, whatever the levels: one of zero does not move.
+        A_plus, A_0, A_minus, B_u = map(_moved_in_the_last_digit, (A_plus, A_0, A_minus, B_u))
 
     # 3. Infer states from lagged inputs unless the caller specifies them.
     #    The parser has already converted beginning-of-period stocks. A parsed
@@ -1248,7 +1251,16 @@ def solve_dynare_2nd_order(
 
 
 class _MovedSteadyState(dict):
-    """A steady state moved in its last digit, to measure what rounding does to a rule."""
+    """A steady state moved in its last digit, to measure what rounding does to a rule.
+
+    :func:`build_dynare` then moves the first derivatives of the equations as well.
+    """
+
+
+def _moved_in_the_last_digit(values: Any) -> np.ndarray:
+    """``values`` one unit in the last digit further from zero; a zero stays."""
+    values = np.asarray(values, dtype=float)
+    return np.where(values != 0.0, np.nextafter(values, np.copysign(np.inf, values)), 0.0)
 
 
 # The third-order terms of a rule: coefficients, arguments (states x, shocks u) and the divisor
@@ -1271,10 +1283,12 @@ def _warn_third_order_rounding(
     When two states always move together, the rule has large coefficients that offset each
     other, and each order multiplies the rounding error of the one before by them: first-order
     terms that are right to twelve digits can leave none at third order. The error is measured.
-    ``again`` solves the model with the steady state moved in its last digit, and the third-order
-    terms of both rules are compared for movements of typical size, each variable in units of
-    its own first-order movement. A rule whose first-order terms do not offset each other is
-    not solved twice.
+    ``again`` solves the model with the steady state and the first derivatives of the equations
+    moved in their last digit, and the third-order terms of both rules are compared for
+    movements of typical size, each variable in units of its own first-order movement. Every
+    model has derivatives to move. The levels alone would change nothing in a model written in
+    deviations from its steady state, where all of them are zero. A rule whose first-order
+    terms do not offset each other is not solved twice.
     """
     sd_u = np.sqrt(np.maximum(np.diag(sol.shock_cov), 0.0))
     sd_u = np.where(sd_u > 0.0, sd_u, 1.0)               # a response can be asked for any shock
@@ -1297,10 +1311,7 @@ def _warn_third_order_rounding(
             total += term / divisor
         return float(np.max(total[moves] / size_y[moves], initial=0.0))
 
-    levels = {
-        name: float(np.nextafter(level, np.copysign(np.inf, level))) if level else 0.0
-        for name, level in sol.steady_state.items()
-    }
+    levels = dict(zip(sol.steady_state.index, _moved_in_the_last_digit(sol.steady_state).tolist()))
     cause = "two states that always move together have very large coefficients that offset each other"
     advice = (
         "irf, girf and simulate use these terms at order 3; the terms of first and second order "
@@ -1314,8 +1325,8 @@ def _warn_third_order_rounding(
     except Exception as exc:
         warnings.warn(
             "the third-order terms of the rule cannot be trusted: the model was not solved again "
-            f"with the steady state moved in its last digit ({type(exc).__name__}: {exc}). This "
-            f"happens when {cause}. {advice}",
+            "with the steady state and the derivatives of the equations moved in their last digit "
+            f"({type(exc).__name__}: {exc}). This happens when {cause}. {advice}",
             RuntimeWarning, stacklevel=3,
         )
         return
@@ -1323,7 +1334,7 @@ def _warn_third_order_rounding(
         warnings.warn(
             f"the third-order terms of the rule carry a relative rounding error of about "
             f"{change / size:.0e}, because {cause}: that share of them changes when the steady "
-            f"state moves in its last digit. {advice}",
+            f"state and the derivatives of the equations move in their last digit. {advice}",
             RuntimeWarning, stacklevel=3,
         )
 

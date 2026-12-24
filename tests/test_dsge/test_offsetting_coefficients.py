@@ -8,6 +8,7 @@ the coefficients.
 """
 from __future__ import annotations
 
+import re
 import warnings
 
 import numpy as np
@@ -382,8 +383,25 @@ LAND_ON_THE_SHOCK = {
 THIRD_ORDER_WARNING = "the third-order terms of the rule carry a relative rounding error of about"
 
 
-def _credit_cycle(betap: str) -> str:
-    return CREDIT_CYCLE.replace("betap = 0.99; beta = 0.98;", f"betap = {betap}; beta = {LAND_ON_THE_SHOCK[betap][0]};")
+def _credit_cycle(betap: str, deviations: bool = False) -> str:
+    text = CREDIT_CYCLE.replace("betap = 0.99; beta = 0.98;", f"betap = {betap}; beta = {LAND_ON_THE_SHOCK[betap][0]};")
+    return _in_deviations(text) if deviations else text
+
+
+def _in_deviations(text: str) -> str:
+    """The same model with every variable measured from its steady state, which becomes zero."""
+    names = "x xp b k kp q mu phi C Y".split()
+    variable = re.compile(rf"\b({'|'.join(names)})\b(\([+-]1\))?")
+    head, rest = text.split("\nmodel;", 1)
+    equations, rest = rest.split("end;\nsteady_state_model;")
+    levels, tail = rest.split("end;", 1)
+    values = [variable.sub(r"\1_ss", line.strip()) for line in levels.split(";") if line.strip()]
+    assert len(values) == len(names)
+    return (
+        f"{head}\nparameters {' '.join(name + '_ss' for name in names)};\n{'; '.join(values)};\n"
+        f"model;{variable.sub(r'(\1_ss + \1\2)', equations)}end;\n"
+        f"steady_state_model;\n  {' '.join(name + ' = 0;' for name in names)}\nend;{tail}"
+    )
 
 
 def _land_on_the_shock(solution) -> list[float]:
@@ -391,14 +409,19 @@ def _land_on_the_shock(solution) -> list[float]:
     return [float(np.asarray(getattr(solution, name))[row].ravel()[0]) for name in ("ghu", "ghuu", "ghuuu")]
 
 
+FORMS = pytest.mark.parametrize("deviations", [False, True], ids=["levels", "deviations"])
+
+
+@FORMS
 @pytest.mark.parametrize("betap", ["0.99", "0.96"])
-def test_third_order_terms_that_rounding_reaches_are_reported(betap):
+def test_third_order_terms_that_rounding_reaches_are_reported(betap, deviations):
     # The coefficients of the rule are of 9e5 and 2e4. The third derivative of land was
     # -4.4e15 instead of 1.1e12 in the first case and 0.15 percent off in the second, and
-    # load_mod, irf, girf and simulate returned it without a message.
+    # load_mod, irf, girf and simulate returned it without a message. The derivatives are the
+    # same with the variables in deviations from the steady state, whose levels are all zero.
     _, first, second, third = LAND_ON_THE_SHOCK[betap]
     with pytest.warns(RuntimeWarning, match=THIRD_ORDER_WARNING) as caught:
-        solution = load_mod(_credit_cycle(betap), order=3)
+        solution = load_mod(_credit_cycle(betap, deviations), order=3)
     computed = _land_on_the_shock(solution)
     assert computed[0] == pytest.approx(first, rel=1e-9)
     assert computed[1] == pytest.approx(second, rel=1e-6)
@@ -410,12 +433,13 @@ def test_third_order_terms_that_rounding_reaches_are_reported(betap):
     assert "irf, girf and simulate" in message
 
 
-def test_third_order_terms_that_rounding_does_not_reach_are_right_and_quiet():
+@FORMS
+def test_third_order_terms_that_rounding_does_not_reach_are_right_and_quiet(deviations):
     # Coefficients of 1,250: the terms are solved twice, and a millionth of them changes.
     _, first, second, third = LAND_ON_THE_SHOCK["0.90"]
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="the third-order terms")
-        solution = load_mod(_credit_cycle("0.90"), order=3)
+        solution = load_mod(_credit_cycle("0.90", deviations), order=3)
     computed = _land_on_the_shock(solution)
     assert computed[0] == pytest.approx(first, rel=1e-10)
     assert computed[1] == pytest.approx(second, rel=1e-8)
@@ -466,3 +490,26 @@ def test_a_third_order_rule_that_is_not_solved_again_is_reported():
     # Every level moved by one unit in its last digit, away from zero; a zero stays.
     for name, level in solution.steady_state.items():
         assert moved[name] == (np.nextafter(level, np.copysign(np.inf, level)) if level else 0.0), name
+
+
+def test_the_second_solve_moves_the_first_derivatives_in_their_last_digit(monkeypatch):
+    # A level of zero cannot move, and one next to a large constant moves nothing. The rounding
+    # of the derivatives is there in every model, so they are moved as well.
+    from puremacro.dsge import dynare
+
+    solved = []
+    solve = dynare._solve_lead_lag_system
+
+    def recorded(*blocks, **options):
+        solved.append([np.array(block) for block in blocks[:4]])
+        return solve(*blocks, **options)
+
+    monkeypatch.setattr(dynare, "_solve_lead_lag_system", recorded)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        load_mod(_credit_cycle("0.96", deviations=True), order=3)
+    assert len(solved) == 2
+    for first, second in zip(*solved):
+        assert np.count_nonzero(first)
+        np.testing.assert_array_equal(
+            second, np.where(first != 0.0, np.nextafter(first, np.copysign(np.inf, first)), 0.0))
