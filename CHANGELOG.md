@@ -438,7 +438,7 @@ which a result was wrong and the condition under which it stands.
 - `SMCSampler` estimates models with a unit root. Every draw of such a model
   counted as a draw without a likelihood, so the posterior returned was the
   prior: in a test the posterior standard deviation of a coefficient was 0.16,
-  as in its prior, where it is 0.06. The first state of those draws is now
+  as in its prior, instead of 0.06. The first state of those draws is now
   diffuse, as in `model.estimate`, and a warning says that the marginal
   likelihood then depends on that choice.
 - `SMCSampler` reads `measurement_error` given as a vector of standard
@@ -865,7 +865,7 @@ which a result was wrong and the condition under which it stands.
   in recessions against -0.402 in expansions, with separate bands at 3 horizons. Its stored output
   and text (-0.832 against -0.398, 2 horizons) dated from before each regime had its own intercept
   and lag coefficients by default. Notebook 72 declares the size of the shocks of its first model
-  and no longer stores a warning; its numbers do not change.
+  and no longer stores the warning about them; its numbers do not change.
 
 ### Changed defaults
 
