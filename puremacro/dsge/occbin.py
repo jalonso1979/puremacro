@@ -3078,8 +3078,11 @@ def piecewise_kalman_filter(
         P_filt = 10.0 * np.eye(n_vars)
         warnings.warn(
             f"{caller}: the reference model has no unconditional distribution (a unit root), so the "
-            "filter starts from a variance of 10 for every variable. The level of the likelihood "
-            "depends on that number: do not compare it across models.",
+            "filter starts from a variance of 10 for every variable around its steady state. The "
+            "level of the likelihood depends on that number: do not compare it across models. If the "
+            "first observations are more than a few units away from the steady state, the estimates "
+            "change too, the standard deviations of the shocks above all: set the level of the model "
+            "near the first observations, in initval or in steady_state_model.",
             _SetupWarning,
             stacklevel=_stacklevel_outside_module(),
         )

@@ -356,7 +356,8 @@ which a result was wrong and the condition under which it stands.
 - The filter warns when no sequence of regimes agrees with its own path, when a
   constraint still binds at the end of `horizon` and when the data look like
   deviations, a policy rate that is often below its floor included. An observation the model cannot produce gives a likelihood of zero
-  and a warning that names the series.
+  and a warning that names the series. The warning about a unit root also says
+  that the estimates change when the data start far from the level of the model.
 - `estimate_dsge(method="piecewise_kalman", constraint=...)` uses the piecewise
   filter; it used another likelihood without saying so. A floor at zero stays at
   zero when an estimated parameter moves the steady state of the rate. Options
