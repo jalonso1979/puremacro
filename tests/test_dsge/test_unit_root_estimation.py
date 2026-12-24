@@ -381,7 +381,13 @@ def test_the_warning_about_the_unit_root_comes_once_per_estimation():
 
 
 def test_a_mode_that_is_not_one_is_reported_in_one_warning(monkeypatch):
-    """With one round the search stays at the starting values, as it did at this level."""
+    """The only round ends next to the starting values, as it did at this level on some processors."""
+    def one_short_step(f, start, *args):
+        steps = 1e-7 * np.vstack((np.eye(len(start)), -np.eye(len(start))))
+        x = min(start + steps, key=f)
+        return OptimizeResult(x=x, fun=float(f(x)), success=True, message="converged")
+
+    monkeypatch.setattr("puremacro.dsge.estimate._search_mode", one_short_step)
     monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
     model, data = _trend_cycle(1.0), _gdp_and_inflation(900.0, 1.0)
     fit, texts = _warnings_of(lambda: model.estimate(

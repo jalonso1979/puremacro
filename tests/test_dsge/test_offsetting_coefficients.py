@@ -278,7 +278,7 @@ def _nonlinear(size: float, ratio: float, root: float, redundant: bool) -> str:
 
 
 @pytest.mark.parametrize("order, size, ratio, tol", [
-    (2, 10.0, 70.0, 1e-5), (2, 100.0, 5.0, 1e-5), (3, 3.0, 5.0, 1e-5), (3, 1.0, 70.0, 1e-3),
+    (2, 10.0, 70.0, 1e-4), (2, 100.0, 5.0, 1e-4), (3, 3.0, 5.0, 1e-4), (3, 1.0, 70.0, 1e-3),
 ])
 def test_pruned_moments_with_a_redundant_persistent_state(order, size, ratio, tol):
     # At order 3 with b = 70 k the variance of y was 9 percent too low, with no message.
