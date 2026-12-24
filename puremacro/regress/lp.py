@@ -27,7 +27,6 @@ import numpy as np
 import pandas as pd
 
 from .._linalg import scaled_inv_xtx
-from ..lp._panel_helpers import fill_panel_gaps_long
 
 
 def _dk_default_lag(horizon: int) -> int:
@@ -127,6 +126,9 @@ def lp_panel(
         raise NotImplementedError(f"se={se!r} not implemented")
 
     # Horizons are in periods: absent interior rows become NaN rows.
+    # Here because ``puremacro.lp`` loads every estimator of that package.
+    from ..lp._panel_helpers import fill_panel_gaps_long
+
     df = fill_panel_gaps_long(panel, entity=unit, time=date, func="lp_panel", strict=False)
 
     unit_codes, unit_uniq = pd.factorize(df[unit])
