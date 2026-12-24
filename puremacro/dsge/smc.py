@@ -1023,9 +1023,14 @@ class SMCSampler:
 
     def _setup_dsge_target(self, custom_priors: Mapping[str, Any] | None) -> None:
         """Configure DSGE Kalman filter likelihood and priors."""
-        from puremacro.dsge.dynare import _resolve_dynare_model
+        from puremacro.dsge.build import ModelError
+        from puremacro.dsge.dynare import (
+            _estimated_kind, _resolve_dynare_model, _shock_scale_overrides,
+        )
         from puremacro.dsge.observation import make_state_space_from_varobs
-        from puremacro.dsge.estimate import _filter_or_refuse, _stationary_init
+        from puremacro.dsge.estimate import (
+            _errors_of, _filter_or_refuse, _stationary_init, _warn_replaced_moments,
+        )
 
         m = self.m
         data = self.data
@@ -1076,6 +1081,23 @@ class SMCSampler:
         # Pre-resolve structural parameters vs shocks
         base_params = dict(getattr(m, "_params", {}) or {})
         param_names = list(self._priors.keys())
+        kinds = {n: _estimated_kind(m, n) for n in param_names}
+        unknown = [n for n, kind in kinds.items()
+                   if kind is None or (kind[0] == "param" and n not in base_params)]
+        if unknown:
+            raise ModelError(
+                f"SMCSampler: priors are given for {unknown}, which are neither parameters of the model "
+                "nor SE_<shock>, CORR_<shock>_<shock> or ME_<variable>, so they could not change the "
+                f"likelihood. Model parameters: {sorted(base_params)}."
+            )
+        moved = [n for n, kind in kinds.items() if kind is not None and kind[0] != "stderr_obs"]
+        if moved and getattr(m, "_dynare_equations", None) is None and getattr(m, "_equations", None) is None:
+            raise ModelError(
+                "SMCSampler: this model cannot be solved again at other parameter values, so its "
+                f"likelihood would not depend on {moved} and their posterior would be their prior. "
+                "Pass a model from load_mod, build_dynare or build."
+            )
+        _warn_replaced_moments("SMCSampler", m, param_names, self.measurement_error)
 
         # Ridge for measurement covariance if shocks < varobs
         n_shocks = len(getattr(m, "shocks", ()))
@@ -1102,10 +1124,10 @@ class SMCSampler:
         # For a build_dynare / load_mod model the particles are mapped to a
         # state space exactly as LinearModel.estimate maps its draws
         # (build._make_observation_eq): structural names re-solve the model,
-        # while SE_/CORR_/ME_ names from the model's estimated_params block go
-        # into Q and H. Passing them as parameters, as before, changed nothing
-        # the solver reads, so their likelihood was flat and their posterior
-        # was the prior. Names that are neither are ignored, as before.
+        # while SE_/CORR_/ME_ names go into Q and H, with or without an
+        # estimated_params block. Passing them as parameters, as before, changed
+        # nothing the solver reads, so their likelihood was flat and their
+        # posterior was the prior.
         obs_eq = None
         me = self.measurement_error
         if getattr(m, "_dynare_equations", None) is not None and (
@@ -1114,17 +1136,10 @@ class SMCSampler:
             from puremacro.dsge.build import _make_observation_eq
             from puremacro.dsge._estimated_params import EstimatedParamSpec
 
-            est = getattr(m, "_estimated_params", None)
-            declared = {sp.name: sp for sp in est.specs} if est is not None else {}
-            specs = []
-            for n in param_names:
-                if n in declared and (declared[n].kind != "param" or n in base_params):
-                    specs.append(declared[n])
-                elif n in base_params:
-                    specs.append(EstimatedParamSpec(
-                        kind="param", target=(n,), name=n, prior=None, init=None,
-                        lb=-math.inf, ub=math.inf,
-                    ))
+            specs = [
+                EstimatedParamSpec(*kind, name=n, prior=None, init=None, lb=-math.inf, ub=math.inf)
+                for n, kind in kinds.items() if kind is not None
+            ]
             obs_eq = _make_observation_eq(
                 m, tuple(specs), varobs, measurement_error=me, ridge=eff_ridge,
             )
@@ -1142,24 +1157,27 @@ class SMCSampler:
                 if obs_eq is not None:
                     ssm = obs_eq(curr_params)
                 else:
+                    structural, cov = _shock_scale_overrides(m, curr_params)
                     if getattr(m, "_dynare_equations", None) is not None:
                         # The shared re-solve: the steady state follows the
                         # parameters, the declared shock covariance is kept
                         # (it used to fall back to the identity here) and a
                         # lag calibrated to 0 stays a state at every particle.
-                        solved_m = _resolve_dynare_model(m, curr_params, strict=False)
+                        solved_m = _resolve_dynare_model(m, structural, strict=False, shock_cov=cov)
                     elif getattr(m, "_equations", None) is not None:
                         # A build() model: it used to be evaluated at its
                         # calibration for every particle, a flat likelihood.
                         from puremacro.dsge.build import _resolve_build_model
 
-                        solved_m = _resolve_build_model(m, curr_params, strict=False)
+                        solved_m = _resolve_build_model(m, structural, strict=False, shock_cov=cov)
                     else:
                         solved_m = m
+                    drawn = {kind[1][0]: float(p_dict[n]) for n, kind in kinds.items()
+                             if kind is not None and kind[0] == "stderr_obs"}
                     ssm = make_state_space_from_varobs(
                         solved_m,
                         varobs,
-                        measurement_error=me,
+                        measurement_error={**_errors_of(solved_m, varobs, me), **drawn} if drawn else me,
                         ridge=eff_ridge,
                     )
                 a0, P0 = _stationary_init(ssm)

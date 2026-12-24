@@ -449,6 +449,42 @@ def _parameters_of_the_shocks_block(models: Sequence[Any]) -> tuple[set[str], se
     return of_shocks, of_errors
 
 
+def _warn_replaced_moments(
+    caller: str, model: Any, names: Sequence[str], measurement_error: Any, regimes: Any = None,
+) -> None:
+    """Name the estimated parameters whose only role a value given in Python takes away.
+
+    ``shock_cov=`` replaces the covariance of the ``shocks`` block and ``measurement_error=`` its
+    measurement errors, so a parameter that nothing but the block uses may move nothing. The
+    equations of the constrained models in ``regimes`` count as a use.
+    """
+    from puremacro.dsge.dynare import _declared_dag, _shock_moments_at
+
+    if _declared_dag(model) is None:
+        return
+    in_the_block = set().union(*_parameters_of_the_shocks_block([model, *_regime_models(regimes)]))
+    own = getattr(model, "_params", None) or {}
+    idle = []
+    for name in (str(nm) for nm in names if str(nm) in in_the_block and str(nm) in own):
+        value = float(own[name])
+        moved = {**own, name: 0.999 * value if value else 1e-3}
+        (cov, errors, _), (cov_moved, errors_moved, _) = (
+            _shock_moments_at(model, at, [name]) for at in (own, moved))
+        same_cov = cov is cov_moved or (
+            cov is not None and cov_moved is not None and np.array_equal(cov, cov_moved))
+        if same_cov and (measurement_error is not None or errors == errors_moved):
+            idle.append(name)
+    if idle:
+        warnings.warn(
+            f"{caller}: {idle} appear only in the shocks block, and a value given in Python "
+            "(shock_cov= or measurement_error=) replaces what the block declares there. The "
+            "likelihood does not depend on them and their posterior is their prior. Leave the "
+            "value given in Python out, or hold these parameters fixed (fixed_params).",
+            UserWarning,
+            stacklevel=4,
+        )
+
+
 def _require_resolvable(model: Any, names: Sequence[str]) -> None:
     """Refuse a model whose equations are not there to be solved at other parameter values."""
     structural = [nm for nm in names if nm in (getattr(model, "_params", None) or {})]
@@ -1259,7 +1295,7 @@ def _constraint_arguments(
 
 def _solver_of_draws(
     target: Any, observation_eq: Callable[[dict], Any] | None, names: Sequence[str],
-    observed_vars: Sequence[str],
+    observed_vars: Sequence[str], measurement_error: Any,
 ) -> Callable[[dict], Any]:
     """``params -> solved model`` for the particle filter, ``None`` without a unique stable solution.
 
@@ -1297,6 +1333,7 @@ def _solver_of_draws(
         _measurement_covariance(
             observed_vars, {kind[1][0]: 0.0 for kind in kinds.values() if kind and kind[0] == "stderr_obs"},
             "estimate_dsge")
+        _warn_replaced_moments("estimate_dsge(method='particle_smc')", model, names, measurement_error)
         model = _with_shocks_at_own(model, names)
         resolve = _resolve_build_model if model._dynare_equations is None else _resolve_dynare_model
 
@@ -1459,6 +1496,9 @@ def estimate_dsge(
 
     active_constraint, constraints = _constraint_arguments(
         method, constraint, constraints, m_constrained_dict, occbin_regimes)
+    if active_constraint is not None or method == "piecewise_kalman":
+        _warn_replaced_moments("estimate_dsge", m_unconstrained or model_template, names,
+                               kwargs.get("measurement_error"), m_constrained_dict or occbin_regimes)
 
     if active_constraint is not None:
         cons_dict = m_constrained_dict or occbin_regimes
@@ -1515,7 +1555,7 @@ def estimate_dsge(
         # every other method, those the model declares (`var y; stderr sy;`), at each
         # particle. An estimated one (`stderr y` in estimated_params) replaces its entry.
         given_error = kwargs.pop("measurement_error", None)
-        solve_at = _solver_of_draws(target_model, observation_eq, names, observed_vars)
+        solve_at = _solver_of_draws(target_model, observation_eq, names, observed_vars, given_error)
         known = getattr(target_model, "_params", None) or {}
         pf_noise = {f"ME_{v}": i for i, v in enumerate(observed_vars)
                     if (f"ME_{v}" in names or f"ME_{v}" in fixed) and f"ME_{v}" not in known}
@@ -2231,6 +2271,9 @@ def _linear_model_estimate_with_method(
             **kwargs,
         )
 
+    spec_source = self._estimated_params if priors is None else priors
+    _warn_replaced_moments("estimate", self, [getattr(sp, "name", sp) for sp in spec_source or ()],
+                           measurement_error)
     return _orig_linear_model_estimate(
         self,
         data,

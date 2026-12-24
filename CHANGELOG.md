@@ -326,7 +326,9 @@ which a result was wrong and the condition under which it stands.
   those of the calibration. Dynare refuses such a file.
   `load_mod(params=...)` and `solve(params=...)` still keep the covariance of the
   file and warn. This holds for every `method` of `model.estimate`, the ones with
-  a constraint and `"particle_smc"` included.
+  a constraint and `"particle_smc"` included. `shock_cov=` and
+  `measurement_error=` replace the values of the block; a warning then names an
+  estimated parameter that only the block uses.
 - A correlation declared with `corr a, b = c;` stays constant when the standard
   deviation of `a` or `b` is estimated, as in Dynare. Its covariance did, so the
   correlation moved with every draw. A covariance declared with `var a, b = c;`
@@ -384,6 +386,10 @@ which a result was wrong and the condition under which it stands.
   again at every particle. It used the solution at the calibration, so the
   posterior was the prior. A model that cannot be solved again raises
   `ModelError`, and so does a prior for a name that the model does not have.
+- `SMCSampler` takes `SE_<shock>`, `CORR_<shock>_<shock>` and `ME_<variable>` in
+  `priors=` for any model, `build()` models included, and raises `ModelError` for
+  a name that the model does not have. It ignored those that the
+  `estimated_params` block of the file did not list.
 - The default mode search of `model.estimate` and `estimate_dsge` goes on when it
   runs out of iterations, until it gains less than 0.001 log points. It stopped
   after 100 iterations and warned. It also goes on when a step along one parameter

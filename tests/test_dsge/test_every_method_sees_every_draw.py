@@ -468,3 +468,61 @@ def test_a_name_that_changes_nothing_is_refused(method, name, error, message):
     options = {} if method == "particle_smc" else dict(m_constrained_dict={"floor": at_floor})
     with pytest.raises(error, match=message):
         _estimate(model, _sample(), method, priors={name: UniformPrior(0.01, 3.0)}, **options)()
+
+
+def test_the_sampler_reads_the_same_names_as_estimate():
+    model, data = _load(_text()), _sample()
+    prior = UniformPrior(0.01, 3.0)
+    with pytest.raises(ModelError, match=r"SMCSampler: priors are given for \['SE_x'\]"):
+        SMCSampler(model, data, ["x", "z"], priors={"SE_x": prior})
+    target = SMCSampler(model, data, ["x", "z"], priors={"SE_e": prior})._log_lik
+    _check([target({"SE_e": value}) for value in (0.5, 2.0)],
+           [_linear(data, {**_CALIBRATION, "se": value}, ridge=1e-4) for value in (0.5, 2.0)])
+
+
+def test_the_sampler_moves_the_shocks_of_a_build_model():
+    """``SE_e`` and ``ME_y`` of a ``build()`` model went to the solver as parameters it never reads."""
+    from puremacro.dsge import build
+
+    model = build(lambda after, now, shock, p: [after.a - p.rho * now.a - shock.e, now.y - now.a],
+                  variables=["a", "y"], states=["a"], shocks=["e"], params={"rho": 0.6},
+                  guess={"a": 0.0, "y": 0.0}, linearize="level")
+    y = np.random.default_rng(0).standard_normal(40)
+    gap = np.abs(np.subtract.outer(np.arange(40), np.arange(40)))
+    target = SMCSampler(model, pd.DataFrame({"y": y}), ["y"], ridge=1e-4, priors={
+        "SE_e": UniformPrior(0.01, 3.0), "ME_y": UniformPrior(0.01, 3.0)})._log_lik
+    for se, noise in ((0.5, 0.2), (0.5, 1.5), (2.0, 0.2)):
+        joint = se ** 2 / (1.0 - 0.36) * 0.6 ** gap + (noise ** 2 + 1e-4) * np.eye(40)
+        assert target({"SE_e": se, "ME_y": noise}) == pytest.approx(
+            multivariate_normal(np.zeros(40), joint).logpdf(y), abs=1e-6)
+
+
+@pytest.mark.parametrize("given", ["measurement_error", "shock_cov"])
+@pytest.mark.parametrize("method", ["kalman", "nuts", "piecewise_kalman", "nuts+constraint", "particle_smc",
+                                    "SMCSampler"])
+def test_a_parameter_whose_role_a_value_given_in_python_takes(method, given, monkeypatch):
+    """``shock_cov=`` replaces ``var e; stderr se;`` and ``measurement_error=`` replaces ``var z; stderr sz;``."""
+    name, loaded = ("sz", {}) if given == "measurement_error" else ("se", dict(shock_cov=np.eye(2)))
+    block = f"estimated_params; {name}, 0.4, uniform_pdf, , , 0.01, 3; rho, 0.6, uniform_pdf, , , 0, 0.9; end;"
+    model = _load(_text(block), **loaded)
+    at_floor = _load(_text(block, floor=_FLOOR), strict=False, **loaded)
+    data, constraint = _sample(_FLOOR), OccBinConstraint("r", _FLOOR, "<")
+    options = {"piecewise_kalman": dict(m_constrained_dict={"floor": at_floor}, constraints={"floor": constraint}),
+               "nuts+constraint": dict(m_constrained_dict=at_floor, constraint=constraint)}.get(method, {})
+    errors = dict(measurement_error={"x": 0.5, "z": 0.5}) if given == "measurement_error" else {}
+    with pytest.warns(UserWarning, match=rf"\['{name}'\] appear only in the shocks block"):
+        if method == "SMCSampler":
+            SMCSampler(model, data, ["x", "z"], **errors)
+        else:
+            sampler = method.split("+")[0]
+            _target(monkeypatch, sampler, _estimate(model, data, sampler, **errors, **options))
+
+
+def test_a_covariance_given_to_a_second_order_solution_takes_that_role_too(monkeypatch):
+    from puremacro.dsge.estimate import estimate
+
+    solution = _load(_CURVED).solve(order=2, shock_cov=np.eye(1))
+    with pytest.warns(UserWarning, match=r"\['se'\] appear only in the shocks block"):
+        _target(monkeypatch, "particle_smc", lambda: estimate(
+            solution, _curved_data(), ["y"], {"se": UniformPrior(0.01, 3.0)}, method="particle_smc",
+            initial_params={"se": 0.6}, n_particles_pf=50))
