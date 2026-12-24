@@ -127,3 +127,26 @@ def test_teaching_panel_lps_are_dummy_regressions_in_unbalanced_panels():
     for tag, name in (("a", "x"), ("b", "z")):
         assert two.loc[0, f"beta_{tag}"] == pytest.approx(
             _impact_with_dummies(df, [name], [name])[0], abs=1e-8)
+
+
+@pytest.mark.parametrize("name", ["panel_lp", "panel_lp_dk"])
+def test_panel_lps_are_dummy_regressions_in_a_rotating_panel(name):
+    """Each entity is seen in 6 of 60 periods.
+
+    Up to 7.1.1 the means were removed 200 times at most: the impact response was 0.975
+    instead of 0.937.
+    """
+    from puremacro.lp import panel, panel_dk
+
+    estimate = {"panel_lp": panel.panel_lp, "panel_lp_dk": panel_dk.panel_lp_dk}[name]
+    df = _rotating_iv_panel()
+    by_entity = df.groupby("code")
+    frame = df.assign(x_lag=by_entity["x"].shift(1), y_lag=by_entity["y"].shift(1))
+    res = estimate(df.set_index(["code", "date"]), y="y", x="x", horizons=[0, 1], n_lags=1)
+    for h, beta in zip((0, 1), np.ravel(res.beta)):
+        change = by_entity["y"].shift(-h) - by_entity["y"].shift(1)
+        sub = frame.assign(change=change).dropna(subset=["change", "x_lag", "y_lag"])
+        dummies = [pd.get_dummies(sub[c]).to_numpy(float) for c in ("code", "date")]
+        X = np.column_stack([sub[["x", "x_lag", "y_lag"]].to_numpy(), *dummies])
+        expected = np.linalg.lstsq(X, sub["change"].to_numpy(), rcond=1e-10)[0][0]
+        assert beta == pytest.approx(expected, abs=1e-9)
