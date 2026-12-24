@@ -413,7 +413,9 @@ which a result was wrong and the condition under which it stands.
   series declared with zero error gets that share of its sample variance, with
   a warning, and errors that are exactly related get that share of their own
   variances. The first states and the shocks are drawn from their exact
-  covariance, which also had a fixed amount added.
+  covariance, which also had a fixed amount added. With the same `seed` a
+  likelihood that was right now differs from the earlier one within its
+  simulation error.
 - `identification()` no longer counts rounding error as an explanation. In models
   that are not identified, `collinearity_r2` was too high and `strength` too low
   for the identified parameters, and both changed with the version of the
