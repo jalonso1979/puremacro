@@ -87,3 +87,25 @@ def test_a_word_on_the_line_of_its_declaration_is_a_name():
 def test_the_last_equation_can_lack_its_semicolon():
     text = TEXT.replace("a = rho*a(-1) + e;\n", "a = rho*a(-1) + e\n")
     pd.testing.assert_frame_equal(load_mod(text).irf("e", 3), load_mod(TEXT).irf("e", 3))
+
+
+@pytest.mark.parametrize("reader", [load_mod, read_mod])
+@pytest.mark.parametrize("after", [
+    "\ninitval; c = 1.4; k = 15; y = 2.2; a = 0; end;\nsteady;\nshocks; var e; stderr 0.01; end;\n",
+    "\nshocks; var e; stderr 0.01; end;\n",
+    " shocks; var e; stderr 0.01; end;\n",
+    "\nsteady;\nshocks;\nvar e; stderr 0.01;\nend;\n",
+    "\nstoch_simul(order=1);\n",
+    ",\nshocks; var e; stderr 0.01; end;\n",
+    "\n",
+])
+def test_the_end_of_the_model_without_semicolon(reader, after):
+    """The place is the 'end', not a word of the block that follows it."""
+    said = _fails(TEXT.split("end;\n")[0] + "end" + after, reader)
+    assert "Line 10, Col 1: missing ';' after the 'end' of the model." in said
+    assert "missing 'end;'" not in said
+
+
+def test_the_end_and_the_last_equation_without_semicolon():
+    text = TEXT.replace("a = rho*a(-1) + e;\nend;\n", "a = rho*a(-1) + e\nend\n")
+    assert _fails(text).startswith("Line 10, Col 1: missing ';' after the 'end' of the model.")

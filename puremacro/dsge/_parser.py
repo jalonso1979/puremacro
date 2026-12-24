@@ -2494,9 +2494,9 @@ class Parser:
     # -------------------------------------------------------------------------
 
     def _check_statement_ends(self) -> None:
-        """Name a declaration without its ``;`` or a model without its ``end;``.
+        """Name a declaration without its ``;``, or a model without its ``end;`` or the ``;`` of it.
 
-        Either one takes in the statement that follows: ``var c k`` before ``varexo e;``
+        The first two take in the statement that follows: ``var c k`` before ``varexo e;``
         declares the variables ``varexo`` and ``e``. A keyword can be the name of a
         variable here, so a name is a keyword that the file uses in an expression.
         """
@@ -2521,9 +2521,11 @@ class Parser:
         for i, token in enumerate(tokens):
             first, begins = begins, token.type == "SEMI"
             following = after(i + 1).type
-            if (token.type == "KEYWORD" and token.value == "end" and following == "SEMI"
-                    and (first or tokens[i - 1].type not in operators)):
+            ends = token.type == "KEYWORD" and token.value == "end"
+            if ends and following == "SEMI" and (first or tokens[i - 1].type not in operators):
                 model = None            # Also where the last equation has no ';'.
+            elif ends and model is not None and "end" not in names:
+                raise _StrictParseError("missing ';' after the 'end' of the model.", token.line, token.col)
             if not first or token.value in names:
                 continue
             if model is not None:
