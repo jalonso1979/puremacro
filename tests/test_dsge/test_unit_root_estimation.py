@@ -310,6 +310,31 @@ def test_a_parameter_that_runs_off_to_infinity_has_no_curvature(value, lower):
     assert curvature[0] == pytest.approx(120.0 / 1e3 ** 3, rel=1e-2)
 
 
+@pytest.mark.parametrize("power, value, upper", [(1, 4e5, 6e5), (1, 1.5e7, 2e7), (2, 99.96, 100.0)])
+def test_a_parameter_that_runs_off_to_where_the_model_has_no_solution_has_no_curvature(power, value, upper):
+    """``60 / x`` and ``80 / x^2`` have a value between 0 and ``upper`` only, which is nearer
+    than the standard deviation their second derivative gives. They stayed curved, and one
+    of them 9% too much, though they change by less than 0.04 as far as half of it."""
+    def f(point):
+        if not 0.0 < point[0] < upper:
+            return math.inf
+        return (60.0, 80.0)[power - 1] / point[0] ** power + 0.5 * (point[1] - 1.0) ** 2
+
+    _, _, curvature = _curvature_steps(f, np.array([value, 1.0]))
+    assert curvature[0] == 0.0
+    assert curvature[1] == pytest.approx(1.0, rel=1e-6)
+
+
+def test_a_parameter_next_to_where_the_model_has_no_solution_keeps_its_curvature():
+    """A standard deviation of 1.5 at 0.99, with a value between 0 and 1 only: at 0.24, half a
+    standard deviation away, the function is 0.125 higher."""
+    def f(point):
+        return 0.5 * ((point[0] - 0.99) / 1.5) ** 2 if 0.0 < point[0] < 1.0 else math.inf
+
+    _, _, curvature = _curvature_steps(f, np.array([0.99]))
+    assert curvature[0] == pytest.approx(1.0 / 1.5 ** 2, rel=1e-6)
+
+
 def test_flat_at_a_bound_and_steep_are_told_apart():
     def curvature(f, x):
         return float(_curvature_steps(f, np.array([x]))[2][0])

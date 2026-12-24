@@ -120,9 +120,12 @@ def _curvature_steps(
     for its derivatives.
 
     The second derivative is exactly 0 where ``f`` is flat: no step that can be taken changes
-    it by a visible amount, or the curvature over the longer step is all there is and ``f``
-    changes by less than 0.1 one standard deviation away, where a density changes by 0.5.
-    That is a parameter the function does not depend on, or one that runs off to infinity.
+    it by a visible amount, or ``f`` changes by less than 0.1 one standard deviation away,
+    where a density changes by 0.5. The second is looked at where the curvature over the
+    longer step is all there is and where no longer step could be taken; if ``f`` has no value
+    one standard deviation away on either side, it is looked at as far away as it has one.
+    That is a parameter the function does not depend on, or one that runs off to infinity or
+    to where the model has no solution.
     """
     def value(point: np.ndarray) -> float:
         try:
@@ -153,12 +156,18 @@ def _curvature_steps(
             return math.inf, math.inf
         return up - down, up - 2.0 * f0 + down
 
-    def still(i: int, sd: float) -> bool:
-        """Whether ``f`` is much the same one standard deviation away, where it exists."""
-        move = np.zeros(n)
-        move[i] = sd
-        there = [v for v in (value(x + move), value(x - move)) if math.isfinite(v)]
-        return bool(there) and max(abs(v - f0) for v in there) < 0.1
+    def still(i: int, sd: float, reach: float) -> bool:
+        """Whether ``f`` is much the same one standard deviation away, where it exists.
+
+        Where it exists on neither side, half as far away, and so on down to ``reach``.
+        """
+        while True:
+            move = np.zeros(n)
+            move[i] = sd
+            there = [v for v in (value(x + move), value(x - move)) if math.isfinite(v)]
+            if there or sd <= reach:
+                return bool(there) and max(abs(v - f0) for v in there) < 0.1
+            sd = max(0.5 * sd, reach)
 
     for i in range(n):
         step = float(steps[i])
@@ -196,7 +205,7 @@ def _curvature_steps(
         if short is not None and abs(short[2] / short[0] ** 2 - own) <= 0.01 * abs(own):
             same, (step, first, second) = True, short
             own = second / (step * step)
-        if flat or (not same and own > 0.0 and still(i, 1.0 / math.sqrt(own))):
+        if flat or (own > 0.0 and (blocked or not same) and still(i, 1.0 / math.sqrt(own), long[0])):
             steps[i], gradient[i], curvature[i] = 0.5 * long[0], long[1] / (2.0 * long[0]), 0.0
             continue
         gradient[i] = first / (2.0 * step)
