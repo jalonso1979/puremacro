@@ -60,6 +60,10 @@ which a result was wrong and the condition under which it stands.
 - **Particle filters with small measurement errors** (standard deviations below
   about 0.01, or 0.1 in `bootstrap_particle_filter`): a fixed amount was added
   to the error variances, which moved the log-likelihood. Run again.
+- **`SMCSampler` on data in decimals**, such as growth rates near 0.01: a
+  measurement error with a standard deviation of 0.01 was added to every
+  series, which flattened the likelihood. With series in thousandths the
+  posterior was close to the prior. Estimate again.
 - **`synthetic_control` on outcomes of about 1 or smaller, or above about
   200**: the donor weights were not the best fit, and above 200 they were far
   from it. Run again.
@@ -416,6 +420,16 @@ which a result was wrong and the condition under which it stands.
   covariance, which also had a fixed amount added. With the same `seed` a
   likelihood that was right now differs from the earlier one within its
   simulation error.
+- `SMCSampler` uses the model and the measurement error you declare. It added a
+  measurement error with a variance of 1e-4 (a standard deviation of 0.01, in
+  the units of the data) to every observable, and at least 1e-5 whatever
+  `ridge` was. With two series in thousandths the log-likelihood was 530 points
+  too low and almost flat: the posterior mean of an autoregressive coefficient
+  was 0.68, near its prior mean of 0.70, where the exact value is 0.75. With
+  series of order one the posterior did not move and the marginal likelihood
+  was 0.2 to 0.6 points too low. `ridge` is now used only for a model with
+  fewer shocks and measurement errors than observables, which has no likelihood
+  without it; the call warns, as before.
 - `identification()` no longer counts rounding error as an explanation. In models
   that are not identified, `collinearity_r2` was too high and `strength` too low
   for the identified parameters, and both changed with the version of the
@@ -903,6 +917,9 @@ appear only under Fixed have no such switch.
 - **`ridge` in the particle filters** is a share of the variances and is used
   only for a series with zero measurement error or for errors that are exactly
   related. To add a fixed variance, include it in `measurement_error`.
+- **`ridge` in `SMCSampler`** is added to the measurement variances only when
+  the model has fewer shocks and measurement errors than observables. To add a
+  fixed variance, include it in `measurement_error`.
 - **Forecast comparisons with labels**: inputs whose dates differ raise. Pass
   arrays to pair them by position.
 - **Portfolio units and cash**: `periods_per_year` is read from the dates, with

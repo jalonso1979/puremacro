@@ -964,11 +964,12 @@ class SMCSampler:
     log_lik : callable, optional
         Direct likelihood callable if bypassing model Kalman recursion.
     ridge : float, default 1e-4
-        Variance added to the measurement-error covariance of every observable. It is part
-        of the likelihood: the default is a measurement error with a standard deviation of
-        0.01 in the units of the data. At least 1e-5 is used, and 1e-3 with fewer shocks
-        than observables. A warning is issued in the second case, and when the ridge exceeds
-        1% of the sample variance of an observable.
+        Used only when the model has fewer shocks and measurement errors than observables,
+        so that it has no likelihood as declared. Then this variance, at least 1e-3, in the
+        units of the data, is added to the measurement error of every observable, with a
+        warning; it is part of the likelihood. Otherwise nothing is added: to add
+        measurement error, declare it in ``measurement_error``. It is also the ridge of the
+        particle covariance behind the proposals, which does not change the posterior.
     measurement_error : Mapping[str, float] or ndarray, optional
         Measurement error standard deviations.
     """
@@ -1077,24 +1078,34 @@ class SMCSampler:
         base_params = dict(getattr(m, "_params", {}) or {})
         param_names = list(self._priors.keys())
 
-        # Ridge for measurement covariance if shocks < varobs
+        # The likelihood is the one of the model as declared. A ridge is added only to a
+        # model that has none: fewer shocks and measurement errors than observables.
+        from puremacro.dsge.observation import declared_measurement_error
+
+        me = self.measurement_error
+        noise = declared_measurement_error(m, varobs) if me is None else me
+        noisy = (
+            {v for v in varobs if float(noise.get(v, 0.0)) > 0.0}
+            if isinstance(noise, Mapping) else set()
+        )
+        est = getattr(m, "_estimated_params", None)
+        if est is not None:
+            noisy |= {
+                sp.target[0] for sp in est.specs
+                if sp.kind == "stderr_obs" and sp.name in self._priors and sp.target[0] in varobs
+            }
         n_shocks = len(getattr(m, "shocks", ()))
         n_obs = len(varobs)
-        eff_ridge = max(self.ridge, 1e-3 if n_shocks < n_obs else 1e-5)
-        smallest = float(np.min(np.nanvar(y_arr, axis=0))) if len(y_arr) > 1 else np.inf
-        raised = n_shocks < n_obs and eff_ridge > self.ridge
-        if raised or eff_ridge > 0.01 * smallest:
-            reason = (
-                f"the model has {n_shocks} shocks for {n_obs} observables, so it has no "
-                "likelihood without measurement error" if raised else
-                f"the sample variance of an observable is only {smallest:.3g}"
-            )
+        eff_ridge = 0.0
+        if n_shocks + len(noisy) < n_obs:
+            eff_ridge = max(self.ridge, 1e-3)
             warnings.warn(
-                f"SMCSampler: {reason}, and the ridge adds a measurement-error variance of "
-                f"{eff_ridge:g} (standard deviation {math.sqrt(eff_ridge):.3g}, in the units "
-                "of the data) to every observable, on top of measurement_error. It is part "
-                "of the likelihood. Rescale the data, set ridge= and measurement_error=, or "
-                "drop observables.",
+                f"SMCSampler: the model has {n_shocks} shocks and {len(noisy)} measurement "
+                f"errors for {n_obs} observables, so it has no likelihood as declared, and the "
+                f"ridge adds a measurement-error variance of {eff_ridge:g} (standard deviation "
+                f"{math.sqrt(eff_ridge):.3g}, in the units of the data) to every observable, "
+                "on top of measurement_error. It is part of the likelihood. Declare the "
+                "measurement errors in measurement_error=, or drop observables.",
                 UserWarning,
                 stacklevel=3,
             )
@@ -1107,14 +1118,12 @@ class SMCSampler:
         # the solver reads, so their likelihood was flat and their posterior
         # was the prior. Names that are neither are ignored, as before.
         obs_eq = None
-        me = self.measurement_error
         if getattr(m, "_dynare_equations", None) is not None and (
             me is None or isinstance(me, Mapping)
         ):
             from puremacro.dsge.build import _make_observation_eq
             from puremacro.dsge._estimated_params import EstimatedParamSpec
 
-            est = getattr(m, "_estimated_params", None)
             declared = {sp.name: sp for sp in est.specs} if est is not None else {}
             specs = []
             for n in param_names:

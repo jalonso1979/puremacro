@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+import scipy.linalg
+import scipy.stats
 
 from puremacro.dsge import load_mod
 from puremacro.dsge.particle_filter import particle_filter, tempered_particle_filter
@@ -146,14 +148,100 @@ def test_the_bootstrap_filter_names_an_unknown_observable(data):
                                   measurement_error={"w": 0.1})
 
 
-def test_a_ridge_that_matters_is_reported(model, data):
-    """The default ridge is a measurement error of 0.01 in the units of the data."""
-    priors = {"rx": BetaPrior(0.7, 0.1)}
+# --- SMCSampler: the Kalman likelihood of the model that was declared ---------
+#
+# Up to 7.1.1 a variance of 1e-4 in the units of the data (at least 1e-5) was added to the
+# measurement error of every observable, declared or not. The exact value below is the
+# Gaussian density of the whole sample, built from the autocovariances of the model.
+
+def _exact_loglik(y, transition, shock_cov, noise_variances):
+    y = np.asarray(y, dtype=float)
+    n_dates, n_obs = y.shape
+    block = [scipy.linalg.solve_discrete_lyapunov(transition, shock_cov)]
+    for _ in range(n_dates - 1):
+        block.append(transition @ block[-1])
+    cov = np.zeros((n_dates * n_obs, n_dates * n_obs))
+    for t in range(n_dates):
+        for u in range(t + 1):
+            cov[t * n_obs:(t + 1) * n_obs, u * n_obs:(u + 1) * n_obs] = block[t - u]
+            cov[u * n_obs:(u + 1) * n_obs, t * n_obs:(t + 1) * n_obs] = block[t - u].T
+    cov += np.kron(np.eye(n_dates), np.diag(noise_variances))
+    return scipy.stats.multivariate_normal(np.zeros(y.size), cov).logpdf(y.ravel())
+
+
+_TWO_SHOCKS = (np.array([[0.8, 0.0], [0.32, 0.5]]),
+               np.array([[1.0, 0.4], [0.4, 0.16 + 0.05 ** 2]]))
+_PRIOR = {"rx": BetaPrior(0.7, 0.1)}
+
+
+@pytest.mark.parametrize("sd", [0.02, 0.005])
+def test_smc_sampler_uses_the_declared_measurement_error(model, data, sd):
+    """With 1e-4 added, the value was 0.5 and 0.4 log points below the exact one."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        SMCSampler(model, data, _OBS, priors=priors)
-    with pytest.warns(UserWarning, match="ridge adds a measurement-error variance of 0.0001"):
-        SMCSampler(model, data / 100.0, _OBS, priors=priors)
+        sampler = SMCSampler(model, data, _OBS, priors=_PRIOR,
+                             measurement_error={"x": sd, "z": sd})
+    exact = _exact_loglik(data, *_TWO_SHOCKS, [sd ** 2, sd ** 2])
+    assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
+
+
+@pytest.mark.parametrize("unit, ridge", [(1.0, 1e-4), (1e-3, 1e-4), (1.0, 1e-2)])
+def test_smc_sampler_adds_no_measurement_error_of_its_own(data, unit, ridge):
+    """As many shocks as series: the likelihood exists, in any unit, and nothing warns.
+
+    In thousandths the value was 530 log points too low and almost flat in rx.
+    """
+    scaled = load_mod(_MOD.replace("var ex; stderr 1; var ez; stderr 0.05;",
+                                   f"var ex; stderr {unit!r}; var ez; stderr {0.05 * unit!r};"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sampler = SMCSampler(scaled, data * unit, _OBS, priors=_PRIOR, ridge=ridge)
+    exact = _exact_loglik(data * unit, _TWO_SHOCKS[0], _TWO_SHOCKS[1] * unit ** 2, [0.0, 0.0])
+    assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
+
+
+_ONE_SHOCK = """
+var x z;
+varexo ex;
+parameters rx;
+rx = 0.8;
+model;
+  x = rx * x(-1) + ex;
+  z = 0.4 * x;
+end;
+steady_state_model; x = 0; z = 0; end;
+shocks; var ex; stderr 1; end;
+varobs x z;
+"""
+_ONE_SHOCK_MATRICES = (np.array([[0.8, 0.0], [0.32, 0.0]]), np.array([[1.0, 0.4], [0.4, 0.16]]))
+
+
+@pytest.mark.parametrize("how", ["argument", "shocks block", "estimated"])
+def test_smc_sampler_counts_a_measurement_error_as_a_source_of_noise(data, how):
+    """One shock and one measurement error for two series: nothing more is needed."""
+    text, noise, point = _ONE_SHOCK, None, {"rx": 0.8}
+    if how == "argument":
+        noise = {"z": 0.1}
+    elif how == "shocks block":
+        text = text.replace("stderr 1; end;", "stderr 1; var z; stderr 0.1; end;")
+    else:
+        text += "estimated_params; rx, beta_pdf, 0.7, 0.1; stderr z, inv_gamma_pdf, 0.1, 2; end;"
+        point["ME_z"] = 0.1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sampler = SMCSampler(load_mod(text), data, _OBS, measurement_error=noise,
+                             priors=None if how == "estimated" else _PRIOR)
+    exact = _exact_loglik(data, *_ONE_SHOCK_MATRICES, [0.0, 0.01])
+    assert sampler._log_lik(point) == pytest.approx(exact, abs=1e-6)
+
+
+def test_smc_sampler_reports_the_ridge_of_a_model_with_too_few_shocks(data):
+    """This case is as before: the ridge is a variance, at least 1e-3, and it is reported."""
+    with pytest.warns(UserWarning, match=r"1 shocks and 0 measurement errors for 2 "
+                                         r"observables.*variance of 0\.001 "):
+        sampler = SMCSampler(load_mod(_ONE_SHOCK), data, _OBS, priors=_PRIOR)
+    exact = _exact_loglik(data, *_ONE_SHOCK_MATRICES, [1e-3, 1e-3])
+    assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
 
 
 # --- the filters add nothing to a covariance that has a density ---------------

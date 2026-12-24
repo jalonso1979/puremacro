@@ -342,8 +342,7 @@ def test_smc_likelihood_follows_model_locals_and_the_shock_block():
     df = pd.DataFrame({"y": 4.0 * x})
     smc = SMCSampler(m, df, ["y"], n_particles=10, seed=0)
     fresh = load_mod(TOYLOCAL.replace("stderr 1;", "stderr 0.5;").replace("a = 1;", "a = 2;"))
-    ll_fresh = _loglik(make_state_space_from_varobs(fresh, ["y"], ridge=1e-4),
-                       df[["y"]].to_numpy(float))
+    ll_fresh = _loglik(make_state_space_from_varobs(fresh, ["y"]), df[["y"]].to_numpy(float))
     assert smc._log_lik({"a": 2.0}) == pytest.approx(ll_fresh, rel=1e-10)
 
 
