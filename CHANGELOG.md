@@ -822,6 +822,12 @@ which a result was wrong and the condition under which it stands.
   the step of his price grid. The earlier text said the grid explained less than a third of the
   difference, because EGM saved too much at the top of a short grid. Notebook 23 uses an asset grid
   that its households do not fill; the earlier one had 0.8% of them at the top.
+- Notebook 23 shows the corrected equilibrium of `solve_aiyagari_endogenous`: an interest rate of
+  3.38% instead of 3.18% and labor of 0.908 instead of 0.861. The two closing prompts of notebook 06
+  run to the end; they stopped with an `AssertionError`. Notebook 15 says that the LP-DiD band misses
+  the planted effect at the lead h = -3 as well as at h = 5, and the Spanish notebook 00 points to
+  the cell that its first question changes. The warnings stored in the notebooks no longer show the
+  folder of the computer that ran them.
 
 ### Changed defaults
 
