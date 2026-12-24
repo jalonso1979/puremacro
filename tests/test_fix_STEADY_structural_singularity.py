@@ -289,6 +289,42 @@ def test_a_price_level_with_mean_inflation_or_a_repeated_equation_is_still_refus
         dsge.load_mod(repeated)
 
 
+@pytest.mark.parametrize("options", [{}, {"allow_singular": True}, {"solve_algo": "hybr"}],
+                         ids=["default", "allow_singular", "hybr"])
+@pytest.mark.parametrize("drift", [0.01, 1e-4, 1e-6, -0.02])
+def test_a_price_level_that_ran_off_is_not_a_steady_state(drift, options):
+    """At a price level of 5e14 the sum ``p + pi`` is ``p``: the equation looks as if it held.
+
+    Which of these the solver ran up to such a level depended on the processor.
+    """
+    inflation = _PRICE_LEVEL.format(linear="").replace("kappa*y + u;", f"kappa*y + u + ({drift!r});")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(SteadyStateError):
+            dsge.load_mod(inflation, **options)
+
+
+@pytest.mark.parametrize("solve_algo", ["block", "hybr"])
+@pytest.mark.parametrize("level", [4.6, 4.6e9, 4.6e13])
+def test_a_price_level_without_inflation_stays_at_any_guess(level, solve_algo):
+    text = _PRICE_LEVEL.format(linear="").replace("p = 4.6; m = 4.6;", f"p = {level!r}; m = {level!r};")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        steady_state = dsge.load_mod(text, solve_algo=solve_algo).steady_state
+    assert steady_state["p"] == pytest.approx(level, rel=1e-12)
+    assert steady_state["pi"] == pytest.approx(0.0, abs=1e-8)
+
+
+@pytest.mark.parametrize("solve_algo", ["block", "hybr"])
+def test_levels_far_above_the_guess_are_found_when_the_equations_determine_them(solve_algo):
+    """Rounding of a level of 1e9 exceeds the tolerance here too, and that is no reason to refuse."""
+    found, info = dsge.steady(
+        lambda x, params: [x[0] - 0.7 * x[1], x[1] - 3e9 - 0.1 * x[0]], ["c", "y"],
+        {"c": 1.0, "y": 1.0}, None, solve_algo=solve_algo)
+    assert info["converged"]
+    np.testing.assert_allclose(np.asarray(found, dtype=float), [0.7 * 3e9 / 0.93, 3e9 / 0.93], rtol=1e-10)
+
+
 def test_growth_unit_root_solves_and_check_reports_unit_root():
     """The case test_diagnostics.py::test_check_unit_roots relies on (default mode)."""
     with pytest.warns(StructuralSingularityWarning, match="z"):

@@ -53,7 +53,17 @@ def test_phillips_perron_matches_arch(regression):
     ref = unitroot.PhillipsPerron(y, lags=6, trend=regression)
     out = pp_test(y, regression=regression, lags=6)
     assert out["stat"] == pytest.approx(ref.stat, rel=1e-8)
-    assert out["p_value"] == pytest.approx(ref.pvalue, abs=1e-6)
+    # arch 9 simulated the law again: its p-values differ from those of MacKinnon (1994)
+    # by up to 0.005, and by up to 1e-4 where they are below 0.12.
+    assert out["p_value"] == pytest.approx(ref.pvalue, abs=0.006 if ref.pvalue > 0.12 else 2e-4)
+
+
+@pytest.mark.parametrize("regression", ["n", "c", "ct"])
+def test_phillips_perron_pvalue_is_that_of_mackinnon(regression):
+    adfvalues = pytest.importorskip("statsmodels.tsa.adfvalues")
+    for seed in range(7, 12):
+        out = pp_test(_ma_random_walk(seed), regression=regression, lags=6)
+        assert out["p_value"] == pytest.approx(adfvalues.mackinnonp(out["stat"], regression), abs=1e-6)
 
 
 @pytest.mark.parametrize("scale", [1e-3, 1e-2, 1e2])

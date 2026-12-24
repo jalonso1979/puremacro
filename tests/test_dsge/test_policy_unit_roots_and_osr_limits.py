@@ -14,6 +14,7 @@ import pytest
 import scipy.optimize
 
 from puremacro.dsge.dynare import load_mod
+from puremacro.dsge.klein import BlanchardKahnError
 from puremacro.dsge.policy import (
     _model_variances, _stationary_covariance, discretionary_policy, lq_commitment, osr,
 )
@@ -109,7 +110,9 @@ def test_stationary_part_of_a_cointegrated_pair():
 def test_repeated_unit_root_leaves_the_losses_unchanged():
     # p = p(-1) + pi and pp = pp(-1) + p share a double root at one, which rounding splits by about
     # 1e-8. Neither variable is in the loss, so every loss equals that of the model without them.
-    def hybrid(extra_var="", extra_eq=""):
+    # On some processors the split exceeds the default threshold, and the message of the solver then
+    # gives the one used here (test_a_repeated_unit_root_is_solved_or_names_the_option).
+    def hybrid(extra_var="", extra_eq="", **options):
         names = f"pi x u i g {extra_var}".split()
         return load_mod(f"""
         var pi x u i g {extra_var}; varexo e eg; parameters bet kappa; bet = 0.99; kappa = 0.05;
@@ -122,12 +125,12 @@ def test_repeated_unit_root_leaves_the_losses_unchanged():
           {extra_eq}
         end;
         shocks; var e; stderr 0.1; var eg; stderr 0.2; end;
-        """, steady_state=dict.fromkeys(names, 0.0))
+        """, steady_state=dict.fromkeys(names, 0.0), **options)
 
     weights = {"pi": 1.0, "x": 0.25, "i": 0.1}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        model = hybrid("p pp", "p = p(-1) + pi; pp = pp(-1) + p;")
+        model = hybrid("p pp", "p = p(-1) + pi; pp = pp(-1) + p;", qz_criterium=1.000001)
         tracked = discretionary_policy(model, list(weights), weights, "i", beta=BETA)
     plain = discretionary_policy(hybrid(), list(weights), weights, "i", beta=BETA)
     assert tracked.loss == pytest.approx(plain.loss, rel=1e-9)
@@ -140,6 +143,23 @@ def test_repeated_unit_root_leaves_the_losses_unchanged():
     commitment = plain.commitment_result.linear_model.irf("e", horizon=8)
     for name in weights:
         np.testing.assert_allclose(ramsey.augmented_model.irf("e", horizon=8)[name], commitment[name], atol=1e-9)
+
+
+def test_a_repeated_unit_root_is_solved_or_names_the_option():
+    text = """
+    var x p pp; varexo e; model(linear); x = 0.5*x(-1) + e; p = p(-1) + x; pp = pp(-1) + p; end;
+    shocks; var e; stderr 1; end;"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        chosen = load_mod(text, qz_criterium=1.000001).irf("e", horizon=4)
+        try:
+            default = load_mod(text).irf("e", horizon=4)
+        except BlanchardKahnError as error:
+            assert "pass qz_criterium=1.000001" in str(error)
+        else:
+            np.testing.assert_allclose(default[["x", "p", "pp"]], chosen[["x", "p", "pp"]], rtol=1e-7)
+    np.testing.assert_allclose(chosen["p"].iloc[:4], [1.0, 1.5, 1.75, 1.875], rtol=1e-7)
+    np.testing.assert_allclose(chosen["pp"].iloc[:4], [1.0, 2.5, 4.25, 6.125], rtol=1e-7)
 
 
 def test_stationary_part_next_to_a_repeated_unit_root():

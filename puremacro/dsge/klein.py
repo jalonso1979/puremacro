@@ -742,14 +742,14 @@ def _solve_in_units(
                 return _scaled((A1 + A2 @ F_) @ G - B1 - B2 @ F_)
 
             def _rounding(
-                X: np.ndarray, target: np.ndarray, gap: np.ndarray, unit: np.ndarray,
+                F_: np.ndarray, X: np.ndarray, target: np.ndarray, gap: np.ndarray, unit: np.ndarray,
             ) -> tuple[bool, bool]:
                 """Whether ``gap = (A1 + A2 F) X1 - B2 X2 - target`` is rounding of its terms.
 
                 The second answer compares it with the ``unit`` of the equation where the terms
                 are themselves rounding, in place of a zero. The rule is then right as well.
                 """
-                terms = (np.abs(A1) + np.abs(A2) @ np.abs(F)) @ np.abs(X[:n_pre])
+                terms = (np.abs(A1) + np.abs(A2) @ np.abs(F_)) @ np.abs(X[:n_pre])
                 terms += np.abs(B2) @ np.abs(X[n_pre:]) + np.abs(target)
                 gap = np.abs(gap)
                 return (bool(np.all(gap <= 1e-13 * terms)),
@@ -764,12 +764,17 @@ def _solve_in_units(
                 rules = [decomposed, (G, F)]
                 for _ in range(3):
                     rules.append(_newton_step(A, B, *rules[-1]))
-                errors = [_path_violation(A, B, *rule, rowscale) for rule in rules]
-                G, F = rules[errors.index(min(errors))]
+                verdicts = [_rounding(F_, np.vstack([G_, F_]), B1, (A1 + A2 @ F_) @ G_ - B1 - B2 @ F_,
+                                      rowscale) for G_, F_ in rules]
+                # With such coefficients the violation over two periods can itself be rounding,
+                # and its order chance. It decides between rules that hold to rounding.
+                errors = [(not right, _path_violation(A, B, *rule, rowscale))
+                          for rule, (_, right) in zip(rules, verdicts)]
+                best = errors.index(min(errors))
+                G, F = rules[best]
                 residual, worst_row = _state_resid(F)
-                gap = (A1 + A2 @ F) @ G - B1 - B2 @ F
                 if residual > _RESID_ROUNDING:
-                    exact, right = _rounding(np.vstack([G, F]), B1, gap, rowscale)
+                    exact, right = verdicts[best]
                     unsettled, doubt = 0.0 if exact else residual, 0.0 if right else residual
             if doubt > _RESID_FALLBACK and n_fwd > 0 and n_pre > 0:
                 F_syl = _solve_F_sylvester(A, B, G, n_pre=n_pre)
@@ -822,7 +827,7 @@ def _solve_in_units(
                         NL, gap = better, gap_better
                     r_shock, row_shock = _scaled((M_shock @ NL - C) / impact)
                     if r_shock > _RESID_ROUNDING:
-                        exact, right = _rounding(NL, C, M_shock @ NL - C, rowscale * impact)
+                        exact, right = _rounding(F, NL, C, M_shock @ NL - C, rowscale * impact)
                         unsettled = max(unsettled, 0.0 if exact else r_shock)
                         doubt_shock = 0.0 if right else r_shock
                 N, L = NL[:n_pre], NL[n_pre:]

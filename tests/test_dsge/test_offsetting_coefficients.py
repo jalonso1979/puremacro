@@ -148,12 +148,31 @@ def test_kiyotaki_and_moore_with_other_parameter_values(values, rule, variances,
         warnings.filterwarnings("error", message="the variances carry")
         model = load_mod(text)
         result = model.theoretical_moments()
-    np.testing.assert_allclose(model.decision_rules().ghx.loc["k", ["b", "k"]], rule, rtol=1e-9)
+    # The last digits depend on the processor: 3.6e-9 is the largest error of six of them.
+    np.testing.assert_allclose(model.decision_rules().ghx.loc["k", ["b", "k"]], rule, rtol=1e-8)
     np.testing.assert_allclose(result.moments.loc[["k", "q"], "Variance"], variances, rtol=1e-4)
     assert result.correlation.loc["k", "C"] == pytest.approx(correlation, rel=1e-4)
     # The same variance, period by period.
     path = 0.0011 * model.irf("ed", horizon=2000)["k"]
     assert (path**2).sum() == pytest.approx(result.moments.loc["k", "Variance"], rel=1e-4)
+
+
+@pytest.mark.parametrize("values", [case[0] for case in OTHER_VALUES])
+def test_a_corrected_rule_is_kept_over_the_rule_of_the_decomposition(values, monkeypatch):
+    # The error over the first two periods is rounding for every candidate here, so its order is
+    # chance: on some processors it favoured the rule of the decomposition, the only one that is not
+    # exact, and the model was refused. The order given here always favours that one.
+    from puremacro.dsge import klein
+
+    order = iter(range(1, 1000))
+    monkeypatch.setattr(klein, "_path_violation", lambda *args: 1e-9 * next(order))
+    alpha, m, betap, beta, z = values
+    text = (CREDIT_CYCLE.replace("alpha = 1/3;", f"alpha = {alpha};").replace("m = 0.5;", f"m = {m};")
+            .replace("betap = 0.99; beta = 0.98;", f"betap = {betap}; beta = {beta};")
+            .replace("z = 0.01;", f"z = {z};"))
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="klein_solve: the returned solution")
+        load_mod(text)
 
 
 def _persistent(size: float, ratio: float, root: float, redundant: bool) -> str:
@@ -289,7 +308,8 @@ def test_second_order_means_that_rounding_reaches_are_reported():
         redundant = load_mod(_nonlinear(3000.0, 70.0, 0.95, True), order=2)
         plain = load_mod(_nonlinear(1.0, 70.0, 0.95, False), order=2)
         np.testing.assert_allclose(redundant.theoretical_moments().moments.loc[["k", "a", "y"], "Mean"],
-                                   plain.theoretical_moments().moments.loc[["k", "a", "y"], "Mean"], atol=1e-6)
+                                   plain.theoretical_moments().moments.loc[["k", "a", "y"], "Mean"],
+                                   atol=1e-5)  # 4e-5 standard deviations; the warning starts at 1e-3
 
 
 def _offsetting(seed: int, power: int | None = None):

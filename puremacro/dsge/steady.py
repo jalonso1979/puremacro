@@ -578,6 +578,27 @@ def _last_digit_noise(
     return noise
 
 
+def _ran_off(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, start: np.ndarray, tol: float,
+) -> bool:
+    """Whether rounding at the levels ``x`` hides more than ``tol`` of an equation, and at ``start`` did not.
+
+    ``p = p(-1) + pi`` has no steady state when ``pi`` is 0.01, but at ``p = 5e14`` the sum
+    ``p + pi`` is ``p``. Where the equations leave a level free, a root finder can run it up to
+    such a size, and the equation then says nothing (:func:`_steady_violation` reads it as
+    rounding). Where they determine every level, as in an identity in billions, it is no reason
+    to doubt ``x``.
+    """
+    def hidden(levels: np.ndarray) -> np.ndarray:
+        with np.errstate(all="ignore"):
+            residuals = np.asarray(residual_fn(levels), dtype=float)
+        terms = _term_sizes(residual_fn, levels, len(residuals)).sum(axis=1)
+        return np.maximum(1e-12 * terms, 4.0 * _last_digit_noise(residual_fn, levels, residuals))
+
+    at_x = hidden(x)
+    return bool(np.any(at_x > tol)) and bool(np.any(at_x > np.maximum(tol, 100.0 * hidden(start))))
+
+
 # A direction in which the Jacobian of the static model, with its coefficients scaled to one,
 # is this small relative to its largest one is a level that the steady state leaves free.
 FREE_LEVEL_TOL = 1e-10
@@ -1231,6 +1252,13 @@ _OPT_IN_HINT = (
 )
 
 
+_RAN_OFF = (
+    "\nA full-system hybr solve from the guess ran a level that the equations leave free up to where "
+    "rounding hides them, which is not a steady state. A price level with p = p(-1) + pi has none "
+    "unless pi is zero: write the model in growth rates or in deviations from the trend."
+)
+
+
 def _is_identity_rows_only(report: Mapping[str, Any]) -> bool:
     """True when every over-determined equation involves no variable (``0 = 0``).
 
@@ -1324,10 +1352,12 @@ def _resolve_incomplete_matching(
                 info_fb.update(solve_algo="newton", converged=True)
             x_fb, held = kept
             info_fb["max_residual"] = float(np.max(np.abs(residual_fn(x_fb))))
-    if x_fb is None:
+    ran_off = x_fb is not None and not held and _ran_off(residual_fn, x_fb, x_init, tol)
+    if x_fb is None or ran_off:
         raise StructuralSingularityError(
             _singularity_report(*structure, variables, eq_names)[1]
-            + "\n(A full-system hybr solve from the guess did not converge either.)",
+            + (_RAN_OFF if ran_off else
+               "\n(A full-system hybr solve from the guess did not converge either.)"),
             n_equations=n_vars,
             n_variables=n_vars,
             hybr_point=None,
@@ -1820,12 +1850,15 @@ def steady(
                 dated=None if n_dates is None else (lambda z: evaluator(z, p_current, dated=True), n_dates),
             )
         else:
-            return _solve_direct_system(
+            found, info = _solve_direct_system(
                 res_fn,
                 x_start,
                 method=solve_algo,
                 tol=tol,
             )
+            if _ran_off(res_fn, found, x_start, tol) and _structure_at(res_fn, x_start, n_vars)[3] < n_vars:
+                raise SteadyStateError("steady state did not converge from the supplied guess." + _RAN_OFF)
+            return found, info
 
     # Path 1: Direct solve (no homotopy)
     if not homotopy:

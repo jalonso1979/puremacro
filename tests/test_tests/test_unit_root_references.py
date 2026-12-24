@@ -118,7 +118,8 @@ def test_dfgls_pvalue_matches_arch(regression):
         assert out["stat"] == pytest.approx(ref.stat, rel=1e-6)
         # In the constant case arch re-simulated the no-constant Dickey-Fuller law
         # that MacKinnon (1994) tabulates; the two surfaces agree within 0.012.
-        assert out["p_value"] == pytest.approx(ref.pvalue, abs=0.012 if regression == "c" else 1e-6)
+        # With a trend the surface is that of arch 8; arch 9 simulated it again, within 0.0025.
+        assert out["p_value"] == pytest.approx(ref.pvalue, abs=0.012 if regression == "c" else 0.003)
 
 
 def test_ng_perron_mzt_pvalue_uses_the_dfgls_limit():

@@ -203,18 +203,27 @@ def test_nuts_sample_rosenbrock_banana():
         g_y = -y - (-diff_x / 0.25) * (2.0 * y)
         return lp, np.array([g_x, g_y])
 
-    res = nuts_sample(
-        target,
-        init_params=np.array([1.0, 1.0]),
-        n_draws=500,
-        n_chains=2,
-        warmup=250,
-        target_accept=0.90,
-        seed=202,
-    )
+    # Rounding decides the path of a chain, so one seed gives another sample on another processor,
+    # and 7 percent of the seeds have an r_hat above 1.08. The median of five does in 0.3 percent.
+    runs = [
+        nuts_sample(
+            target,
+            init_params=np.array([1.0, 1.0]),
+            n_draws=500,
+            n_chains=2,
+            warmup=250,
+            target_accept=0.90,
+            seed=seed,
+        )
+        for seed in range(202, 207)
+    ]
 
-    assert res.diagnostics["divergence_rate"] <= 0.005
-    assert np.all(res.summary()["r_hat"] < 1.08)
+    assert np.median([res.diagnostics["divergence_rate"] for res in runs]) <= 0.005
+    assert np.median([res.summary()["r_hat"].max() for res in runs]) < 1.08
+    # y is standard normal and x - y^2 is normal with standard deviation 0.5.
+    x, y = np.vstack([np.asarray(res.draws).reshape(-1, 2) for res in runs]).T
+    assert np.mean(np.abs(y) < 1.0) == pytest.approx(0.6827, abs=0.1)
+    assert np.std(x - y**2) == pytest.approx(0.5, abs=0.05)
 
 
 # ---------------------------------------------------------------------------
