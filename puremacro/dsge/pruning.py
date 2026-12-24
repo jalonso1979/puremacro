@@ -1552,7 +1552,7 @@ class PrunedDSGESolution(SolutionQuality):
                     c["gx"][:k], c["gu"][:k], c["gx"], c["gu"], sigma_e, lags,
                 )
                 stationary = part.first_order
-            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 2, part)
+            noise_sd = _constant_up_to(self, coef, gamma_0, sigma_e, 2 if pruning else 1, part)
             gamma_0, gammas = _drop_nonstationary(stationary, gamma_0, gammas)
             mean_dev = np.concatenate(_ergodic_mean_parts(self, sigma, shock_cov)["total"])
             mean_vec = np.array([float(ss_base.get(v, 0.0)) for v in all_names]) + mean_dev[order]

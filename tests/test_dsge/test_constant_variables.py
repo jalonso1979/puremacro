@@ -445,6 +445,34 @@ def test_a_product_with_a_constant_moves_when_the_constant_is_not_zero():
     np.testing.assert_allclose(third.autocorr.loc[["rp", "v"], "Lag 1"], 0.9, rtol=1e-10)
 
 
+# Technology a is a random walk, so a and y have no unconditional moments. Their growth rates
+# have, and gap, the difference between two ways of writing the growth of y, is zero.
+RANDOM_WALK = """
+var a da z y dy gap loss mix sq; varexo e ez;
+model;
+  a = a(-1) + e; da = a - a(-1); z = 0.8*z(-1) + ez; y = a + z; dy = y - y(-1);
+  gap = dy - da - z + z(-1); loss = gap^2; mix = gap*z; sq = z^2;
+end;
+initval; a = 0; da = 0; z = 0; y = 0; dy = 0; gap = 0; loss = 0; mix = 0; sq = 0; end;
+shocks; var e; stderr 0.01; var ez; stderr 0.02; end;
+"""
+
+
+@pytest.mark.parametrize("order, options", CASES[4:], ids=CASE_IDS[4:])
+def test_products_with_a_constant_next_to_a_unit_root(order, options):
+    result = _moments(RANDOM_WALK, order, {**options, "fevd_horizons": (1, 4)})
+    moving, s = ["da", "z", "dy", "sq"], 0.02**2 / (1 - 0.8**2)
+    assert result.moments.loc[["a", "y"], "Std.Dev."].isna().all()
+    assert result.correlation.loc[["gap", "loss", "mix"]].drop(columns=["gap", "loss", "mix"]).isna().all(axis=None)
+    assert result.autocorr.loc[["gap", "loss", "mix"]].isna().all(axis=None)
+    assert not result.correlation.loc[moving, moving].isna().any(axis=None)
+    # dy = e + z - z(-1), and the variance of z^2 is twice the squared variance of z.
+    np.testing.assert_allclose(
+        result.moments.loc[moving, "Std.Dev."],
+        [0.01, np.sqrt(s), np.sqrt(0.01**2 + 2 * (1 - 0.8) * s), np.sqrt(2) * s], rtol=1e-9)
+    np.testing.assert_allclose(result.autocorr.loc[["z", "sq"], "Lag 1"], [0.8, 0.64], rtol=1e-9)
+
+
 def _solow(sd: float | None) -> str:
     """Capital per worker with shocks of ``sd`` to the growth of labor and of technology."""
     k = (0.1 / 0.2) ** (1 / (0.3 - 1))
