@@ -189,9 +189,16 @@ which a result was wrong and the condition under which it stands.
   other shocks active, version 7.1.1 gave it correlations of up to 1 at order 2
   and with filters, and shares of 0 and 100%. A ratio whose terms cancel, such
   as the labor share with Cobb-Douglas technology, had shares of 99.9 and 0.1%
-  in one example. In `stoch_simul(periods=...)` the correlations, skewness and
-  kurtosis of the simulated sample of such variables are NaN too.
-  Autocorrelations no longer become NaN because a variance is below 1e-14.
+  in one example. A product with such a constant is constant too: the squared
+  gap between the labor share and its value had a correlation of 0.02 with
+  output at order 2 with `pruning=True`. A variable also counts as constant
+  when it moves by less than about 1e-12 of the terms of its equation, which
+  cannot be told from rounding. In `stoch_simul(periods=...)` the correlations,
+  skewness and kurtosis of the simulated sample of a constant ratio are NaN
+  too. With a shock at `stderr 0` that call still stops at orders 1 and 2 with
+  NumPy's "Matrix is not positive definite", as in 7.1.1: give the shock a
+  small positive `stderr`. Autocorrelations no longer become NaN because a
+  variance is below 1e-14.
 - A Ramsey model without shocks reports zero variances in
   `theoretical_moments()`, `stoch_simul` and `fevd`. These calls stopped with
   NumPy's message about the dimensions of a matrix product.

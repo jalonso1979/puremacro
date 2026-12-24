@@ -84,6 +84,7 @@ from ._moments import (
     _natural_size,
     _noise_sd,
     _ordered_impulses,
+    _product_noise,
     _rule_error,
     _state_covariance,
     check_moment_options,
@@ -160,7 +161,36 @@ def _linear_system(sol: Any) -> _LinearSystem | None:
     # error grows with the square of the step relative to the smallest one.
     small = min(1.0, float(np.min(_natural_size(_levels(sol)), initial=1.0)))
     first, second, third = system.accuracy
-    return replace(system, accuracy=(first, second / small**2, third / small**2))
+    return replace(
+        system, accuracy=(first, second / small**2, third / small**2), products=_products(sol))
+
+
+def _products(sol: Any) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], ...]:
+    """Terms of second and third order of the equations of ``sol`` (see :class:`_LinearSystem`).
+
+    The solver keeps the positions and sizes of the second and third derivatives that are not
+    zero: an equation in each row, followed by its arguments in the order (next, this and last
+    period, shocks). The second derivatives hold both orders of a pair, and the third ones each
+    set of three arguments once.
+    """
+    places, sizes = getattr(sol, "_curved", None), getattr(sol, "_curved_sizes", None)
+    if places is None or sizes is None:
+        return ()
+    names = list(sol.first_order.variables)
+    rows = [*sol.state_names, *sol.control_names]
+    where = np.array([rows.index(name) for name in names], dtype=int)
+    n = len(names)
+    terms = []
+    for place, size in zip(places, sizes):
+        arguments = place[:, 1:]
+        factors = np.where(arguments < 3 * n, where[arguments % n], arguments - 2 * n)
+        if arguments.shape[1] == 2:
+            weight = 0.5 * size
+        else:
+            same = (arguments[:, 0] == arguments[:, 1]).astype(int) + (arguments[:, 1] == arguments[:, 2])
+            weight = np.array([1.0, 0.5, 1.0 / 6.0])[same] * size
+        terms.append((place[:, 0], factors, weight))
+    return tuple(terms)
 
 
 def _levels(sol: Any) -> np.ndarray:
@@ -201,22 +231,32 @@ def _constant_up_to(
     when ``part`` holds the stationary part of a solution with unit roots.
     """
     sd = np.sqrt(np.maximum(np.diag(gamma_0), 0.0))
+    sd_u = np.sqrt(np.maximum(np.diag(sigma_e), 0.0))
+    system = _linear_system(sol)
     if part is not None:
         k = part.n_states
         error = np.concatenate([np.zeros(k), part.error])
-        return _noise_sd(part.coef["gx"], part.coef["gu"], sd, sigma_e, error)[k:]
-    system = _linear_system(sol)
-    if system is not None:
-        # Numerical derivatives can be worse than this, but a variable that moves by more than a
-        # millionth of the terms in its equations is not reported as a constant for that reason.
-        first, second, third = (min(level, 1e-7) for level in system.accuracy)
-        system = replace(system, accuracy=(first, second, third))
-    sd_u = np.sqrt(np.maximum(np.diag(sigma_e), 0.0))
-    error = _rule_error(
-        coef["gx"], coef["gu"], sd[:sol.n_states], sd_u, sd, system,
-        levels=_levels(sol), order=order,
-    )
-    return _noise_sd(coef["gx"], coef["gu"], sd, sigma_e, error)
+        noise, sd = _noise_sd(part.coef["gx"], part.coef["gu"], sd, sigma_e, error)[k:], sd[k:]
+    else:
+        capped = system
+        if system is not None:
+            # Numerical derivatives can be worse than this, but a variable that moves by more than
+            # a millionth of the terms in its equations is not reported as a constant for that
+            # reason.
+            first, second, third = (min(level, 1e-7) for level in system.accuracy)
+            capped = replace(system, accuracy=(first, second, third))
+        error = _rule_error(
+            coef["gx"], coef["gu"], sd[:sol.n_states], sd_u, sd, capped,
+            levels=_levels(sol), order=order,
+        )
+        noise = _noise_sd(coef["gx"], coef["gu"], sd, sigma_e, error)
+    if order > 1 and system is not None and system.products:
+        # A few periods give the size of a first-order movement, with a unit root too.
+        root = _covariance_root(sigma_e)
+        first = np.hypot(
+            _early_sizes(sol.G, (sol.N @ root).T, coef["gx"]), np.linalg.norm(coef["gu"] @ root, axis=1))
+        noise = _product_noise(coef["gx"], coef["gu"], first, sd, sd_u, noise, system, order)
+    return noise
 
 
 def _warn_inaccurate_mean(sol: Any, sigma_e: np.ndarray, forcing: np.ndarray) -> None:

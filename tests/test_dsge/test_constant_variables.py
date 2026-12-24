@@ -189,20 +189,27 @@ def test_equations_that_leave_their_variables_open_do_not_make_them_constant():
     assert not _moving(model, np.zeros((2, 2))).any()
 
 
-def _growth_model(sd_g: float) -> str:
+def _growth_model(sd_g: float, products: bool = False) -> str:
+    """Growth model with a constant labor share ``ls`` and a variable ``p`` that nothing moves.
+
+    ``products`` adds the squared gap between the labor share and its value, and that gap times
+    output. Both are zero in every period.
+    """
     alpha, beta, delta = 0.33, 0.99, 0.025
     k = ((1 / beta - 1 + delta) / alpha) ** (1 / (alpha - 1))
     y = k**alpha
+    more = ("loss wedge", f"loss = (ls - {1 - alpha!r})^2; wedge = (ls - {1 - alpha!r})*y;",
+            "loss = 0; wedge = 0;") if products else ("", "", "")
     return f"""
-        var k y z c w ls g p i; varexo e eg;
+        var k y z c w ls g p i {more[0]}; varexo e eg;
         model;
           1/c = {beta}/c(+1)*({alpha}*exp(z(+1))*k^({alpha} - 1) + 1 - {delta});
           y = exp(z)*k(-1)^{alpha}; i = k - (1 - {delta})*k(-1); c + i + g*y = y;
           z = 0.9*z(-1) + e; g = 0.8*g(-1) + eg;
-          w = (1 - {alpha})*y; ls = w/y; p = 0.7*p(-1);
+          w = (1 - {alpha})*y; ls = w/y; p = 0.7*p(-1); {more[1]}
         end;
         initval; k = {k!r}; y = {y!r}; c = {y - delta * k!r}; i = {delta * k!r}; z = 0; g = 0;
-          w = {(1 - alpha) * y!r}; ls = {1 - alpha!r}; p = 0; end;
+          w = {(1 - alpha) * y!r}; ls = {1 - alpha!r}; p = 0; {more[2]} end;
         shocks; var e; stderr 0.01; var eg; stderr {sd_g}; end;"""
 
 
@@ -315,6 +322,127 @@ def test_constant_states_do_not_stop_stoch_simul_at_third_order():
     _assert_constant(table, ["z0", "z2", "x", "i", "h", "big"])
     sd = 0.5088 * 2.6251156276448087 / np.sqrt(1 - 0.7**2)
     assert table.moments.loc["z1", "Std.Dev."] == pytest.approx(sd, rel=1e-12)
+
+
+def _assert_no_comovement(result, names: list[str]) -> None:
+    """``names`` are constant, by cancellation or because nothing reaches them."""
+    others = [v for v in result.moments.index if v not in names]
+    assert result.correlation.loc[names, others].isna().all(axis=None)
+    assert result.correlation.loc[others, names].isna().all(axis=None)
+    assert result.autocorr.loc[names].isna().all(axis=None)
+    assert not result.correlation.loc[others, others].isna().any(axis=None)
+    assert not result.autocorr.loc[others].isna().any(axis=None)
+
+
+@pytest.mark.parametrize("order, options", CASES, ids=CASE_IDS)
+def test_products_with_a_constant_ratio_are_constant(order, options):
+    # The gap between the labor share and its value is rounding error, of 4e-17. Its square
+    # and its product with output are zero in every period, but the pruned second-order and
+    # the third-order tables gave the square correlations of 0.02 with output and
+    # autocorrelations of 0.89, 0.79 and 0.70.
+    result = _moments(_growth_model(0.02, products=True), order, options)
+    _assert_no_comovement(result, ["ls", "p", "loss", "wedge"])
+    assert (result.moments.loc[["ls", "p", "loss", "wedge"], "Std.Dev."] < 1e-15).all()
+    assert result.fevd.loc[["ls", "p", "loss", "wedge"]].isna().all(axis=None)
+
+
+@pytest.mark.parametrize("order", [2, 3])
+def test_simulated_moments_of_products_with_a_constant_ratio(order):
+    solution = load_mod(_growth_model(0.02, products=True), order=order)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = solution.stoch_simul(irf=0, periods=300, seed=3, burn=50, hp_filter=1600)
+    constants, others = ["ls", "p", "loss", "wedge"], ["k", "y", "z", "c", "w", "g", "i"]
+    assert result.simulated_moments.loc[constants, ["Skewness", "Kurtosis"]].isna().all(axis=None)
+    assert result.contemporaneous_correlation.loc[constants, others].isna().all(axis=None)
+    assert not result.contemporaneous_correlation.loc[others, others].isna().any(axis=None)
+    assert not result.simulated_moments.loc[others].isna().any(axis=None)
+
+
+# Every steady state is zero. gap repeats the equation of y, so it is zero in every period, and
+# so are its product with y and its square, which have no first-order terms at all.
+ZERO_GAP = """
+var z1 z2 k y gap mix loss; varexo e1 e2;
+model;
+  z1 = 0.3*z1(-1) + e1; z2 = 0.95*z2(-1) + e2;
+  k = 0.311*k(-1) - 1.3141*z1 - 0.6956*z2 + 0.5*z2^2;
+  y = -0.6916*z1 - 0.6262*z2 + 0.37*k;
+  gap = y + 0.6916*z1 + 0.6262*z2 - 0.37*k;
+  mix = gap*y; loss = gap^2;
+end;
+initval; z1 = 0; z2 = 0; k = 0; y = 0; gap = 0; mix = 0; loss = 0; end;
+shocks; var e1; stderr 0.003; var e2; stderr 0.04; end;
+"""
+# k1 and k2 are equal in every period. The rule of their gap v is exact, 0.5 k1(-1) - 0.5 k2(-1),
+# and its variance is what the rounding of two equal variances leaves.
+EQUAL_STATES = """
+var z k1 k2 v y w u; varexo e;
+model;
+  z = 0.9*z(-1) + e; k1 = 0.5*k1(-1) + z; k2 = 0.5*k2(-1) + z;
+  v = k1 - k2; y = k1 + 0.3*z; w = v*y; u = v^2;
+end;
+initval; z = 0; k1 = 0; k2 = 0; v = 0; y = 0; w = 0; u = 0; end;
+shocks; var e; stderr 0.1; end;
+"""
+# a and b are equal and move from the second order on; d is their gap times z.
+SECOND_ORDER_GAP = """
+var z a b c d y; varexo e;
+model;
+  z = 0.8*z(-1) + e; a = 0.3*a(-1) + z^2; b = 0.3*b(-1) + z^2; c = a - b; d = c*z; y = z + a;
+end;
+initval; z = 0; a = 0; b = 0; c = 0; d = 0; y = 0; end;
+shocks; var e; stderr 0.1; end;
+"""
+
+
+@pytest.mark.parametrize("text, constants", [
+    (ZERO_GAP, ["gap", "mix", "loss"]), (EQUAL_STATES, ["v", "w", "u"]), (SECOND_ORDER_GAP, ["c", "d"]),
+], ids=["gap of an identity", "gap of equal states", "gap of second-order terms"])
+@pytest.mark.parametrize("order, options", CASES[4:], ids=CASE_IDS[4:])
+def test_products_with_a_gap_that_is_zero_are_constant(text, constants, order, options):
+    # mix had correlations of -0.13 and -0.20 with k, w autocorrelations of 0.11 and d of 0.04.
+    result = _moments(text, order, options)
+    _assert_no_comovement(result, constants)
+    assert (result.moments.loc[constants, "Std.Dev."] < 1e-8).all()
+
+
+def test_simulated_moments_of_products_with_a_gap_that_is_zero():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = load_mod(EQUAL_STATES, order=3).stoch_simul(irf=0, periods=300, seed=3, burn=50)
+    constants, others = ["v", "w", "u"], ["z", "k1", "k2", "y"]
+    assert result.simulated_moments.loc[constants, ["Skewness", "Kurtosis"]].isna().all(axis=None)
+    assert result.contemporaneous_correlation.loc[constants, others].isna().all(axis=None)
+    assert not result.contemporaneous_correlation.loc[others, others].isna().any(axis=None)
+
+
+# The premium rp = E exp(z(+1)) - exp(0.9 z) is exp(0.9 z) (exp(s2/2) - 1) with s2 the variance
+# of the shock: zero at first order, the constant s2/2 at second order, and s2/2 (1 + 0.9 z) at
+# third order. Its product with z is zero up to second order and s2/2 z at third order.
+PREMIUM = """
+var z rp v y; varexo e;
+model;
+  z = 0.9*z(-1) + e; rp = exp(z(+1)) - exp(0.9*z); v = rp*z; y = z + z^2;
+end;
+initval; z = 0; rp = 0; v = 0; y = 0; end;
+shocks; var e; stderr 0.1; end;
+"""
+
+
+def test_a_product_with_a_constant_moves_when_the_constant_is_not_zero():
+    s2 = 0.1**2
+    sd_z = np.sqrt(s2 / (1 - 0.9**2))
+
+    second = _moments(PREMIUM, 2, {"pruning": True})
+    _assert_no_comovement(second, ["rp", "v"])          # v had -0.29 with y and 0.90 with its lag
+    assert second.moments.loc["rp", "Mean"] == pytest.approx(s2 / 2, rel=1e-10)
+    assert abs(second.moments.loc["v", "Mean"]) < 1e-15
+
+    third = _moments(PREMIUM, 3, {})
+    np.testing.assert_allclose(
+        third.moments.loc[["rp", "v"], "Std.Dev."], [0.45 * s2 * sd_z, 0.5 * s2 * sd_z], rtol=1e-10)
+    np.testing.assert_allclose(third.correlation.loc[["rp", "v"], "z"], 1.0, rtol=1e-10)
+    np.testing.assert_allclose(third.autocorr.loc[["rp", "v"], "Lag 1"], 0.9, rtol=1e-10)
 
 
 def _random_model(seed: int, gap: bool, units: int = 0):

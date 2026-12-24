@@ -1013,6 +1013,7 @@ def solve_dynare_2nd_order(
         object.__setattr__(sol, "_K_xx", np.zeros((N, n_x**2), dtype=float))
         object.__setattr__(sol, "_rhs_sig", np.zeros(N, dtype=float))
         object.__setattr__(sol, "_curved", (np.zeros((0, 3), dtype=int),))
+        object.__setattr__(sol, "_curved_sizes", (np.zeros(0),))
         return sol
 
     # 2. First and second derivatives of f at the steady state, stacked
@@ -1245,8 +1246,10 @@ def solve_dynare_2nd_order(
     object.__setattr__(sol, "_A_plus", A_plus)
     object.__setattr__(sol, "_K_xx", K_xx_tensor)
     object.__setattr__(sol, "_rhs_sig", rhs_sig)
-    # Where the second derivatives are not zero: a product moves if both its factors do.
+    # Where the second derivatives are not zero: a product moves if both its factors do, and
+    # has the rounding error of each factor times the size of the other.
     object.__setattr__(sol, "_curved", (np.argwhere(H_f),))
+    object.__setattr__(sol, "_curved_sizes", (np.abs(H_f[np.nonzero(H_f)]),))
     return sol
 
 
@@ -1551,6 +1554,7 @@ def solve_dynare_3rd_order(
         object.__setattr__(sol, "_rhs_sig", np.zeros(N, dtype=float))
         object.__setattr__(sol, "_rhs_uss", np.zeros((N, n_e), dtype=float))
         object.__setattr__(sol, "_curved", (np.zeros((0, 3), dtype=int), np.zeros((0, 4), dtype=int)))
+        object.__setattr__(sol, "_curved_sizes", (np.zeros(0), np.zeros(0)))
         return sol
 
     # 2. Coordinates and derivative evaluation
@@ -1948,9 +1952,12 @@ def solve_dynare_3rd_order(
     object.__setattr__(sol, "_K_x_ss", K_x_ss)
     object.__setattr__(sol, "_rhs_sig", rhs_sig)
     object.__setattr__(sol, "_rhs_uss", rhs_uss)
-    # Where the second and third derivatives are not zero: a product moves if all its factors do.
+    # Where the second and third derivatives are not zero: a product moves if all its factors do,
+    # and has the rounding error of each factor times the size of the others.
     third = np.array([place for place, value in T_f.entries.items() if value], dtype=int).reshape(-1, 4)
+    third_sizes = np.abs(np.array([value for value in T_f.entries.values() if value], dtype=float))
     object.__setattr__(sol, "_curved", (np.argwhere(H_f), third))
+    object.__setattr__(sol, "_curved_sizes", (np.abs(H_f[np.nonzero(H_f)]), third_sizes))
     if not isinstance(steady_state, _MovedSteadyState):
         _warn_third_order_rounding(sol, lambda levels: solve_dynare_3rd_order(
             equations, variables=variables, shocks=shocks, params=params,

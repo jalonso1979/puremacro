@@ -333,12 +333,17 @@ class _LinearSystem:
     variables that the rule ``y_t = rule_x x_t + rule_u u_t`` determines, in its row order.
     ``accuracy`` bounds the relative error of the first, second and third derivatives of the
     equations.
+
+    ``products`` holds the terms of second and of third order of the equations, where they are
+    known: the equation of each term, its factors as positions among ``y`` followed by the
+    shocks, and its size when every factor is one.
     """
 
     A: np.ndarray
     B: np.ndarray
     C: np.ndarray
     accuracy: tuple[float, float, float] = _SYMBOLIC_ACCURACY
+    products: tuple[tuple[np.ndarray, np.ndarray, np.ndarray], ...] = ()
 
 
 def _model_system(model: Any, rows: Sequence[str]) -> _LinearSystem | None:
@@ -492,6 +497,40 @@ def _noise_sd(
     sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
     terms = np.abs(rule_x) @ sd[:rule_x.shape[1]] + np.abs(rule_u) @ sd_u
     return np.maximum(error, 3e-8 * terms)
+
+
+def _product_noise(
+    rule_x: np.ndarray, rule_u: np.ndarray, first: np.ndarray, sd: np.ndarray, sd_u: np.ndarray,
+    noise: np.ndarray, system: _LinearSystem, order: int,
+) -> np.ndarray:
+    """``noise`` with what the products in the equations make of it, up to ``order``.
+
+    ``noise`` holds the standard deviations up to which each variable is constant
+    (:func:`_noise_sd`), ``first`` the first-order standard deviations and ``sd`` those of
+    ``order``, the states first in each. A product has the noise of each factor times the size
+    of the others. Its own equation does not show that if the product has no first-order term,
+    like the square of the gap between a constant ratio and its value: the square of rounding
+    error would pass for a variable that moves.
+
+    The factors of a term of the rule are parts of lower order: at second order two first-order
+    parts, at third order three of them, or a first-order part and one of second order, which
+    is no larger than the variable itself. The noise of the products of one order enters the
+    products of the next.
+    """
+    n_x = rule_x.shape[1]
+    inverse = _rule_gap(rule_x, rule_u, sd[:n_x], sd_u, system)[0][n_x:]
+    small, large = np.concatenate([first, sd_u]), np.concatenate([np.maximum(first, sd), sd_u])
+    for _ in range(order - 1):
+        wrong = np.concatenate([noise, np.zeros(sd_u.size)])
+        added = np.zeros(inverse.shape[1])
+        for equations, factors, weight in system.products[:order - 1]:
+            size = small[factors]
+            if factors.shape[1] == 2:
+                size[:, 1] = large[factors[:, 1]]
+            term = np.prod(size + wrong[factors], axis=1) - np.prod(size, axis=1)
+            added += np.bincount(equations, weights=weight * term, minlength=added.size)
+        noise = np.maximum(noise, _carried(rule_x, inverse * added))
+    return noise
 
 
 def first_order_moments(
