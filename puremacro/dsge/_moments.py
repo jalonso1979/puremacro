@@ -75,17 +75,25 @@ def _lyapunov_error(
     Equal terms can cancel in a state and leave rounding error, which then is all that moves
     the states that depend on it. ``largest`` holds the largest absolute value of each entry of
     the powers of ``a`` and tells how far it reaches. ``inf`` for a nonfinite ``x``.
+
+    A state that no shock reaches can have 1e-60 in its rule where the exact coefficient is
+    zero. Products of such states are denormal numbers, which have few digits or none, and
+    their squares are zero. No state is therefore taken to be smaller than
+    ``_SMALLEST_SIZE``; next to the states that move, anything that small is such a constant.
     """
     if not np.isfinite(x).all():
         return float("inf")
     abs_a = np.abs(a)
     residual = np.abs(q - x + a @ x @ a.T)
     size = np.sqrt(moved**2 + np.abs(np.diag(x)) + np.einsum("ij,ij->i", abs_a @ np.abs(x), abs_a))
+    size = np.maximum(size, _SMALLEST_SIZE)
     reach = np.outer(largest @ size, size)
     outer = size[:, None] * size + 1e-6 * (reach + reach.T)
-    if np.any(residual[outer == 0.0] > 0.0):
-        return float("inf")
-    return float(np.max(residual / np.where(outer > 0.0, outer, 1.0)))
+    return float(np.max(residual / outer))
+
+
+# Standard deviation whose square is the smallest number that still has sixteen digits: 1e-146.
+_SMALLEST_SIZE = float(np.sqrt(np.finfo(float).tiny / np.finfo(float).eps))
 
 
 _Pair = tuple[np.ndarray, np.ndarray]

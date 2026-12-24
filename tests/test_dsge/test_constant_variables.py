@@ -275,6 +275,48 @@ def test_simulated_moments_of_a_constant_ratio_at_higher_orders(order, options):
         assert not correlation.loc[others, others].isna().any(axis=None)
 
 
+# Only z1 moves: the shocks of z0 and z2 are switched off. In the rules of the constant states
+# the solver leaves 1e-48 to 1e-67 where the exact coefficient is zero, and the products of
+# three such states at third order are denormal numbers.
+SWITCHED_OFF = """
+var z0 z1 z2 x i h big; varexo e0 e1 e2;
+model;
+  z0 = 0.7*z0(-1) + 0.2394 + 0.6408*e0;
+  z1 = 0.7*z1(-1) + 0.5127 + 0.5088*e1;
+  z2 = 1.868 + 1.4717*e2;
+  x = -0.2094*(1.868 - 1.868);
+  i = 0;
+  h = 0.643*h(-1) + 0.4179*z2(-1) - 1.3719*x;
+  big/0.001 = 1000000*z0;
+end;
+steady_state_model;
+  z0 = 0.798; z1 = 1.709; z2 = 1.868; x = 0; i = 0; h = 2.1866588235294118; big = 798.0;
+end;
+shocks; var e0; stderr 0; var e1; stderr 2.6251156276448087; var e2; stderr 0; end;
+"""
+
+
+@pytest.mark.parametrize("order, options", [CASES[0], *CASES[3:]], ids=[CASE_IDS[0], *CASE_IDS[3:]])
+def test_constant_states_do_not_stop_the_moments(order, options):
+    # At order 3 the call stopped with "the covariance equation of the states has no accurate
+    # solution" and asked for the model to be written again.
+    result = _moments(SWITCHED_OFF, order, options)
+    _assert_constant(result, ["z0", "z2", "x", "i", "h", "big"])
+    sd = 0.5088 * 2.6251156276448087 / np.sqrt(1 - 0.7**2)
+    assert result.moments.loc["z1", "Std.Dev."] == pytest.approx(sd, rel=1e-12)
+    np.testing.assert_allclose(result.autocorr.loc["z1", ["Lag 1", "Lag 2"]], [0.7, 0.49], rtol=1e-12)
+    np.testing.assert_allclose(result.fevd.loc["z1"], [[0.0, 100.0, 0.0]] * 6, atol=1e-12)
+
+
+def test_constant_states_do_not_stop_stoch_simul_at_third_order():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        table = load_mod(SWITCHED_OFF, order=3).stoch_simul(irf=0).theoretical_moments
+    _assert_constant(table, ["z0", "z2", "x", "i", "h", "big"])
+    sd = 0.5088 * 2.6251156276448087 / np.sqrt(1 - 0.7**2)
+    assert table.moments.loc["z1", "Std.Dev."] == pytest.approx(sd, rel=1e-12)
+
+
 def _random_model(seed: int, gap: bool, units: int = 0):
     """A model with a known law y = T y(-1) + R e, written with leads, and what is true of it.
 
