@@ -354,6 +354,11 @@ def test_multipliers_that_are_zero_with_rounding_hold(size):
     assert np.max(_steady_violation(utility, right, utility(right), 1e-9)) <= 1e-9
     wrong = np.array([level * (1.2 * k) ** 0.3, 1.2 * k, (level * (1.2 * k) ** 0.3) ** -5.0])
     assert np.max(np.abs(utility(wrong))) < 1e-9 < 1e-2 < np.max(_steady_violation(utility, wrong, utility(wrong), 1e-9))
+    # A solver can leave marginal utility far above its size, and capital at any level.
+    for left in (-3e-11, 1e-10):
+        wrong[2] = left
+        assert np.max(np.abs(utility(wrong))) < 1e-9
+        assert np.max(_steady_violation(utility, wrong, utility(wrong), 1e-9)) > 1e-2
 
 
 def test_growth_unit_root_solves_and_check_reports_unit_root():

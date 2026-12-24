@@ -650,6 +650,22 @@ def _own_scales(size: np.ndarray, level: np.ndarray, tol: float) -> tuple[np.nda
     return 1.0 / np.where(height > 0.0, height, 1.0), unit
 
 
+def _hold_at_zero(
+    residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, small: np.ndarray, jacobian: np.ndarray,
+) -> bool:
+    """Whether the equations of the levels ``small`` hold to six digits when those levels are zero.
+
+    The equations of a multiplier contain nothing but multipliers when its constraint costs
+    nothing. ``lam = c^(-gamma)`` does not hold at zero, however small marginal utility is.
+    """
+    at_zero = np.where(small, 0.0, x)
+    theirs = np.any(jacobian[:, small] != 0.0, axis=1)
+    with np.errstate(all="ignore"):
+        residuals = np.abs(np.asarray(residual_fn(at_zero), dtype=float))[theirs]
+    terms = _term_sizes(residual_fn, at_zero, len(jacobian)).sum(axis=1)[theirs]
+    return bool(np.all(residuals <= 1e-6 * terms))
+
+
 def _levels_off(
     residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray, tol: float, *, typed: bool = True,
 ) -> np.ndarray:
@@ -658,9 +674,9 @@ def _levels_off(
     The step is taken in the units of the model, so it sees that the capital stock is wrong
     where the residual of its Euler equation, in units of marginal utility, is 1e-12. A level
     that is zero to within ``tol`` does not count and, with ``typed=True``, neither does one that
-    is right to three digits and to within ``tol``. Nor does one below ``tol`` that the step takes
-    to zero: the multiplier of a constraint that costs nothing, which a solver returns as 1e-30,
-    where a marginal utility of that size would move to another one.
+    is right to three digits and to within ``tol``. Nor do levels below ``tol`` that can be zero
+    (:func:`_hold_at_zero`): the multipliers of constraints that cost nothing, which a solver
+    returns as 1e-30.
     """
     off = np.zeros(len(x), dtype=bool)
     try:
@@ -679,8 +695,11 @@ def _levels_off(
     gap, high = np.abs(x - right), np.maximum(np.abs(x), np.abs(right))
     own, _ = _own_levels(np.abs(jacobian), high, tol)
     near = (gap <= tol) & (~own | (typed & (gap <= 1e-3 * np.abs(x))))
-    zero = (np.abs(x) <= tol) & (np.abs(right) <= 1e-6 * np.abs(x))
-    return (gap > 1e-6 * high) & ~near & ~zero
+    off = (gap > 1e-6 * high) & ~near
+    small = (np.abs(x) <= tol) & (off | ~own)
+    if np.any(off & small) and _hold_at_zero(residual_fn, x, small, jacobian):
+        off &= ~small
+    return off
 
 
 def _steady_violation(
