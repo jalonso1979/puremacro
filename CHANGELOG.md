@@ -316,6 +316,10 @@ which a result was wrong and the condition under which it stands.
   has no effect and gives the closest name. `measurment_error={"y": 0.1}` used to
   estimate the model without measurement error, and `draws=100` to run the
   default 10,000 draws, without a message.
+- `model.estimate` stops at a name in `varobs` that the model does not have, lists
+  the variables and gives the closest one. It said that the data lacked a column
+  of that name or, when the data had one, that no parameter vector had a finite
+  posterior.
 - `model.estimate(observed_vars=[...])` uses those observables with every method.
   `method="kalman"`, and `method="nuts"` without a constraint, used the `varobs`
   of the file.

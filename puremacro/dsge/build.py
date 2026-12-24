@@ -1355,6 +1355,11 @@ class LinearModel(SolutionQuality):
                 "estimate() needs observables: this model carries no `varobs` "
                 "declaration. Pass varobs=[...] explicitly."
             )
+        from .observation import _unknown_observables
+
+        if said := _unknown_observables(self.variables, obs):
+            # Before the columns of the data are read: they are not at fault.
+            raise ModelError(f"estimate(): {said}")
 
         # A fixed value for a name the model does not have could change
         # nothing the solver sees; silently ignoring it would estimate a
