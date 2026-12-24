@@ -392,6 +392,62 @@ def test_a_model_that_cannot_be_solved_again_is_refused():
         estimate_dsge(_curved_data(), m_unconstrained=solution, **options)
 
 
+# ---------------------------------------------------------------------------
+# prefilter, observation_trends and ridge in the particle filter
+# ---------------------------------------------------------------------------
+
+_MEAN = """
+var y; varexo e; parameters rho m; rho = 0.5; m = 2;
+model; y = m*(1 - rho) + rho*y(-1) + e; end;
+steady_state_model; y = m; end;
+shocks; var e; stderr 1; {noise} end;
+varobs y;
+estimated_params; rho, 0.5, uniform_pdf, , , 0, 0.99; end;
+"""
+
+
+def _around_a_mean(y, rho, *, mean=0.0, noise=0.25):
+    """The joint normal density of an AR(1) with unit shocks around ``mean``, observed with noise."""
+    gap = np.abs(np.subtract.outer(np.arange(len(y)), np.arange(len(y))))
+    joint = rho ** gap / (1.0 - rho ** 2) + noise * np.eye(len(y))
+    return multivariate_normal(np.full(len(y), mean), joint).logpdf(y)
+
+
+@pytest.mark.parametrize("option", ["prefilter", "observation_trends", "ridge"])
+def test_the_particle_filter_takes_the_options_of_the_kalman_filter(option, monkeypatch):
+    """They were dropped: demeaned data were compared with the steady state of the model, 2."""
+    rng, y = np.random.default_rng(5), np.zeros(60)
+    for t in range(1, 60):
+        y[t] = 0.8 * y[t - 1] + rng.standard_normal()
+    y = y + 0.5 * rng.standard_normal(60)
+    y, trend = y - y.mean(), 0.05 * np.arange(60)
+    data, options, exact, without = {
+        "prefilter": (y, dict(prefilter=True), lambda rho: _around_a_mean(y, rho),
+                      lambda rho: _around_a_mean(y, rho, mean=2.0)),
+        "observation_trends": (2.0 + y + trend, dict(observation_trends={"y": 0.05}),
+                               lambda rho: _around_a_mean(2.0 + y, rho, mean=2.0),
+                               lambda rho: _around_a_mean(2.0 + y + trend, rho, mean=2.0)),
+        "ridge": (2.0 + y, dict(ridge=1.0), lambda rho: _around_a_mean(2.0 + y, rho, mean=2.0, noise=1.25),
+                  lambda rho: _around_a_mean(2.0 + y, rho, mean=2.0)),
+    }[option]
+    model = _load(_MEAN.format(noise="var y; stderr 0.5;"))
+    values = (0.1, 0.8)
+    assert max(abs(exact(rho) - without(rho)) for rho in values) > 3.0      # the option matters in these data
+    got = _log_likelihoods(monkeypatch, "particle_smc", "rho", values, _estimate(
+        model, pd.DataFrame({"y": data}), "particle_smc", n_particles_pf=5000, **options))
+    np.testing.assert_allclose(got, [exact(rho) for rho in values], rtol=0, atol=0.5)
+
+
+def test_the_particle_filter_says_what_it_does_not_check():
+    model = _load(_MEAN.format(noise="var y; stderr 0.5;"))
+    data = pd.DataFrame({"y": 2.0 + np.random.default_rng(0).standard_normal(20)})
+    options = dict(method="particle_smc", n_particles_smc=5, n_stages=2, n_particles_pf=20, seed=0)
+    with pytest.warns(UserWarning, match="check_identification is not run with method='particle_smc'"):
+        model.estimate(data, check_identification=True, **options)
+    with pytest.warns(UserWarning, match="prefilter=True .* expects demeaned data"):
+        model.estimate(data, prefilter=True, **options)
+
+
 def test_the_default_error_is_for_the_observables_without_one(monkeypatch):
     """The declared error of ``z`` stays; ``x`` gets the default and the warning names only it."""
     model, _ = _models("measurement error by parameter")

@@ -375,8 +375,11 @@ which a result was wrong and the condition under which it stands.
   cannot change this likelihood also names one that only the `shocks` block uses.
 - `method="particle_smc"` uses the measurement error that the model declares or
   that you estimate, neither of which had any effect. The default of 15% of the
-  standard deviation is only for the observables that have none. The same `seed`
-  gives the same result.
+  standard deviation is only for the observables that have none. `prefilter`,
+  `observation_trends` and `ridge` now work as with `method="kalman"`; they were
+  dropped without a message. The same `seed` gives the same result. In
+  `estimate_dsge(method="particle_smc")`, `ridge` is this option and no longer the
+  constant that `smc_estimate` adds to the covariance of its proposals.
 - `method="particle_smc"` with a second- or third-order solution solves the model
   again at every particle. It used the solution at the calibration, so the
   posterior was the prior. A model that cannot be solved again raises

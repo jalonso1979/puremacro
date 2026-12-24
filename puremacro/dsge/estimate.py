@@ -1391,10 +1391,10 @@ def estimate_dsge(
 
     ``method="particle_smc"`` takes the model in ``m_unconstrained``: one from ``load_mod``,
     ``build_dynare`` or ``build``, or a second- or third-order solution, which is solved again
-    at its own order at every particle. ``measurement_error`` and ``ME_<variable>`` among
-    the priors are those of ``method="piecewise_kalman"``, but the filter needs some error
-    on every observable: one that has none in the call, in the model or among the estimated
-    ones gets 15% of its sample standard deviation, with a warning.
+    at its own order at every particle. ``measurement_error``, ``ME_<variable>`` among the
+    priors, ``prefilter`` and ``ridge`` are those of ``method="piecewise_kalman"``, but the
+    filter needs some error on every observable: one that has none in the call, in the model
+    or among the estimated ones gets 15% of its sample standard deviation, with a warning.
     A model that cannot be solved again is refused; for that case ``observation_eq`` is a
     function that takes the parameters as a dictionary and returns the solved model.
 
@@ -1509,6 +1509,8 @@ def estimate_dsge(
         pf_method = kwargs.pop("pf_method", "bootstrap")
         pf_resampling = kwargs.pop("resampling_method", "systematic")
         stoch_vol = kwargs.pop("stochastic_volatility", None)
+        pf_prefilter = bool(kwargs.pop("prefilter", False))
+        pf_ridge = float(kwargs.pop("ridge", 0.0))
         # Measurement-error standard deviations by observable: those of the call or, as in
         # every other method, those the model declares (`var y; stderr sy;`), at each
         # particle. An estimated one (`stderr y` in estimated_params) replaces its entry.
@@ -1571,6 +1573,7 @@ def estimate_dsge(
             for i, sd in errors.items():
                 noise[i, :] = noise[:, i] = 0.0
                 noise[i, i] = sd ** 2
+            noise += pf_ridge * np.eye(len(noise))
             res = particle_filter(
                 solved_m,
                 data,
@@ -1580,6 +1583,7 @@ def estimate_dsge(
                 resampling_method=pf_resampling,
                 stochastic_volatility=stoch_vol,
                 measurement_error=noise,
+                prefilter=pf_prefilter,
                 seed=None if pf_seeds is None else int(pf_seeds.integers(2 ** 63)),
             )
             capped = getattr(res, "capped_periods", ())
@@ -2120,11 +2124,11 @@ def _linear_model_estimate_with_method(
     constraints.
 
     With an occasionally binding constraint (``method="piecewise_kalman"``, or
-    ``method="nuts"`` with ``constraint=``) ``measurement_error``, ``prefilter``,
-    ``observation_trends`` and ``ridge`` mean what they mean with ``method="kalman"``:
-    see :func:`estimate_dsge`. ``prefilter=True`` says that the data are deviations from
-    the steady state; the sample mean is not the steady state when the constraint binds
-    in part of the sample.
+    ``method="nuts"`` with ``constraint=``) and with ``method="particle_smc"``
+    ``measurement_error``, ``prefilter``, ``observation_trends`` and ``ridge`` mean what
+    they mean with ``method="kalman"``: see :func:`estimate_dsge`. With a constraint,
+    ``prefilter=True`` says that the data are deviations from the steady state; the sample
+    mean is not the steady state when the constraint binds in part of the sample.
     """
     # Checked here, before the method branch, so that every route rejects it
     # (the Kalman route used to be the only one): a fixed value for a name
@@ -2183,28 +2187,28 @@ def _linear_model_estimate_with_method(
             (list(self._varobs) if getattr(self, "_varobs", None) else list(data.columns))
         )
 
-        if method == "particle_smc" and measurement_error is not None:
-            # The particle filter's measurement-error standard deviations
-            # (it was dropped on this route).
-            kwargs["measurement_error"] = measurement_error
-        elif method != "particle_smc":
-            from .smoother import _trend_matrix, _warn_levels_for_logs
+        from .smoother import _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned
 
-            kwargs.update(measurement_error=measurement_error, prefilter=prefilter, ridge=ridge)
-            if observation_trends:
-                trend = _trend_matrix(observation_trends, obs, len(data))
-                data = data.copy()
-                data[obs] = data[obs].to_numpy(dtype=float) - trend
-            if all(v in data.columns for v in obs):
-                _warn_levels_for_logs("estimate", self, obs, data[obs].to_numpy(dtype=float), prefilter)
-            if check_identification:
-                warnings.warn(
-                    "estimate(): check_identification is not run with an occasionally binding "
-                    "constraint. Call identification() on the reference model: it shows what its "
-                    "linear solution identifies.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+        kwargs.update(measurement_error=measurement_error, prefilter=prefilter, ridge=ridge)
+        if observation_trends:
+            trend = _trend_matrix(observation_trends, obs, len(data))
+            data = data.copy()
+            data[obs] = data[obs].to_numpy(dtype=float) - trend
+        if all(v in data.columns for v in obs):
+            y_obs = data[obs].to_numpy(dtype=float)
+            if method == "particle_smc":        # whose filter warns about levels itself
+                _warn_not_demeaned("estimate", obs, y_obs, prefilter, observation_trends)
+            else:
+                _warn_levels_for_logs("estimate", self, obs, y_obs, prefilter)
+        if check_identification:
+            what, which = ("with method='particle_smc'", "the model") if method == "particle_smc" else (
+                "with an occasionally binding constraint", "the reference model")
+            warnings.warn(
+                f"estimate(): check_identification is not run {what}. Call identification() on "
+                f"{which}: it shows what its linear solution identifies.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         return estimate_dsge(
             data,
