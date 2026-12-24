@@ -224,6 +224,18 @@ def test_a_constant_ratio_has_neither_correlations_nor_variance_shares(order, op
     np.testing.assert_allclose(result.fevd.loc[others].sum(axis=1), 100.0, rtol=1e-9)
 
 
+def test_every_variance_decomposition_leaves_out_a_constant_ratio():
+    from puremacro.dsge import compute_fevd
+
+    model = load_mod(_growth_model(0.02))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tables = [model.fevd(), model.fevd_result().table, compute_fevd(model).table]
+    for table in tables:
+        assert table.loc[["ls", "p"]].isna().all(axis=None)
+        assert not table.loc[["y", "c", "k"]].xs("Infinity", level="Horizon").isna().any(axis=None)
+
+
 @pytest.mark.parametrize("options", [{}, {"hp_filter": 1600}, {"simul_replic": 3}],
                          ids=["one sample", "HP", "replications"])
 def test_simulated_moments_of_a_constant_ratio(options):
