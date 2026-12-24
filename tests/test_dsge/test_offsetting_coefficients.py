@@ -397,10 +397,12 @@ def _in_deviations(text: str) -> str:
     levels, tail = rest.split("end;", 1)
     values = [variable.sub(r"\1_ss", line.strip()) for line in levels.split(";") if line.strip()]
     assert len(values) == len(names)
+    declared = " ".join(name + "_ss" for name in names)
+    equations = variable.sub(r"(\1_ss + \1\2)", equations)
+    zeros = " ".join(name + " = 0;" for name in names)
     return (
-        f"{head}\nparameters {' '.join(name + '_ss' for name in names)};\n{'; '.join(values)};\n"
-        f"model;{variable.sub(r'(\1_ss + \1\2)', equations)}end;\n"
-        f"steady_state_model;\n  {' '.join(name + ' = 0;' for name in names)}\nend;{tail}"
+        f"{head}\nparameters {declared};\n{'; '.join(values)};\n"
+        f"model;{equations}end;\nsteady_state_model;\n  {zeros}\nend;{tail}"
     )
 
 
