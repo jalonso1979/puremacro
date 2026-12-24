@@ -1134,7 +1134,7 @@ def ramsey_model(
     N = len(variables)
     n_u = len(shocks)
     if sigma_u is None:
-        sigma_u = np.eye(max(1, n_u))
+        sigma_u = np.eye(n_u)
 
     # 3. Parse planner objective function into AST Node
     if isinstance(objective, str):

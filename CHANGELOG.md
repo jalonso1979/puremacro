@@ -191,6 +191,9 @@ which a result was wrong and the condition under which it stands.
   in one example. In `stoch_simul(periods=...)` the correlations, skewness and
   kurtosis of the simulated sample of such variables are NaN too.
   Autocorrelations no longer become NaN because a variance is below 1e-14.
+- A Ramsey model without shocks reports zero variances in
+  `theoretical_moments()`, `stoch_simul` and `fevd`. These calls stopped with
+  NumPy's message about the dimensions of a matrix product.
 - Models with a unit root keep exact risk-adjusted means and moments at orders 2
   and 3 for growth rates, constant ratios and other stationary variables.
   Variables that load on the unit root are NaN, and a warning names them.
