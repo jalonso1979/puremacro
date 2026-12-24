@@ -588,7 +588,8 @@ def _joint_terms(residual_fn: Callable[[np.ndarray], np.ndarray], x: np.ndarray,
 
     At most the sum of :func:`_term_sizes`, and less where the responses offset each other.
     """
-    move = 1e-6 * np.random.default_rng(1).uniform(0.5, 1.0, len(x))
+    # Unequal steps, so that terms that offset each other at equal steps still show.
+    move = 1e-6 * (0.5 + 0.5 * np.modf(0.6180339887498949 * np.arange(1, len(x) + 1))[0])
     try:
         with np.errstate(all="ignore"):
             moved = np.asarray(residual_fn(x * (1.0 + move)), dtype=float) - np.asarray(

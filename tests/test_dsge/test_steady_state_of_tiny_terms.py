@@ -200,6 +200,20 @@ def test_paths_that_start_at_rest_use_the_right_capital_stock(order):
     np.testing.assert_allclose(np.asarray(surprise["k"], dtype=float), exact["k"], rtol=1e-6)
 
 
+def test_the_check_draws_no_random_numbers(monkeypatch):
+    # Analytical routes use the check, and their results must not depend on a generator.
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the check of a steady state drew random numbers")
+
+    monkeypatch.setattr(np.random, "default_rng", forbidden)
+
+    def static(y):
+        return np.array([y[0] - 2.0, y[1] - y[0] ** 2])
+
+    at = np.array([2.0, 4.0])
+    assert np.max(_steady_violation(static, at, static(at), 1e-8)) == 0.0
+
+
 def test_a_zero_with_rounding_and_a_typed_level_are_accepted():
     # z = 0.9*z holds at z = 1e-17, although its residual is a tenth of its terms.
     def persistence(y):
