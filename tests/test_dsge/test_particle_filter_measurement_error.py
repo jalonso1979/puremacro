@@ -185,6 +185,18 @@ def test_smc_sampler_uses_the_declared_measurement_error(model, data, sd):
     assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
 
 
+def test_smc_sampler_reads_a_vector_of_standard_deviations(model, data):
+    """In the order of varobs. An array gave no draw a likelihood, without saying why."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sampler = SMCSampler(model, data, _OBS, priors=_PRIOR,
+                             measurement_error=np.array([0.02, 0.05]))
+    exact = _exact_loglik(data, *_TWO_SHOCKS, [0.02 ** 2, 0.05 ** 2])
+    assert sampler._log_lik({"rx": 0.8}) == pytest.approx(exact, abs=1e-6)
+    with pytest.raises(ValueError, match="one standard deviation for each of the 2 observables"):
+        SMCSampler(model, data, _OBS, priors=_PRIOR, measurement_error=np.diag([0.02, 0.05]))
+
+
 @pytest.mark.parametrize("unit, ridge", [(1.0, 1e-4), (1e-3, 1e-4), (1.0, 1e-2)])
 def test_smc_sampler_adds_no_measurement_error_of_its_own(data, unit, ridge):
     """As many shocks as series: the likelihood exists, in any unit, and nothing warns.

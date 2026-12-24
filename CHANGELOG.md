@@ -65,9 +65,9 @@ which a result was wrong and the condition under which it stands.
   series, which flattened the likelihood. With series in thousandths the
   posterior was close to the prior. Estimate again.
 - **`SMCSampler` on a model with a unit root**, such as a random-walk
-  technology: no draw had a likelihood, so the posterior returned was the
-  prior, with a log marginal likelihood of -700 per tempering stage. Estimate
-  again.
+  technology, **or with `measurement_error` given as an array**: no draw had a
+  likelihood, so the posterior returned was the prior, with a log marginal
+  likelihood of -700 per tempering stage. Estimate again.
 - **`synthetic_control` on outcomes of about 1 or smaller, or above about
   200**: the donor weights were not the best fit, and above 200 they were far
   from it. Run again.
@@ -441,6 +441,10 @@ which a result was wrong and the condition under which it stands.
   as in its prior, where it is 0.06. The first state of those draws is now
   diffuse, as in `model.estimate`, and a warning says that the marginal
   likelihood then depends on that choice.
+- `SMCSampler` reads `measurement_error` given as a vector of standard
+  deviations in the order of `varobs`, as its docstring said. With an array no
+  draw had a likelihood and the posterior returned was the prior. An array of
+  another shape raises.
 - `identification()` no longer counts rounding error as an explanation. In models
   that are not identified, `collinearity_r2` was too high and `strength` too low
   for the identified parameters, and both changed with the version of the

@@ -1012,7 +1012,8 @@ class SMCSampler:
         in ``measurement_error``. It is also the ridge of the particle covariance behind the
         proposals, which does not change the posterior.
     measurement_error : Mapping[str, float] or ndarray, optional
-        Measurement error standard deviations.
+        Measurement error standard deviations, by name or as a vector in the order of
+        ``varobs``.
     """
 
     def __init__(
@@ -1125,11 +1126,17 @@ class SMCSampler:
         from puremacro.dsge.observation import declared_measurement_error
 
         me = self.measurement_error
+        if me is not None and not isinstance(me, Mapping):
+            sd = np.asarray(me, dtype=float)
+            if sd.shape != (len(varobs),):
+                raise ValueError(
+                    "SMCSampler: measurement_error must give one standard deviation for each "
+                    f"of the {len(varobs)} observables, by name in a mapping or as a vector "
+                    f"in the order of varobs; got an array of shape {sd.shape}."
+                )
+            me = dict(zip(varobs, sd.tolist()))
         noise = declared_measurement_error(m, varobs) if me is None else me
-        noisy = (
-            {v for v in varobs if float(noise.get(v, 0.0)) > 0.0}
-            if isinstance(noise, Mapping) else set()
-        )
+        noisy = {v for v in varobs if float(noise.get(v, 0.0)) > 0.0}
         est = getattr(m, "_estimated_params", None)
         if est is not None:
             noisy |= {
@@ -1166,9 +1173,7 @@ class SMCSampler:
         # the solver reads, so their likelihood was flat and their posterior
         # was the prior. Names that are neither are ignored, as before.
         obs_eq = None
-        if getattr(m, "_dynare_equations", None) is not None and (
-            me is None or isinstance(me, Mapping)
-        ):
+        if getattr(m, "_dynare_equations", None) is not None:
             from puremacro.dsge.build import _make_observation_eq
             from puremacro.dsge._estimated_params import EstimatedParamSpec
 
