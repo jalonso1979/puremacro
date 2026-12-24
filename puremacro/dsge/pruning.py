@@ -242,8 +242,8 @@ def _constant_up_to(
             # Numerical derivatives can be worse than this, but a variable that moves by more than
             # a millionth of the terms in its equations is not reported as a constant for that
             # reason.
-            accuracy = tuple(min(level, 1e-7) for level in system.accuracy)
-            capped = replace(system, accuracy=accuracy)
+            one, two, three = (min(level, 1e-7) for level in system.accuracy)
+            capped = replace(system, accuracy=(one, two, three))
         error = _rule_error(
             coef["gx"], coef["gu"], sd[:k], sd_u, sd, capped, levels=_levels(sol), order=order)
     # A few periods give the size of a first-order movement, with a unit root too.
