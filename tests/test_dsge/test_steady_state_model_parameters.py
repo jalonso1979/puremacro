@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from puremacro.dsge import ModelError, find_steady_state, load_mod, read_mod
+from puremacro.dsge._moments import ZeroVarianceWarning
 from puremacro.dsge.build import _make_observation_eq
 
 _BE, _RHO = 0.96, 0.8
@@ -53,6 +54,14 @@ def _exact(al):
     return y, k, (1 - al) * y / n**2 / (y - k), y * variance**0.5
 
 
+def _deviation_of_output(model):
+    """Hours never move in this model, so theoretical_moments() says that only their shares are undefined."""
+    with pytest.warns(ZeroVarianceWarning, match=r"is zero for n@h=1(, n@h=\w+)*; the variance shares") as caught:
+        covariance = model.theoretical_moments().covariance
+    assert len(caught) == 1 and abs(covariance.loc["n", "n"]) < 1e-30
+    return covariance.loc["y", "y"] ** 0.5
+
+
 @pytest.fixture(autouse=True)
 def _no_warning():
     with warnings.catch_warnings():
@@ -69,8 +78,7 @@ def test_every_route_gives_the_steady_state_of_the_block(declared):
         assert model.steady_state["n"] == pytest.approx(1 / 3, abs=1e-12)
         assert model.steady_state["y"] == pytest.approx(y, abs=1e-12)
         assert model._params["chi"] == pytest.approx(chi, rel=1e-12)
-        covariance = model.theoretical_moments().covariance
-        assert np.sqrt(covariance.loc["y", "y"]) == pytest.approx(deviation, rel=1e-8)
+        assert _deviation_of_output(model) == pytest.approx(deviation, rel=1e-8)
     assert read_mod(text).steady()["k"] == pytest.approx(k, abs=1e-12)
     assert solved.calibrated_parameters == ("chi",)
 
@@ -84,8 +92,7 @@ def test_it_follows_the_other_parameters():
                   read_mod(text, params=params).solve()):
         assert model.steady_state["y"] == pytest.approx(y, abs=1e-12)
         assert model._params["chi"] == pytest.approx(chi, rel=1e-12)
-        covariance = model.theoretical_moments().covariance
-        assert np.sqrt(covariance.loc["y", "y"]) == pytest.approx(deviation, rel=1e-8)
+        assert _deviation_of_output(model) == pytest.approx(deviation, rel=1e-8)
     assert load_mod(text).steady(params)["k"] == pytest.approx(k, abs=1e-12)
 
 
