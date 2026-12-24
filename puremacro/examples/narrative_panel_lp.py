@@ -30,6 +30,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from puremacro.lp._panel_helpers import two_way_fe_within
+
 
 HERE = Path(__file__).resolve().parent
 # The MAV research data is a separate project that this repo does not ship.
@@ -102,10 +104,12 @@ def main() -> None:
         if sub.empty:
             continue
         sub = sub.copy()
-        sub["lhs_d"] = sub["lhs"] - sub.groupby("code")["lhs"].transform("mean")
-        sub["lhs_d"] = sub["lhs_d"] - sub.groupby("t")["lhs_d"].transform("mean")
-        sub["z_d"] = sub["z"] - sub.groupby("code")["z"].transform("mean")
-        sub["z_d"] = sub["z_d"] - sub.groupby("t")["z_d"].transform("mean")
+        # One pass of country means and then quarter means is exact only in a
+        # balanced panel; two_way_fe_within removes both in any panel.
+        within = two_way_fe_within(sub.set_index(["code", "t"]), y_col="lhs", x_cols=["z"],
+                                   entity_level="code", time_level="t")
+        sub["lhs_d"] = within["y_within"]
+        sub["z_d"] = within["X_within"][:, 0]
         if (sub["z_d"] ** 2).sum() == 0:
             continue
         beta = float((sub["z_d"] * sub["lhs_d"]).sum()

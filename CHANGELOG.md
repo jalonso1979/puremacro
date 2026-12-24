@@ -664,7 +664,8 @@ which a result was wrong and the condition under which it stands.
   were removed 200 or 500 times at most, not enough there. `panel_lp_sigma_iv`,
   `panel_lp_two_shocks` and `panel_lp_level_vs_sigma` with `fe="two-way"`
   removed them once, which is right only in a balanced panel; they are now
-  exact in every panel.
+  exact in every panel. The example `narrative_panel_lp` did the same and is
+  corrected too.
 - `pp_test` returns the Phillips-Perron statistic of the textbook formula and no
   longer changes with the units of the series. An unknown `regression` raises.
 - ADF, Phillips-Perron, DF-GLS, Ng-Perron and Engle-Granger tests report
