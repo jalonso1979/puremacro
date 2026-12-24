@@ -243,7 +243,7 @@ assert res.estimates.set_index("h").loc[6, "n_clean"] < \
 # Naive TWFE (hollow squares) versus LP-DiD with its 90% cluster band, against
 # the planted truth. The naive leads dip below zero and its impact estimate is
 # too low; LP-DiD follows the truth closely, and its band covers it at every horizon
-# except $h=5$.
+# except the lead $h=-3$ and $h=5$.
 
 # %%
 cols = _nbstyle.palette(3)
