@@ -459,7 +459,7 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
     overrides = {str(k): float(v) for k, v in (params or {}).items()}
     _check_parameter_names(overrides, dag.parameters, "read_mod")
     dag.validate_overrides(overrides)
-    _warn_unused_statements(dag, "read_mod")
+    _warn_unused_statements(dag, "read_mod", values={**dag.parameter_values, **overrides})
     _require_calibrated(dag, {
         **dag.parameter_values, **overrides, **dict.fromkeys(dag.calibrated_parameters, 0.0)})
     dag = _calibration_snapshot(dag, overrides)

@@ -250,6 +250,12 @@ KEYWORDS = {
     "simul",
 }
 
+# The keywords that begin a statement, not one of its options or rows.
+_STATEMENT_HEADS = frozenset(KEYWORDS) - {
+    "end", "linear", "stderr", "corr", "deflator", "log_deflator", "periods", "values"}
+# Those of them that only list names.
+_NAME_LISTS = frozenset({"var", "varexo", "varexo_det", "parameters", "predetermined_variables", "varobs"})
+
 
 
 # Text built with f"{value!r}" from a NumPy scalar: np.float64(0.05) since NumPy 2.
@@ -2505,9 +2511,99 @@ class Parser:
         self._match("SEMI")
         return True
 
+    def _observation_trends(self, start: int) -> dict[str, Any]:
+        """The text and the slopes of the ``observation_trends`` block from token ``start`` to here.
+
+        No reader applies the block; the warning about it gives the argument that does.
+        """
+        stop = self.pos
+        first, last = self.tokens[start], self.tokens[stop - 1]
+        lines = self.raw_text.splitlines()[first.line - 1:last.line]
+        lines[-1] = lines[-1][:last.col]
+        lines[0] = lines[0][first.col - 1:]
+        slopes: dict[str, Node] = {}
+        self.pos = start + 1
+        try:
+            self._expect("SEMI")
+            while self._curr().value != "end":
+                name = str(self._advance().value)
+                self._expect("LPAREN")
+                slopes[name] = self.parse_expression()
+                self._expect("RPAREN")
+                self._expect("SEMI")
+        except Exception:
+            slopes = {}             # The warning then quotes the block without its values.
+        self.pos = stop
+        return {"block": " ".join(" ".join(lines).split()), "slopes": slopes}
+
     # -------------------------------------------------------------------------
     # Main Parsing Entry Point
     # -------------------------------------------------------------------------
+
+    def _check_statement_ends(self) -> None:
+        """Name a declaration without its ``;``, or a model without its ``end;`` or the ``;`` of it.
+
+        The first two take in the statement that follows: ``var c k`` before ``varexo e;``
+        declares the variables ``varexo`` and ``e``. A keyword can be the name of a
+        variable here, so a name is a keyword that the file uses in an expression.
+        """
+        tokens = self.tokens
+        operators = {"ASSIGN", "PLUS", "MINUS", "STAR", "SLASH", "CARET", "EQUAL", "NOT_EQUAL",
+                     "LESS", "LESS_EQUAL", "GREATER", "GREATER_EQUAL"}
+
+        def after(i: int) -> Token:
+            return tokens[min(i, len(tokens) - 1)]
+
+        names = {t.value for i, t in enumerate(tokens) if t.type == "KEYWORD" and (
+            after(i + 1).type in operators or (i and tokens[i - 1].type in operators)
+            or (after(i + 1).type == "LPAREN" and after(i + 2).type in {"PLUS", "MINUS", "NUMBER"})
+            or (i and tokens[i - 1].type in {"LPAREN", "COMMA"} and after(i + 1).type in {"RPAREN", "COMMA"}))}
+
+        def error(head: Token, missing: str, word: Token) -> _StrictParseError:
+            return _StrictParseError(f"missing {missing}. It goes before {word.value!r} on line {word.line}.",
+                                     head.line, head.col)
+
+        model: Token | None = None
+        begins = True
+        for i, token in enumerate(tokens):
+            first, begins = begins, token.type == "SEMI"
+            following = after(i + 1).type
+            ends = token.type == "KEYWORD" and token.value == "end"
+            if ends and following == "SEMI" and (first or tokens[i - 1].type not in operators):
+                model = None            # Also where the last equation has no ';'.
+            elif ends and model is not None and "end" not in names:
+                raise _StrictParseError("missing ';' after the 'end' of the model.", token.line, token.col)
+            if not first or token.value in names:
+                continue
+            if model is not None:
+                if (token.type == "KEYWORD" and token.value in _STATEMENT_HEADS
+                        and (following in {"SEMI", "IDENT", "KEYWORD"}
+                             or following == "LPAREN" and after(i + 2).type in {"IDENT", "KEYWORD"})
+                        or token.type == "IDENT" and token.value in {"check", "resid"} and following == "SEMI"):
+                    raise error(model, "'end;' after the model", token)
+            elif token.type == "KEYWORD" and token.value == "model" and following in {"SEMI", "LPAREN"}:
+                model = token
+            elif token.type == "KEYWORD" and token.value in _NAME_LISTS - {"varobs"}:
+                # The statement that was taken in begins a line of its own, or lists names on this one.
+                depth = 0
+                for j in range(i + 1, len(tokens)):
+                    inside = tokens[j]
+                    if inside.type == "SEMI":
+                        break
+                    depth += (inside.type == "LPAREN") - (inside.type == "RPAREN")
+                    if depth == 0 and inside.type == "ASSIGN" and token.value != "var":
+                        # A value for the last name. Not for var, which gives a variance in a shocks block.
+                        if j == i + 2:
+                            raise _StrictParseError(
+                                f"the {token.value} statement gives a value to {tokens[j - 1].value!r}. It only "
+                                "lists names: end it with ';' and assign the value in a statement of its own.",
+                                token.line, token.col)
+                        raise error(token, f"';' at the end of the {token.value} statement", tokens[j - 1])
+                    if (depth == 0 and inside.type == "KEYWORD" and inside.value in _STATEMENT_HEADS
+                            and inside.value not in names
+                            and (inside.line > tokens[j - 1].line
+                                 or inside.value in _NAME_LISTS and after(j + 1).type in {"IDENT", "KEYWORD"})):
+                        raise error(token, f"';' at the end of the {token.value} statement", inside)
 
     def _record_statement(self, start: int, category: str, **metadata: Any) -> None:
         first, last = self.tokens[start], self.tokens[max(start, self.pos - 1)]
@@ -2519,6 +2615,7 @@ class Parser:
         ))
 
     def parse(self) -> ParsedModelDAG:
+        self._check_statement_ends()
         while self._curr().type != "EOF":
             start = self.pos
             self._skipped = False
@@ -2757,6 +2854,8 @@ class Parser:
                 if 0 < t.line <= len(source):
                     end = last.col + len(str(last.value)) if last.line == t.line else None
                     metadata["text"] = source[t.line - 1][t.col - 1:end].strip()
+                if t.value == "observation_trends":
+                    metadata.update(self._observation_trends(start))
             if self._pending_command is not None:
                 explicit_options, requested_variables = self._pending_command
                 metadata.update({"command": str(t.value), "options": explicit_options,
@@ -3353,12 +3452,45 @@ _STOCH_SIMUL_OPTIONS = frozenset({
 _APPROXIMATION_OPTIONS = frozenset({"loglinear", "partial_information"})
 
 
-def _warn_unused_statements(dag: ParsedModelDAG, reader: str, *, stacklevel: int = 3) -> None:
+def _unapplied_trends(dag: ParsedModelDAG, record: Mapping[str, Any], reader: str,
+                      values: Mapping[str, float]) -> str:
+    """What to pass in place of an ``observation_trends`` block, which no reader applies."""
+    slopes = []
+    for name, expression in record["slopes"].items():
+        try:
+            slope = float(expression.eval({}, values))
+        except Exception:
+            slope = float("nan")
+        slopes.append(f"{name!r}: {float(f'{slope:.10g}') if np.isfinite(slope) else 'SLOPE'}")
+    text = record["block"]
+    said = (f"{reader} does not apply the observation_trends block (line {record['line']}: "
+            f"{text[:200] + '...' if len(text) > 200 else text}). Pass "
+            f"observation_trends={{{', '.join(slopes) or 'VARIABLE: SLOPE'}}} to estimate(), smoother() and "
+            "forecast(): without it they use no trend. The trend is the slope times t, with t = 0 in the "
+            "first row of the data; Dynare starts at t = 1.")
+    used = set().union(*(expression.parameters() for expression in (
+        *dag.equations, *(dag.steady_state_model or {}).values(), *dag.local_variables.values(),
+        *dag.param_assignments.values(),
+        *(e for key in ("stderrs", "variances", "covariances", "correlations")
+          for e in dag.shocks_config.get(key, {}).values()))))
+    here = set().union(*(expression.parameters() for expression in record["slopes"].values()))
+    only = [spec.name for spec in getattr(dag.estimated_params, "specs", ()) if spec.name in here - used]
+    if only:
+        said += (f" estimated_params lists {', '.join(only)}, which only this block uses: the data would not "
+                 "move it, and its posterior would be its prior. Remove it from estimated_params.")
+    return said
+
+
+def _warn_unused_statements(dag: ParsedModelDAG, reader: str, *,
+                            values: Mapping[str, float] | None = None, stacklevel: int = 3) -> None:
     """Name what a reader leaves out of the file and could change its results."""
     problems = []
     touching = {"M_", "options_", "set_param_value", *dag.parameters}
     for record in dag.source_statements:
-        if record["category"] == "external/script statement" and record["name"] not in _INERT_STATEMENTS:
+        if "slopes" in record:
+            warnings.warn(_unapplied_trends(dag, record, reader, values or dag.parameter_values),
+                          UserWarning, stacklevel=stacklevel)
+        elif record["category"] == "external/script statement" and record["name"] not in _INERT_STATEMENTS:
             text = record.get("text") or record["name"]
             if record.get("script_variable") and "set_param_value" not in record.get("symbols", ()):
                 continue  # It can read the model but not change it.

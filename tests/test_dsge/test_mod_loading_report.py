@@ -1,12 +1,14 @@
 """Loaders name what they leave out, and read a model file without running it."""
 from __future__ import annotations
 
+import ast
 import math
 import re
 import warnings
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import puremacro
@@ -358,3 +360,86 @@ def test_parse_mod_reports_the_declared_measurement_and_covariance_state():
     parsed = parse_mod(NK)
     np.testing.assert_allclose(parsed["shock_cov"], [[1e-4]])
     assert parsed["measurement_error"] == {}
+
+
+TREND = """
+var p mu; varexo e u; parameters r g q; r = 0.5; g = 0.7; q = 0.1;
+model(linear); p = p(-1) + mu + e; mu = r*mu(-1) + u; end;
+steady_state_model; p = 0; mu = 0; end;
+shocks; var e; stderr 0.3; var u; stderr 0.3; end;
+varobs p mu;
+observation_trends;
+  p (g);      // growth
+  mu (q/3);
+end;
+estimated_params; r, beta_pdf, 0.5, 0.1; {row}stderr e, inv_gamma_pdf, 0.3, 1; end;
+"""
+
+
+def _trend_warning(reader, text, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model = reader(text, **kwargs)
+    said = [str(w.message) for w in caught if "observation_trends" in str(w.message)]
+    assert len(said) == 1
+    return said[0], model
+
+
+@pytest.mark.parametrize("reader", [load_mod, read_mod])
+def test_observation_trends_block_names_the_argument_that_does_its_work(reader):
+    said, _ = _trend_warning(reader, TREND.format(row=""))
+    assert said.startswith(f"{reader.__name__} does not apply the observation_trends block "
+                           "(line 7: observation_trends; p (g); mu (q/3); end;). ")
+    assert "Pass observation_trends={'p': 0.7, 'mu': 0.03333333333} to estimate(), smoother() and forecast()" in said
+    assert "misspelled" not in said and "estimated_params" not in said
+    # At the parameters of the call.
+    assert "{'p': 0.2, 'mu': 0.03333333333}" in _trend_warning(reader, TREND.format(row=""), params={"g": 0.2})[0]
+    # The same block in one line, and one that cannot be read.
+    one_line = ("\nvar p; varexo e; parameters g; g = 0.7; model(linear); p = 0.5*p(-1) + e; end;\n"
+                "observation_trends; p (g); end; shocks; var e; stderr 1; end; varobs p;")
+    assert "(line 3: observation_trends; p (g); end;). Pass" in _trend_warning(reader, one_line)[0]
+    unread = _trend_warning(reader, one_line.replace("p (g);", "p g;"))[0]
+    assert "(line 3: observation_trends; p g; end;). Pass observation_trends={VARIABLE: SLOPE} to" in unread
+
+
+def test_the_argument_of_the_trend_warning_gives_the_forecast_with_the_trend():
+    """Data that are a trend of slope g plus an AR(1): the forecast is known in closed form."""
+    said, model = _trend_warning(load_mod, """
+        var p; varexo e; parameters r g; r = 0.5; g = 0.7;
+        model(linear); p = r*p(-1) + e; end;
+        shocks; var e; stderr 0.3; end;
+        varobs p;
+        observation_trends; p (g/2 + 0.35); end;""")
+    trends = ast.literal_eval(re.search(r"observation_trends=(\{.*?\})", said).group(1))
+    assert trends == {"p": 0.7}
+    rng = np.random.default_rng(0)
+    cycle = np.zeros(40)
+    for t in range(1, 40):
+        cycle[t] = 0.5 * cycle[t - 1] + 0.3 * rng.normal()
+    data = pd.DataFrame({"p": 0.7 * np.arange(40) + cycle})
+    ahead = np.arange(1, 5)
+    np.testing.assert_allclose(model.forecast(4, data=data, observation_trends=trends).mean["p"],
+                               0.7 * (39 + ahead) + 0.5 ** ahead * cycle[-1], rtol=1e-10)
+    # Without the argument there is no trend, as the warning says.
+    np.testing.assert_allclose(model.forecast(4, data=data).mean["p"], 0.5 ** ahead * data["p"].iloc[-1], rtol=1e-10)
+
+
+@pytest.mark.parametrize("reader", [load_mod, read_mod])
+def test_a_parameter_that_only_the_trend_uses_is_named(reader):
+    estimated = TREND.format(row="g, normal_pdf, 0.7, 0.1; ")
+    said, model = _trend_warning(reader, estimated)
+    assert said.endswith("estimated_params lists g, which only this block uses: the data would not move it, and "
+                         "its posterior would be its prior. Remove it from estimated_params.")
+    # Not when the model, or a parameter of the model, uses it.
+    for used in (estimated.replace("p = p(-1) + mu + e;", "p = p(-1) + mu + e + 0*g;"),
+                 estimated.replace("q = 0.1;", "q = g/7;")):
+        assert "estimated_params" not in _trend_warning(reader, used)[0]
+    if reader is load_mod:
+        # What the sentence says: wherever the search starts, the mode of g is the mean of its prior.
+        rng = np.random.default_rng(1)
+        data = pd.DataFrame({"p": 0.2 * np.arange(60) + rng.normal(size=60).cumsum(), "mu": rng.normal(size=60)})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fit = model.estimate(data, observation_trends={"p": 0.2}, initial_params={"g": 0.3},
+                                 n_draws=8, burn_in=8, n_chains=1)
+        assert fit.mode["g"] == pytest.approx(0.7, abs=1e-3)

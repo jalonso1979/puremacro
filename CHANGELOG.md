@@ -302,6 +302,26 @@ which a result was wrong and the condition under which it stands.
   `sigma=`, for a parameter without a value, and for a moment in the `shocks`
   block of a variable that is neither a shock nor observed. Expressions that
   reach for Python (attribute access, imports, built-in functions) are refused.
+- A `.mod` file in which `var`, `varexo` or `parameters` lacks its `;`, or the
+  model its `end;` or the `;` after its `end`, stops with an error that says
+  what is missing and where. The messages spoke of a standard error for an
+  endogenous variable, of nine equations for four variables, or of a parameter
+  that the file does not declare. Without the `;` after `varexo e`, the
+  parameters that follow, declared on that line or on the next or given a value
+  as in `rho = 0.9;`, were read as shocks, and the model was solved with wrong
+  responses. A value inside the statement, as in `parameters rho = 0.9;`, has its
+  own error.
+- `load_mod` asks for starting values, in an `initval` or `steady_state_model`
+  block or in `guess=`, when the file has none and the search from zero fails. A
+  model with `n = n(-1)^h*exp(e)` stopped with "array must not contain infs or
+  NaNs"; the error now names the equation whose derivatives are not finite and
+  the steady state where that happens.
+- The warning about an `observation_trends` block of a `.mod` file quotes the block
+  and gives the argument that does its work, with the slopes at the values of the
+  parameters, for example `observation_trends={'y': 0.7}` in `estimate()`,
+  `smoother()` and `forecast()`. It also names an estimated parameter that only
+  this block uses, whose posterior would be its prior. Up to 7.1.1 the block was
+  skipped without a message.
 - Loaders warn about statements they skip and blocks they do not use, about a
   `states=` list that omits a lagged variable, and about a `steady_state_model`
   block that does not solve the model. Lags with a zero coefficient count as
@@ -385,6 +405,16 @@ which a result was wrong and the condition under which it stands.
 - `model.estimate`, `puremacro.dsge.estimate` and `estimate_dsge` refuse a
   `method=` they do not have and list the valid names. `method="ml"` or a
   misspelled name used to run the Bayesian estimation without a message.
+- `model.estimate`, `puremacro.dsge.estimate` and `estimate_dsge` warn about an
+  option that the chosen method does not read: the warning names it, says that it
+  has no effect and gives the closest name. `measurment_error={"y": 0.1}` used to
+  estimate the model without measurement error, and `draws=100` to run the
+  default 10,000 draws, without a message.
+- `model.estimate` stops at a name in `varobs` that the model does not have, lists
+  the variables and gives the closest one, with every method. It said that the
+  data lacked a column of that name or, when the data had one, that no parameter
+  vector had a finite posterior; `method="nuts"` with a constraint raised
+  `KeyError`.
 - `model.estimate(observed_vars=[...])` uses those observables with every method.
   `method="kalman"`, and `method="nuts"` without a constraint, used the `varobs`
   of the file.
@@ -635,6 +665,10 @@ which a result was wrong and the condition under which it stands.
   and `error.results` has the results of the commands before it. It raised
   `ZeroDivisionError` or `ValueError` without them. `puremacro-dynare` returns 3
   in every such case, and `command_summary.json` has the message in `error`.
+- `to_markdown()`, `to_latex()` and `to_typst()` of a shock decomposition write the
+  name of the variable above its table. Without a variable they export the first
+  variable of the model, and the table did not say so. `title=None` gives the
+  table alone.
 - `prefilter=True` warns when the data are not demeaned, and says how to demean
   around a trend when `observation_trends` is also given. Grouped decompositions
   stay finite with missing data.

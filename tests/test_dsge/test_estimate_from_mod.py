@@ -276,6 +276,44 @@ def test_a_prior_naming_nothing_the_model_knows_is_refused(ar1):
                                           "std": 1.0, "lb": -3.0, "ub": 3.0}})
 
 
+@pytest.mark.parametrize("columns", [["y"], ["output"], ["y", "output"]])
+def test_an_observable_that_the_model_does_not_have_is_named(ar1, columns):
+    """Whatever the columns of the data: the fault is in varobs, and a renamed column leads nowhere."""
+    series = _simulate_ar1(T=60)["y"]
+    data = pd.DataFrame({name: series for name in columns})
+    with pytest.raises(ValueError) as caught:
+        ar1.estimate(data, varobs=["output"], n_draws=10, n_chains=1, burn_in=10, seed=0)
+    assert str(caught.value) == ("estimate(): varobs names output, which the model does not have. "
+                                 "Its variables are y, a. Correct the name in varobs")
+    # The varobs statement of the file, with the closest name.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        capitals = load_mod(_AR1_MOD.replace("varobs y;", "varobs Y;"))
+    with pytest.raises(ValueError, match=r"varobs names Y, which the model does not have\. Its variables are "
+                                         r"y, a\. Correct the name in varobs: did you mean y\?$"):
+        capitals.estimate(data.rename(columns={"output": "Y"}), n_draws=10, n_chains=1, burn_in=10, seed=0)
+
+
+@pytest.mark.parametrize("method", ["piecewise_kalman", "nuts", "particle_smc"])
+def test_the_methods_for_a_constraint_and_the_particle_filter_name_it_too(method):
+    """They said that the data lacked the column or, when the data had one, raised KeyError or searched for a mode."""
+    from puremacro.dsge import OccBinConstraint
+
+    text = ("var x i; varexo e; parameters r; r = 0.6;\nmodel(linear); x = r*x(-1) + e; i = 1.5*x; end;\n"
+            "shocks; var e; stderr 1; end;\nvarobs x;\n"
+            "estimated_params; r, beta_pdf, 0.6, 0.15; stderr e, inv_gamma_pdf, 1, 2; end;\n")
+    model, bounded = load_mod(text), load_mod(text.replace("i = 1.5*x;", "i = -5;"))
+    floor = OccBinConstraint(variable="i", threshold=-5.0, operator="<")
+    route = {"piecewise_kalman": dict(constraints={"floor": floor}, m_constrained_dict={"floor": bounded}),
+             "nuts": dict(constraint=floor, m_constrained_dict={"floor": bounded}), "particle_smc": {}}[method]
+    series = _simulate_ar1(T=40)["y"]
+    data = pd.DataFrame({"x": series, "gdp": series})
+    for columns in (["x"], ["x", "gdp"]):
+        with pytest.raises(ValueError, match=r"^estimate\(\): varobs names gdp, which the model does not have\. "
+                                             r"Its variables are x, i\. Correct the name in varobs$"):
+            model.estimate(data[columns], varobs=["gdp"], method=method, **route)
+
+
 def test_a_structural_name_the_model_does_not_have_is_refused(ar1):
     """Defence in depth inside the closure itself."""
     from puremacro.dsge.build import _make_observation_eq

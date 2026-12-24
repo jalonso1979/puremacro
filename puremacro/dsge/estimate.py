@@ -44,6 +44,7 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import LinAlgWarning
 
+from puremacro._warnings import _caller_stacklevel
 from puremacro.dsge.mode import find_mode as _find_mode
 
 from puremacro.dsge._moments import _state_covariance
@@ -77,7 +78,7 @@ from puremacro.dsge.occbin import (
     _warn_threshold_off_peg,
 )
 from puremacro.dsge.observation import (
-    _measurement_constants, _measurement_covariance, declared_measurement_error,
+    _measurement_constants, _measurement_covariance, _unknown_observables, declared_measurement_error,
 )
 from puremacro.mcmc import _chain_streams, random_walk_metropolis
 from puremacro.numerics import _curvature_steps, numerical_hessian
@@ -1385,6 +1386,75 @@ def _check_stochastic_singularity(
 
 #: Keyword options of the piecewise filter that estimate_dsge passes on.
 _PIECEWISE_OPTIONS = ("measurement_error", "prefilter", "ridge", "horizon", "max_regime_iter")
+# The options that the other methods read, besides the arguments that the call names.
+_SMOOTH_OCCBIN_OPTIONS = ("measurement_error", "prefilter", "ridge", "horizon", "sigma_meas", "shock_sequence")
+_NUTS_OPTIONS = ("target_accept", "max_tree_depth", "step_size", "adapt_step_size", "adapt_mass_matrix",
+                 "record_warmup", "grad_method", "grad_eps", "grad_log_post_fn")
+_PARTICLE_OPTIONS = ("n_particles_pf", "pf_method", "resampling_method", "stochastic_volatility",
+                     "measurement_error", "n_particles_smc", "n_stages", "adaptive_tempering", "target_ess",
+                     "lambda_tempering", "n_steps", "c_init", "ridge", "prefilter")
+_OPTIONS_BY_METHOD: dict[str, tuple[str, ...]] = {
+    "method='kalman'": (),
+    "method='nuts'": _NUTS_OPTIONS,
+    "method='nuts' with constraint=": _NUTS_OPTIONS + _SMOOTH_OCCBIN_OPTIONS,
+    "method='piecewise_kalman'": _PIECEWISE_OPTIONS,
+    "method='particle_smc'": _PARTICLE_OPTIONS,
+}
+# Names of other samplers, which puremacro.dsge.estimate() reads too.
+_SAMPLER_NAMES = {"n_samples": "n_draws", "n_warmup": "burn_in", "warmup": "burn_in", "chains": "n_chains",
+                  "random_seed": "seed"}
+
+
+def _named_arguments(*functions: Callable) -> set[str]:
+    """The arguments that ``functions`` name."""
+    import inspect
+
+    return {name for function in functions for name, parameter in inspect.signature(function).parameters.items()
+            if parameter.kind not in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)}
+
+
+def _options_with_effect(caller: str, method: str, constrained: bool, options: dict[str, Any],
+                         arguments: set[str]) -> dict[str, Any]:
+    """``options`` without the names that ``method`` does not read, which a warning gives.
+
+    A misspelled option used to be dropped without a word, and the call estimated another
+    model. ``arguments`` are the names that the caller reads itself. ``"particle_smc"``
+    raised ``TypeError`` for such a name and still does. ``"piecewise_kalman"`` and an
+    unknown method are refused in :func:`estimate_dsge`.
+    """
+    import difflib
+
+    label = f"method={method!r}" + (" with constraint=" if method == "nuts" and constrained else "")
+    if method == "piecewise_kalman":
+        return options
+    accepted = arguments.union(_OPTIONS_BY_METHOD.get(label, options))
+    unused = [name for name in options if name not in accepted]
+    if not unused:
+        return options
+    said = []
+    for name in unused:
+        owners = [other for other, names in _OPTIONS_BY_METHOD.items() if name in names]
+        if len(owners) > 1 and owners[0] == "method='nuts'":
+            del owners[1]               # With and without a constraint.
+        close = [_SAMPLER_NAMES[name]] if name in _SAMPLER_NAMES else difflib.get_close_matches(
+            name, sorted(accepted), n=1, cutoff=0.7)
+        if caller == "estimate_dsge" and name in ("measurement_error", "prefilter", "ridge"):
+            advice = "Put it in the state space that observation_eq returns."
+        elif owners:
+            advice = f"It belongs to {' and '.join(owners)}."
+        elif close:
+            advice = f"Did you mean {close[0]!r}?"
+        elif _OPTIONS_BY_METHOD[label]:
+            advice = f"The method takes {', '.join(_OPTIONS_BY_METHOD[label])}."
+        else:
+            advice = "Correct the name or remove it."
+        said.append(f"{name!r} is not an option of {label} and has no effect. {advice}")
+    text = f"{caller}: {' '.join(said)}"
+    if method == "particle_smc":
+        raise TypeError(text)
+    # puremacro.dsge.estimate() comes here through model.estimate().
+    warnings.warn(text, UserWarning, stacklevel=_caller_stacklevel())
+    return {name: value for name, value in options.items() if name not in unused}
 
 
 def _constraint_arguments(
@@ -1599,6 +1669,9 @@ def estimate_dsge(
             f"estimate: method={method!r} is not one of 'kalman' (random-walk Metropolis), 'nuts', "
             "'piecewise_kalman' or 'particle_smc'."
         )
+    kwargs = _options_with_effect(
+        "estimate_dsge", method, constraint is not None or constraints is not None, kwargs,
+        _named_arguments(estimate_dsge))
     # 1. Validate data.
     missing = set(observed_vars) - set(data.columns)
     if missing:
@@ -2331,7 +2404,14 @@ def _linear_model_estimate_with_method(
     they mean with ``method="kalman"``: see :func:`estimate_dsge`. With a constraint,
     ``prefilter=True`` says that the data are deviations from the steady state; the sample
     mean is not the steady state when the constraint binds in part of the sample.
+
+    An option that ``method`` does not read has no effect, and a warning names it. Up to
+    7.1.1 a misspelled option, such as ``measurment_error``, was dropped without a message.
     """
+    kwargs = _options_with_effect(
+        "estimate()", method, constraint is not None or constraints is not None, kwargs,
+        _named_arguments(_linear_model_estimate_with_method, _orig_linear_model_estimate, estimate_dsge))
+
     # Checked here, before the method branch, so that every route rejects it
     # (the Kalman route used to be the only one): a fixed value for a name
     # the model does not have changes nothing the solver sees, and silently
@@ -2388,6 +2468,10 @@ def _linear_model_estimate_with_method(
             list(observed_vars) if observed_vars is not None else
             (list(self._varobs) if getattr(self, "_varobs", None) else list(data.columns))
         )
+        named = varobs is not None or observed_vars is not None or bool(getattr(self, "_varobs", None))
+        if named and (said := _unknown_observables(self.variables, obs)):
+            # As LinearModel.estimate does, before the columns of the data are read.
+            raise ModelError(f"estimate(): {said}")
 
         from .smoother import _trend_matrix, _warn_levels_for_logs, _warn_not_demeaned
 

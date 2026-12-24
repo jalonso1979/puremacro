@@ -337,6 +337,25 @@ def _lead_lag_pencil(
     return A_klein, B_klein, C_klein
 
 
+def _searching_from_zero(started: bool, build: Callable[..., Any]) -> Callable[..., Any]:
+    """``build`` saying, when it finds no steady state, that the file gave the search no starting point."""
+    if not started:
+        return build
+
+    def built(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return build(*args, **kwargs)
+        except SteadyStateError as exc:
+            if type(exc) is not SteadyStateError:
+                raise
+            raise SteadyStateError(
+                f"{exc} The file gives no starting values, so the search started from zero: write them in an "
+                "initval or steady_state_model block, or pass guess=."
+            ) from exc
+
+    return built
+
+
 def build_dynare(
     equations: Callable | str | Path,
     *,
@@ -617,6 +636,16 @@ def build_dynare(
     if isinstance(steady_state, _MovedSteadyState):
         # The derivatives are rounded too, whatever the levels: one of zero does not move.
         A_plus, A_0, A_minus, B_u = map(_moved_in_the_last_digit, (A_plus, A_0, A_minus, B_u))
+    unbounded = ~np.isfinite(np.hstack([A_plus, A_0, A_minus, B_u]))
+    if unbounded.any():
+        # The solver would stop with "array must not contain infs or NaNs".
+        at = sorted({int(j) % n_vars for j in np.nonzero(unbounded.any(axis=0))[0] if j < 3 * n_vars})
+        where = f" ({', '.join(f'{variables[j]} = {ss_arr[j]:.6g}' for j in at[:5])})" if at else ""
+        raise SteadyStateError(
+            f"The derivatives of equation {', '.join(str(i + 1) for i in np.nonzero(unbounded.any(axis=1))[0])} "
+            f"are not finite at the steady state{where}, so the model cannot be solved around that point. "
+            "Give starting values near another steady state."
+        )
 
     # 3. Infer states from lagged inputs unless the caller specifies them.
     #    The parser has already converted beginning-of-period stocks. A parsed
@@ -3651,7 +3680,7 @@ def load_mod(
         if shock_cov is None and read_dag is not None and not read_dag.calibrated_parameters:
             _warn_kept_shock_scale(read_dag, params, "load_mod")
     if read_dag is not None:
-        _warn_unused_statements(read_dag, "load_mod")
+        _warn_unused_statements(read_dag, "load_mod", values=merged_params)
         _warn_constant_regime(read_dag, "load_mod")
         # The steady-state block assigns its own parameters below.
         _require_calibrated(read_dag, {**merged_params, **dict.fromkeys(read_dag.calibrated_parameters, 0.0)})
@@ -3742,7 +3771,8 @@ def load_mod(
                     absolute=off_by,
                 )
 
-    if final_ss is None and final_guess is None:
+    from_zero = final_ss is None and final_guess is None
+    if from_zero:
         final_guess = {v: 0.0 for v in parsed["variables"]}
 
     # Determine effective order
@@ -3784,7 +3814,7 @@ def load_mod(
         )
         model: Any = ramsey_res.augmented_model
     else:
-        model = build_dynare(
+        model = _searching_from_zero(from_zero and not is_linear, build_dynare)(
             parsed["equations"],
             variables=parsed["variables"],
             shocks=parsed["shocks"],

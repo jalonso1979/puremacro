@@ -61,6 +61,20 @@ from puremacro.state_space import StateSpaceModel
 __all__ = ["make_state_space_from_varobs"]
 
 
+def _unknown_observables(variables: Sequence[str], varobs: Sequence[str]) -> str:
+    """What to say when ``varobs`` names something that the model does not have; empty otherwise."""
+    variables = list(variables)
+    unknown = [v for v in varobs if v not in variables]
+    if not unknown:
+        return ""
+    close = [c for v in unknown for c in difflib.get_close_matches(v.lower(), variables, n=1)
+             or [c for c in variables if c.lower() == v.lower()]]
+    own = [v for v in variables if not v.startswith("AUX_")]
+    listed = ", ".join(own[:12]) + (f" and {len(own) - 12} more" if len(own) > 12 else "")
+    return (f"varobs names {', '.join(unknown)}, which the model does not have. Its variables are {listed}. "
+            "Correct the name in varobs" + (f": did you mean {', '.join(close)}?" if close else ""))
+
+
 def _resolve_observables(known: Sequence[str], varobs: Sequence[str]) -> list[str]:
     names = list(varobs)
     if not names:

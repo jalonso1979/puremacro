@@ -707,3 +707,51 @@ def test_fevd_of_correlated_shocks_records_the_ordering():
     assert "Cholesky" not in diagonal.summary() + diagonal.to_markdown() + diagonal.to_typst()
     with pytest.raises(ValueError, match="must be None or 'cholesky'"):
         compute_fevd(_two_ar1("ea eb"), orthogonalization="spectral")
+
+
+def test_exported_shock_decomposition_names_its_variable():
+    from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
+
+    # Without a variable the table is that of the first name of the var line, observed or not.
+    model = load_mod("""
+        var hidden y; varexo e u; parameters r; r = 0.5;
+        model(linear); hidden = r*hidden(-1) + e; y = hidden + u; end;
+        shocks; var e; stderr 1; var u; stderr 1; end;
+        varobs y;""")
+    data = pd.DataFrame({"y": np.sin(np.arange(12.0))}, index=pd.RangeIndex(12, name="t_1"))
+    decomp = model.shock_decomposition(data)
+    assert not decomp.to_frame("hidden").equals(decomp.to_frame("y"))
+    for given, name in (((), "hidden"), (("y",), "y")):
+        header, table = "Shock decomposition: " + name, decomp.to_frame(name)
+
+        # The table under the name is the one of that variable, as it was exported before.
+        first, blank, rest = decomp.to_markdown(*given).split("\n", 2)
+        assert (first, blank) == (header, "")
+        assert rest == _df_to_markdown(table) == decomp.to_markdown(*given, title=None)
+
+        first, title, rest = decomp.to_latex(*given).split("\n", 2)
+        assert first == "\\begin{tabular}{lrrrrrr}"
+        assert title == f"\\multicolumn{{7}}{{l}}{{{header}}} \\\\"
+        assert first + "\n" + rest == _df_to_latex(table) == decomp.to_latex(*given, title=None)
+
+        first, columns, title, rest = decomp.to_typst(*given).split("\n", 3)
+        assert title == f"  table.cell(colspan: 7)[{header}],"
+        assert "\n".join([first, columns, rest]) == _df_to_typst(table) == decomp.to_typst(*given, title=None)
+    assert decomp.to_latex(title="GDP_gap").splitlines()[1] == "\\multicolumn{7}{l}{GDP\\_gap} \\\\"
+
+
+def test_exported_grouped_decomposition_names_its_variable():
+    from puremacro.dsge import ShockDecompositionResult
+
+    parts = {"supply": pd.DataFrame({"y": [1.0, 2.0]}), "initial": pd.DataFrame({"y": [0.5, 0.25]})}
+    result = ShockDecompositionResult(groups={"supply": ("e",)}, components=parts)
+    assert result.to_markdown().splitlines()[0] == "Shock decomposition: y"
+    assert "{Shock decomposition: y}" in result.to_latex()
+    assert "[Shock decomposition: y]" in result.to_typst("y")
+
+    # Several variables in one table: the headers have the names, as before.
+    both = {k: v.assign(c=v["y"]) for k, v in parts.items()}
+    several = ShockDecompositionResult(groups={"supply": ("e",)}, components=both)
+    assert "Shock decomposition" not in several.to_markdown() + several.to_latex() + several.to_typst()
+    assert "('c', 'supply')" in several.to_markdown()
+    assert several.to_markdown(var="c").splitlines()[0] == "Shock decomposition: c"

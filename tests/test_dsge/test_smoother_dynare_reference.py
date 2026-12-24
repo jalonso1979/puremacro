@@ -231,6 +231,13 @@ def test_prefilter_with_a_trend_follows_the_advice_of_the_warning_to_dynare():
         np.testing.assert_allclose(dec.smoothed_shocks[s], ref[s], **TOL)
 
 
+def test_the_loader_gives_the_trend_argument_that_reproduces_dynare():
+    """The file states the trend in a block that is not applied; the test above passes what the warning says."""
+    with pytest.warns(UserWarning, match=r"\(line 26: observation_trends; dy \(0\.05\); end;\)\. "
+                                         r"Pass observation_trends=\{'dy': 0\.05\} to estimate\(\), smoother\(\)"):
+        load_mod(FIXTURES / "nk_prefilter_trend.mod")
+
+
 def test_warnings_point_at_the_line_of_the_user():
     """Not at the method in the library that forwards the call."""
     model, data, _ = load("nk_measurement_error")

@@ -123,7 +123,7 @@ def _cells(df: pd.DataFrame, digits: int | None) -> tuple[list[str], list[list[s
 
 
 def _df_to_markdown(df: pd.DataFrame, index: bool | None = None, *,
-                    digits: int | None = None) -> str:
+                    digits: int | None = None, title: str | None = None) -> str:
     """Self-contained markdown renderer (avoids the ``tabulate`` dependency).
 
     Supported internal API: result containers across puremacro (for example
@@ -139,6 +139,8 @@ def _df_to_markdown(df: pd.DataFrame, index: bool | None = None, *,
         an unnamed ``RangeIndex``.
     digits : int, optional
         Fixed number of decimals for float cells; default at most six.
+    title : str, optional
+        Line above the table; in LaTeX and Typst, a first row across the columns.
     """
     df = _prepare(df, index)
     cols, rows = _cells(df, digits)
@@ -151,14 +153,14 @@ def _df_to_markdown(df: pd.DataFrame, index: bool | None = None, *,
         return "| " + " | ".join(v.rjust(w) for v, w in zip(vals, widths)) + " |"
 
     sep = "|" + "|".join("-" * (w + 2) for w in widths) + "|"
-    out = [fmt(cols), sep]
+    out = [*([title, ""] if title else []), fmt(cols), sep]
     for r in rows:
         out.append(fmt(r))
     return "\n".join(out)
 
 
 def _df_to_latex(df: pd.DataFrame, index: bool | None = None, *,
-                 digits: int | None = None) -> str:
+                 digits: int | None = None, title: str | None = None) -> str:
     """Self-contained LaTeX ``tabular`` renderer.
 
     Every header and cell is passed through :func:`latex_escape`, so
@@ -169,6 +171,8 @@ def _df_to_latex(df: pd.DataFrame, index: bool | None = None, *,
     cols, rows = _cells(df, digits)
     align = "l" + "r" * max(len(cols) - 1, 0)
     header = " & ".join(latex_escape(c) for c in cols) + " \\\\\n"
+    if title:
+        header = f"\\multicolumn{{{len(cols)}}}{{l}}{{{latex_escape(title)}}} \\\\\n" + header
     body = "".join(
         " & ".join(latex_escape(c) for c in r) + " \\\\\n" for r in rows
     )
@@ -182,7 +186,7 @@ def _df_to_latex(df: pd.DataFrame, index: bool | None = None, *,
 
 
 def _df_to_typst(df: pd.DataFrame, index: bool | None = None, *,
-                 digits: int | None = None) -> str:
+                 digits: int | None = None, title: str | None = None) -> str:
     """Self-contained Typst ``#table`` renderer.
 
     Cell text is passed through :func:`typst_escape`, so significance
@@ -194,7 +198,8 @@ def _df_to_typst(df: pd.DataFrame, index: bool | None = None, *,
     n_cols = len(cols)
     header_cells = [f"  [* {typst_escape(c)} *]" for c in cols]
     data_cells = [f"  [{typst_escape(v)}]" for r in rows for v in r]
-    all_cells = ",\n".join(header_cells + data_cells)
+    title_cell = [f"  table.cell(colspan: {n_cols})[{typst_escape(title)}]"] if title else []
+    all_cells = ",\n".join(title_cell + header_cells + data_cells)
     return f"#table(\n  columns: {n_cols},\n{all_cells},\n)"
 
 
