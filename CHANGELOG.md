@@ -654,7 +654,12 @@ which a result was wrong and the condition under which it stands.
 - Panel local projections and LP-DiD measure lags and horizons in periods, so an
   absent row gives the same result as a row with NaN. A period that no unit
   observes raises in most of them, and so do duplicated rows. Calendar codes
-  such as 201012, trading days and dates stored as text are understood.
+  such as 201012, trading days and dates stored as text are understood. The
+  functions that call them change in the same way: `cce_mg_panel_lp`,
+  `pooled_with_dk_se`, `run_experiment(method='panel_lp')`,
+  `teaching.panel_lm.panel_lp`, `cum_irf_block_bootstrap`,
+  `run_empirical_structural_workbench` and the commands `puremacro lp-grid` and
+  `puremacro workbench` on panel data.
 - `monthly_dl`, `make_dl_lags`, `climate_mediation_lp`, `lp_per_country`,
   `lp_state_dependent`, `derive_innovation_shock` and `build_innovation` also
   measure lags in periods. `monthly_dl` for a single region uses lags from the
@@ -842,8 +847,13 @@ appear only under Fixed have no such switch.
 - **Panel standard errors** of local projections and LP-DiD include the
   finite-sample correction of Stata and fixest (clustered) or linearmodels
   (Driscoll-Kraay), with t critical values. Pass `small_sample_correction=False`
-  for the previous numbers, and `allow_index_gaps=True` to count rows instead of
-  periods.
+  to `panel_lp`, `panel_lp_dk`, `panel_lp_iv`, `cce_panel_lp`, `cce_mg_panel_lp`,
+  `mean_group_panel_lp` or `lp_did` for the previous numbers, and
+  `allow_index_gaps=True`, where the function has it, to count rows instead of
+  periods. `pooled_with_dk_se`, `climate_annual_lp`, `climate_mediation_lp`,
+  `run_experiment(method='panel_lp')` and `run_macro_monitor` return the
+  corrected errors and do not have the first argument: call `panel_lp` or
+  `panel_lp_dk` directly for the earlier numbers.
 - **Multi-step forecast tests**: pass `kernel='bartlett'` for the old weights.
 - **Threshold models**: pass `criterion='rss'` to `tvar_fit` or `tvecm_fit` for
   the earlier rule, and `delay=d + 1` to `tvecm_fit` for the threshold variable
