@@ -76,7 +76,7 @@ from puremacro.dsge.occbin import (
     _warn_threshold_off_peg,
 )
 from puremacro.dsge.observation import (
-    _measurement_constants, _measurement_covariance, declared_measurement_error,
+    _measurement_constants, _measurement_covariance, _unknown_observables, declared_measurement_error,
 )
 from puremacro.mcmc import _chain_streams, random_walk_metropolis
 from puremacro.numerics import _curvature_steps, numerical_hessian
@@ -2171,6 +2171,10 @@ def _linear_model_estimate_with_method(
             list(observed_vars) if observed_vars is not None else
             (list(self._varobs) if getattr(self, "_varobs", None) else list(data.columns))
         )
+        named = varobs is not None or observed_vars is not None or bool(getattr(self, "_varobs", None))
+        if named and (said := _unknown_observables(self.variables, obs)):
+            # As LinearModel.estimate does, before the columns of the data are read.
+            raise ModelError(f"estimate(): {said}")
 
         if method == "particle_smc" and measurement_error is not None:
             # The particle filter's measurement-error standard deviations
