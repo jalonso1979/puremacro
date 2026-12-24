@@ -42,6 +42,7 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import LinAlgWarning
 
+from puremacro._warnings import _caller_stacklevel
 from puremacro.dsge.mode import find_mode as _find_mode
 
 from puremacro.dsge._moments import _state_covariance
@@ -1206,7 +1207,7 @@ def _named_arguments(*functions: Callable) -> set[str]:
 
 
 def _options_with_effect(caller: str, method: str, constrained: bool, options: dict[str, Any],
-                         arguments: set[str], *, stacklevel: int) -> dict[str, Any]:
+                         arguments: set[str]) -> dict[str, Any]:
     """``options`` without the names that ``method`` does not read, which a warning gives.
 
     A misspelled option used to be dropped without a word, and the call estimated another
@@ -1244,7 +1245,8 @@ def _options_with_effect(caller: str, method: str, constrained: bool, options: d
     text = f"{caller}: {' '.join(said)}"
     if method == "particle_smc":
         raise TypeError(text)
-    warnings.warn(text, UserWarning, stacklevel=stacklevel + 1)
+    # puremacro.dsge.estimate() comes here through model.estimate().
+    warnings.warn(text, UserWarning, stacklevel=_caller_stacklevel())
     return {name: value for name, value in options.items() if name not in unused}
 
 
@@ -1381,7 +1383,7 @@ def estimate_dsge(
         )
     kwargs = _options_with_effect(
         "estimate_dsge", method, constraint is not None or constraints is not None, kwargs,
-        _named_arguments(estimate_dsge), stacklevel=2)
+        _named_arguments(estimate_dsge))
     # 1. Validate data.
     missing = set(observed_vars) - set(data.columns)
     if missing:
@@ -2111,8 +2113,7 @@ def _linear_model_estimate_with_method(
     """
     kwargs = _options_with_effect(
         "estimate()", method, constraint is not None or constraints is not None, kwargs,
-        _named_arguments(_linear_model_estimate_with_method, _orig_linear_model_estimate, estimate_dsge),
-        stacklevel=2)
+        _named_arguments(_linear_model_estimate_with_method, _orig_linear_model_estimate, estimate_dsge))
 
     # Checked here, before the method branch, so that every route rejects it
     # (the Kalman route used to be the only one): a fixed value for a name

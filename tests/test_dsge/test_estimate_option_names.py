@@ -97,6 +97,22 @@ def test_every_entry_checks_the_names_once(model, data):
                     "effect. Put it in the state space that observation_eq returns."]
 
 
+def test_the_warning_points_at_the_line_of_the_call(model, data):
+    """Python prints that line with the warning, and shows a warning once for each line."""
+    from puremacro.dsge.build import _make_observation_eq
+
+    specs = model._estimated_params
+    direct = dict(observation_eq=_make_observation_eq(model, specs.specs, ["x"]), priors=specs.priors(),
+                  observed_vars=["x"], initial_params=specs.initial_params(), **SHORT)
+    for call in (lambda: model.estimate(data, draws=1, **SHORT),
+                 lambda: estimate(model, data, method="kalman", draws=1, **SHORT),
+                 lambda: estimate_dsge(data, draws=1, **direct)):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            call()
+        assert [w.filename for w in caught if "is not an option" in str(w.message)] == [__file__]
+
+
 def test_particle_smc_and_piecewise_kalman_refuse_the_option(model, data):
     with pytest.raises(TypeError, match=r"'n_particle' is not an option of method='particle_smc' and has no "
                                         r"effect. Did you mean 'n_particles_"):
