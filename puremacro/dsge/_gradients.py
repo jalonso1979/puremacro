@@ -643,6 +643,11 @@ def _decision_rule_and_ss_derivatives(
            - \\left( \\frac{\\partial A_+}{\\partial \\theta_j} F N + A_+ \\frac{\\partial F}{\\partial \\theta_j} N + \\frac{\\partial A_0}{\\partial \\theta_j} L + \\frac{\\partial B_u}{\\partial \\theta_j} \\right)
     """
     params_dict = dict(getattr(model, "_params", {}) or getattr(model, "params", {}) or {})
+    computed = getattr(model, "calibrated_parameters", ())
+    if param_name in computed:
+        raise ValueError(f"{param_name} is computed by steady_state_model. Differentiate its inputs.")
+    if computed and param_name not in params_dict:
+        raise ValueError(f"Unknown calibration input {param_name!r}")
     if getattr(model, "_dynare_equations", None) is not None:
         from puremacro.dsge.dynare import _resolve_states
 
@@ -658,7 +663,9 @@ def _decision_rule_and_ss_derivatives(
 
     # 1. Steady-state sensitivity via Implicit Function Theorem
     try:
-        dys_ift = _steady_state_derivative(model, params_dict, param_name, h)
+        # The partial derivative with all other coefficients held fixed
+        # misses the calibration chain rule. Re-solve both perturbations.
+        dys_ift = None if computed else _steady_state_derivative(model, params_dict, param_name, h)
     except Exception:
         dys_ift = None
     dys = np.asarray(dys_ift, dtype=float) if dys_ift is not None else np.zeros(len(variables))
@@ -729,6 +736,9 @@ def _decision_rule_and_ss_derivatives(
         prev_minus = dict(zip(variables, ys0 - h * dys))
     m_plus = _re_solve_model(model, p_plus, previous_ss=prev_plus)
     m_minus = _re_solve_model(model, p_minus, previous_ss=prev_minus)
+    if computed:
+        if not m_plus.is_determinate or not m_minus.is_determinate or m_plus.states != m_minus.states:
+            raise ValueError(f"No common determinate solution near calibration input {param_name!r}")
     if dys_ift is None:
         dys = (
             np.asarray(pd.Series(m_plus.steady_state).reindex(variables), dtype=float)
@@ -779,7 +789,9 @@ def compute_decision_rule_derivatives(
     For regular complex-step models the policy derivative is obtained from
     a generalized Sylvester equation; its structural matrix derivatives
     use central parameter differences and an implicit steady-state derivative.
-    Other models are re-solved at ``theta +- h``. A ``build_dynare`` /
+    Other models, including those with parameters computed by
+    ``steady_state_model``, are re-solved at ``theta +- h``. Differentiate
+    calibration inputs to account for their effect on all outputs. A ``build_dynare`` /
     ``load_mod`` model uses the re-solve state set
     (:func:`puremacro.dsge.dynare._resolve_states`): the
     model's states plus every variable that enters with a lag. ``N_states``
@@ -799,7 +811,11 @@ def build_state_space_sensitivities(
     shock_cov: np.ndarray | None = None,
     measurement_errors: Mapping[str, float] | None = None,
 ) -> dict[str, StateSpaceSensitivity]:
-    r"""Build exact analytical StateSpaceSensitivity objects for all specified parameters.
+    r"""Build StateSpaceSensitivity objects for the specified parameters.
+
+    When a steady-state block computes parameters, use centered differences
+    of recalibrated solutions, including the declared innovation covariance.
+    An explicit ``shock_cov`` keeps that matrix fixed.
 
     Parameters
     ----------
@@ -1080,6 +1096,11 @@ def log_posterior_and_gradient(
         Combined analytical gradient vector \nabla_\theta \ln p(\theta \mid Y).
     """
     param_dict = dict(getattr(model_template, "_params", {}) or {})
+    conflicts = set(getattr(model_template, "calibrated_parameters", ())).intersection(
+        set(names).union(fixed_params or {})
+    )
+    if conflicts:
+        raise ValueError(f"Parameters computed by steady_state_model cannot be estimated or fixed: {sorted(conflicts)}")
     unsupported = sorted(set(names) - set(param_dict))
     if unsupported:
         raise ValueError(

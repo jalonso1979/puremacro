@@ -92,7 +92,7 @@ import scipy.linalg
 from puremacro.dsge._equations import _steady_state_adapter
 from puremacro.dsge._moments import _state_covariance
 from puremacro.dsge._path_inputs import align_shocks
-from puremacro.dsge.build import LinearModel, _Vec, _CSTEP, _FDSTEP
+from puremacro.dsge.build import LinearModel, _Vec, _CSTEP, _FDSTEP, _refuse_computed_parameters
 from puremacro.dsge.observation import (
     _measurement_constants,
     _measurement_covariance,
@@ -2036,8 +2036,10 @@ def solve_differentiable_occbin(
                     f"parameters of reference_model; expected names from "
                     f"{sorted(base_p)}."
                 )
+            _refuse_computed_parameters(reference_model, p_names)
         else:
-            p_names = list(base_p)
+            computed = getattr(reference_model, "calibrated_parameters", ())
+            p_names = [name for name in base_p if name not in computed]
 
         from puremacro.dsge.dynare import _resolve_dynare_model
 

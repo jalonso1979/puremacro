@@ -20,7 +20,7 @@ from matplotlib.widgets import Button, Slider
 import numpy as np
 import pandas as pd
 
-from puremacro.dsge.build import LinearModel, ModelError
+from puremacro.dsge.build import LinearModel, ModelError, _refuse_computed_parameters
 from puremacro.dsge.klein import BlanchardKahnError
 from puremacro.dsge._workbench_state import DSGEFailure, describe_failure
 
@@ -580,6 +580,7 @@ def interactive_irf(
         candidate_params = [
             p for p, v in model_params.items()
             if isinstance(v, (int, float, np.number)) and not math.isnan(float(v))
+            and p not in getattr(model, "calibrated_parameters", ())
         ]
         if not candidate_params:
             raise ValueError("Model has no structural parameters to adjust.")
@@ -662,6 +663,7 @@ def interactive_irf(
             slider_configs[raw_p] = (actual_p, valmin, valmax, valinit, valstep)
             param_names.append(raw_p)
 
+    _refuse_computed_parameters(model, [config[0] for config in slider_configs.values()])
     for raw_p, (_, lo, hi, initial, step) in slider_configs.items():
         if not all(np.isfinite(value) for value in (lo, hi, initial)) or lo >= hi:
             raise ValueError(f"Invalid finite slider bounds for '{raw_p}'")

@@ -41,7 +41,7 @@ from puremacro.dsge._moments import _lyapunov_series, _state_covariance, first_o
 from puremacro.dsge._policy_rule import identify_policy_equations
 from puremacro.dsge._ramsey_system import REPEATED_UNIT_ROOT_SPREAD, repeated_unit_root_threshold
 from puremacro.dsge._results import OSRResult, PolicyResult, DiscretionaryPolicyResult
-from puremacro.dsge.build import LinearModel, ModelError
+from puremacro.dsge.build import LinearModel, ModelError, _refuse_computed_parameters
 
 __all__ = ["osr", "discretionary_policy", "lq_commitment", "optimal_policy"]
 
@@ -318,6 +318,7 @@ def osr(
     missing_params = [p for p in rule_params if p not in model_params]
     if missing_params:
         raise ValueError(f"Rule parameters {missing_params} not found in model._params.")
+    _refuse_computed_parameters(model, rule_params)
 
     unknown = [v for v in dict.fromkeys([*weights_dict, *targets]) if v not in model.variables]
     if unknown:

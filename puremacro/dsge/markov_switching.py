@@ -1280,7 +1280,7 @@ def _extract_from_mod_or_dag(
     """
     from puremacro.dsge._symbolic import compile_derivatives
     from puremacro.dsge.build import ModelError, SteadyStateError
-    from puremacro.dsge.steady import steady
+    from puremacro.dsge.steady import _steady_violation, steady
 
     if isinstance(source, Path):
         dag = parse_mod_to_dag(source.read_text(encoding="utf-8"))
@@ -1343,7 +1343,9 @@ def _extract_from_mod_or_dag(
         declared = dag.evaluate_steady_state(mean_params)
         start = declared or dag.evaluate_initval(mean_params) or {}
         center = np.array([float(start.get(v, 0.0)) for v in variables])
-        if declared is None or not np.max(np.abs(residual(center, mean_params))) <= 1e-8:
+        if declared is None or not np.max(_steady_violation(
+            lambda y: residual(y, mean_params), center, residual(center, mean_params), 1e-8
+        )) <= 1e-8:
             try:
                 with np.errstate(all="ignore"):
                     center = np.asarray(

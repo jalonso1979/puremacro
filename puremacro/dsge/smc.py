@@ -1048,7 +1048,8 @@ class SMCSampler:
             self._priors = dict(m._estimated_params.priors())
         else:
             # Default sensible priors for monetary policy / structural parameters
-            base_params = dict(getattr(m, "_params", {}) or {})
+            computed = getattr(m, "calibrated_parameters", ())
+            base_params = {k: v for k, v in (getattr(m, "_params", None) or {}).items() if k not in computed}
             default_p: dict[str, Any] = {}
             if "phi_pi" in base_params:
                 default_p["phi_pi"] = NormalPrior(mean=float(base_params["phi_pi"]), std=0.25, lb=1.0, ub=3.5)

@@ -31,9 +31,20 @@ which a result was wrong and the condition under which it stands.
 - **Estimates of a model with a unit root and an observed level**, such as log
   output: the likelihood of a parameter vector depended on the vectors evaluated
   before it. Estimate again.
-- **Models with a unit root and no `steady_state_model` block, solved at other
-  parameters** with `load_mod(params=...)` or `solve(params=...)`: the levels
-  could depend on the order of the `var` line. Solve again.
+- **Models with a unit root and no `steady_state_model` block**, when `initval`
+  is not the exact steady state or the model is solved at other parameters with
+  `load_mod(params=...)` or `solve(params=...)`: the levels could depend on the
+  order of the `var` line. Solve again.
+- **`.mod` files whose `steady_state_model` block assigns a parameter**, for
+  example to set hours to one third: the equations and the `shocks` block used
+  the value declared above the model. Run again.
+- **Steady states found numerically when marginal utility is below about
+  0.01**, as with a risk aversion of 2 and a consumption above 10, a risk
+  aversion of 7 and a consumption of 48, or levels in millions: the capital
+  stock could be wrong without a message. This applies to `steady()`,
+  `find_steady_state`, `read_mod(...).steady()`, `load_mod` on a file without a
+  `steady_state_model` block, and `build` and `build_dynare` with `guess=`.
+  Compute them again.
 - **Estimates of a parameter that the `shocks` block uses**, such as `se` in
   `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
   was its prior and the other parameters were biased. Estimate again.
@@ -131,6 +142,20 @@ which a result was wrong and the condition under which it stands.
   equation, because an Euler equation with tiny terms could pass at the wrong
   capital stock without a message. The solver tries again in the variables' own
   units and raises `SteadyStateError` if it cannot finish.
+- Every function that finds or checks a steady state judges each equation by
+  the size of its own terms, whatever the levels of its variables: `steady()`,
+  `read_mod(...).steady()`, `find_steady_state`, `build`, `build_dynare`,
+  `load_mod`, `solve_ms_dsge`, `model_diagnostics`, the rest points of
+  `extended_path` and `simulate_surprise_shocks`, and the warning of
+  `solve_perfect_foresight`, `solve_transition` and `extended_path(y_ss=...)`
+  that the end of a path is not a rest point. The relative test used to
+  need a level above 100 in the same equation. With a risk aversion of 10 and a
+  consumption of 48, marginal utility is 1e-17, and `read_mod(...).steady()`
+  returned a capital stock up to 8 times too large without a message. The
+  warning about the end of a path compares a level far below one, such as
+  marginal utility, with its own size. A level that is zero up to rounding,
+  such as 1e-17 in `z = 0.9*z(-1)`, still counts as zero. Messages about such
+  an equation give the residual as a share of its terms.
 - `solve(params=...)`, `steady(params=...)` and every estimation compute the
   steady state at the new parameters to the last digits, in any units. Without a
   `steady_state_model` block it is searched for from the calibration. A large
@@ -138,17 +163,35 @@ which a result was wrong and the condition under which it stands.
   can still fail, or reach another steady state if there are several: write the
   block for a model you estimate.
 - In a model with a unit root and no `steady_state_model` block, the variable with
-  the unit root keeps its level when the parameters change, and the levels that
-  depend on it follow. `load_mod(params=...)`, `solve(params=...)` and
-  `steady(params=...)` moved it, by an amount that depended on the order of the
-  `var` line. A warning names the variable, and so does
-  `steady_state_info["levels_kept"]`, which `solve(params=...)` now fills in.
+  the unit root keeps the level of `initval`, and the levels that depend on it
+  follow. `load_mod`, `read_mod(file).steady()` and `find_steady_state` moved it
+  when `initval` was not the exact steady state, and `load_mod(params=...)`,
+  `solve(params=...)` and `steady(params=...)` when the parameters changed, by
+  an amount that depended on the order of the `var` line. A warning names the
+  variable, and so does `steady_state_info["levels_kept"]`, which
+  `solve(params=...)` now fills in. Without a guess, `find_steady_state` starts
+  from the `initval` of a model from `read_mod`, not from ones.
 - Parameters at which an equation has no real value, such as a fractional power
   of a negative number, raise `SteadyStateError`. `solve(params=...)` and
   `load_mod(params=...)` could raise a `TypeError` about complex numbers.
-- `load_mod` and `read_mod` warn when the `steady_state_model` block assigns a
-  parameter. Dynare uses that value everywhere; puremacro keeps the declared one
-  in the equations and in the `shocks` block.
+- A parameter that the `steady_state_model` block assigns, such as `chi`
+  computed so that hours are one third, has the value of the block in the
+  equations and in the `shocks` block, as in Dynare. `load_mod`, `read_mod`
+  and `load_hank_mod` used the value declared above the model, without a
+  message. The block is evaluated again whenever the parameters change: in
+  `load_mod(params=...)`, `solve(params=...)`, `steady(params=...)`,
+  `find_steady_state(params=...)`, `load_hank_mod` with parameter values and
+  at every draw of an estimation. To change such a parameter, change the
+  ones it is computed from. A value for the parameter itself, or a prior on
+  it, raises an error, also when the value is the one the model already has:
+  pass only the parameters you change, or leave out the names in
+  `model.calibrated_parameters`. `osr`, `bayesian_irf`, `prior_predictive`,
+  `identification`, `interactive_irf` and the gradient of
+  `solve_differentiable_occbin` raise the same error when they are asked to
+  vary it, and the lists of parameters that they choose by default leave it
+  out. A line of the block that uses a name before the line that assigns it
+  raises `ModelError` and names both; for a parameter it used the declared
+  value.
 - A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised
@@ -269,7 +312,8 @@ which a result was wrong and the condition under which it stands.
   same path as one on the rate itself in every OccBin solver.
   `solve_multiconstraint_occbin` and `solve_nonlinear_occbin` ended the spell too
   early, and so did `solve_occbin` and `solve_pruned_occbin` in some models with
-  interest-rate smoothing, habits or indexation. Constrained models with a steady state of their own are linearised at
+  interest-rate smoothing, habits or indexation. `solve_differentiable_occbin`
+  let the rate go below its floor and still reported `converged=True`. Constrained models with a steady state of their own are linearised at
   the one of the reference model.
 - `solve_nonlinear_occbin` at order 2 or 3 takes shocks after the first date as
   known at date 1 also when the constraint never binds, as `solve_occbin` does;

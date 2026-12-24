@@ -27,6 +27,7 @@ from puremacro.dsge._smc_common import INFEASIBLE_DRAW_ERRORS as _INFEASIBLE_DRA
 from puremacro.dsge._smc_common import raise_if_defect
 from puremacro.dsge.priors import ensure_prior, Prior, _sample_prior, _validate_priors
 from puremacro.dsge._results import BayesianIRFResult, PriorPredictiveResult
+from puremacro.dsge.build import _refuse_computed_parameters
 from puremacro.mcmc import gelman_rubin, geweke_z
 from puremacro.numerics import _curvature_steps, numerical_hessian
 
@@ -957,6 +958,7 @@ def bayesian_irf(
         raise ValueError("draws is empty")
 
     p_names = list(param_names)
+    _refuse_computed_parameters(model, p_names)
     model_vars = list(variables) if variables is not None else list(getattr(model, "variables", []))
     model_shocks = list(getattr(model, "shocks", []))
 
@@ -1121,6 +1123,8 @@ def prior_predictive(
                 "to choose the distributions.",
                 UserWarning, stacklevel=2)
             base_params = dict(getattr(model, "_params", {}) or getattr(model, "parameter_values", {}) or {})
+            for computed in getattr(model, "calibrated_parameters", ()):
+                base_params.pop(computed, None)
             for p_name, p_val in base_params.items():
                 val = float(p_val)
                 if 0.0 < val < 1.0:
@@ -1153,6 +1157,7 @@ def prior_predictive(
             cols.append(_sample_from_prior(p_spec, total_draws, rng))
         param_draws = np.column_stack(cols) if cols else np.zeros((total_draws, 0))
 
+    _refuse_computed_parameters(model, param_names)
     prior_draws_df = pd.DataFrame(param_draws, columns=param_names)
 
     valid_rows = []

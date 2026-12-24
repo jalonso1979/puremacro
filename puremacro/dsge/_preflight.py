@@ -123,6 +123,10 @@ def diagnose_dynare(model, add):
         violation = _steady_violation(
             lambda x: spec.residuals(x, x, x, shocks, steady_state=levels), levels, residual, 1e-8)
         if np.max(violation) > 1.e-8:
+            off = int(np.argmax(violation))
+            if residual[off] <= 1.e-8:
+                detail += (f" In {spec.equation_names[off]}, whose terms are tiny, it is "
+                           f"{violation[off]:.3g} of their size.")
             add("steady_state", "fail", detail + " Recheck the calibration and steady-state equations.")
         else:
             steady = candidate

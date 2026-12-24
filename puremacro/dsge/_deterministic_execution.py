@@ -92,8 +92,14 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
     from ._mod_execution import ModExecutionError, _command_without_variances, _selected_result
     from .perfect_foresight import solve_perfect_foresight
 
-    base = model if isinstance(model, NonlinearModel) else read_mod(
-        getattr(report, "_expanded_source"), params=model._params)
+    if isinstance(model, NonlinearModel):
+        base = model
+    else:
+        # A solved snapshot includes outputs of steady_state_model. Only its
+        # independent inputs are legitimate overrides of the source program.
+        computed = getattr(model._dag, "calibrated_parameters", ())
+        base = read_mod(getattr(report, "_expanded_source"), params={
+            key: value for key, value in model._params.items() if key not in computed})
     base = replace(base, parameter_values=dict(base.parameter_values))
     records = [s for s in report.statements if s.category not in {
         "equation", "model-local", "comment", "macro directive", "empty statement"}]
@@ -274,7 +280,10 @@ def _execute_deterministic(model: Any, data: pd.DataFrame | None, sigma: Any,
                         UserWarning,
                         stacklevel=4,
                     )
-                supplied_ss = base._dag.evaluate_steady_state(new_params) if base._dag is not None else None
+                supplied_ss = None
+                if base._dag is not None:
+                    base._dag.validate_overrides({pname: val} if pname in base._dag.parameters else {})
+                    new_params, supplied_ss = base._dag.evaluate_calibration(new_params)
                 new_guess = base._dag.evaluate_initval(new_params) if base._dag is not None else None
                 new_dag = (
                     replace(

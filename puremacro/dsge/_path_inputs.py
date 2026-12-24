@@ -415,12 +415,23 @@ def warn_if_not_at_rest(
     The check needs a terminal exogenous value, so it runs only when the path
     ends in zeros or in a repeated row. It is silent when the model has no lead
     through which the boundary could act on the path. Returns whether it warned.
+
+    Each equation is read in units of its terms: with marginal utility of 1e-10
+    the Euler equation holds to 1e-9 at any capital stock.
     """
+    from .steady import _joint_terms, _own_levels
+
     last = np.asarray(exogenous[-1], dtype=float)
     settled = len(exogenous) > 1 and np.array_equal(exogenous[-1], exogenous[-2])
     if not settled and np.any(last != 0.0):
         return False
     n = len(boundary)
+    level = np.abs(np.asarray(boundary, dtype=float))
+    weight = np.ones(n)
+    # The levels whose derivatives are taken with a step relative to them: one of 1e-6 would
+    # take marginal utility of 1e-9 across zero. A smaller level joins them below, unless it is
+    # a zero with rounding, for which a relative step would return noise.
+    fine = (level > 1e-9) & (level < 1e-3)
 
     def evaluate(lead: np.ndarray, current: np.ndarray, lag: np.ndarray) -> np.ndarray | None:
         with np.errstate(all="ignore"):
@@ -436,7 +447,7 @@ def warn_if_not_at_rest(
         values = evaluate(point, point, point)
         if values is None:
             return None
-        values = values.copy()
+        scaled = weight * values
         for v_idx, e_idx, sign, kind, lower, upper, _ in mcp_specs:
             bound = {"PINNED": lower, "LOWER": lower, "UPPER": upper}.get(kind)
             value, margin = float(point[v_idx]), sign * float(values[e_idx])
@@ -446,56 +457,111 @@ def warn_if_not_at_rest(
                 continue
             slack, toward = (value - bound, margin) if bound == lower else (bound - value, -margin)
             if kind == "PINNED" or slack < toward:
-                values[e_idx] = value - bound
+                scaled[e_idx] = value - bound
                 pinned[e_idx] = v_idx
-        return values, pinned
+        return scaled, pinned
 
-    def slopes(point: np.ndarray, pinned: Mapping[int, int], lead_only: bool = False) -> np.ndarray | None:
-        matrix = np.zeros((n, n))
-        for j in range(n):
-            step = 1e-6 * max(1.0, abs(float(point[j])))
-            plus, minus = point.copy(), point.copy()
-            plus[j] += step
-            minus[j] -= step
-            up, down = ((evaluate(side, point, point) if lead_only else evaluate(side, side, side))
-                        for side in (plus, minus))
-            if up is None or down is None:
-                return None
-            matrix[:, j] = (up - down) / (2.0 * step)
+    def pin(matrix: np.ndarray, pinned: Mapping[int, int]) -> np.ndarray:
+        matrix = matrix.copy()
         for row, column in pinned.items():
             matrix[row] = 0.0
             matrix[row, column] = 1.0
         return matrix
 
+    def column(point: np.ndarray, j: int, lead_only: bool) -> np.ndarray | None:
+        size = abs(float(point[j]))
+        step = 1e-3 * size if fine[j] and size > 0.0 else 1e-6 * max(1.0, size)
+        plus, minus = point.copy(), point.copy()
+        plus[j] += step
+        minus[j] -= step
+        up, down = ((evaluate(side, point, point) if lead_only else evaluate(side, side, side))
+                    for side in (plus, minus))
+        if up is None or down is None:
+            if fine[j] or not 0.0 < size <= 1e-9:
+                return None
+            fine[j] = True
+            return column(point, j, lead_only)
+        return (up - down) / (2.0 * step)
+
+    def slopes(point: np.ndarray, pinned: Mapping[int, int], lead_only: bool = False) -> np.ndarray | None:
+        matrix = np.zeros((n, n))
+        for j in range(n):
+            values = column(point, j, lead_only)
+            if values is None:
+                return None
+            matrix[:, j] = values
+        return pin(weight[:, None] * matrix, pinned)
+
+    def static(point: np.ndarray) -> np.ndarray:
+        values = evaluate(point, point, point)
+        return np.full(n, np.nan) if values is None else values
+
     raw = evaluate(boundary, boundary, boundary)
-    if raw is None or float(np.max(np.abs(raw), initial=0.0)) <= 1e-9:
+    if raw is None:
         return False
+    if float(np.max(np.abs(raw), initial=0.0)) <= 1e-9:
+        # At rest if the residuals are also small next to the terms of their equations. A level
+        # below 1e-9 is taken as zero here; if it is not one, its equation does not hold.
+        clean = np.where(level <= 1e-9, 0.0, boundary)
+        near = raw if np.array_equal(clean, boundary) else static(clean)
+        if float(np.max(np.abs(near), initial=0.0)) <= 1e-9 and not np.any(
+                np.abs(near) > 1e-7 * _joint_terms(static, clean, n)):
+            return False
     system = static_system(boundary)
     assert system is not None
-    gap, pinned = system
-    static, lead_block = slopes(boundary, pinned), slopes(boundary, {}, lead_only=True)
-    if static is None or lead_block is None:
+    left, pinned = system
+    plain, lead_block = slopes(boundary, {}), slopes(boundary, {}, lead_only=True)
+    if plain is None or lead_block is None:
         return False
-    acts = np.max(np.abs(lead_block), axis=0) > 1e-8 * max(1.0, float(np.max(np.abs(static), initial=0.0)))
+    # A level below 1e-9 that no equation sets against another level is a zero with rounding.
+    kept = _own_levels(np.abs(lead_block) + np.abs(plain - lead_block), level, 1e-9)[0]
+    for j in map(int, np.flatnonzero(kept & (level > 0.0) & ~fine & (level <= 1e-9))):
+        fine[j] = True
+        both = column(boundary, j, False), column(boundary, j, True)
+        if both[0] is None or both[1] is None:
+            return False
+        plain[:, j], lead_block[:, j] = both
+    level = np.where(kept, level, 0.0)
+    unit = np.maximum(1.0, level)
+    terms = (np.abs(lead_block) + np.abs(plain - lead_block)) @ level
+    sized = terms > np.finfo(float).tiny
+    acts = np.max(np.abs(lead_block), axis=0) > 1e-8 * max(1.0, float(np.max(np.abs(pin(plain, pinned)), initial=0.0)))
+    # A lead also acts when it carries a share of the terms of its equation, whatever their size.
+    acts |= np.max(np.abs(lead_block[sized]) / terms[sized, None], axis=0, initial=0.0) * unit > 1e-8
     if not acts.any():
         return False
-    distance = np.linalg.lstsq(static, -gap, rcond=None)[0]
-    unsolvable = float(np.max(np.abs(static @ distance + gap))) > 1e-6 * max(1.0, float(np.max(np.abs(gap))))
+    # A level below one is compared with one, unless a smaller change in its lead moves an
+    # equation by the size of its terms: marginal utility of 1e-10 is compared with itself.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        reach = np.min(np.where((lead_block != 0.0) & sized[:, None],
+                                terms[:, None] / np.abs(lead_block), np.inf), axis=0, initial=np.inf)
+    own = np.where((level > 0.0) & (level < 1.0), np.maximum(level, np.minimum(1.0, reach)), unit)
+    weight[sized] = 1.0 / terms[sized]
+
+    def newton_step(matrix: np.ndarray, residuals: np.ndarray) -> np.ndarray:
+        return (own / unit) * np.linalg.lstsq(matrix * (own / unit), -residuals, rcond=None)[0]
+
+    gap, matrix = weight * left, pin(weight[:, None] * plain, pinned)
+    gap[list(pinned)] = left[list(pinned)]
+    distance = newton_step(matrix, gap)
+    unsolvable = float(np.max(np.abs(matrix @ distance + gap))) > 1e-6 * max(1.0, float(np.max(np.abs(gap))))
 
     def moved(change: np.ndarray) -> np.ndarray:
-        return np.where(acts, np.abs(change) / np.maximum(1.0, np.abs(boundary)), 0.0)
+        # Where the rest point is zero, the level given is a zero with noise.
+        at_zero = np.abs(boundary + change) <= 1e-6 * level
+        return np.where(acts, np.abs(change) / np.where(at_zero, unit, own), 0.0)
 
     if float(np.max(moved(distance))) <= _REST_TOL and not unsolvable:
         return False
     # One linear step spreads the gap of a variable that is far from rest over
     # the others, including those with a lead. Look for the steady state itself.
-    point, residuals, matrix = boundary.copy(), gap, static
+    point, residuals = boundary.copy(), gap
     for _ in range(50):
         size = float(np.max(np.abs(residuals)))
-        if size <= 1e-10 * max(1.0, float(np.max(np.abs(point)))):
+        if size <= 1e-10:
             distance, unsolvable = point - boundary, False
             break
-        direction, share = np.linalg.lstsq(matrix, -residuals, rcond=None)[0], 1.0
+        direction, share = newton_step(matrix, residuals), 1.0
         trial = None
         while share > 1e-6:
             trial = static_system(point + share * direction)
@@ -513,9 +579,11 @@ def warn_if_not_at_rest(
     worst = int(np.argmax(relative))
     if relative[worst] <= _REST_TOL and not unsolvable:
         return False
+    size = float(np.max(np.abs(left)))
+    shown = f"{size:.3g}" if size > 1e-9 else f"{np.max(np.abs(gap)):.3g} of the size of its terms"
     warnings.warn(
         f"{label} is not a rest point of the model at the terminal exogenous values: the static residual is "
-        f"{np.max(np.abs(gap)):.3g}, and {names[worst]!r} is about {abs(distance[worst]):.3g} away from rest. "
+        f"{shown}, and {names[worst]!r} is about {abs(distance[worst]):.3g} away from rest. "
         "The end of the path then follows the boundary and not the model. "
         f"{hint}Pass check_terminal=False if this boundary is intended.",
         UserWarning, stacklevel=stacklevel)

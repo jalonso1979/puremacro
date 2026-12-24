@@ -20,7 +20,6 @@ from ._parser import (
     _check_parameter_names,
     _declared_measurement_error,
     _require_calibrated,
-    _warn_block_parameters,
     _warn_constant_regime,
     _warn_unused_statements,
 )
@@ -127,6 +126,32 @@ def _evaluate_covariance(config: Mapping[str, Any], names: Sequence[str],
     if not np.all(np.isfinite(result)) or np.any(np.diag(result) < 0):
         raise ModelError("Shock covariance must be finite with nonnegative variances")
     return result
+
+
+def _calibration_snapshot(dag: Any, params: Mapping[str, float],
+                          shock_cov: np.ndarray | None = None) -> Any:
+    """Rebuild all parameter-dependent declarations without mutating the source."""
+    merged, levels = dag.evaluate_calibration(params)
+    if not all(np.isfinite(v) for v in merged.values()):
+        raise ModelError("Parameters must have finite calibrated values")
+    initial = dag.evaluate_initval(merged)
+    history = _evaluate_assignments(dag.histval, merged, auxiliary=dag.auxiliary_variables)
+    if history:
+        _propagate_auxiliary_values(history, dict(history), dag.auxiliary_variables, mode="histval")
+    terminal = _evaluate_assignments(dag.endval, merged, auxiliary=dag.auxiliary_variables)
+    if terminal:
+        _propagate_auxiliary_values(terminal, dict(terminal), dag.auxiliary_variables, mode="all")
+    covariance = shock_cov
+    if covariance is None and dag.shock_cov is not None:
+        covariance = _evaluate_covariance(dag.shocks_config, dag.shocks, merged, dag.shock_cov)
+    measured = _declared_measurement_error(
+        dag.shocks_config, [*dag.shocks, *dag.det_shocks], dag.varobs or [], dag.variables, merged)
+    form = dag.deterministic_form
+    return replace(dag, parameter_values=merged, steady_state=levels, guess=initial,
+                   histval_values=history or None, endval_values=terminal or None,
+                   shock_cov=covariance, measurement_error=measured,
+                   deterministic_form=None if form is None
+                   else _calibration_snapshot(form, params, shock_cov))
 
 
 @dataclass
@@ -267,12 +292,17 @@ class NonlinearModel:
 
         residual = _steady_violation(static, y, static(y), tol)
         if np.max(residual) > tol:
-            scaled = _solve_in_own_units(static, y, tol)
+            scaled = _solve_in_own_units(static, (y,), tol)
             if scaled is not None:
                 y, residual = scaled, _steady_violation(static, scaled, static(scaled), tol)
         if not np.all(np.isfinite(y)) or np.max(residual) > tol:
             raise SteadyStateError(f"steady: no verified equilibrium; maximum residual {np.max(residual)}")
         return dict(zip(self.variables, map(float, y)))
+
+    @property
+    def calibrated_parameters(self) -> tuple[str, ...]:
+        """Names assigned by the steady-state block, in source order."""
+        return getattr(self._dag, "calibrated_parameters", ())
 
     def _check_declared_steady_state(
         self, exo_values: Mapping[str, float] | Sequence[float] | None = None,
@@ -293,16 +323,16 @@ class NonlinearModel:
         zero = np.zeros(len(self.shocks))
         try:
             with np.errstate(all="ignore"):
+                absolute = self.residuals(y, y, y, zero)
                 residual = _steady_violation(
-                    lambda level: self.residuals(level, level, level, zero), y,
-                    self.residuals(y, y, y, zero), 1e-8)
+                    lambda level: self.residuals(level, level, level, zero), y, absolute, 1e-8)
         except (ArithmeticError, ValueError, TypeError):
             return
         block = getattr(self._dag, "steady_state_model", None) or {}
         _warn_rejected_steady_state(
             self.steady_state, residual, self.equation_names,
             [v for v in self.variables if v not in block and not v.startswith("AUX_")],
-            stacklevel=4,
+            absolute=absolute, stacklevel=4,
         )
 
     def solve(self, *, order: int = 1, **kwargs: Any) -> Any:
@@ -321,7 +351,7 @@ class NonlinearModel:
             # A perturbation needs forecasts of joint payoffs; levels given
             # for the declared variables fix those of its auxiliaries.
             dag, equations, compiled = self._stochastic_form
-            dag = replace(dag, parameter_values=dict(self.parameter_values),
+            dag = replace(_calibration_snapshot(dag, self.parameter_values, self.shock_cov),
                           steady_state=None, guess=None)
             variables = tuple(dag.variables)
             for key in ("steady_state", "guess"):
@@ -376,7 +406,7 @@ def _deterministic_view(model: Any) -> NonlinearModel | None:
     if dag is None or tuple(model.variables) != tuple(stochastic.variables):
         return None
     params = dict(getattr(model, "_params", None) or dag.parameter_values)
-    dag = replace(dag, parameter_values=params)
+    dag = _calibration_snapshot(dag, params, getattr(model, "_shock_cov", None))
     return NonlinearModel(
         tuple(dag.variables), tuple(dag.shocks), params,
         tuple(f"equation_{i + 1}" for i in range(len(dag.equations))),
@@ -428,35 +458,23 @@ def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = N
         raise ModelError(f"Expected one equation per variable, got {len(dag.equations)} equations and {len(dag.variables)} variables")
     overrides = {str(k): float(v) for k, v in (params or {}).items()}
     _check_parameter_names(overrides, dag.parameters, "read_mod")
-    merged = {**dag.parameter_values, **overrides}
+    dag.validate_overrides(overrides)
     _warn_unused_statements(dag, "read_mod")
-    _require_calibrated(dag, merged)
-    _warn_block_parameters(dag, "read_mod", merged)
-    if not all(np.isfinite(v) for v in merged.values()):
-        raise ModelError("Parameters must have finite calibrated values")
-    dag = replace(dag, parameter_values=merged)
-    supplied_ss = dag.evaluate_steady_state(merged)
-    initial = dag.evaluate_initval(merged)
+    _require_calibrated(dag, {
+        **dag.parameter_values, **overrides, **dict.fromkeys(dag.calibrated_parameters, 0.0)})
+    dag = _calibration_snapshot(dag, overrides)
     names = tuple(dag.equation_tags.get(i, {}).get("name", f"equation_{i + 1}")
                   for i in range(len(dag.equations)))
     timing = {v: tuple(sorted({shift for eq in dag.equations for name, shift in eq.variables() if name == v}))
               for v in dag.variables}
-    hist_eval = _evaluate_assignments(dag.histval, merged, auxiliary=dag.auxiliary_variables)
-    if hist_eval:
-        _propagate_auxiliary_values(hist_eval, dict(hist_eval), dag.auxiliary_variables, mode="histval")
-    end_eval = _evaluate_assignments(dag.endval, merged, auxiliary=dag.auxiliary_variables)
-    if end_eval:
-        _propagate_auxiliary_values(end_eval, dict(end_eval), dag.auxiliary_variables, mode="all")
-    result = NonlinearModel(tuple(dag.variables), tuple(dag.shocks), dict(merged), names,
-        steady_state=supplied_ss, guess=initial, timing=timing,
+    result = NonlinearModel(tuple(dag.variables), tuple(dag.shocks), dict(dag.parameter_values), names,
+        steady_state=dag.steady_state, guess=dag.guess, timing=timing,
         source_hashes=dict(report.source_hashes),
         equation_sources=tuple(s.location for s in report.statements if s.category == "equation"),
-        histval_values=hist_eval or None,
-        endval_values=end_eval or None,
-        shock_cov=(None if dag.shock_cov is None else
-                   _evaluate_covariance(dag.shocks_config, dag.shocks, merged, dag.shock_cov)),
+        histval_values=dag.histval_values,
+        endval_values=dag.endval_values,
+        shock_cov=dag.shock_cov,
         _equations=equations, _dag=dag, _compiled=compiled, _stochastic_form=stochastic,
         _mod_source_text=expanded, _mod_base_dir=source_dir, _ordered_inspection=report,
-        _parameter_overrides=overrides, _measurement_error=_declared_measurement_error(
-            dag.shocks_config, [*dag.shocks, *dag.det_shocks], dag.varobs or [], dag.variables, merged))
+        _parameter_overrides=overrides, _measurement_error=dict(dag.measurement_error))
     return result

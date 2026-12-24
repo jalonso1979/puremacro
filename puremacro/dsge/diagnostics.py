@@ -417,7 +417,8 @@ def model_diagnostics(
             def static(levels: np.ndarray) -> np.ndarray:
                 return _static_residual(model, levels)
 
-            violation = _steady_violation(static, ss_arr, static(ss_arr), tol)
+            absolute = static(ss_arr)
+            violation = _steady_violation(static, ss_arr, absolute, tol)
             max_resid = float(np.max(violation))
             if max_resid > tol:
                 worst = int(np.argmax(violation))
@@ -430,7 +431,9 @@ def model_diagnostics(
                         severity="error",
                         message=(
                             f"The steady state does not solve the dynamic equations: "
-                            f"max |f(ss, ss, 0)| = {max_resid:.3e} > tol = {tol:.3e} "
+                            f"max |f(ss, ss, 0)| = {max_resid:.3e}"
+                            + (" of the size of its terms" if abs(absolute[worst]) <= tol else "")
+                            + f" > tol = {tol:.3e} "
                             f"(worst equation: {worst_eq})."
                         ),
                         details={"max_residual": max_resid, "worst_equation": worst_eq},
