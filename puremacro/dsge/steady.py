@@ -658,7 +658,9 @@ def _levels_off(
     The step is taken in the units of the model, so it sees that the capital stock is wrong
     where the residual of its Euler equation, in units of marginal utility, is 1e-12. A level
     that is zero to within ``tol`` does not count and, with ``typed=True``, neither does one that
-    is right to three digits and to within ``tol``.
+    is right to three digits and to within ``tol``. Nor does one below ``tol`` that the step takes
+    to zero: the multiplier of a constraint that costs nothing, which a solver returns as 1e-30,
+    where a marginal utility of that size would move to another one.
     """
     off = np.zeros(len(x), dtype=bool)
     try:
@@ -677,7 +679,8 @@ def _levels_off(
     gap, high = np.abs(x - right), np.maximum(np.abs(x), np.abs(right))
     own, _ = _own_levels(np.abs(jacobian), high, tol)
     near = (gap <= tol) & (~own | (typed & (gap <= 1e-3 * np.abs(x))))
-    return (gap > 1e-6 * high) & ~near
+    zero = (np.abs(x) <= tol) & (np.abs(right) <= 1e-6 * np.abs(x))
+    return (gap > 1e-6 * high) & ~near & ~zero
 
 
 def _steady_violation(

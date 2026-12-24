@@ -325,6 +325,37 @@ def test_levels_far_above_the_guess_are_found_when_the_equations_determine_them(
     np.testing.assert_allclose(np.asarray(found, dtype=float), [0.7 * 3e9 / 0.93, 3e9 / 0.93], rtol=1e-10)
 
 
+@pytest.mark.parametrize("size", [1e-30, 1e-20, 1e-12])
+def test_multipliers_that_are_zero_with_rounding_hold(size):
+    """The multipliers of a constraint that costs nothing are zero, and a solver returns their rounding.
+
+    Their equations contain nothing else, so their terms are rounding too, and a residual as
+    large as the terms says nothing. A marginal utility of that size is another matter.
+    """
+    from puremacro.dsge.steady import _steady_violation
+
+    def planner(x):
+        c, k, one, two, three = x
+        return np.array([c - 0.9 * k**0.3, k - 2.0 - 0.1 * c, one * c - two, two * k + three, three - 0.5 * one * k])
+
+    c = k = 1.0
+    for _ in range(200):
+        c, k = 0.9 * k**0.3, 2.0 + 0.1 * c
+    x = np.array([c, k, 1.3 * size, -0.7 * size, 0.4 * size])
+    assert np.max(_steady_violation(planner, x, planner(x), 1e-9)) <= 1e-9
+
+    def utility(x):
+        c, k, marginal = x
+        level = size ** (-1.0 / 5.0)
+        return np.array([marginal - c**-5.0, c - level * k**0.3, marginal * (1.0 - 0.96 * k**-0.7)])
+
+    level, k = size ** (-1.0 / 5.0), 0.96 ** (1.0 / 0.7)
+    right = np.array([level * k**0.3, k, (level * k**0.3) ** -5.0])
+    assert np.max(_steady_violation(utility, right, utility(right), 1e-9)) <= 1e-9
+    wrong = np.array([level * (1.2 * k) ** 0.3, 1.2 * k, (level * (1.2 * k) ** 0.3) ** -5.0])
+    assert np.max(np.abs(utility(wrong))) < 1e-9 < 1e-2 < np.max(_steady_violation(utility, wrong, utility(wrong), 1e-9))
+
+
 def test_growth_unit_root_solves_and_check_reports_unit_root():
     """The case test_diagnostics.py::test_check_unit_roots relies on (default mode)."""
     with pytest.warns(StructuralSingularityWarning, match="z"):
