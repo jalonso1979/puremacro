@@ -176,3 +176,92 @@ def test_an_expression_that_fails_is_named():
     for wrong in ("log(-1)", "1/(target-2)", "inf"):
         with pytest.raises(ValueError, match="'phi' in the steady_state_model block"):
             load_mod(_RULE.replace("phi = target;", f"phi = {wrong};"))
+
+
+# ---------------------------------------------------------------------------
+# Functions that vary parameters
+# ---------------------------------------------------------------------------
+def _regimes():
+    """The rule with a floor of -0.5 on the rate: the model, the regime at the floor and the constraint."""
+    from puremacro.dsge import OccBinConstraint
+
+    floor = _RULE.replace("i = phi*p;", "i = -0.5;").replace("p = 0; i = 0;", "p = -0.5; i = -0.5;")
+    return load_mod(_RULE), load_mod(floor, strict=False), OccBinConstraint(variable="i", threshold=-0.5, operator="<")
+
+
+def test_functions_that_vary_parameters_refuse_one_that_the_block_computes():
+    # They accepted phi and left it at the value of the block: osr returned its starting value
+    # as the optimum, and every draw of bayesian_irf gave the same response.
+    from puremacro.dsge import NormalPrior, bayesian_irf, osr, solve_differentiable_occbin
+
+    model = load_mod(_RULE + "varobs p;\n")
+    draws = pd.DataFrame({"phi": [1.5, 3.0, 5.0]})
+    prior = {"phi": NormalPrior(1.5, 0.1)}
+    reference, floor, constraint = _regimes()
+    calls = {
+        "osr": lambda: osr(model, ["phi"], {"p": 1.0, "i": 0.05}, bounds={"phi": (1.1, 6.0)}),
+        "bayesian_irf, table": lambda: bayesian_irf(model, draws),
+        "bayesian_irf, array": lambda: bayesian_irf(model, draws.to_numpy(), param_names=["phi"]),
+        "bayesian_irf, priors": lambda: bayesian_irf(model, priors=prior, n_draws=3),
+        "prior_predictive": lambda: model.prior_predictive(prior, n_draws=3),
+        "prior_predictive, draws": lambda: model.prior_predictive(draws=draws),
+        "identification": lambda: model.identification(params=["phi"]),
+        "identification, fixed": lambda: model.identification(params=["target"], fixed_params={"phi": 3.0}),
+        "interactive_irf": lambda: model.interactive_irf(["phi"], shocks="e"),
+        "interactive_irf, range": lambda: model.interactive_irf({"phi": (1.1, 3.0)}, shocks="e"),
+        "solve_differentiable_occbin": lambda: solve_differentiable_occbin(
+            reference, floor, constraint, np.r_[-1.0, np.zeros(11)][:, None], horizon=12, param_names=["phi"]),
+    }
+    for name, call in calls.items():
+        with pytest.raises(ModelError, match="computed by steady_state_model.*phi"):
+            call()
+            pytest.fail(f"{name} accepted phi")
+
+
+def test_they_follow_the_inputs_of_the_block():
+    # p = r/(phi - rr) and phi = target, so p rises by 1/(target - 0.5) on impact.
+    from puremacro.dsge import bayesian_irf, osr, solve_differentiable_occbin
+
+    model = load_mod(_RULE + "varobs p;\n")
+    responses = bayesian_irf(model, pd.DataFrame({"target": [1.5, 3.0, 5.0]}), horizon=2)
+    assert responses.median["p"].iloc[0] == pytest.approx(1 / (3.0 - 0.5), abs=1e-9)
+    # The loss var(p) + 0.05*var(i) is (1 + 0.05*phi^2)/(phi - 0.5)^2 times var(r); it falls
+    # with phi, so the best rule is at the upper bound.
+    best = osr(model, ["target"], {"p": 1.0, "i": 0.05}, bounds={"target": (1.1, 6.0)})
+    assert best.optimal_params["target"] == pytest.approx(6.0, abs=1e-3)
+    # The gradient is that of the model with the coefficient written where it is used.
+    shocks = np.r_[-1.0, np.zeros(11)][:, None]
+    written = _RULE.replace("i = phi*p;", "i = target*p;").replace("phi = target; ", "")
+    floor = written.replace("i = target*p;", "i = -0.5;").replace("p = 0; i = 0;", "p = -0.5; i = -0.5;")
+    reference, at_floor, constraint = _regimes()
+    found = solve_differentiable_occbin(reference, at_floor, constraint, shocks, horizon=12, param_names=["target"])
+    expected = solve_differentiable_occbin(
+        load_mod(written), load_mod(floor, strict=False), constraint, shocks, horizon=12, param_names=["target"])
+    assert found.gradient["target"] == pytest.approx(expected.gradient["target"], rel=1e-6)
+
+
+def test_default_lists_of_parameters_leave_it_out():
+    from puremacro.dsge import solve_differentiable_occbin
+
+    model = load_mod(_RULE + "varobs p;\n")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # prior_predictive says that it chose the distributions.
+        assert set(model.prior_predictive(n_draws=3).param_names) == {"b", "rr", "target"}
+        assert set(model.interactive_irf(shocks="e").sliders) == {"b", "rr", "target"}
+        assert set(model.identification().param_names) == {"b", "rr", "target"}
+        reference, floor, constraint = _regimes()
+        gradient = solve_differentiable_occbin(
+            reference, floor, constraint, np.r_[-1.0, np.zeros(11)][:, None], horizon=12, compute_gradient=True).gradient
+    assert set(gradient) == {"b", "rr", "target"}
+
+
+def test_default_priors_skip_it_when_it_is_declared_first():
+    from puremacro.dsge import SMCSampler
+
+    first = "phi = 1.5; b = 0.99; rr = 0.5; target = 2;"
+    model = load_mod(_RULE.replace("b = 0.99; rr = 0.5; target = 2; phi = 1.5;", first) + "varobs p;\n")
+    assert list(model._params)[0] == "phi"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # The sampler says that it chose the priors.
+        sampler = SMCSampler(model, pd.DataFrame({"p": np.sin(np.arange(40.0))}), ["p"])
+    assert set(sampler._priors) == {"b", "rr", "target"}

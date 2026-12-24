@@ -103,7 +103,7 @@ import dataclasses
 import warnings
 from dataclasses import dataclass, replace
 import math
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -240,6 +240,17 @@ def _warn_undeclared_variance(what: str, shocks: Sequence[str], *, stacklevel: i
 # Dynare's default solve_tolf, eps^(1/3): beyond it an analytical steady state
 # is an error there, not rounding in a typed constant.
 _DECLARED_STEADY_TOL = float(np.finfo(float).eps) ** (1.0 / 3.0)
+
+
+def _refuse_computed_parameters(model: Any, names: Iterable[str]) -> None:
+    """Refuse to vary those of ``names`` that the ``steady_state_model`` block of ``model`` computes.
+
+    A re-solve takes them from the block, so a value, a draw or a search over one of them
+    would change nothing.
+    """
+    computed = getattr(model, "calibrated_parameters", ())
+    if computed:
+        model._dag.validate_overrides({name: 0.0 for name in names if name in computed})
 
 
 def _warn_rejected_steady_state(

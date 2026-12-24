@@ -131,7 +131,10 @@ def _resolve_params(
                     )
                 )
         elif model_params:
+            computed = getattr(model, "calibrated_parameters", ())
             for k, v in model_params.items():
+                if k in computed:
+                    continue
                 resolved.append(
                     _ResolvedParam(
                         name=k,
@@ -715,6 +718,9 @@ def _evaluation_point(
     measurement_error: Mapping[str, float] | None,
 ) -> _EvaluationPoint:
     """theta_0 = calibration, overridden by ``fixed_params``, then by ``resolved``."""
+    from puremacro.dsge.build import _refuse_computed_parameters
+
+    _refuse_computed_parameters(model, [*(fixed_params or {}), *(p.name for p in resolved if p.kind == "param")])
     params = dict(getattr(model, "_params", None) or {})
     if fixed_params:
         unknown = [k for k in fixed_params if k not in params]
