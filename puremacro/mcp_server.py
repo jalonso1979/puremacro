@@ -232,7 +232,7 @@ def _frame_from_tabular_payload(payload: Any, *, source_name: str = "data") -> A
 def _read_bounded_csv(path: Path, *, param_name: str = "data_path") -> Any:
     import pandas as pd
 
-    from puremacro._csv import read_named_columns
+    from puremacro._csv_columns import read_named_columns
 
     try:
         df = read_named_columns(path, nrows=_MAX_TABLE_ROWS + 1)

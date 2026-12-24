@@ -181,7 +181,7 @@ def _dataframe_from_json_obj(obj: Any, *, source: str) -> Any:
 def _load_dataframe(path_str: str) -> Any:
     import pandas as pd
 
-    from puremacro._csv import read_named_columns
+    from puremacro._csv_columns import read_named_columns
 
     path = Path(path_str)
     if not path.exists():

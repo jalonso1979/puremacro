@@ -21,18 +21,11 @@ labelling.
 """
 from __future__ import annotations
 
-import sys
 import zlib
-from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 import numpy as np
 import pandas as pd
-
-# Make sure puremacro is importable when the caller hasn't already done so.
-_PM = Path(__file__).resolve().parents[2] / "puremacro"
-if _PM.exists() and str(_PM) not in sys.path:
-    sys.path.insert(0, str(_PM))
 
 try:
     from puremacro.plotting.bw_style import bw_colors

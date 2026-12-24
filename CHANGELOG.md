@@ -651,6 +651,9 @@ which a result was wrong and the condition under which it stands.
   other values that have no name stops the program with the number of the line.
   `puremacro-dynare` also stops, with exit code 1, when a series of `varobs` has
   no number in the file.
+- `puremacro.uncertainty.diagnostics`, `puremacro.teaching.svar_panel` and
+  `teaching.var_sm.fevd_cholesky` no longer add the package's own folder to `sys.path`.
+  There it can hide other modules with the same names, also in worker processes.
 - `--shock-decomp` and the command `shock_decomposition` of a `.mod` file ignore
   data columns that are not in `varobs`, as Dynare does. They used every column
   named after a variable of the model as an observed series, so the

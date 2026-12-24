@@ -1,18 +1,10 @@
 """Per-country uncertainty diagnostics: tier, ADF, KPSS, AR(2) residual SD."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
 import pandas as pd
-
-# puremacro is a sibling package; ensure it's on path even when
-# the worktree's puremacro/ subdir hasn't been pip-installed.
-_PUREMACRO_PATH = Path(__file__).resolve().parent.parent.parent / "puremacro"
-if _PUREMACRO_PATH.exists() and str(_PUREMACRO_PATH) not in sys.path:
-    sys.path.insert(0, str(_PUREMACRO_PATH))
 
 _AdfTestFn = Callable[..., dict]
 _KpssTestFn = Callable[..., dict]

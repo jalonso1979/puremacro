@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from puremacro._csv import read_named_columns
+from puremacro._csv_columns import read_named_columns
 
 CLEAN = "date,y,z\n2005Q1,0.1,1.5\n2005Q2,,2.5\n2005Q3,0.3,3.5\n"
 

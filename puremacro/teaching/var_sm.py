@@ -176,12 +176,7 @@ def fevd_cholesky(var_res, *, horizon: int) -> np.ndarray:
     forecast-error variance of variable ``i`` at horizon ``h`` attributable
     to Cholesky shock ``k``. Each ``[h, i, :]`` row sums to 1.
     """
-    import sys
-    from pathlib import Path
-    pm = Path(__file__).resolve().parents[2] / "puremacro"
-    if pm.exists() and str(pm) not in sys.path:
-        sys.path.insert(0, str(pm))
-    from puremacro.var.irf import fevd as _fevd  # noqa: E402
+    from puremacro.var.irf import fevd as _fevd
 
     if isinstance(var_res, dict):
         A_list = var_res.get("A_endog") or var_res.get("A_list")

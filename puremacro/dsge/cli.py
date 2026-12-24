@@ -16,7 +16,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
-from .._csv import read_named_columns
+from .._csv_columns import read_named_columns
 
 
 _FIRST_COLUMN = ("The first column holds the dates or other row labels, unless its header is a variable of the model: "
