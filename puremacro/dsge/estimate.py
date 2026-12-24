@@ -407,26 +407,45 @@ def _occbin_noise(
             f"ME_<variable>, so they could not change the likelihood. Model parameters: "
             f"{sorted(own | set(getattr(model, '_params', None) or {}))}."
         )
-    noise = dict(
-        declared_measurement_error(model, observed_vars) if measurement_error is None
-        else measurement_error
-    )
+    noise = _errors_of(model, observed_vars, measurement_error)
     estimated = {nm: kind[1][0] for nm, kind in kinds.items() if kind and kind[0] == "stderr_obs"}
     _measurement_covariance(observed_vars, {**noise, **dict.fromkeys(estimated.values(), 0.0)},
                             "estimate_dsge")
     return noise, estimated
 
 
-def _parameters_of_the_shocks_only(models: Sequence[Any]) -> set[str]:
-    """Parameters that the ``shocks`` block uses and no equation or steady state of ``models`` does."""
-    from puremacro.dsge._parser import _shock_block_parameters
+def _errors_of(
+    model: Any, observed_vars: Sequence[str], measurement_error: Mapping[str, float] | None,
+) -> dict[str, float]:
+    """Measurement errors given in the call or, when there are none, those ``model`` declares.
+
+    ``var y; stderr sy;`` moves with ``sy``, so ``model`` is the one solved at the draw.
+    """
+    return dict(declared_measurement_error(model, observed_vars) if measurement_error is None
+                else measurement_error)
+
+
+def _parameters_of_the_shocks_block(models: Sequence[Any]) -> tuple[set[str], set[str]]:
+    """Parameters that only the ``shocks`` block uses: those of the shocks, those of measurement errors.
+
+    No equation and no steady state of ``models`` has them. The block is that of the first model.
+    """
     from puremacro.dsge.dynare import _declared_dag
 
     dags = [dag for dag in map(_declared_dag, models) if dag is not None]
     if not dags:
-        return set()
-    expressions = [e for dag in dags for e in (*dag.equations, *(dag.steady_state_model or {}).values())]
-    return _shock_block_parameters(dags[0]) - set().union(*(e.parameters() for e in expressions))
+        return set(), set()
+    config, variables = dags[0].shocks_config, set(dags[0].variables)
+    elsewhere: set[str] = set()
+    for dag in dags:
+        for expression in (*dag.equations, *(dag.steady_state_model or {}).values()):
+            elsewhere |= expression.parameters()
+    of_errors = {name for kind in ("stderrs", "variances") for target, e in config.get(kind, {}).items()
+                 if target in variables for name in e.parameters()} - elsewhere
+    of_shocks = {name for kind in ("stderrs", "variances", "covariances", "correlations")
+                 for target, e in config.get(kind, {}).items()
+                 if target not in variables for name in e.parameters()} - elsewhere
+    return of_shocks, of_errors
 
 
 def _require_resolvable(model: Any, names: Sequence[str]) -> None:
@@ -466,8 +485,11 @@ def _make_piecewise_neg_log_posterior(
     ridge: float = 0.0,
     max_regime_iter: int = 20,
 ):
-    from puremacro.dsge.dynare import _resolve_dynare_model, _shock_scale_overrides
+    from puremacro.dsge.dynare import (
+        _resolve_dynare_model, _shock_scale_overrides, _with_shocks_at_own,
+    )
 
+    m_unconstrained = _with_shocks_at_own(m_unconstrained, names)
     base_params = dict(getattr(m_unconstrained, "_params", None) or getattr(m_unconstrained, "params", None) or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
@@ -481,7 +503,7 @@ def _make_piecewise_neg_log_posterior(
     given = _resolve_user_constraints(list(regimes.items()), constraints, "estimate_dsge")
     follow = {k for k, c in given.items() if _threshold_follows_peg(c, m_unconstrained, regimes[k])}
     _require_resolvable(m_unconstrained, names)
-    noise, noise_names = _occbin_noise(
+    _, noise_names = _occbin_noise(
         m_unconstrained, regimes, names, fixed_params or {}, observed_vars, measurement_error)
 
     def filter_at(par_dict: Mapping[str, float]) -> PiecewiseKalmanResult:
@@ -518,7 +540,8 @@ def _make_piecewise_neg_log_posterior(
             k: _follow_peg(c, ref_m, cons_dict[k]) if k in follow else c
             for k, c in given.items()
         }
-        sd = {**noise, **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
+        sd = {**_errors_of(ref_m, observed_vars, measurement_error),
+              **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
 
         # The draw's shock covariance, else the declared one (a .mod
         # ``shocks;`` block), never piecewise_kalman_filter's identity
@@ -666,8 +689,11 @@ def _make_differentiable_occbin_neg_log_posterior(
     ridge: float = 0.0,
     **kwargs: Any,
 ):
-    from puremacro.dsge.dynare import _resolve_dynare_model, _shock_scale_overrides
+    from puremacro.dsge.dynare import (
+        _resolve_dynare_model, _shock_scale_overrides, _with_shocks_at_own,
+    )
 
+    m_unconstrained = _with_shocks_at_own(m_unconstrained, names)
     base_params = dict(getattr(m_unconstrained, "_params", None) or getattr(m_unconstrained, "params", None) or {})
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
@@ -683,8 +709,12 @@ def _make_differentiable_occbin_neg_log_posterior(
     # once, by name, rather than left to look estimated.
     probe = {str(nm): 1.0 for nm in names}
     probe_structural, _ = _shock_scale_overrides(m_unconstrained, probe)
-    # The same holds for a parameter that only the shocks block uses (`var e; stderr se;`).
-    scales = _parameters_of_the_shocks_only([m_unconstrained, *_regime_models(constrained_model)])
+    # The same holds for a parameter that only scales shocks (`var e; stderr se;`), and not for one
+    # that sets a measurement error.
+    scales, of_errors = _parameters_of_the_shocks_block(
+        [m_unconstrained, *_regime_models(constrained_model)])
+    if measurement_error is None:
+        scales -= of_errors
     unused = [str(nm) for nm in names
               if str(nm) in scales or (str(nm) not in probe_structural and str(nm) not in noise_names)]
     if unused:
@@ -807,7 +837,8 @@ def _make_differentiable_occbin_neg_log_posterior(
                 sim_mat = sim_mat + _measurement_constants(
                     ref_m, obs_list, [float(ref_m.steady_state[v]) for v in obs_list], "estimate_dsge")
 
-            sd = {**dict.fromkeys(obs_list, sigma_meas), **noise,
+            sd = {**dict.fromkeys(obs_list, sigma_meas),
+                  **_errors_of(ref_m, obs_list, measurement_error),
                   **{v: float(par_dict[nm]) for nm, v in noise_names.items()}}
             var_meas = np.array([max(1e-6, sd[v] ** 2 + float(ridge)) for v in obs_list])
             # Independent errors: a missing entry is a factor left out.
