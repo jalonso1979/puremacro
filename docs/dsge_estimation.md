@@ -154,7 +154,7 @@ Carrying the innovation in the state makes the predicted covariance structurally
 
 ## Checking the mode
 
-`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`. The default search goes on from the point it reached when it runs out of iterations, or when a step along one parameter would still gain more than 0.01 log points, for up to five rounds or until a round gains less than 0.001. If it still warns that it stopped before converging, start again from its result with `initial_params=fit.mode`.
+`estimate_dsge` used to do one bounded L-BFGS-B run, and a 2.5.0 audit caught it returning the starting values while reporting convergence. `mode_compute` now selects among `lbfgs` (the default), `simplex`, `csminwel`, `cmaes` and `none`. The default search always goes on once from the point its first run reached, and again when it runs out of iterations, when a step along one parameter would still gain more than 0.01 log points, or when the log posterior is not concave along one. The later rounds work in units of the standard deviation each parameter has at that point, for up to five rounds in all or until a round gains less than 0.001. If the result is still not a maximum, one warning says why and names `mode_compute="csminwel"`. When the search used all five rounds, the warning also offers to start again from the result with `initial_params=fit.mode`; a search that ended earlier has nothing more to gain from there.
 
 The cheapest way to see that a reported mode is not one is to look at it along each parameter:
 
@@ -231,7 +231,7 @@ Unit roots   : 0
 | Does the root belong to the stable block? | below $1 + 10^{-8}$, or the `qz_criterium` you pass | the solvers and `check()` |
 | Do unconditional moments exist? | below $1 - 10^{-7}$ | `theoretical_moments()`, `fevd()` at the infinite horizon, `ergodic_mean()` |
 
-The solver issues a `RuntimeWarning` for every stable root above $1 - 10^{-7}$, because the moment routines will refuse it or report NaN. Dynare's default `qz_criterium` is 1.000001. Pass that value when a trend has a random-walk growth rate: a repeated unit root is only computed to about $10^{-8}$ and can fall above the default threshold. The model remembers the value: second- and third-order solutions, `check()` and later re-solves at other parameters use it unless you pass another one.
+The solver issues a `RuntimeWarning` for every stable root above $1 - 10^{-7}$, because the moment routines will refuse it or report NaN. An estimation, which solves the model again at every draw, shows it once. Dynare's default `qz_criterium` is 1.000001. Pass that value when a trend has a random-walk growth rate: a repeated unit root is only computed to about $10^{-8}$ and can fall above the default threshold. The model remembers the value: second- and third-order solutions, `check()` and later re-solves at other parameters use it unless you pass another one.
 
 Visualizing the spectrum against the complex unit circle:
 

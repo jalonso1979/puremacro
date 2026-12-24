@@ -213,6 +213,32 @@ def test_the_default_search_goes_on_where_rounding_hid_the_slope(digits):
     assert 0.5 * off @ prec @ off < 1e-3
 
 
+def test_the_search_goes_on_from_the_point_scipy_returns_at_its_own_value(monkeypatch):
+    """After a line search that fails, L-BFGS-B returns the point before it with the value of a
+    trial point, which can be far lower. Taken for the value reached, it made every later
+    round look like a loss. The posterior is Gaussian and its mode has a closed form."""
+    import puremacro.dsge.estimate as est_mod
+    from scipy.optimize import OptimizeResult
+
+    data = _data()
+    mean, cov, _ = _exact(data)
+    real, calls = est_mod._find_mode, []
+
+    def failed_line_search(fun, x0, **kwargs):
+        calls.append(len(calls))
+        if calls[-1]:
+            return real(fun, x0, **kwargs)
+        x = np.asarray(x0, dtype=float) + 1e-3
+        return OptimizeResult(x=x, fun=float(fun(x)) - 1e3, success=False, message="ABNORMAL: ")
+
+    monkeypatch.setattr(est_mod, "_find_mode", failed_line_search)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = _quiet_fit(data, [2.0, 2.0])
+    off = np.array([res.mode["mu1"], res.mode["mu2"]]) - mean
+    assert 0.5 * off @ np.linalg.solve(cov, off) < 1e-6
+
+
 def test_a_search_that_spends_its_budget_says_how_to_go_on(monkeypatch):
     monkeypatch.setattr("puremacro.dsge.estimate._MODE_SEARCH_ROUNDS", 1)
     data, observation_eq, priors, *_ = _many_means(15, 2.0)

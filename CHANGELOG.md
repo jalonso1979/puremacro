@@ -30,7 +30,8 @@ which a result was wrong and the condition under which it stands.
   prior variances. Run the estimation again.
 - **Estimates of a model with a unit root and an observed level**, such as log
   output: the likelihood of a parameter vector depended on the vectors evaluated
-  before it. Estimate again.
+  before it, and the default mode search could report its starting values as the
+  mode. Estimate again.
 - **Models with a unit root and no `steady_state_model` block**, when `initval`
   is not the exact steady state or the model is solved at other parameters with
   `load_mod(params=...)` or `solve(params=...)`: the levels could depend on the
@@ -396,6 +397,17 @@ which a result was wrong and the condition under which it stands.
   `estimate_hank_whittle` are right for parameters in very small or very large
   units. `estimate_dsge` and `estimate_dsge_bayesian` report how many proposals
   the model could not solve and warn from 5%.
+- `mode_hessian_inv`, the Laplace value and the Metropolis proposal of a model
+  with a unit root use a curvature taken over steps that the rounding error of
+  the likelihood does not blur. That error is now measured: the filter of such a
+  model starts from a variance of 1e6, and with data in decimals its likelihood
+  is good to about 1e-6. In a growth model with random-walk technology and log
+  output in decimals the standard deviation of a persistence at the mode was up
+  to 3.6 times too small, and it changed with the order of the `var` line.
+  `mode_se` of `estimate_dsge_bayesian` takes the same steps: for an
+  autoregression in decimals filtered from a variance of 1e6 it was 4% too
+  small. Models filtered from their unconditional distribution keep their
+  numbers.
 - `mdd_se` of the SMC samplers reflects the variation between seeds; it was
   understated about 1.5 to 11 times. A warning says when the particles descend
   from only a few initial draws.
@@ -482,20 +494,35 @@ which a result was wrong and the condition under which it stands.
   `priors=` for any model, `build()` models included, and raises `ModelError` for
   a name that the model does not have. It ignored those that the
   `estimated_params` block of the file did not list.
-- The default mode search of `model.estimate` and `estimate_dsge` goes on when it
-  runs out of iterations, until it gains less than 0.001 log points. It stopped
-  after 100 iterations and warned. It also goes on when a step along one parameter
-  would still gain more than 0.01 log points, which happened with a unit root and
-  log data in decimals. `estimate_sw07()` now reaches the documented mode,
-  0.3 log points higher, and its search takes about three times as long. Warnings
-  about ill-conditioned matrices at the trial points of the search are no longer
-  shown; those at the reported mode are.
+- The default mode search of `model.estimate` and `estimate_dsge` goes on once
+  from where its first run ended, and again when it runs out of iterations, when
+  a step along one parameter would still gain more than 0.01 log points, and when
+  the log posterior is not concave along one. It goes on in units of the standard
+  deviation each parameter has at the point reached, until a round gains less
+  than 0.001 log points. One run of 100 iterations was all, and it could report
+  the starting values as the mode: its first step has length one in the units
+  of the parameters, which can lead to where the model has no solution. With
+  100 times log GDP and inflation in a trend-cycle model that happened at 8 of
+  13 levels of the data between 0 and 1200, 14 log points below the mode. It
+  could also stop on a ridge between two strongly correlated parameters: in the
+  same model on 1966 to 2004 it stopped 0.39 log points below the mode, without
+  a warning. `estimate_sw07()` now reaches the
+  documented mode, 0.4 log points higher, with about one and a half times the
+  likelihood evaluations. Warnings about ill-conditioned matrices at the trial
+  points of the search are no longer shown; those at the reported mode are.
+- An estimation of a model with a unit root shows the `klein_solve` warning about
+  it once. Every solution of the model repeated it, hundreds of times in a short
+  run, and the other warnings were lost among the copies.
 - `mode_compute="csminwel"` searches in prior standard deviations, so it no longer
   stops far from the mode when parameters have different sizes: in the same New
   Keynesian model it stopped 437 log points short of Dynare's mode, with a warning.
 - Observables in very different units, such as output in pesos next to hours as a
   fraction, are no longer refused as stochastically singular.
-- The default mode search warns when it stops short of the mode.
+- When the reported mode is not a maximum, one warning says why: the search
+  stopped early, the Hessian there is not positive definite, or one Newton step
+  would gain more than 0.01 log points. It names `mode_compute="csminwel"` as
+  the next thing to try, and a new start from the result only when the search
+  used all its rounds. A search that stopped early at a maximum does not warn.
 - Particle filters warn when they add measurement error you did not specify and
   report the observations that no particle comes near. They no longer modify the
   matrix passed as `measurement_error`, and `bootstrap_particle_filter` raises

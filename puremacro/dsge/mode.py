@@ -287,9 +287,9 @@ def find_mode(
 
     Returns a ``scipy.optimize.OptimizeResult`` with an added ``method`` field.
     ``method="lbfgs"`` forwards to ``scipy.optimize.minimize(...,
-    method="L-BFGS-B")`` with the given ``bounds`` and ``options`` and nothing
-    else, so that route is bit-identical to calling scipy directly — which is
-    what keeps the frozen SW07 parity fixture valid.
+    method="L-BFGS-B")`` with the given ``bounds``, ``options`` and gradient
+    ``jac`` and nothing else, so that route is bit-identical to calling scipy
+    directly — which is what keeps the frozen SW07 parity fixture valid.
     """
     if method not in METHODS:
         raise ValueError(
@@ -302,7 +302,7 @@ def find_mode(
                              message="mode search skipped (method='none')")
     elif method == "lbfgs":
         res = _scipy_minimize(f, x0, method="L-BFGS-B", bounds=bounds,
-                              options=options)
+                              options=options, jac=kwargs.get("jac"))
     elif method == "simplex":
         res = _simplex(f, x0, bounds=bounds, options=options, **kwargs)
     elif method == "csminwel":
