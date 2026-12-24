@@ -1,0 +1,365 @@
+"""Moments of variables that do not move.
+
+A variable is constant when no shock with a positive variance reaches it, or when the terms of
+its equation cancel, like the labor share with Cobb-Douglas technology. Its solved rule holds
+rounding error where the exact coefficients are zero, so its computed variance is of order
+1e-34 and a correlation built from it is any number between -1 and 1. Such a variable has a
+standard deviation of zero and no correlations, autocorrelations or variance shares, and the
+variables that do move keep theirs.
+"""
+from __future__ import annotations
+
+import warnings
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from puremacro.dsge import load_mod
+
+# Every (order, options of theoretical_moments) that reports second moments.
+CASES = [
+    (1, {}), (1, {"hp_filter": 1600}), (1, {"bandpass_filter": (6, 32)}),
+    (2, {}), (2, {"pruning": True}), (3, {}),
+]
+CASE_IDS = ["order 1", "order 1, HP", "order 1, band-pass", "order 2", "order 2, pruned", "order 3"]
+
+NEW_KEYNESIAN = """
+var x pi i a u v y; varexo e_a e_u e_v;
+parameters sig bet kap phip phix ra ru rv;
+sig = 1; bet = 0.99; kap = 0.1275; phip = 1.5; phix = 0.125; ra = 0.9; ru = 0.5; rv = 0.5;
+model(linear);
+  x = x(+1) - (1/sig)*(i - pi(+1)) + (1 - ra)*a;
+  pi = bet*pi(+1) + kap*x + u;
+  i = phip*pi + phix*x + v;
+  a = ra*a(-1) + e_a;
+  u = ru*u(-1) + e_u;
+  v = rv*v(-1) + e_v;
+  y = x + a;
+end;
+shocks; var e_a; stderr {e_a}; var e_u; stderr {e_u}; var e_v; stderr {e_v}; end;
+"""
+# The same economy written without the cost-push process.
+WITHOUT_COST_PUSH = (
+    NEW_KEYNESIAN.replace(" u v y;", " v y;").replace(" e_u e_v;", " e_v;").replace(" + u;", ";")
+    .replace("  u = ru*u(-1) + e_u;\n", "").replace(" var e_u; stderr {e_u};", "")
+)
+
+
+def _moments(text: str, order: int, options: dict):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")           # undefined variance shares are announced
+        model = load_mod(text, order=order) if order > 1 else load_mod(text)
+        return model.theoretical_moments(**options)
+
+
+def _assert_constant(result, names: list[str], cancels: tuple[str, ...] = ()) -> None:
+    """No shock reaches ``names``. The terms of ``cancels`` offset each other, up to rounding."""
+    others = [v for v in result.moments.index if v not in names]
+    assert (result.moments.loc[[v for v in names if v not in cancels], "Std.Dev."] == 0.0).all()
+    assert (result.moments.loc[list(cancels), "Std.Dev."] < 1e-15).all()
+    assert result.correlation.loc[names, others].isna().all(axis=None)
+    assert result.correlation.loc[others, names].isna().all(axis=None)
+    assert result.autocorr.loc[names].isna().all(axis=None)
+    assert result.fevd.loc[names].isna().all(axis=None)
+
+
+@pytest.mark.parametrize("order, options", CASES, ids=CASE_IDS)
+def test_a_process_whose_shock_is_switched_off_has_no_correlations(order, options):
+    # With e_u at stderr 0 the cost-push process never moves. Its correlation with the output gap
+    # was printed as -0.42, and as -0.97 with only the policy shock switched on.
+    sizes = {"e_a": 0.007, "e_u": 0, "e_v": 0.0025}
+    result = _moments(NEW_KEYNESIAN.format(**sizes), order, options)
+    _assert_constant(result, ["u"])
+
+    # The variables that move have the moments of the model written without the process.
+    moving = [v for v in result.moments.index if v != "u"]
+    expected = _moments(WITHOUT_COST_PUSH.format(**sizes), order, options)
+    np.testing.assert_allclose(result.moments.loc[moving], expected.moments.loc[moving], rtol=1e-9)
+    np.testing.assert_allclose(
+        result.correlation.loc[moving, moving], expected.correlation.loc[moving, moving], atol=1e-9)
+    np.testing.assert_allclose(result.autocorr.loc[moving], expected.autocorr.loc[moving], atol=1e-9)
+    shares = result.fevd.loc[moving].drop(columns="e_u").to_numpy()
+    np.testing.assert_allclose(shares, expected.fevd.loc[moving].to_numpy(), atol=1e-7)
+
+
+@pytest.mark.parametrize("order, options", CASES, ids=CASE_IDS)
+def test_two_switched_off_processes_leave_one_source_of_movement(order, options):
+    result = _moments(NEW_KEYNESIAN.format(e_a=0, e_u=0, e_v=0.0025), order, options)
+    _assert_constant(result, ["a", "u"])
+    # Everything else is a multiple of the policy process, an AR(1) with root 0.5.
+    moving = ["x", "pi", "i", "v", "y"]
+    np.testing.assert_allclose(np.abs(result.correlation.loc[moving, moving]), 1.0, rtol=1e-9)
+    assert result.correlation.loc["x", "y"] == pytest.approx(1.0, rel=1e-9)        # y = x + a
+    np.testing.assert_allclose(result.fevd.loc[moving, "e_v"], 100.0, rtol=1e-9)
+    if not options or "pruning" in options:
+        np.testing.assert_allclose(
+            result.autocorr.loc[moving, ["Lag 1", "Lag 2", "Lag 3"]],
+            np.tile([0.5, 0.25, 0.125], (5, 1)), rtol=1e-9)
+
+
+@pytest.mark.parametrize("order", [1, 2, 3])
+def test_stoch_simul_reports_the_same_tables(order):
+    text = NEW_KEYNESIAN.format(e_a=0.007, e_u=0, e_v=0.0025)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model = load_mod(text, order=order) if order > 1 else load_mod(text)
+        table = model.stoch_simul(irf=0).theoretical_moments
+    _assert_constant(table, ["u"])
+    assert not table.correlation.drop(index="u", columns="u").isna().any(axis=None)
+
+
+# z moves; w = z^2 moves from the second order on and p, through z^3, from the third; u and
+# q = u*z never move, because the shock of u is switched off.
+CURVATURE = """
+var z w y u q p; varexo ez eu;
+model;
+  z = 0.8*z(-1) + ez; w = z^2; y = z + w; u = 0.6*u(-1) + eu; q = u*z; p = 0.3*p(-1) + z^3 + u;
+end;
+initval; z = 0; w = 0; y = 0; u = 0; q = 0; p = 0; end;
+shocks; var ez; stderr 0.1; var eu; stderr 0; end;
+"""
+
+
+def test_curvature_decides_what_moves_at_each_order():
+    s = 0.1**2 / (1 - 0.8**2)                       # variance of z
+
+    first = _moments(CURVATURE, 1, {})
+    _assert_constant(first, ["w", "u", "q", "p"])
+    assert first.correlation.loc["z", "y"] == pytest.approx(1.0, rel=1e-12)
+
+    second = _moments(CURVATURE, 2, {"pruning": True})
+    _assert_constant(second, ["u", "q", "p"])
+    # Var(z^2) = 2 s^2 and cov(z, z^2) = 0 for a normal z.
+    assert second.moments.loc["w", "Variance"] == pytest.approx(2 * s**2, rel=1e-10)
+    assert second.correlation.loc["w", "y"] == pytest.approx(np.sqrt(2 * s**2 / (s + 2 * s**2)), rel=1e-10)
+    assert second.correlation.loc["w", "z"] == pytest.approx(0.0, abs=1e-10)
+
+    third = _moments(CURVATURE, 3, {})
+    _assert_constant(third, ["u", "q"])
+    assert third.correlation.loc["w", "y"] == pytest.approx(np.sqrt(2 * s**2 / (s + 2 * s**2)), rel=1e-10)
+    # p = sum_j 0.3^j z(-j)^3. For normal variables with correlation r,
+    # E[z z'^3] = 3 r s^2 and E[z^3 z'^3] = (9 r + 6 r^3) s^3.
+    lags = np.arange(400)
+    gap = np.abs(lags[:, None] - lags)
+    weight = 0.3 ** (lags[:, None] + lags)
+    variance_p = s**3 * np.sum(weight * (9 * 0.8**gap + 6 * 0.8 ** (3 * gap)))
+    covariance = 3 * s**2 / (1 - 0.3 * 0.8)
+    assert third.moments.loc["p", "Variance"] == pytest.approx(variance_p, rel=1e-9)
+    assert third.correlation.loc["p", "z"] == pytest.approx(covariance / np.sqrt(s * variance_p), rel=1e-9)
+
+
+# Fiscal theory of the price level: the rule of the interest rate is passive and debt is
+# explosive unless inflation offsets the fiscal shock. Neither debt nor that shock enters the
+# equations of inflation and the interest rate.
+FISCAL_THEORY = """
+var pi i b z x; varexo e_f e_z;
+model(linear);
+  i = 0.7*pi; i = pi(+1) + 0.2*z; b = 1.02*(b(-1) + i(-1) - pi) + e_f;
+  z = 0.5*z(-1) + e_z; x = 0.6*x(-1) + 0.3*b(-1);
+end;
+shocks; var e_f; stderr 0.02; var e_z; stderr {e_z}; end;
+"""
+
+
+@pytest.mark.parametrize("options", [{}, {"hp_filter": 1600}], ids=["unfiltered", "HP"])
+def test_inflation_moves_with_the_fiscal_shock_that_its_equations_do_not_contain(options):
+    model = load_mod(FISCAL_THEORY.format(e_z=0))
+    # Unexpected inflation absorbs the shock, pi = 0.7 pi(-1) + e_f/1.02, and debt stays put.
+    assert model.decision_rules().ghu.loc["pi", "e_f"] == pytest.approx(1 / 1.02, rel=1e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = model.theoretical_moments(**options)
+    _assert_constant(result, ["b", "z", "x"], cancels=("b", "x"))
+    assert result.correlation.loc["pi", "i"] == pytest.approx(1.0, rel=1e-12)
+    np.testing.assert_allclose(result.fevd.loc[["pi", "i"], "e_f"], 100.0, rtol=1e-12)
+    if not options:
+        sd = 0.02 / 1.02 / np.sqrt(1 - 0.7**2)
+        np.testing.assert_allclose(result.moments.loc[["pi", "i"], "Std.Dev."], [sd, 0.7 * sd], rtol=1e-10)
+        assert result.autocorr.loc["pi", "Lag 1"] == pytest.approx(0.7, rel=1e-10)
+
+
+def test_equations_that_leave_their_variables_open_do_not_make_them_constant():
+    from puremacro.dsge._moments import _moving
+
+    model = load_mod(FISCAL_THEORY.format(e_z=0))
+    # pi, i and z are alone in three equations, which have a stable solution for every pi.
+    assert list(_moving(model, np.diag([0.02**2, 0.0]))) == [True, True, True, False, True]
+    # With the fiscal shock off as well, nothing moves: the whole model has one solution.
+    assert not _moving(model, np.zeros((2, 2))).any()
+
+
+def _growth_model(sd_g: float) -> str:
+    alpha, beta, delta = 0.33, 0.99, 0.025
+    k = ((1 / beta - 1 + delta) / alpha) ** (1 / (alpha - 1))
+    y = k**alpha
+    return f"""
+        var k y z c w ls g p i; varexo e eg;
+        model;
+          1/c = {beta}/c(+1)*({alpha}*exp(z(+1))*k^({alpha} - 1) + 1 - {delta});
+          y = exp(z)*k(-1)^{alpha}; i = k - (1 - {delta})*k(-1); c + i + g*y = y;
+          z = 0.9*z(-1) + e; g = 0.8*g(-1) + eg;
+          w = (1 - {alpha})*y; ls = w/y; p = 0.7*p(-1);
+        end;
+        initval; k = {k!r}; y = {y!r}; c = {y - delta * k!r}; i = {delta * k!r}; z = 0; g = 0;
+          w = {(1 - alpha) * y!r}; ls = {1 - alpha!r}; p = 0; end;
+        shocks; var e; stderr 0.01; var eg; stderr {sd_g}; end;"""
+
+
+@pytest.mark.parametrize("order, options", CASES, ids=CASE_IDS)
+def test_a_constant_ratio_has_neither_correlations_nor_variance_shares(order, options):
+    # The labor share w/y is constant although both shocks move wages and output, and p never
+    # leaves zero. The variance decomposition gave the labor share 99.9 and 0.1 percent.
+    result = _moments(_growth_model(0.02), order, options)
+    others = ["k", "y", "z", "c", "w", "g", "i"]
+    for name in ("ls", "p"):
+        assert result.moments.loc[name, "Std.Dev."] < 1e-15
+        assert result.correlation.loc[name, others].isna().all()
+        assert result.autocorr.loc[name].isna().all()
+        assert result.fevd.loc[name].isna().all(axis=None)
+    assert result.moments.loc["p", "Std.Dev."] == 0.0
+    assert not result.correlation.loc[others, others].isna().any(axis=None)
+    assert not result.autocorr.loc[others].isna().any(axis=None)
+    assert not result.fevd.loc[others].xs("Infinity", level="Horizon").isna().any(axis=None)
+    np.testing.assert_allclose(result.fevd.loc[others].sum(axis=1), 100.0, rtol=1e-9)
+
+
+@pytest.mark.parametrize("options", [{}, {"hp_filter": 1600}, {"simul_replic": 3}],
+                         ids=["one sample", "HP", "replications"])
+def test_simulated_moments_of_a_constant_ratio(options):
+    # In a sample the labor share is rounding error too: its correlation with output was 1.0.
+    model = load_mod(_growth_model(0.02))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = model.stoch_simul(irf=0, periods=300, seed=3, burn=50, **options)
+    moments, correlation = result.simulated_moments, result.contemporaneous_correlation
+    others = ["k", "y", "z", "c", "w", "g", "i"]
+    for name in ("ls", "p"):
+        assert correlation.loc[name, others].isna().all()
+        assert correlation.loc[others, name].isna().all()
+        assert moments.loc[name, ["Skewness", "Kurtosis"]].isna().all()
+    assert not correlation.loc[others, others].isna().any(axis=None)
+    assert not moments.loc[others].isna().any(axis=None)
+    if not options:
+        sample = model.simulate(periods=300, seed=3, burn=50)[others]
+        np.testing.assert_allclose(correlation.loc[others, others], sample.corr(), rtol=1e-12)
+        np.testing.assert_allclose(moments.loc[others, "Std.Dev."], sample.std(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("order, options", [(2, {}), (3, {}), (2, {"hp_filter": 1600})],
+                         ids=["order 2", "order 3", "order 2, HP"])
+def test_simulated_moments_of_a_constant_ratio_at_higher_orders(order, options):
+    solution = load_mod(_growth_model(0.02), order=order)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = solution.stoch_simul(irf=0, periods=300, seed=3, burn=50, **options)
+    moments = result.simulated_moments
+    others = ["k", "y", "z", "c", "w", "g", "i"]
+    assert moments.loc[["ls", "p"], ["Skewness", "Kurtosis"]].isna().all(axis=None)
+    assert not moments.loc[others].isna().any(axis=None)
+    if options:                 # no theoretical table: the correlations are those of the sample
+        correlation = result.contemporaneous_correlation
+        assert correlation.loc[["ls", "p"], others].isna().all(axis=None)
+        assert not correlation.loc[others, others].isna().any(axis=None)
+
+
+def _random_model(seed: int, gap: bool, units: int = 0):
+    """A model with a known law y = T y(-1) + R e, written with leads, and what is true of it.
+
+    Some variables have a process of their own, some have no shock, and one is the gap between
+    two variables that are equal by construction. Shocks are switched off at random. Whether a
+    variable moves is decided in rational arithmetic, and the moments are a long sum.
+    """
+    r = np.random.default_rng(seed)
+    n, ne, p = int(r.integers(5 if gap else 3, 9)), int(r.integers(2, 5)), r.uniform(.15, .6)
+
+    def sparse(rows: int, cols: int, share: float) -> np.ndarray:
+        return np.where(r.random((rows, cols)) < share, np.round(r.uniform(-.9, .9, (rows, cols)), 1), 0.)
+
+    T, R = sparse(n, n, p), sparse(n, ne, p)
+    F = sparse(n, n, p if gap else p * r.integers(0, 2))
+    if r.random() < .6:
+        T[0], R[0] = 0, 0
+        T[0, 0], R[0, 0] = round(r.uniform(.1, .95), 2), 1
+    if r.random() < .3:
+        T[1], R[1] = 0, 0
+        T[1, 1] = .7
+    if (gap or r.random() < .4) and n > 4:
+        T[2], R[2], T[4], R[4] = T[3], R[3], 0, 0
+        T[4, 2], T[4, 3] = .5, -.5
+    if max(abs(np.linalg.eigvals(T))) > .97 or max(abs(np.linalg.eigvals(F))) > .95:
+        return None
+    M = np.eye(n) + (sparse(n, n, .3) if r.random() < .4 else 0)
+    if np.linalg.cond(M) > 1e3:
+        return None
+    U = 10. ** r.integers(-units, units + 1, n)
+    on = r.random(ne) < .6
+    if not on.any():
+        on[int(r.integers(ne))] = True
+    sd = np.where(on, 10. ** r.uniform(-3, 1, ne), 0.)
+
+    law = [[Fraction(str(x)) for x in row] for row in T]
+    response = [[Fraction(str(R[i, j])) if on[j] else Fraction(0) for j in range(ne)] for i in range(n)]
+    moves = [False] * n
+    for _ in range(n + 1):
+        moves = [m or any(x) for m, x in zip(moves, response)]
+        response = [[sum(law[i][k] * response[k][j] for k in range(n)) for j in range(ne)] for i in range(n)]
+    moves = np.array(moves)
+
+    P, S, parts = R * sd, np.zeros((n, n)), np.zeros((n, ne))
+    for _ in range(4000):
+        S += P @ P.T
+        parts += P**2
+        P = T @ P
+        if abs(P).max() < 1e-18:
+            break
+    d = np.where(moves, np.sqrt(np.diag(S)), np.nan)
+    truth = {
+        "moves": moves, "correlation": S / d / d[:, None], "autocorrelation": np.diag(T @ S) / d**2,
+        "shares": 100 * parts / np.where(moves, parts.sum(axis=1), np.nan)[:, None],
+    }
+    names = [f"v{i}" for i in range(n)]
+    blocks = {"(+1)": -M @ F / U, "": (M + M @ F @ T) / U, "(-1)": -M @ T / U}
+    impact = -M @ R
+    equations = []
+    for i in range(n):
+        terms = "".join(f"+({block[i, j]:.17g})*{names[j]}{date}"
+                        for date, block in blocks.items() for j in range(n) if block[i, j])
+        equations.append(terms + "".join(f"+({impact[i, j]:.17g})*e{j}" for j in range(ne) if impact[i, j]) + "=0;")
+    text = (
+        f"var {' '.join(names)}; varexo {' '.join(f'e{j}' for j in range(ne))}; "
+        f"model{'(linear)' if seed % 2 else ''}; {' '.join(equations)} end; "
+        f"initval; {' '.join(f'{v}=0;' for v in names)} end; "
+        f"shocks; {' '.join(f'var e{j}; stderr {sd[j]:.17g};' for j in range(ne))} end;"
+    )
+    return text, names, truth
+
+
+# Seeds in which rounding error passed for movement, or a model with a constant was refused.
+RANDOM_MODELS = [
+    (2, False, 0), (6, False, 0), (17, False, 0), (25, False, 0), (61, False, 0), (327, False, 0),
+    (354, False, 0), (2, False, 3), (16, False, 3), (386, False, 3), (42, True, 0), (46, True, 0),
+    (451, True, 0), (454, True, 0),
+]
+
+
+@pytest.mark.parametrize("seed, gap, units", RANDOM_MODELS)
+@pytest.mark.parametrize("options", [{}, {"hp_filter": 1600}, {"bandpass_filter": (6, 32)}],
+                         ids=["unfiltered", "HP", "band-pass"])
+def test_random_models_with_constants(seed, gap, units, options):
+    text, names, truth = _random_model(seed, gap, units)
+    result = _moments(text, 1, options)
+    moves = truth["moves"]
+    both, off = moves[:, None] & moves, ~np.eye(len(names), dtype=bool)
+    correlation = result.correlation.loc[names, names].to_numpy()
+    autocorrelation = result.autocorr.loc[names, "Lag 1"].to_numpy()
+    shares = result.fevd.xs("Infinity", level="Horizon").loc[names].to_numpy()
+
+    assert np.isnan(correlation[~both & off]).all()
+    assert not np.isnan(correlation[both]).any()
+    assert np.isnan(autocorrelation[~moves]).all() and not np.isnan(autocorrelation[moves]).any()
+    assert np.isnan(shares[~moves]).all() and not np.isnan(shares[moves]).any()
+    if not options:
+        np.testing.assert_allclose(correlation[both & off], truth["correlation"][both & off], atol=1e-6)
+        np.testing.assert_allclose(autocorrelation[moves], truth["autocorrelation"][moves], atol=1e-6)
+        np.testing.assert_allclose(shares[moves], truth["shares"][moves], atol=1e-4)

@@ -75,10 +75,12 @@ if TYPE_CHECKING:
 from ._moments import (
     _covariance_root,
     _early_sizes,
+    _hold_still,
     _is_asymptotic,
     _LinearSystem,
     _long_run,
     _model_system,
+    _moving,
     _natural_size,
     _noise_sd,
     _ordered_impulses,
@@ -176,6 +178,17 @@ def _split_unit_roots(
     return stationary_part(
         coef, sol.n_states, sigma_e, order, _linear_system(sol), _levels(sol)
     )
+
+
+def _reached(sol: Any, names: Sequence[str], sigma_e: np.ndarray, order: int) -> np.ndarray:
+    """Whether each of ``names`` can move in the rule of ``order`` (:func:`_moving`)."""
+    model, curvature = sol.first_order, getattr(sol, "_curved", None)
+    if (
+        model is None or tuple(model.shocks) != tuple(sol.shock_names)
+        or tuple(model.variables) != tuple(names) or (order > 1 and curvature is None)
+    ):
+        return np.ones(len(names), dtype=bool)        # assembled from its coefficients
+    return _moving(model, sigma_e, (curvature or ())[:order - 1])
 
 
 def _constant_up_to(
@@ -617,7 +630,15 @@ def _solution_simulated_moments(
         sim = sol.simulate(periods=periods, sigma=sigma, seed=source, burn=burn)
         return pd.concat([sim.states, sim.controls], axis=1)
 
-    return simulated_moments(draw, names, levels, seed=seed, **options)
+    def noise(sd: np.ndarray) -> np.ndarray:
+        rows = [names.index(v) for v in (*sol.state_names, *sol.control_names)]
+        coef, sigma_e = sol._pruned_coefficients(float(sigma) ** 2), sol._sigma_u(sigma, None)
+        order = 3 if "gxxx" in coef else 2
+        limit = np.empty(len(names))
+        limit[rows] = _constant_up_to(sol, coef, np.diag(sd[rows] ** 2), sigma_e, order)
+        return np.where(_reached(sol, names, sigma_e, order), limit, np.inf)
+
+    return simulated_moments(draw, names, levels, seed=seed, noise=noise, **options)
 
 
 @dataclass(frozen=True)
@@ -1489,6 +1510,7 @@ class PrunedDSGESolution(SolutionQuality):
                     mean_vec[i] = base_val
         cov_mat = gamma_0[np.ix_(order, order)]
         gammas = [gamma_k[np.ix_(order, order)] for gamma_k in gammas]
+        _hold_still(_reached(self, all_names, sigma_e, 2 if pruning else 1), [cov_mat, *gammas])
 
         variances = np.diag(cov_mat)
         stds = np.sqrt(np.maximum(variances, 0.0))
@@ -2973,6 +2995,7 @@ class Order3PrunedSolution(SolutionQuality):
         all_names = list(self.variable_names or ())
         cov_mat = gamma_0[np.ix_(order, order)]
         gammas = [gamma_k[np.ix_(order, order)] for gamma_k in gammas]
+        _hold_still(_reached(self, all_names, sigma_e, 3), [cov_mat, *gammas])
 
         ss_base = (
             self.steady_state

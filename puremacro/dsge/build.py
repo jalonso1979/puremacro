@@ -979,9 +979,9 @@ class LinearModel(SolutionQuality):
         M_x, M_u = self._reported_loadings()
 
         from puremacro.dsge._moments import (
-            _model_system,
-            _noise_sd,
-            _rule_error,
+            _first_order_noise,
+            _hold_still,
+            _moving,
             compute_autocorr_matrices,
             spectral_moments,
         )
@@ -1022,6 +1022,9 @@ class LinearModel(SolutionQuality):
             _, gamma_0, gammas = first_order_moments(G, N, M_x, M_u, sigma_u, lags)
 
         order_vars = list(self.states) + list(self.controls)
+        # A variable that no active shock reaches has no variance, only the rounding of its rule.
+        moves = _moving(self, sigma_u)
+        _hold_still(moves[[self.variables.index(v) for v in order_vars]], [gamma_0, *gammas])
         cov_df = pd.DataFrame(
             gamma_0, index=order_vars, columns=order_vars
         ).loc[list(self.variables), list(self.variables)]
@@ -1033,23 +1036,14 @@ class LinearModel(SolutionQuality):
             for gk in gammas
         ]
 
-        # Constants such as a fixed ratio come out as rounding noise and have no correlations.
-        sd = pd.Series(np.sqrt(np.maximum(np.diag(gamma_0), 0.0)), index=order_vars)
-        rule = np.vstack([G, self.solution.F]), np.vstack([N, self.solution.L])
-        sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
-        levels = [1.0 if self.units.get(v) == "log" else float(self.steady_state[v]) for v in order_vars]
-        error = _rule_error(
-            *rule, sd.to_numpy()[:self.n_states], sd_u, sd.to_numpy(), _model_system(self, order_vars),
-            levels=np.array(levels),
-        )
-        noise = pd.Series(_noise_sd(*rule, sd.to_numpy(), sigma_u, error), index=order_vars)
-        df_corr, autocorr_matrices = compute_autocorr_matrices(
-            cov_df.to_numpy(), gammas_reordered, list(self.variables),
-            noise[list(self.variables)].to_numpy(),
-        )
-
+        # Constants such as a fixed ratio come out as rounding noise and have no correlations
+        # or variance shares.
         variances = np.diag(cov_df.to_numpy())
         stds = np.sqrt(np.maximum(variances, 0.0))
+        noise = _first_order_noise(self, sigma_u, stds, moves)
+        df_corr, autocorr_matrices = compute_autocorr_matrices(
+            cov_df.to_numpy(), gammas_reordered, list(self.variables), noise,
+        )
         if hp_filter is not None or bandpass_filter is not None:
             means = np.zeros(len(self.variables))
         else:
@@ -1073,7 +1067,7 @@ class LinearModel(SolutionQuality):
 
         # Variance decomposition: the asymptotic row decomposes the variance
         # reported above, filtered or not.
-        df_fevd = self._fevd_table(fevd_horizons, sigma, filtered_contributions)
+        df_fevd = self._fevd_table(fevd_horizons, sigma, filtered_contributions, noise)
 
         return TheoreticalMomentsResult(
             moments=df_moments,
@@ -1127,15 +1121,21 @@ class LinearModel(SolutionQuality):
         horizons: Sequence[int | None],
         sigma: float | Mapping[str, float] | None,
         asymptotic: np.ndarray | None = None,
+        noise: np.ndarray | None = None,
     ) -> pd.DataFrame:
-        """:meth:`fevd`, optionally with given asymptotic contributions."""
+        """:meth:`fevd`, optionally with given asymptotic contributions.
+
+        ``noise`` holds the standard deviations up to which each variable is constant, when
+        the caller reports correlations next to the shares: both tables then leave out the
+        same variables.
+        """
         impulses = self._ordered_impulses(sigma)
         A, B, C, D = self._dynare_companion()
         table = conditional_fevd(
             A, B @ impulses, C, D @ impulses, np.ones(len(self.shocks)),
             list(horizons), list(self.variables), list(self.shocks),
             asymptotic=asymptotic,
-            floor=roundoff_variance_floor(self, self.variables, self._shock_covariance(sigma)),
+            floor=roundoff_variance_floor(self, self.variables, self._shock_covariance(sigma), noise),
         )
         table = table * 100.0
         if np.any(impulses != np.diag(np.diag(impulses))):
@@ -1998,7 +1998,10 @@ class LinearModel(SolutionQuality):
         sim_moments = None
         sim_corr = None
         if periods > 0:
+            from ._moments import _first_order_noise, _moving
+
             var_names = list(self.variables)
+            sigma_u = self._shock_covariance(sigma_full)
             sim_moments, sim_corr = simulated_moments(
                 lambda source: self.simulate(
                     periods=periods, sigma=sigma_full, seed=source, burn=burn,
@@ -2010,6 +2013,7 @@ class LinearModel(SolutionQuality):
                 hp_filter=hp_filter,
                 bandpass_filter=bandpass_filter,
                 one_sided_hp_filter=one_sided_hp_filter,
+                noise=lambda sd: _first_order_noise(self, sigma_u, sd, _moving(self, sigma_u)),
             )
 
         return StochSimulResult(

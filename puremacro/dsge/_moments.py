@@ -133,12 +133,20 @@ def _early_sizes(a: np.ndarray, impact: np.ndarray, seen: np.ndarray | None = No
 def _comparable_units(a: np.ndarray, impact: np.ndarray) -> np.ndarray:
     """Units of the states, as powers of two, in which their movements are comparable.
 
-    They are the :func:`_early_sizes`, or one if nothing moves the state. The entries of ``a``
-    alone cannot give them: those that are rounding error look like an effect of a state in
-    very large units.
+    They are the :func:`_early_sizes`. The entries of ``a`` alone cannot give them: those that
+    are rounding error look like an effect of a state in very large units. A state that is only
+    rounding error itself, like the gap between two equal states, gets the size of its terms:
+    in its own size the coefficients on those terms would be of 1e16. One that nothing moves
+    gets the smallest unit.
     """
     sizes = _early_sizes(a, impact)
-    return _powers_of_two(np.where((sizes > 0.0) & np.isfinite(sizes), sizes, 1.0))
+    sizes = np.where(np.isfinite(sizes), sizes, 0.0)
+    for _ in sizes:
+        terms = np.abs(a) @ sizes
+        sizes = np.where(sizes < 1e-10 * terms, terms, sizes)
+    if not np.any(sizes > 0.0):
+        return np.ones(sizes.size)
+    return _powers_of_two(np.where(sizes > 0.0, sizes, np.min(sizes[sizes > 0.0])))
 
 
 def _lyapunov_series(a: np.ndarray, q: np.ndarray) -> np.ndarray:
@@ -225,6 +233,7 @@ def _state_root(a: np.ndarray, b: np.ndarray, sigma: np.ndarray) -> np.ndarray:
         # that offset each other move the others by many times what these move in the end.
         unit = np.where(size > 0.0, size, np.inf)
         offset = np.max(largest * size / unit[:, None], axis=0) > 1e3
+        offset &= size > 1e-12 * (largest @ size)
         rounding = float(np.max(_offset_rounding(largest, size, 2), where=offset, initial=0.0))
         root, largest = root * d, largest * d[:, None] / d
     moved = np.abs(b) @ np.sqrt(np.abs(np.diag(sigma)))
@@ -425,10 +434,23 @@ def _rule_error(
             + np.abs(system.C) @ size_u
         )
         change = (inverse * terms)[n_x:]
-        # The solver refuses residuals above 1e-6. A larger one means that the rules were
-        # changed after the solution, so the equations say nothing about them.
-        if np.all(np.abs(gap).sum(axis=1) <= 1e-5 * np.abs(change).sum(axis=1)):
-            total = np.maximum(total, _carried(rule_x, np.hstack([level * change, 10.0 * gap])))
+        # The solver refuses residuals above 1e-6. A larger one means that the rule was changed
+        # after the solution, or that all terms of the equation are rounding error themselves.
+        # Such an equation says nothing about its variable.
+        fits = np.abs(gap).sum(axis=1) <= 1e-5 * np.abs(change).sum(axis=1)
+        noise = np.where(fits[:, None], np.hstack([level * change, 10.0 * gap]), 0.0)
+        total = np.maximum(total, _carried(rule_x, noise))
+        # The noise of a variable also reaches whatever depends on its next value.
+        ahead = inverse[n_x:] @ a_2
+        for _ in range(min(rule_x.shape[0], 10)):
+            noise = ahead @ noise
+            if np.any(np.sum(np.abs(noise), axis=1) > total):
+                total = np.maximum(total, _carried(rule_x, noise))
+        # A variable whose equation holds only constants is constant.
+        size_a, size_b = np.abs(a_1) + np.abs(b_1), np.abs(a_2) + np.abs(b_2)
+        for _ in range(0 if fits.all() else min(rule_x.shape[0], 10)):
+            still = np.abs(inverse[n_x:]) @ (size_a @ total[:n_x] + size_b @ total)
+            total = np.maximum(total, _carried(rule_x, np.diag(np.where(fits, 0.0, still))))
     return total
 
 
@@ -442,8 +464,9 @@ def _carried(rule_x: np.ndarray, noise: np.ndarray) -> np.ndarray:
     n_x = rule_x.shape[1]
     carried, ahead = np.sum(np.abs(noise), axis=1), noise[:n_x]
     for _ in range(min(n_x, 10)):
-        carried = np.maximum(carried, np.sum(np.abs(rule_x @ ahead), axis=1))
-        ahead = rule_x[:n_x] @ ahead
+        moved = rule_x @ ahead
+        carried = np.maximum(carried, np.sum(np.abs(moved), axis=1))
+        ahead = moved[:n_x]
     return carried
 
 
@@ -762,6 +785,7 @@ def spectral_moments(
     G_b = G * d / d[:, None]
     N_b = N / d[:, None]
     M_b = M_x * d
+    root = _covariance_root(sigma_u)
     identity = np.eye(n_x)
     k_vals = np.arange(lags + 1)
     sigma_x = np.zeros((n_x, n_x))
@@ -770,9 +794,11 @@ def spectral_moments(
         # Resolvent (e^{i omega} I - G) X = N at every node of the panel.
         z = np.exp(1j * omega)
         X = np.linalg.solve(z[:, None, None] * identity - G_b, np.broadcast_to(N_b, (n_quad, *N_b.shape)))
-        H = M_b @ X + M_u
-        sigma_x += np.einsum("j,jab->ab", weights, (X @ sigma_u @ X.conj().transpose(0, 2, 1)).real)
-        spectrum = H @ sigma_u @ H.conj().transpose(0, 2, 1)
+        # Products of one factor with itself: what cancels in a variable leaves no covariance
+        # that its variance does not allow.
+        H, X = (M_b @ X + M_u) @ root, X @ root
+        sigma_x += np.einsum("j,jab->ab", weights, (X @ X.conj().transpose(0, 2, 1)).real)
+        spectrum = H @ H.conj().transpose(0, 2, 1)
         phase = weights[:, None] * np.exp(1j * np.outer(omega, k_vals))
         Gamma += np.einsum("jk,jab->kab", phase, spectrum).real
 
@@ -786,10 +812,10 @@ def spectral_moments(
         if mat.size == 0:
             return mat
         sd = np.sqrt(np.maximum(np.diag(mat), 0.0))
-        sd[sd == 0.0] = 1.0
-        w, v = np.linalg.eigh(mat / sd / sd[:, None])
+        unit = np.where(sd > 0.0, sd, 1.0)
+        w, v = np.linalg.eigh(mat / unit / unit[:, None])
         if np.any(w < 0):
-            mat = (v * np.maximum(w, 0.0)) @ v.T * sd * sd[:, None]
+            mat = (v * np.maximum(w, 0.0)) @ v.T * sd * sd[:, None]     # zero where nothing moves
             mat = 0.5 * (mat + mat.T)
         return mat
 
@@ -968,6 +994,7 @@ def simulated_moments(
     hp_filter: float | None = None,
     bandpass_filter: Sequence[float] | None = None,
     one_sided_hp_filter: bool | float | None = None,
+    noise: Callable[[np.ndarray], np.ndarray | None] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Sample moments and correlations of simulated deviations, filtered if asked.
 
@@ -976,6 +1003,9 @@ def simulated_moments(
     unless a filter is applied: the filtered series has mean zero. With
     ``simul_replic > 0`` the moments are averages over that many independent
     samples drawn from one generator, with Monte Carlo standard errors.
+
+    ``noise`` returns, for the standard deviations of the sample, those up to which each
+    variable is constant. Its correlations, skewness and kurtosis are then NaN.
     """
     names = list(names)
     label = filter_label(hp_filter, bandpass_filter, one_sided_hp_filter)
@@ -983,6 +1013,15 @@ def simulated_moments(
 
     def sample(source: Any) -> pd.DataFrame:
         return _filter_sample(draw(source)[names], hp_filter, bandpass_filter, one_sided_hp_filter)
+
+    def finished(moments: pd.DataFrame, corr: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+        sd = moments["Std.Dev."].to_numpy()
+        limit = None if noise is None else noise(sd)
+        if limit is not None and np.any(sd <= limit):
+            constant = sd <= limit
+            moments.loc[constant, ["Skewness", "Kurtosis"]] = np.nan
+            corr = corr.mask((constant[:, None] | constant) & ~np.eye(len(names), dtype=bool))
+        return moments, corr
 
     if simul_replic == 0:
         sim_df = sample(seed)
@@ -998,7 +1037,7 @@ def simulated_moments(
         )
         if label:
             moments.attrs["filter"] = label
-        return moments, sim_df.corr()
+        return finished(moments, sim_df.corr())
 
     from scipy.stats import kurtosis as sp_kurtosis, skew as sp_skew
 
@@ -1040,7 +1079,7 @@ def simulated_moments(
 
     avg_corr = np.nanmean(np.stack(reps["corr"], axis=0), axis=0)
     np.fill_diagonal(avg_corr, 1.0)
-    return moments, pd.DataFrame(np.clip(avg_corr, -1.0, 1.0), index=names, columns=names)
+    return finished(moments, pd.DataFrame(np.clip(avg_corr, -1.0, 1.0), index=names, columns=names))
 
 
 def compute_autocorr_matrices(
@@ -1220,10 +1259,12 @@ def _ordered_impulses(cov: np.ndarray) -> np.ndarray:
     return impulses
 
 
-def _equation_coefficients(model: Any) -> tuple[np.ndarray, np.ndarray] | None:
-    """Largest coefficient of each variable, and of each shock, per equation.
+def _dynamic_equations(model: Any) -> tuple[list[np.ndarray], np.ndarray] | None:
+    """Coefficients of the variables, in the order of ``model.variables``, and of the shocks.
 
-    ``None`` for a solution that does not carry the equations it solves.
+    The matrices of the variables are those of next, this and last period, or ``[A, B]`` of
+    ``A z_{t+1} = B z_t`` for a model in Klein's timing. ``None`` for a solution that does not
+    carry the equations it solves.
     """
     dynamic: list[Any] = [getattr(model, name, None) for name in ("_A_plus", "_A_0", "_A_minus")]
     impact = getattr(model, "_B_u", None)
@@ -1234,64 +1275,168 @@ def _equation_coefficients(model: Any) -> tuple[np.ndarray, np.ndarray] | None:
         columns = [names.index(v) for v in model.variables]
         dynamic = [np.asarray(block)[:, columns] for block in (model.A, model.B)]
         impact = model.C
-    return np.max(np.abs(np.asarray(dynamic, dtype=float)), axis=0), np.abs(np.asarray(impact))
+    return [np.asarray(block, dtype=float) for block in dynamic], np.asarray(impact, dtype=float)
 
 
-def roundoff_variance_floor(model: Any, names: Sequence[str], cov: np.ndarray) -> np.ndarray:
-    """Variance per variable below which only roundoff is left.
+def _dependence(size: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """The equation matched to each variable, and the variables on which it depends.
 
-    A variable that no active shock of ``cov`` can reach through the equations
-    of ``model`` has no variance, but entries of its solved rule that are zero
-    up to rounding give it one of order 1e-32; its floor is infinite. Whether a
-    shock reaches a variable is read from the exact zeros of the equations, so
-    the units of shocks and variables do not matter. A response can also cancel
-    out: the other variables keep a floor of 1e-24 (1e-12 in standard
-    deviations) of the largest variance among those they depend on, each
-    measured in its own unit. The floor is zero when every shock is active,
-    when none is, and when ``model`` does not carry its equations.
+    ``size`` holds the largest coefficient of each variable per equation. A variable depends on
+    every variable in the equation matched to it, and on what those depend on. ``None`` if
+    the variables cannot be matched to different equations.
     """
-    variance = np.clip(np.diag(np.asarray(cov, dtype=float)), 0.0, None)
-    active = variance > 0.0
-    coefficients = _equation_coefficients(model)
-    if coefficients is None or not variance.size or np.all(active) or not np.any(active):
-        return np.zeros(len(names))
-    from .dynare import _equilibration
-
-    size, impact = coefficients
     used = size > 0.0
     equation_of = scipy.sparse.csgraph.maximum_bipartite_matching(
         scipy.sparse.csr_matrix(used), perm_type="row")
     if np.any(equation_of < 0):
-        return np.zeros(len(names))
-    # Variable i depends on every variable in the equation matched to it, and
-    # on what those depend on.
+        return None
     depends = used[equation_of]
     while True:
         further = (depends.astype(float) @ depends.astype(float)) > 0.0
         if np.array_equal(further, depends):
-            break
+            return equation_of, depends
         depends = further
-    hit = np.any(impact[equation_of][:, active] > 0.0, axis=1)
-    reached = np.any(depends & hit, axis=1)
 
-    _, scale = _equilibration(size)
-    unit = np.ones(size.shape[1]) if scale is None else scale
-    A, B, C, D = model._dynare_companion()
-    state_unit = unit[[list(model.variables).index(s) for s in model.states]]
-    A, B = A / state_unit[:, None] * state_unit, B / state_unit[:, None]
-    C, D = C / unit[:, None] * state_unit, D / unit[:, None]
-    shocks = np.asarray(cov, dtype=float)
-    own = np.einsum("ij,jk,ik->i", D, shocks, D)
-    if A.shape[0]:
-        if np.max(np.abs(scipy.linalg.eigvals(A))) < 1.0 - 1e-7:
-            own = own + np.sum((_state_root(A, B, shocks) @ C.T) ** 2, axis=0)
-        else:
-            # No unconditional variance: a few periods already give the scale.
-            own = own + _early_sizes(A, (B @ _covariance_root(shocks)).T, C) ** 2
-    largest = np.max(np.where(depends, np.clip(own, 0.0, None), 0.0), axis=1)
-    floor = np.where(reached, 1e-24 * largest * unit**2, np.inf)
+
+def _solved_alone(model: Any, dynamic: list[np.ndarray], rows: np.ndarray, inside: np.ndarray) -> bool:
+    """Whether the equations ``rows`` have one stable solution for the variables ``inside``.
+
+    These equations contain no other variable. If they leave their variables open, the stable
+    solution of the model can still determine them, through an explosive root in another
+    equation: inflation in the fiscal theory of the price level moves with taxes, although
+    neither taxes nor debt enter the equations of inflation and the interest rate.
+    """
+    now = np.flatnonzero(inside)
+    lagged = np.flatnonzero([model.variables[j] in model.states for j in now])
+    if len(dynamic) == 2:
+        lead, current = (block[np.ix_(rows, now)] for block in dynamic)
+    else:
+        n, k = now.size, lagged.size
+        a_lead, a_now, a_lag = (block[np.ix_(rows, now)] for block in dynamic)
+        lead, current = np.zeros((n + k, n + k)), np.zeros((n + k, n + k))
+        lead[:n, k:], current[:n, k:], current[:n, :k] = a_lead, -a_now, -a_lag[:, lagged]
+        lead[n:, :k] = np.eye(k)
+        current[n:, k:] = np.eye(n)[lagged]
+    r, c = _equilibrate(np.abs(lead) + np.abs(current))
+    top, bottom = scipy.linalg.eigvals(
+        r[:, None] * current * c, r[:, None] * lead * c, homogeneous_eigvals=True)
+    limit = getattr(getattr(model, "solution", None), "div", 1.0 + 1e-8)
+    return int(np.sum(np.abs(top) < limit * np.abs(bottom))) == lagged.size
+
+
+def _moving(model: Any, cov: np.ndarray, curvature: Sequence[np.ndarray] = ()) -> np.ndarray:
+    """Whether each variable of ``model`` can move when the shocks have the covariance ``cov``.
+
+    A variable that no active shock reaches through the equations is constant. Its solved
+    rule has rounding error in place of the zeros, and nothing in the numbers tells that error
+    from a small response. The zeros of the equations are exact, so they are read instead,
+    whatever the units of variables and shocks.
+
+    ``curvature`` holds, for a rule of second or third order, the positions of the nonzero
+    second and third derivatives: an equation in each row, followed by the arguments in the
+    order (next, this and last period, shocks). A product moves only if all its factors do. Every
+    variable counts as moving if the equations are not known.
+    """
+    active = np.diag(np.asarray(cov, dtype=float)) > 0.0
+    everything = np.ones(len(model.variables), dtype=bool)
+    equations = _dynamic_equations(model)
+    if equations is None or active.size == 0:
+        return everything
+    dynamic, impact = equations
+    links = _dependence(np.max(np.abs(dynamic), axis=0))
+    if links is None:
+        return everything
+    equation_of, depends = links
+
+    def reached(hit: np.ndarray) -> np.ndarray:
+        """Variables moved by what enters the equations ``hit``."""
+        moves = np.any(depends & hit[equation_of], axis=1)
+        constant = np.zeros_like(moves)
+        for group in (~moves, *np.unique(depends[~moves], axis=0)):
+            if not constant[group].all() and _solved_alone(model, dynamic, equation_of[group], group):
+                constant |= group
+        return ~constant
+
+    hit = np.any(impact[:, active] != 0.0, axis=1)
+    moves = [reached(hit)]
+    if curvature:
+        def arguments(order: int) -> np.ndarray:
+            return np.concatenate([np.tile(moves[order], 3), active])
+
+        rows, one, other = curvature[0].T
+        first = arguments(0)
+        hit[rows[first[one] & first[other]]] = True
+        moves.append(reached(hit))
+        if len(curvature) == 2:
+            second = arguments(1)
+            hit[rows[(first[one] & second[other]) | (second[one] & first[other])]] = True
+            rows, *arguments_3 = curvature[1].T
+            hit[rows[np.all([first[argument] for argument in arguments_3], axis=0)]] = True
+            moves.append(reached(hit))
+    return moves[-1]
+
+
+def _hold_still(moves: np.ndarray, gammas: Sequence[np.ndarray]) -> None:
+    """Remove the rounding error from the covariances of variables that do not move, in place."""
+    for gamma in gammas:
+        gamma[~moves] *= 0.0                    # NaN stays: no unconditional distribution
+        gamma[:, ~moves] *= 0.0
+
+
+def _first_order_noise(
+    model: Any, cov: np.ndarray, sd: np.ndarray, moves: np.ndarray,
+) -> np.ndarray | None:
+    """Standard deviations up to which the variables of a linear model are constant.
+
+    ``sd`` holds the computed ones, of the unfiltered, filtered or simulated variables, and
+    ``moves`` tells which variables a shock reaches (:func:`_moving`), both in the order of
+    ``model.variables``. ``None`` for a model without a solution of its own equations.
+    """
+    solution = getattr(model, "solution", None)
+    if solution is None:
+        return None
+    rows = [*model.states, *model.controls]
+    order = [list(model.variables).index(v) for v in rows]
+    rule = np.vstack([solution.G, solution.F]), np.vstack([solution.N, solution.L])
+    size = np.where(moves, sd, 0.0)[order]
+    levels = np.array([1.0 if model.units.get(v) == "log" else float(model.steady_state[v]) for v in rows])
+    error = _rule_error(
+        *rule, size[:len(model.states)], np.sqrt(np.maximum(np.diag(cov), 0.0)), size,
+        _model_system(model, rows), levels=levels,
+    )
+    noise = np.empty(len(rows))
+    noise[order] = _noise_sd(*rule, size, cov, error)
+    return np.where(moves, noise, np.inf)
+
+
+def roundoff_variance_floor(
+    model: Any, names: Sequence[str], cov: np.ndarray, noise: np.ndarray | None = None,
+) -> np.ndarray:
+    """Variance per variable below which only roundoff is left.
+
+    A variable that no active shock of ``cov`` can reach through the equations of ``model`` has
+    no variance, but entries of its solved rule that are zero up to rounding give it one of
+    order 1e-32; its floor is infinite (:func:`_moving`). A response can also cancel out, like
+    that of a constant ratio: the floor of the other variables is the variance that the
+    numerical error of their rules can produce (:func:`_first_order_noise`). ``noise`` holds
+    those standard deviations in the order of ``model.variables``, if the caller has them from
+    the moments that it reports next to the decomposition. The floor is zero when no shock is
+    active and when ``model`` does not carry its equations.
+    """
+    cov = np.asarray(cov, dtype=float)
+    if _dynamic_equations(model) is None or not np.any(np.diag(cov) > 0.0):
+        return np.zeros(len(names))
+    if noise is None:
+        # A few periods give the scale of a variable, also if it has no unconditional variance.
+        moves = _moving(model, cov)
+        A, B, C, D = model._dynare_companion()
+        root = _covariance_root(cov)
+        sd = np.hypot(_early_sizes(A, (B @ root).T, C), np.linalg.norm(D @ root, axis=1))
+        noise = _first_order_noise(model, cov, sd, moves)
+        if noise is None:
+            noise = np.where(moves, 0.0, np.inf)
     order = {v: i for i, v in enumerate(model.variables)}
-    return floor[[order[v] for v in names]]
+    return noise[[order[v] for v in names]] ** 2
 
 
 def conditional_fevd(

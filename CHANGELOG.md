@@ -174,10 +174,16 @@ which a result was wrong and the condition under which it stands.
   the decomposition splits the filtered variance, and the tables name the
   filter. A unit root inside the pass band, or a band above the Nyquist
   frequency, raises `ValueError`.
-- Variance shares are NaN, not 0 and 100%, for a variable that no shock with a
-  positive variance moves, and correlations are NaN for a variable that is
-  constant in the model. Autocorrelations no longer become NaN because a
-  variance is below 1e-14.
+- A variable that does not move has no correlations, autocorrelations or
+  variance shares: they are NaN in `theoretical_moments()`, `stoch_simul` and
+  `fevd`, at orders 1 to 3 and with `hp_filter` or `bandpass_filter`. A process
+  whose shock has `stderr 0` now has a standard deviation of exactly zero; with
+  other shocks active, version 7.1.1 gave it correlations of up to 1 at order 2
+  and with filters, and shares of 0 and 100%. A ratio whose terms cancel, such
+  as the labor share with Cobb-Douglas technology, had shares of 99.9 and 0.1%
+  in one example. In `stoch_simul(periods=...)` the correlations, skewness and
+  kurtosis of the simulated sample of such variables are NaN too.
+  Autocorrelations no longer become NaN because a variance is below 1e-14.
 - Models with a unit root keep exact risk-adjusted means and moments at orders 2
   and 3 for growth rates, constant ratios and other stationary variables.
   Variables that load on the unit root are NaN, and a warning names them.

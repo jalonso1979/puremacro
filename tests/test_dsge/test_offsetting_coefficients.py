@@ -109,6 +109,32 @@ def test_kiyotaki_and_moore_has_correlations_for_every_variable():
     assert not result.autocorr.isna().any(axis=None)
 
 
+@pytest.mark.parametrize("options", [{}, {"hp_filter": 1600}, {"bandpass_filter": (6, 32)}],
+                         ids=["unfiltered", "HP", "band-pass"])
+def test_a_switched_off_process_next_to_offsetting_coefficients(options):
+    # Both ends of one rule: s never moves, and the variables of the credit cycle move by much
+    # less than the terms of their rules, which offset each other. Only s has no correlations.
+    text = (CREDIT_CYCLE.replace("C Y; varexo ed;", "C Y s; varexo ed es;")
+            .replace("  Y = C;\nend;", "  Y = C + s;\n  s = 0.5*s(-1) + es;\nend;")
+            .replace("Y = C;\nend;\nshocks;", "Y = C; s = 0;\nend;\nshocks; var es; stderr 0;"))
+    assert "Y = C + s;" in text and "s = 0;" in text and "var es; stderr 0;" in text
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = load_mod(text).theoretical_moments(**options)
+        reference = load_mod(CREDIT_CYCLE).theoretical_moments(**options)
+    others = [v for v in result.moments.index if v != "s"]
+    assert result.moments.loc["s", "Std.Dev."] == 0.0
+    assert result.correlation.loc["s", others].isna().all() and result.autocorr.loc["s"].isna().all()
+    assert result.fevd.loc["s"].isna().all(axis=None)
+    assert not result.correlation.loc[others, others].isna().any(axis=None)
+    assert not result.autocorr.loc[others].isna().any(axis=None)
+    np.testing.assert_allclose(result.moments.loc[others], reference.moments, rtol=1e-6)
+    np.testing.assert_allclose(result.correlation.loc[others, others], reference.correlation, atol=1e-6)
+    if not options:
+        for (one, other), value in CORRELATIONS.items():
+            assert result.correlation.loc[one, other] == pytest.approx(value, rel=1e-5), (one, other)
+
+
 @pytest.mark.parametrize("values, rule, variances, correlation", OTHER_VALUES)
 def test_kiyotaki_and_moore_with_other_parameter_values(values, rule, variances, correlation):
     alpha, m, betap, beta, z = values
