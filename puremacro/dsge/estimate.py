@@ -1434,16 +1434,17 @@ def _constraint_arguments(
 
 def _solver_of_draws(
     target: Any, observation_eq: Callable[[dict], Any] | None, names: Sequence[str],
-    observed_vars: Sequence[str], measurement_error: Any,
+    observed_vars: Sequence[str], measurement_error: Any, fixed: Sequence[str] = (),
 ) -> Callable[[dict], Any]:
     """``params -> solved model`` for the particle filter, ``None`` without a unique stable solution.
 
     A model from ``load_mod``, ``build_dynare`` or ``build`` goes through the shared re-solves: the
     parameters reach the equations, the steady state and the ``shocks`` block follow them, and
     ``SE_``/``CORR_`` entries go into the shock covariance. A second- or third-order solution is
-    solved again from its first-order model, at its own order.
+    solved again from its first-order model, at its own order. A value in ``names`` or ``fixed`` for
+    a parameter that the ``steady_state_model`` block computes is an error: the block replaces it.
     """
-    from puremacro.dsge.build import _resolve_build_model
+    from puremacro.dsge.build import _refuse_computed_parameters, _resolve_build_model
     from puremacro.dsge.dynare import (
         _estimated_kind, _resolve_dynare_model, _shock_scale_overrides, _with_shocks_at_own,
     )
@@ -1469,6 +1470,7 @@ def _solver_of_draws(
                 "model nor SE_<shock>, CORR_<shock>_<shock> or ME_<variable>, so they could not "
                 f"change the likelihood. Model parameters: {sorted(model._params or {})}."
             )
+        _refuse_computed_parameters(model, [*names, *fixed])
         _measurement_covariance(
             observed_vars, {kind[1][0]: 0.0 for kind in kinds.values() if kind and kind[0] == "stderr_obs"},
             "estimate_dsge")
@@ -1697,7 +1699,7 @@ def estimate_dsge(
         # every other method, those the model declares (`var y; stderr sy;`), at each
         # particle. An estimated one (`stderr y` in estimated_params) replaces its entry.
         given_error = kwargs.pop("measurement_error", None)
-        solve_at = _solver_of_draws(target_model, observation_eq, names, observed_vars, given_error)
+        solve_at = _solver_of_draws(target_model, observation_eq, names, observed_vars, given_error, list(fixed))
         known = getattr(target_model, "_params", None) or {}
         pf_noise = {f"ME_{v}": i for i, v in enumerate(observed_vars)
                     if (f"ME_{v}" in names or f"ME_{v}" in fixed) and f"ME_{v}" not in known}

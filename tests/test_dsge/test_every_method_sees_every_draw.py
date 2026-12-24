@@ -778,3 +778,15 @@ def test_a_prior_for_a_parameter_that_the_model_at_the_floor_computes_is_refused
     with pytest.raises(ModelError, match=r"computed by steady_state_model: \['k'\]"):
         _target(monkeypatch, "piecewise_kalman", _estimate(
             model, _sample(_FLOOR), priors={"k": UniformPrior(0.01, 3.0)}, **_with_the_floor(at_floor)))
+
+
+@pytest.mark.parametrize("how", ["prior", "fixed"])
+def test_a_second_order_solution_refuses_a_value_for_a_computed_parameter(how, monkeypatch):
+    """``g = 2*h;`` in the block. ``estimate`` is called without the model of ``model.estimate``."""
+    from puremacro.dsge.estimate import estimate
+
+    priors, fixed = ({"g": UniformPrior(0.01, 3.0)}, {}) if how == "prior" else ({"rho": UniformPrior(0.0, 0.9)}, {"g": 0.4})
+    with pytest.raises(ModelError, match=r"computed by steady_state_model: \['g'\]"):
+        _target(monkeypatch, "particle_smc", lambda: estimate(
+            _load(_CURVED_BLOCK, order=2), _curved_data(), ["y"], priors, method="particle_smc",
+            initial_params={name: 0.4 for name in priors}, fixed_params=fixed, n_particles_pf=50))
