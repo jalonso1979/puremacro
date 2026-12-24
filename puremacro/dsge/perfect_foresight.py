@@ -588,6 +588,10 @@ def find_steady_state(
         p_dict = dict(params or {})
     else:
         raise TypeError(f"Unsupported model_or_equations type: {type(model_or_equations)}")
+    if params and getattr(model_or_equations, "calibrated_parameters", None):
+        # What the steady_state_model block computes follows the parameters given here.
+        model_or_equations._dag.validate_overrides(params)
+        p_dict = model_or_equations._dag.evaluate_calibration(p_dict)[0]
 
     # Exogenous values
     if isinstance(exo_values, Mapping):

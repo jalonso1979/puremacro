@@ -84,7 +84,6 @@ from puremacro.dsge._parser import (
     _read_expression,
     _require_calibrated,
     _substitute_node,
-    _warn_block_parameters,
     _warn_constant_regime,
     _warn_kept_shock_scale,
     _warn_unused_statements,
@@ -2415,10 +2414,15 @@ def _resolve_dynare_model(
         )
     merged = dict(getattr(model, "_params", None) or {})
     merged.update({k: float(v) for k, v in dict(params).items()})
-    st = _resolve_states(model) if states is None else tuple(states)
-    cov, errors, shock_values = _shock_moments_at(model, {} if keep_shocks else merged)
+    dag = getattr(model, "_dag", None)
     overridden = shock_cov is not None or getattr(model, "_shock_cov_overridden", False)
+    cov, errors, shock_values = _shock_moments_at(model, {} if keep_shocks else merged)
     cov = cov if shock_cov is None else shock_cov
+    if getattr(dag, "calibrated_parameters", ()):
+        from .model import _calibration_snapshot
+        dag = _calibration_snapshot(dag, merged, cov)
+        merged = dag.parameter_values
+    st = _resolve_states(model) if states is None else tuple(states)
     qz = qz_criterium
     if qz is None:
         qz = solver_threshold(model)
@@ -2493,6 +2497,11 @@ def _resolve_dynare_model(
                 object.__setattr__(solved, attr, getattr(model, attr))
             except Exception:
                 pass
+    if dag is not None and dag.calibrated_parameters:
+        object.__setattr__(solved, "_dag", dag)
+        object.__setattr__(solved, "_steady_state_model_fn", dag._steady_state_model_fn)
+        object.__setattr__(solved, "_histval", dag.histval_values)
+        object.__setattr__(solved, "_endval", dag.endval_values)
     return solved
 
 
@@ -2557,6 +2566,10 @@ def _resolve_parsed_dag_model(
     shocks = list(dag.shocks)
     merged = {str(k): float(v) for k, v in dict(getattr(dag, "parameter_values", None) or {}).items()}
     merged.update({str(k): float(v) for k, v in dict(params).items()})
+    if getattr(dag, "calibrated_parameters", ()):
+        from .model import _calibration_snapshot
+        dag = _calibration_snapshot(dag, merged, shock_cov)
+        merged = dag.parameter_values
     eq_fn = _dag_equations(dag)
 
     start: dict[str, float] = {}
@@ -2660,6 +2673,8 @@ def _shock_moments_at(
     if at is None:
         at = {name: float(dag.parameter_values[name]) for name in used}
     own = getattr(model, "_params", None) or dag.parameter_values
+    if getattr(dag, "calibrated_parameters", ()):
+        params = dag.evaluate_calibration({**own, **params})[0]
     now = {name: float(params[name])
            if name in params and (name in names or float(params[name]) != own.get(name)) else value
            for name, value in at.items()}
@@ -3506,6 +3521,9 @@ def load_mod(
     parsed = parse_mod(text, base_dir=base_dir)
 
     # Merge parameters
+    dag = parsed.get("_dag", getattr(parsed.get("equations"), "_dag", None))
+    if dag is not None:
+        dag.validate_overrides(params)
     merged_params = dict(parsed["params"])
     read_dag = parsed.get("_dag")
     if params:
@@ -3514,13 +3532,13 @@ def load_mod(
             params, known | set(read_dag.parameters if read_dag is not None else ()), "load_mod",
         )
         merged_params.update(params)
-        if shock_cov is None and read_dag is not None:
+        if shock_cov is None and read_dag is not None and not read_dag.calibrated_parameters:
             _warn_kept_shock_scale(read_dag, params, "load_mod")
     if read_dag is not None:
         _warn_unused_statements(read_dag, "load_mod")
         _warn_constant_regime(read_dag, "load_mod")
-        _require_calibrated(read_dag, merged_params)
-        _warn_block_parameters(read_dag, "load_mod", merged_params)
+        # The steady-state block assigns its own parameters below.
+        _require_calibrated(read_dag, {**merged_params, **dict.fromkeys(read_dag.calibrated_parameters, 0.0)})
     else:
         no_value = sorted(set(parsed.get("_used_params", ())) - set(merged_params))
         if no_value:
@@ -3537,7 +3555,14 @@ def load_mod(
     # solver) at the new one.
     file_ss = parsed.get("steady_state")
     file_guess = parsed.get("guess")
-    if params:
+    if params and dag is not None and dag.calibrated_parameters:
+        from .model import _calibration_snapshot
+        dag = _calibration_snapshot(dag, merged_params, shock_cov)
+        merged_params = dag.parameter_values
+        file_ss, file_guess = dag.steady_state, dag.guess
+        parsed.update(histval=dag.histval_values, endval=dag.endval_values, shock_cov=dag.shock_cov,
+                      measurement_error=dag.measurement_error)
+    elif params:
         ss_at = parsed.get("_steady_state_at")
         if steady_state is None and file_ss is not None and ss_at is not None:
             file_ss = ss_at(merged_params)
@@ -3549,10 +3574,9 @@ def load_mod(
     # explicit steady_state= override), verify whether the analytic steady state
     # solves the dynamic equations within tol; if not, fall back to using it as
     # the initial guess for the nonlinear root-finding / homotopy solver.
-    dag = parsed.get("_dag", getattr(parsed.get("equations"), "_dag", None))
     compiled = parsed.get("_compiled", getattr(parsed.get("equations"), "_compiled", None))
     is_linear = parsed.get("is_linear", False)
-    ss_fn = parsed.get("_steady_state_model_fn", getattr(dag, "_steady_state_model_fn", None))
+    ss_fn = getattr(dag, "_steady_state_model_fn", parsed.get("_steady_state_model_fn"))
 
     final_ss = steady_state if steady_state is not None else file_ss
     final_guess = guess or file_guess
@@ -3733,7 +3757,10 @@ def load_mod(
         if parsed.get("det_shocks"):
             object.__setattr__(model, "_det_shocks", parsed["det_shocks"])
 
-    object.__setattr__(getattr(model, "first_order", model), "_shock_cov_overridden", shock_cov is not None)
+    first_order = getattr(model, "first_order", model)
+    if getattr(dag, "calibrated_parameters", ()):
+        object.__setattr__(first_order, "_dag", dag)
+    object.__setattr__(first_order, "_shock_cov_overridden", shock_cov is not None)
     object.__setattr__(model, "_mod_source_text", text)
     object.__setattr__(model, "_mod_base_dir", str(base_dir))
     if ordered_report is not None:

@@ -34,6 +34,9 @@ which a result was wrong and the condition under which it stands.
 - **Models with a unit root and no `steady_state_model` block, solved at other
   parameters** with `load_mod(params=...)` or `solve(params=...)`: the levels
   could depend on the order of the `var` line. Solve again.
+- **`.mod` files whose `steady_state_model` block assigns a parameter**, for
+  example to set hours to one third: the equations and the `shocks` block used
+  the value declared above the model. Run again.
 - **Estimates of a parameter that the `shocks` block uses**, such as `se` in
   `var e; stderr se;`: the shock kept its calibrated size, the posterior of `se`
   was its prior and the other parameters were biased. Estimate again.
@@ -146,9 +149,15 @@ which a result was wrong and the condition under which it stands.
 - Parameters at which an equation has no real value, such as a fractional power
   of a negative number, raise `SteadyStateError`. `solve(params=...)` and
   `load_mod(params=...)` could raise a `TypeError` about complex numbers.
-- `load_mod` and `read_mod` warn when the `steady_state_model` block assigns a
-  parameter. Dynare uses that value everywhere; puremacro keeps the declared one
-  in the equations and in the `shocks` block.
+- A parameter that the `steady_state_model` block assigns, such as `chi`
+  computed so that hours are one third, has the value of the block in the
+  equations and in the `shocks` block, as in Dynare. `load_mod` and `read_mod`
+  used the value declared above the model, without a message. The block is
+  evaluated again whenever the parameters change: in `load_mod(params=...)`,
+  `solve(params=...)`, `steady(params=...)`, `find_steady_state(params=...)`
+  and at every draw of an estimation. To change such a parameter, change the
+  ones it is computed from: a value for the parameter itself, or a prior on
+  it, raises an error.
 - A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised

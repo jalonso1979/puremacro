@@ -230,19 +230,17 @@ def test_a_draw_without_a_covariance_matrix_is_rejected():
         _shock_scale_overrides(model, {**_AT, "c": 1.2})
 
 
-@pytest.mark.parametrize("read", [load_mod, read_mod])
-def test_a_parameter_computed_in_the_steady_state_block_is_named(read):
-    """Dynare gives ``k`` the value 2 there; the model and the shocks keep the declared 7."""
+def test_a_parameter_computed_in_the_steady_state_block_moves_the_shocks():
+    """Dynare gives ``k`` the value ``2*se`` at every draw, not the 7 of the calibration."""
     source = """var y; varexo e; parameters rho se k; rho = 0.5; se = 1; k = 7;
         model(linear); y = rho*y(-1) + e; end;
-        steady_state_model; k = 2*se; half = k/2; y = 0; end;
-        shocks; var e; stderr k/2; end;"""
-    with pytest.warns(UserWarning, match=r"steady_state_model block computes k, but .* \(k = 7\)") as seen:
-        read(source)
-    assert [w.filename for w in seen] == [__file__]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        read(source.replace("k = 2*se; half = k/2; ", ""))
+        steady_state_model; k = 2*se; y = 0; end;
+        shocks; var e; stderr k/2; end; varobs y;
+        estimated_params; se, 1, uniform_pdf, , , 0.01, 3; end;"""
+    model = load_mod(source)
+    np.testing.assert_allclose(model._shock_cov, [[1.0]], rtol=1e-14)
+    equation = _make_observation_eq(model, model._estimated_params.specs, ["y"])
+    np.testing.assert_allclose(equation({"se": 0.4}).Q, [[0.16]], rtol=1e-14)
 
 
 def test_the_threshold_of_the_roots_keeps_the_declarations_of_the_file():

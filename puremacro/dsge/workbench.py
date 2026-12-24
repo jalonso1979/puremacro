@@ -463,7 +463,10 @@ class DSGEWorkbench:
         from copy import deepcopy
         self._model = deepcopy(model)
         self._source = getattr(model, "_mod_source_text", None)
-        self._parameters = dict(getattr(model, "_params", {}) or {})
+        # Recipes store editable inputs. The source block recomputes its
+        # outputs during replay and rejects explicit overrides of them.
+        self._parameters = {k: v for k, v in (model._params or {}).items()
+                            if k not in model.calibrated_parameters}
         self._source_hashes = dict(getattr(model, "source_hashes", {}) or {})
         self.name = str(name)
         self._runs: list[DSGERun] = []
@@ -476,11 +479,14 @@ class DSGEWorkbench:
 
     @property
     def parameters(self) -> dict[str, float]:
+        """Editable calibration inputs, excluding steady-state block outputs."""
         return self._parameters.copy()
 
     def set_parameters(self, updates: Mapping[str, float]) -> None:
         if self._running:
             raise RuntimeError("Cannot edit this workbench during a solve")
+        if self._model.calibrated_parameters:
+            getattr(self._model, "_dag").validate_overrides(updates)
         unknown = set(updates) - set(self._parameters)
         if unknown:
             raise ValueError(f"Unknown parameters: {sorted(unknown)}")

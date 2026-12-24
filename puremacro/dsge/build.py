@@ -376,6 +376,11 @@ class LinearModel(SolutionQuality):
     # -- inspection ----------------------------------------------------
 
     @property
+    def calibrated_parameters(self) -> tuple[str, ...]:
+        """Parameters computed from the model's steady-state block, in source order."""
+        return getattr(getattr(self, "_dag", None), "calibrated_parameters", ())
+
+    @property
     def n_states(self) -> int:
         return len(self.states)
 
@@ -2128,6 +2133,11 @@ class LinearModel(SolutionQuality):
             self._check_params(params, "steady")
             merged.update({str(k): float(v) for k, v in dict(params).items()})
 
+        if self.calibrated_parameters:
+            dag = getattr(self, "_dag")
+            dag.validate_overrides(params)
+            merged, _ = dag.evaluate_calibration(merged)
+
         ss_fn = getattr(self, "_steady_state_model_fn", None)
         if ss_fn is None and hasattr(self, "_dag") and self._dag is not None:
             if getattr(self._dag, "steady_state_model", None):
@@ -2214,13 +2224,17 @@ class LinearModel(SolutionQuality):
             )
         if params is not None:
             self._check_params(params, "solve")
-            if shock_cov is None and self._shock_cov is not None:
+            if shock_cov is None and self._shock_cov is not None and not self.calibrated_parameters:
                 from puremacro.dsge._parser import _warn_kept_shock_scale
 
                 _warn_kept_shock_scale(getattr(self, "_dag", None), params, "LinearModel.solve")
             analytical = getattr(self, "_steady_state_model_fn", None)
             merged = {**(self._params or {}), **{str(k): float(v) for k, v in params.items()}}
             given = False
+            if self.calibrated_parameters:
+                dag = getattr(self, "_dag")
+                dag.validate_overrides(params)
+                merged, _ = dag.evaluate_calibration(merged)
             if analytical is not None:
                 declared, miss = self._declared_steady_state(analytical, merged, tol, stacklevel=2)
                 given = declared is not None and bool(np.max(miss, initial=0.0) <= tol)
@@ -2232,7 +2246,8 @@ class LinearModel(SolutionQuality):
                     params,
                     qz_criterium=qz_criterium,
                     shock_cov=shock_cov,
-                    keep_shocks=True,
+                    # What the file computes from its parameters follows them in every declaration.
+                    keep_shocks=not self.calibrated_parameters,
                     tol=tol,
                 )
             elif self._equations is not None:
@@ -3067,6 +3082,11 @@ def _make_observation_eq(model, specs, varobs, *, fixed_params=None,
     if fixed_params:
         base_params.update({k: float(v) for k, v in fixed_params.items()})
     model = _with_shocks_at_own(model, structural)
+
+    # A steady_state_model block can compute parameters. They follow every draw,
+    # and so do the variances the shocks block states in terms of them.
+    if model.calibrated_parameters:
+        model._dag.validate_overrides({**(fixed_params or {}), **dict.fromkeys(structural, 0.0)})
 
     cache: dict = {}
 

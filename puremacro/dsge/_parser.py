@@ -619,38 +619,48 @@ def _eval_steady_state_defs(
     param_values: Mapping[str, float],
     variables: Sequence[str],
     auxiliary: Mapping[str, Mapping[str, Any]],
-    local_variables: Mapping[str, Node] | None = None,
-) -> dict[str, float]:
-    """Evaluate a ``steady_state_model`` block in order at ``param_values``.
+    parameters: Sequence[str],
+    local_variables: Mapping[str, Node],
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Evaluate a ``steady_state_model`` block in order: ``(parameters, levels)``.
 
     Assignments run top to bottom, so helper quantities defined early
     (``rk = 1/beta - 1 + delta;``) are visible to later lines, exactly as in
-    Dynare's generated ``steadystate`` function. A variable the block never
+    Dynare's generated ``steadystate`` function. A name of ``parameters`` that the
+    block assigns takes that value in the first result, as in Dynare. A variable the block never
     assigns gets ``0.0``; a lead/lag auxiliary variable inherits the value of
     the variable it shifts. An assignment that cannot be evaluated raises
     ``ValueError`` naming it.
     """
+    # Inputs may be a complete snapshot from a previous solve. An old output
+    # must never mask a cyclic dependency or a forward reference.
+    outputs = set(defs).intersection(parameters)
+    effective = dict(param_values)
+    scope = {k: v for k, v in effective.items() if k not in defs}
     ss_scope: dict[tuple[str, int] | str, float] = {}
-    ss_scope.update(param_values)
-    if local_variables:
-        for loc_name, loc_node in local_variables.items():
-            if not loc_node.variables():
-                try:
-                    p_scope = {k: v for k, v in ss_scope.items() if isinstance(k, str)}
-                    ss_scope[loc_name] = float(loc_node.eval(ss_scope, p_scope))
-                except Exception:
-                    pass
     for s_name, s_expr in defs.items():
         try:
-            p_scope = {**param_values, **{k: v for k, v in ss_scope.items() if isinstance(k, str)}}
-            val = s_expr.eval(ss_scope, p_scope)
-            ss_scope[s_name] = float(val)
+            # A block helper shadows a same-named model local. Evaluate other
+            # parameter-only locals on demand, after earlier assignments.
+            for name in s_expr.parameters().intersection(local_variables) - defs.keys():
+                if name in scope:
+                    continue
+                local = local_variables[name]
+                if local.variables():
+                    raise ValueError(f"model local {name!r} depends on a variable")
+                scope[name] = float(local.eval({}, scope))
+            val = float(s_expr.eval(ss_scope, scope))
+            if not math.isfinite(val):
+                raise ValueError("assignment must be finite")
+            ss_scope[s_name] = scope[s_name] = val
+            if s_name in outputs:
+                effective[s_name] = val
         except Exception as exc:
-            raise ValueError(
+            raise ModelError(
                 f"could not evaluate '{s_name}' in the steady_state_model block: {exc}"
             ) from exc
-    return _auxiliary_levels(
-        {v: ss_scope.get(v, 0.0) for v in variables}, param_values, auxiliary,
+    return effective, _auxiliary_levels(
+        {v: ss_scope.get(v, 0.0) for v in variables}, effective, auxiliary,
     )
 
 
@@ -940,11 +950,45 @@ class ParsedModelDAG:
     def varexo_det(self, val: list[str]) -> None:
         self.det_shocks = val
 
-    def _merged_params(self, params: Mapping[str, float] | None) -> dict[str, float]:
+    @property
+    def calibrated_parameters(self) -> tuple[str, ...]:
+        """Declared parameters assigned by the steady-state block, in source order."""
+        return tuple(k for k in (self.steady_state_model or {}) if k in self.parameters)
+
+    def validate_overrides(self, params: Mapping[str, float] | None) -> None:
+        """Reject explicit attempts to override outputs of the calibration."""
+        if not params:
+            return
+        conflicts = set(self.calibrated_parameters).intersection(params)
+        if conflicts:
+            raise ModelError(
+                f"Cannot override parameters computed by steady_state_model: {sorted(conflicts)}. "
+                "Change their inputs instead."
+            )
+
+    def evaluate_calibration(
+        self, params: Mapping[str, float] | None = None
+    ) -> tuple[dict[str, float], dict[str, float] | None]:
+        """Return effective parameters and declared steady levels without mutation.
+
+        Accept a partial or full snapshot. Every output of the steady-state
+        block is computed afresh. Explicit user overrides should first pass
+        :meth:`validate_overrides`. Top-level assignments remain fixed.
+        """
         merged = dict(self.parameter_values)
         if params:
             merged.update({str(k): float(v) for k, v in dict(params).items()})
-        return merged
+        if not self.steady_state_model:
+            return merged, None
+        return _eval_steady_state_defs(
+            self.steady_state_model, merged, self.variables, self.auxiliary_variables,
+            self.parameters, self.local_variables,
+        )
+
+    def _merged_params(self, params: Mapping[str, float] | None) -> dict[str, float]:
+        if self.calibrated_parameters:
+            return self.evaluate_calibration(params)[0]
+        return {**self.parameter_values, **{str(k): float(v) for k, v in (params or {}).items()}}
 
     def evaluate_locals(
         self, params: Mapping[str, float] | None = None
@@ -1007,14 +1051,7 @@ class ParsedModelDAG:
         ValueError
             An assignment in the block cannot be evaluated at ``params``.
         """
-        if not self.steady_state_model:
-            return None
-        return _eval_steady_state_defs(
-            self.steady_state_model,
-            self._merged_params(params),
-            self.variables,
-            self.auxiliary_variables,
-        )
+        return self.evaluate_calibration(params)[1]
 
     def _steady_state_model_fn(
         self, params_dict: Mapping[str, float] | None = None
@@ -3031,8 +3068,9 @@ class Parser:
         # re-run them at other parameter values.
         steady_state: dict[str, float] | None = None
         if self.steady_state_defs:
-            steady_state = _eval_steady_state_defs(
-                self.steady_state_defs, self.param_values, self.variables, auxiliary
+            self.param_values, steady_state = _eval_steady_state_defs(
+                self.steady_state_defs, self.param_values, self.variables, auxiliary,
+                self.parameters, resolved_locals,
             )
 
         guess: dict[str, float] | None = None
@@ -3354,22 +3392,6 @@ def _warn_constant_regime(dag: ParsedModelDAG, reader: str, *, stacklevel: int =
         warnings.warn(
             f"{reader}: the file declares a hetagent_block, which this route does not use. "
             "Use puremacro.dsge.load_hank_mod(...) for the heterogeneous-agent model.",
-            UserWarning,
-            stacklevel=stacklevel,
-        )
-
-
-def _warn_block_parameters(dag: ParsedModelDAG, reader: str, params: Mapping[str, float],
-                           *, stacklevel: int = 3) -> None:
-    """Say that a parameter computed in ``steady_state_model`` keeps its declared value."""
-    computed = [name for name in dag.steady_state_model or {} if name in dag.parameters and name in params]
-    if computed:
-        values = ", ".join(f"{name} = {float(params[name]):.6g}" for name in computed)
-        warnings.warn(
-            f"{reader}: the steady_state_model block computes {', '.join(computed)}, but the model and "
-            f"the shocks block use the declared value ({values}), also when other parameters change. "
-            "Dynare uses the value of the block. Write its expression where the parameter is used, or "
-            "set the value with params=.",
             UserWarning,
             stacklevel=stacklevel,
         )
