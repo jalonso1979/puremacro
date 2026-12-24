@@ -1120,7 +1120,8 @@ class SMCSampler:
         param_names = list(self._priors.keys())
 
         # The likelihood is the one of the model as declared. A ridge is added only to a
-        # model that has none: fewer shocks and measurement errors than observables.
+        # model that has none: fewer shocks and measurement errors than observables, or
+        # observables that are exactly related.
         from puremacro.dsge.observation import declared_measurement_error
 
         me = self.measurement_error
