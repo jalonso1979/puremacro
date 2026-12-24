@@ -176,11 +176,12 @@ which a result was wrong and the condition under which it stands.
   `load_mod(params=...)` could raise a `TypeError` about complex numbers.
 - A parameter that the `steady_state_model` block assigns, such as `chi`
   computed so that hours are one third, has the value of the block in the
-  equations and in the `shocks` block, as in Dynare. `load_mod` and `read_mod`
-  used the value declared above the model, without a message. The block is
-  evaluated again whenever the parameters change: in `load_mod(params=...)`,
-  `solve(params=...)`, `steady(params=...)`, `find_steady_state(params=...)`
-  and at every draw of an estimation. To change such a parameter, change the
+  equations and in the `shocks` block, as in Dynare. `load_mod`, `read_mod`
+  and `load_hank_mod` used the value declared above the model, without a
+  message. The block is evaluated again whenever the parameters change: in
+  `load_mod(params=...)`, `solve(params=...)`, `steady(params=...)`,
+  `find_steady_state(params=...)`, `load_hank_mod` with parameter values and
+  at every draw of an estimation. To change such a parameter, change the
   ones it is computed from. A value for the parameter itself, or a prior on
   it, raises an error, also when the value is the one the model already has:
   pass only the parameters you change, or leave out the names in

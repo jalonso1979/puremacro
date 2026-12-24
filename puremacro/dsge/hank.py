@@ -103,11 +103,10 @@ class HANKModel:
         self.hetagent_config = dict(dag.hetagent_block or {})
         self.household_model = household_model
         
-        # Merge declared parameters with explicit overrides
-        p = dict(dag.parameter_values)
-        if params:
-            p.update(params)
-        self.params = p
+        # Merge declared parameters with explicit overrides; what the steady_state_model block
+        # computes follows them and cannot be given.
+        dag.validate_overrides(params)
+        self.params = dag._merged_params(params)
 
         self.variables = list(dag.variables)
         self.shocks = list(dag.shocks)

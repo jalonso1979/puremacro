@@ -277,3 +277,24 @@ def test_the_parameters_of_a_model_are_passed_back_without_the_computed_ones():
     moved = model.solve(params={**own, "al": 0.30})
     y, k, chi, _ = _exact(0.30)
     assert (moved.steady_state["y"], moved.steady_state["k"], moved._params["chi"]) == pytest.approx((y, k, chi), abs=1e-9)
+
+
+def test_a_heterogeneous_agent_file_follows_the_block_when_parameters_are_given():
+    # load_hank_mod(source, beta=...) kept the interest rate that the block gives for the beta of the file.
+    from puremacro.dsge import load_hank_mod
+
+    source = """
+    var Y C r pi i; varexo eps;
+    parameters beta gamma r_ss phi_pi kappa;
+    beta=.985; gamma=1; r_ss=.01; phi_pi=1.5; kappa=.1;
+    hetagent_block; model=one_asset_hank; n_a=25; a_max=30; end;
+    model(linear);
+    Y=C; pi=beta*pi(+1)+kappa*Y; i=phi_pi*pi+eps; r=i-pi(+1);
+    end;
+    steady_state_model; r_ss = 1/beta - 1.01; Y=0; C=0; r=0; pi=0; i=0; end;
+    """
+    assert load_hank_mod(source).r_ss == pytest.approx(1 / 0.985 - 1.01, abs=1e-14)
+    moved = load_hank_mod(source, beta=0.98)
+    assert (moved.beta, moved.r_ss) == pytest.approx((0.98, 1 / 0.98 - 1.01), abs=1e-14)
+    with pytest.raises(ModelError, match="computed by steady_state_model.*r_ss"):
+        load_hank_mod(source, r_ss=0.02)
