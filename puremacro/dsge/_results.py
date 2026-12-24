@@ -3558,20 +3558,31 @@ class ShockDecompositionResult:
         lines.append("=" * 72)
         return "\n".join(lines)
 
+    def _named_table(self, variable: str | None, options: dict) -> tuple[pd.DataFrame, dict]:
+        """The table and, when it is that of one variable, its name as the title."""
+        if variable is None and len(self.variables) == 1:
+            variable = self.variables[0]
+        if variable is not None:
+            options = {"title": f"Shock decomposition: {variable}", **options}
+        return self.to_frame(var=variable), options
+
     def to_markdown(self, variable: str | None = None, *, var: str | None = None, **kwargs) -> str:
         """Export decomposition table to Markdown."""
         from puremacro.reports import _df_to_markdown
-        return _df_to_markdown(self.to_frame(var=var if var is not None else variable), **kwargs)
+        table, kwargs = self._named_table(var if var is not None else variable, kwargs)
+        return _df_to_markdown(table, **kwargs)
 
     def to_latex(self, variable: str | None = None, *, var: str | None = None, **kwargs) -> str:
         """Export decomposition table to LaTeX tabular."""
         from puremacro.reports import _df_to_latex
-        return _df_to_latex(self.to_frame(var=var if var is not None else variable), **kwargs)
+        table, kwargs = self._named_table(var if var is not None else variable, kwargs)
+        return _df_to_latex(table, **kwargs)
 
     def to_typst(self, variable: str | None = None, *, var: str | None = None, **kwargs) -> str:
         """Export decomposition table to Typst table."""
         from puremacro.reports import _df_to_typst
-        return _df_to_typst(self.to_frame(var=var if var is not None else variable), **kwargs)
+        table, kwargs = self._named_table(var if var is not None else variable, kwargs)
+        return _df_to_typst(table, **kwargs)
 
     def plot(
         self,

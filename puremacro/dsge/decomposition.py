@@ -361,20 +361,34 @@ class ShockDecompResult:
         lines.append("=" * 72)
         return "\n".join(lines)
 
+    def _named_table(self, variable: str | None, options: dict) -> tuple[pd.DataFrame, dict]:
+        """The table of ``variable``, by default the first of the model, and its name as the title."""
+        name = variable if variable is not None else self.variable_names[0]
+        return self.to_frame(name), {"title": f"Shock decomposition: {name}", **options}
+
     def to_markdown(self, variable: str | None = None, **kwargs) -> str:
-        """Export variable's decomposition table to Markdown."""
-        target_var = variable if variable is not None else self.variable_names[0]
-        return _df_to_markdown(self.to_frame(target_var), **kwargs)
+        """Export the table of ``variable`` to Markdown, under a line with its name.
+
+        The default is the first variable of the model, observed or not.
+        """
+        table, kwargs = self._named_table(variable, kwargs)
+        return _df_to_markdown(table, **kwargs)
 
     def to_latex(self, variable: str | None = None, **kwargs) -> str:
-        """Export variable's decomposition table to LaTeX tabular."""
-        target_var = variable if variable is not None else self.variable_names[0]
-        return _df_to_latex(self.to_frame(target_var), **kwargs)
+        """Export the table of ``variable`` to LaTeX tabular, with its name in the first row.
+
+        The default is the first variable of the model, observed or not.
+        """
+        table, kwargs = self._named_table(variable, kwargs)
+        return _df_to_latex(table, **kwargs)
 
     def to_typst(self, variable: str | None = None, **kwargs) -> str:
-        """Export variable's decomposition table to Typst table."""
-        target_var = variable if variable is not None else self.variable_names[0]
-        return _df_to_typst(self.to_frame(target_var), **kwargs)
+        """Export the table of ``variable`` to Typst table, with its name in the first row.
+
+        The default is the first variable of the model, observed or not.
+        """
+        table, kwargs = self._named_table(variable, kwargs)
+        return _df_to_typst(table, **kwargs)
 
     def plot(
         self,

@@ -459,6 +459,10 @@ which a result was wrong and the condition under which it stands.
   and `error.results` has the results of the commands before it. It raised
   `ZeroDivisionError` or `ValueError` without them. `puremacro-dynare` returns 3
   in every such case, and `command_summary.json` has the message in `error`.
+- `to_markdown()`, `to_latex()` and `to_typst()` of a shock decomposition write the
+  name of the variable above its table. Without a variable they export the first
+  variable of the model, and the table did not say so. `title=None` gives the
+  table alone.
 - `prefilter=True` warns when the data are not demeaned, and says how to demean
   around a trend when `observation_trends` is also given. Grouped decompositions
   stay finite with missing data.
