@@ -100,6 +100,7 @@ accuracy or nonlinear convergence.
 """
 from __future__ import annotations
 
+import inspect
 import math
 import sys
 import time
@@ -114,7 +115,6 @@ import scipy.optimize
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from puremacro._linalg import relative_tolerance_keyword
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 
 __all__ = [
@@ -1503,6 +1503,21 @@ def _as_operator(obj: Any, shape: tuple[int, int] | None = None) -> spla.LinearO
 # ---------------------------------------------------------------------------
 # Krylov adapter with true-residual reporting
 # ---------------------------------------------------------------------------
+def _relative_tolerance_keyword(solver: Callable, rtol: float) -> dict[str, float]:
+    """``{"rtol": rtol}`` for SciPy >= 1.12, ``{"tol": rtol}`` for the older signature.
+
+    ``pyproject.toml`` admits SciPy 1.10, whose ``lgmres``/``gmres`` take ``tol``
+    (``rtol`` was added in 1.12 and ``tol`` later removed); the signature decides.
+    """
+    try:
+        params = inspect.signature(solver).parameters
+    except (TypeError, ValueError):
+        return {"rtol": rtol}
+    if "rtol" in params or "tol" not in params:
+        return {"rtol": rtol}
+    return {"tol": rtol}
+
+
 def preconditioned_lgmres(operator: Any, rhs: Any, M: Any = None, *, side: str = "right",
                           method: str = "lgmres", rtol: float = 1e-8, atol: float = 0.0,
                           inner_m: int = 40, outer_k: int = 6, maxiter: int = 35,
@@ -1554,11 +1569,11 @@ def preconditioned_lgmres(operator: Any, rhs: Any, M: Any = None, *, side: str =
         if method == "lgmres":
             solver = spla.lgmres
             return solver(op, b, x0=x0, M=precond, atol=atol, maxiter=maxiter, inner_m=inner_m,
-                          outer_k=outer_k, callback=callback, **relative_tolerance_keyword(solver, rtol))
+                          outer_k=outer_k, callback=callback, **_relative_tolerance_keyword(solver, rtol))
         solver = spla.gmres
         return solver(op, b, x0=x0, M=precond, atol=atol, restart=inner_m, maxiter=maxiter,
                       callback=callback, callback_type="x" if callback is not None else None,
-                      **relative_tolerance_keyword(solver, rtol))
+                      **_relative_tolerance_keyword(solver, rtol))
 
     if side == "left" or Mop is None:
         direction, info = run(A, Mop)

@@ -55,7 +55,6 @@ import pandas as pd
 from scipy import linalg, sparse
 from scipy.sparse import linalg as spla
 
-from puremacro._linalg import relative_tolerance_keyword
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 from ._results import DynamicCalibration, DynamicSolveError, EconomicDomainError
 
@@ -436,14 +435,17 @@ class _PriceNetwork:
             return np.column_stack([self.solve(rhs[:, j]) for j in range(rhs.shape[1])])
         if not np.any(rhs):
             return np.zeros_like(rhs)
+        # Here because it loads all of puremacro.dsge.
+        from puremacro.dsge.stacked_newton import _relative_tolerance_keyword
+
         solution, status = spla.bicgstab(self.op, rhs, M=self.preconditioner,
                                          atol=0., maxiter=1200,
-                                         **relative_tolerance_keyword(spla.bicgstab, self.tolerance))
+                                         **_relative_tolerance_keyword(spla.bicgstab, self.tolerance))
         error = _maxabs(self.matvec(solution) - rhs) / max(_maxabs(rhs), 1e-300)
         if status != 0 or not np.isfinite(error) or error > 30 * self.tolerance:
             solution, status = spla.gmres(self.op, rhs, M=self.preconditioner,
                                           atol=0., restart=60, maxiter=100,
-                                          **relative_tolerance_keyword(spla.gmres, self.tolerance))
+                                          **_relative_tolerance_keyword(spla.gmres, self.tolerance))
             error = _maxabs(self.matvec(solution) - rhs) / max(_maxabs(rhs), 1e-300)
         if status != 0 or not np.isfinite(error) or error > 30 * self.tolerance:
             raise DynamicSolveError(f"Price-network solve failed: status={status}, residual={error:.3g}",

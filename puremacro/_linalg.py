@@ -7,9 +7,6 @@ that names *which* call failed and *why*, instead of an opaque
 """
 from __future__ import annotations
 
-import inspect
-from typing import Callable
-
 import numpy as np
 
 
@@ -261,18 +258,3 @@ def _stationary_on_closed_class(P: np.ndarray) -> np.ndarray:
     else:
         pi[members] = markov_stationary_gth(P[np.ix_(members, members)])
     return pi
-
-
-def relative_tolerance_keyword(solver: Callable, rtol: float) -> dict[str, float]:
-    """``{"rtol": rtol}`` for SciPy >= 1.12, ``{"tol": rtol}`` for the older signature.
-
-    ``pyproject.toml`` admits SciPy 1.10, whose ``lgmres``/``gmres`` take ``tol``
-    (``rtol`` was added in 1.12 and ``tol`` later removed); the signature decides.
-    """
-    try:
-        params = inspect.signature(solver).parameters
-    except (TypeError, ValueError):
-        return {"rtol": rtol}
-    if "rtol" in params or "tol" not in params:
-        return {"rtol": rtol}
-    return {"tol": rtol}

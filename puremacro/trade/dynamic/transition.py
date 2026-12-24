@@ -38,7 +38,6 @@ from scipy import linalg
 from scipy.optimize import root
 from scipy.sparse.linalg import LinearOperator, gmres, lgmres
 
-from puremacro._linalg import relative_tolerance_keyword
 from ._results import (DynamicDeterminacyError, DynamicSolveError, DynamicSteadyStateResult,
                        DynamicTransitionResult, EconomicDomainError, HorizonComparisonResult,
                        HorizonLadderResult, _freeze_state)
@@ -272,6 +271,9 @@ def _newton(fun: Callable, start: np.ndarray, *, tol: float, max_iter: int,
                     return np.zeros_like(v)
                 h = 2e-6 / scale
                 return (np.asarray(fun(_x + h * v)).ravel() - np.asarray(fun(_x - h * v)).ravel()) / (2 * h)
+        # Here because it loads all of puremacro.dsge.
+        from puremacro.dsge.stacked_newton import _relative_tolerance_keyword
+
         operator = LinearOperator((x.size, x.size), matvec=mv, dtype=float)
         preconditioner = None if preconditioner_factory is None else preconditioner_factory(x)
         eta = max(1e-5, min(0.1, np.sqrt(error)))
@@ -289,14 +291,14 @@ def _newton(fun: Callable, start: np.ndarray, *, tol: float, max_iter: int,
                 last_update[0] = now
         direction, info = lgmres(operator, -f, M=preconditioner, atol=0.,
                                  maxiter=35, inner_m=40, outer_k=6, callback=callback,
-                                 **relative_tolerance_keyword(lgmres, eta))
+                                 **_relative_tolerance_keyword(lgmres, eta))
         linear_method = "lgmres"
         if not np.isfinite(direction).all() or info != 0:
             # Fall back to restarted GMRES and keep whichever direction has the
             # smaller true linear residual.
             try:
                 alternative, alt_info = gmres(operator, -f, M=preconditioner, atol=0., restart=60, maxiter=40,
-                                              **relative_tolerance_keyword(gmres, eta))
+                                              **_relative_tolerance_keyword(gmres, eta))
             except Exception:  # pragma: no cover - scipy internal failure
                 alternative, alt_info = None, -1
             if alternative is not None and np.isfinite(alternative).all():
