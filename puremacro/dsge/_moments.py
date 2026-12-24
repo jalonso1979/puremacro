@@ -485,7 +485,7 @@ def _carried(rule_x: np.ndarray, noise: np.ndarray) -> np.ndarray:
 
 def _noise_sd(
     rule_x: np.ndarray, rule_u: np.ndarray, sd: np.ndarray, sigma_u: np.ndarray,
-    error: np.ndarray,
+    error: np.ndarray, higher: np.ndarray | float = 0.0,
 ) -> np.ndarray:
     """Standard deviations up to which each variable is constant as far as can be computed.
 
@@ -493,44 +493,50 @@ def _noise_sd(
     computed standard deviations, those of the states first. A variance is a sum of squares and
     products, so terms that cancel leave the rounding unit times their squared size: a
     standard deviation below its square root, relative to the terms, is not significant.
+    ``higher`` is the sum of the absolute values of the terms of higher order in each rule.
     """
     sd_u = np.sqrt(np.maximum(np.diag(sigma_u), 0.0))
-    terms = np.abs(rule_x) @ sd[:rule_x.shape[1]] + np.abs(rule_u) @ sd_u
+    terms = np.abs(rule_x) @ sd[:rule_x.shape[1]] + np.abs(rule_u) @ sd_u + higher
     return np.maximum(error, 3e-8 * terms)
 
 
 def _product_noise(
     rule_x: np.ndarray, rule_u: np.ndarray, first: np.ndarray, sd: np.ndarray, sd_u: np.ndarray,
-    noise: np.ndarray, system: _LinearSystem, order: int,
+    error: np.ndarray, noise: np.ndarray, system: _LinearSystem, order: int,
 ) -> np.ndarray:
-    """``noise`` with what the products in the equations make of it, up to ``order``.
+    """Numerical error that the products in the equations add to each variable, up to ``order``.
 
-    ``noise`` holds the standard deviations up to which each variable is constant
-    (:func:`_noise_sd`), ``first`` the first-order standard deviations and ``sd`` those of
-    ``order``, the states first in each. A product has the noise of each factor times the size
-    of the others. Its own equation does not show that if the product has no first-order term,
-    like the square of the gap between a constant ratio and its value: the square of rounding
-    error would pass for a variable that moves.
+    ``error`` is the numerical error of the rules (:func:`_rule_error`), ``noise`` holds the
+    standard deviations up to which each variable is constant (:func:`_noise_sd`), ``first``
+    the first-order standard deviations and ``sd`` those of ``order``, the states first in
+    each. A product has the error of each factor times the size of the others, and all that a
+    constant factor seems to move is error. The equation of the product does not show that if
+    the product has no first-order term, like the square of the gap between a constant ratio
+    and its value: the square of rounding error would pass for a variable that moves.
 
     The factors of a term of the rule are parts of lower order: at second order two first-order
     parts, at third order three of them, or a first-order part and one of second order, which
-    is no larger than the variable itself. The noise of the products of one order enters the
-    products of the next.
+    is no larger than the variable itself. What the products of one order add to a constant
+    enters the products of the next, in which that constant is a factor.
     """
     n_x = rule_x.shape[1]
     inverse = _rule_gap(rule_x, rule_u, sd[:n_x], sd_u, system)[0][n_x:]
-    small, large = np.concatenate([first, sd_u]), np.concatenate([np.maximum(first, sd), sd_u])
+    largest = np.maximum(first, sd)
+    small, large = np.concatenate([first, sd_u]), np.concatenate([largest, sd_u])
+    added = np.zeros(sd.size)
     for _ in range(order - 1):
-        wrong = np.concatenate([noise, np.zeros(sd_u.size)])
-        added = np.zeros(inverse.shape[1])
+        constant = largest <= np.maximum(noise, added)
+        wrong = np.where(constant, np.maximum.reduce([error, added, largest]), error)
+        wrong = np.concatenate([wrong, np.zeros(sd_u.size)])
+        terms = np.zeros(inverse.shape[1])
         for equations, factors, weight in system.products[:order - 1]:
             size = small[factors]
             if factors.shape[1] == 2:
                 size[:, 1] = large[factors[:, 1]]
             term = np.prod(size + wrong[factors], axis=1) - np.prod(size, axis=1)
-            added += np.bincount(equations, weights=weight * term, minlength=added.size)
-        noise = np.maximum(noise, _carried(rule_x, inverse * added))
-    return noise
+            terms += np.bincount(equations, weights=weight * term, minlength=terms.size)
+        added = np.maximum(added, _carried(rule_x, inverse * terms))
+    return added
 
 
 def first_order_moments(

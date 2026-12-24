@@ -233,30 +233,63 @@ def _constant_up_to(
     sd = np.sqrt(np.maximum(np.diag(gamma_0), 0.0))
     sd_u = np.sqrt(np.maximum(np.diag(sigma_e), 0.0))
     system = _linear_system(sol)
+    used, k = (coef, sol.n_states) if part is None else (part.coef, part.n_states)
     if part is not None:
-        k = part.n_states
         error = np.concatenate([np.zeros(k), part.error])
-        noise, sd = _noise_sd(part.coef["gx"], part.coef["gu"], sd, sigma_e, error)[k:], sd[k:]
     else:
         capped = system
         if system is not None:
             # Numerical derivatives can be worse than this, but a variable that moves by more than
             # a millionth of the terms in its equations is not reported as a constant for that
             # reason.
-            first, second, third = (min(level, 1e-7) for level in system.accuracy)
-            capped = replace(system, accuracy=(first, second, third))
+            accuracy = tuple(min(level, 1e-7) for level in system.accuracy)
+            capped = replace(system, accuracy=accuracy)
         error = _rule_error(
-            coef["gx"], coef["gu"], sd[:sol.n_states], sd_u, sd, capped,
-            levels=_levels(sol), order=order,
-        )
-        noise = _noise_sd(coef["gx"], coef["gu"], sd, sigma_e, error)
+            coef["gx"], coef["gu"], sd[:k], sd_u, sd, capped, levels=_levels(sol), order=order)
+    # A few periods give the size of a first-order movement, with a unit root too.
+    root = _covariance_root(sigma_e)
+    first = np.hypot(
+        _early_sizes(used["gx"][:k], (used["gu"][:k] @ root).T, used["gx"]),
+        np.linalg.norm(used["gu"] @ root, axis=1))
+    higher = _higher_terms(used, first[:k], np.maximum(first, sd)[:k], sd_u, order)
+    noise = _noise_sd(used["gx"], used["gu"], sd, sigma_e, error, higher)
+    if part is not None:
+        error, noise, first, sd = error[k:], noise[k:], first[k:], sd[k:]
     if order > 1 and system is not None and system.products:
-        # A few periods give the size of a first-order movement, with a unit root too.
-        root = _covariance_root(sigma_e)
-        first = np.hypot(
-            _early_sizes(sol.G, (sol.N @ root).T, coef["gx"]), np.linalg.norm(coef["gu"] @ root, axis=1))
-        noise = _product_noise(coef["gx"], coef["gu"], first, sd, sd_u, noise, system, order)
+        noise = np.maximum(noise, _product_noise(
+            coef["gx"], coef["gu"], first, sd, sd_u, error, noise, system, order))
     return noise
+
+
+def _higher_terms(
+    coef: dict[str, np.ndarray], first: np.ndarray, largest: np.ndarray, sd_u: np.ndarray, order: int,
+) -> np.ndarray | float:
+    """Sum of the absolute values of the terms of second and third order of each rule.
+
+    ``first`` holds the first-order standard deviations of the states and ``largest`` bounds
+    their parts of second order. The terms are those of the pruned solution: products of
+    first-order parts, and at third order also of a first-order part with one of second order.
+    """
+    rows = coef["gx"].shape[0]
+
+    def terms(name: str, *sizes: np.ndarray) -> np.ndarray:
+        out = np.abs(coef[name]).reshape((rows, *(size.size for size in sizes)))
+        for size in reversed(sizes):
+            out = out @ size
+        return out
+
+    if order == 1:
+        return 0.0
+    x, u = first, sd_u
+    total = 0.5 * terms("gxx", x, x) + terms("gxu", x, u) + 0.5 * terms("guu", u, u)
+    if order == 3:
+        total += (
+            terms("gxx", x, largest) + terms("gxu", largest, u)
+            + terms("gxxx", x, x, x) / 6.0 + 0.5 * terms("gxxu", x, x, u)
+            + 0.5 * terms("gxuu", x, u, u) + terms("guuu", u, u, u) / 6.0
+            + 0.5 * terms("gxss", x) + 0.5 * terms("guss", u)
+        )
+    return total
 
 
 def _warn_inaccurate_mean(sol: Any, sigma_e: np.ndarray, forcing: np.ndarray) -> None:

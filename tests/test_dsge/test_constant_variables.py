@@ -445,6 +445,41 @@ def test_a_product_with_a_constant_moves_when_the_constant_is_not_zero():
     np.testing.assert_allclose(third.autocorr.loc[["rp", "v"], "Lag 1"], 0.9, rtol=1e-10)
 
 
+def _solow(sd: float | None) -> str:
+    """Capital per worker with shocks of ``sd`` to the growth of labor and of technology."""
+    k = (0.1 / 0.2) ** (1 / (0.3 - 1))
+    shocks = "" if sd is None else f"shocks; var n; stderr {sd}; var g; stderr {sd}; end;"
+    growth, declared = ("1", "") if sd is None else ("(1 + n)*(1 + g)", "varexo n g;")
+    return f"""
+        var k y lk gk c; {declared}
+        model;
+          {growth}*k = 0.9*k(-1) + 0.2*k(-1)^0.3; y = k(-1)^0.3; lk = log(k); gk = lk - lk(-1); c = 1/y^2;
+        end;
+        initval; k = {k!r}; y = {k**0.3!r}; lk = {np.log(k)!r}; gk = 0; c = {k**-0.6!r}; end;
+        {shocks}"""
+
+
+@pytest.mark.parametrize("order, options", CASES[4:], ids=CASE_IDS[4:])
+def test_large_terms_of_higher_order_do_not_make_a_variable_constant(order, options):
+    # Shocks of 500 percent put the standard deviation of capital at 900 and 51,000 next to a steady
+    # state of 2.7, and the terms of second and third order far above those of first order. The
+    # approximation is of no use there, but every variable moves and keeps its correlations.
+    result = _moments(_solow(5), order, options)
+    assert result.moments.loc["k", "Std.Dev."] > 500.0
+    assert not result.correlation.isna().any(axis=None)
+    assert not result.autocorr.isna().any(axis=None)
+    sd = result.moments["Std.Dev."].to_numpy()
+    np.testing.assert_allclose(
+        result.correlation, result.covariance / sd / sd[:, None], rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("order, options", CASES[3:], ids=CASE_IDS[3:])
+def test_a_model_without_shocks_has_moments_at_higher_orders(order, options):
+    result = _moments(_solow(None), order, options)
+    assert (result.moments["Std.Dev."] == 0.0).all()
+    assert result.moments.loc["k", "Mean"] == pytest.approx(0.5 ** (1 / (0.3 - 1)), rel=1e-12)
+
+
 def _random_model(seed: int, gap: bool, units: int = 0):
     """A model with a known law y = T y(-1) + R e, written with leads, and what is true of it.
 
