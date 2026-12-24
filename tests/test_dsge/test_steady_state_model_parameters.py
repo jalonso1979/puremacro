@@ -298,3 +298,16 @@ def test_a_heterogeneous_agent_file_follows_the_block_when_parameters_are_given(
     assert (moved.beta, moved.r_ss) == pytest.approx((0.98, 1 / 0.98 - 1.01), abs=1e-14)
     with pytest.raises(ModelError, match="computed by steady_state_model.*r_ss"):
         load_hank_mod(source, r_ss=0.02)
+
+
+@pytest.mark.parametrize("block, line, name", [
+    ("i = 0*phi; phi = target; p = 0; r = 0;", "i", "phi"),
+    ("p = i; phi = target; i = 0; r = 0;", "p", "i"),
+    ("h = 2*g; g = 1; phi = target*g; p = 0; i = 0; r = 0;", "h", "g"),
+    ("phi = 2*phi; p = 0; i = 0; r = 0;", "phi", "phi"),
+])
+def test_a_line_that_uses_a_name_before_the_block_assigns_it_says_so(block, line, name):
+    text = _RULE.replace("phi = target; p = 0; i = 0; r = 0;", block)
+    for reader in (load_mod, read_mod):
+        with pytest.raises(ModelError, match=f"'{line}' in the steady_state_model block uses {name} before the block assigns it"):
+            reader(text)

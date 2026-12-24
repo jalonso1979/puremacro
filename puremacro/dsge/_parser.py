@@ -639,6 +639,14 @@ def _eval_steady_state_defs(
     scope = {k: v for k, v in effective.items() if k not in defs}
     ss_scope: dict[tuple[str, int] | str, float] = {}
     for s_name, s_expr in defs.items():
+        ahead = sorted(name for name in {*s_expr.parameters(), *(v[0] for v in s_expr.variables())}
+                       if name in defs and name not in scope)
+        if ahead:
+            raise ModelError(
+                f"'{s_name}' in the steady_state_model block uses {', '.join(ahead)} before the block "
+                "assigns it. " + ("What the block computes cannot depend on its own value."
+                                  if s_name in ahead else "Put the line that assigns it first.")
+            )
         try:
             # A block helper shadows a same-named model local. Evaluate other
             # parameter-only locals on demand, after earlier assignments.

@@ -189,7 +189,9 @@ which a result was wrong and the condition under which it stands.
   `identification`, `interactive_irf` and the gradient of
   `solve_differentiable_occbin` raise the same error when they are asked to
   vary it, and the lists of parameters that they choose by default leave it
-  out.
+  out. A line of the block that uses a name before the line that assigns it
+  raises `ModelError` and names both; for a parameter it used the declared
+  value.
 - A price level that only cumulates inflation, `p = p(-1) + pi`, is accepted with
   the warning about unit roots when its starting values come from `initval`.
   `load_mod`, `build_dynare`, `solve()` and `steady()` raised
