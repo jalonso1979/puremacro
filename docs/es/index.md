@@ -33,13 +33,11 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 Para usar su propio archivo, empiece con `pm.dynare.inspect("modelo.mod")`. PureMacro reconoce un subconjunto de los comandos de Dynare. Para la calibración original, las 32 respuestas de este ejemplo coinciden con los resultados guardados de Dynare 7.2 con una diferencia absoluta menor de 10⁻¹².
 
-**También en 7.4.0** puede medir los efectos de una reforma de pensiones por generación, combinar instrumentos externos y restricciones de signo en un VAR estructural y evaluar pronósticos con los datos disponibles en cada fecha.
-
-Si utiliza la biblioteca, indique la versión y cite el [DOI del proyecto](https://doi.org/10.5281/zenodo.24791177). [Descargar BibTeX](../assets/puremacro.bib).
+En **7.4.0** también puede medir los efectos de una reforma de pensiones por generación, combinar instrumentos externos y restricciones de signo en un VAR estructural y evaluar pronósticos con los datos disponibles en cada fecha.
 
 | Comience por su tarea | Primeros pasos |
 |---|---|
-| **Citar el software** | Use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) para 7.4.0, o cite el [DOI conceptual de Zenodo para todas las versiones](https://doi.org/10.5281/zenodo.24791177). |
+| **Citar el software** | Cite el [DOI del proyecto](https://doi.org/10.5281/zenodo.24791177) e indique la versión que utilizó. [BibTeX](../assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff) |
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](quickstart.md); luego explore las [fuentes de datos](micro_data.md) y los [flujos de investigación](research_workflows.md). |
 | **Resolver modelos dinámicos** | [13 capítulos y tres ampliaciones con cuadernos ejecutables](dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. [Ejecute un archivo de Dynare](dynare_port.md) · [Compare cuatro métodos](methods_lab.md) · [Valide su modelo](model_validation.md) |
 | **Simular políticas** | Declare un modelo de hogares con [programación dinámica](dp.md), estudie la [transmisión monetaria](monetary_transmission.md) o construya un [contrafactual comercial](trade_accounting.md). |

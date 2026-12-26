@@ -33,13 +33,11 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 For your own file, start with `pm.dynare.inspect("model.mod")`. PureMacro supports a subset of Dynare commands. At the original calibration, all 32 responses in this example match the saved Dynare 7.2 results to within 10⁻¹² in absolute model units.
 
-**Also in 7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
-
-If you use the library, please name the version and cite the [project DOI](https://doi.org/10.5281/zenodo.24791177). [Download BibTeX](assets/puremacro.bib).
+In **7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
 
 | Start with your task | First steps |
 |---|---|
-| **Cite the software** | Use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) for 7.4.0, or cite the [Zenodo concept DOI for all versions](https://doi.org/10.5281/zenodo.24791177). |
+| **Cite the software** | Please cite the [project DOI](https://doi.org/10.5281/zenodo.24791177) and name the version you used. [BibTeX](assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff) |
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](first_brief_fiscal.md), or a shock response with the [quickstart](quickstart.md); then explore [data sources](micro_data.md) and [research workflows](research_workflows.md). |
 | **Solve dynamic models** | [13 chapters and three extensions with runnable notebooks](dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. [Run a Dynare file](dynare_port.md) · [Compare four methods](methods_lab.md) · [Validate a model](model_validation.md) |
 | **Simulate policy** | Declare a household model with [dynamic programming](dp.md), study [monetary transmission](monetary_transmission.md), or build a [trade counterfactual](trade_accounting.md). |

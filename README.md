@@ -32,13 +32,11 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 For your own file, start with `pm.dynare.inspect("model.mod")`. PureMacro supports a subset of Dynare commands. At the original calibration, all 32 responses in this example match the saved Dynare 7.2 results to within 10⁻¹² in absolute model units.
 
-**Also in 7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
-
-If you use the library, please name the version and cite the [project DOI](https://doi.org/10.5281/zenodo.24791177). [Download BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib).
+In **7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
 
 **Citing PureMacro**
 
-For 7.4.0, use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) and name the exact version in your paper. For a reference to the project across releases, use the [Zenodo concept DOI for all versions](https://doi.org/10.5281/zenodo.24791177):
+Please cite the project and name the version you used. [BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff)
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 7.4.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
 
