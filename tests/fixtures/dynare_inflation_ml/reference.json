@@ -1,0 +1,18 @@
+{
+  "dynare": "7.2",
+  "octave": "11.3.0",
+  "data_sha256": "0984e512424976f72aaa5b85cc923f04fcfc4711163224c4c6184a2643f81537",
+  "model_sha256": "73cb2caad355c7f167232232db31a87c551874ae2f2498bcacee125e7baaef1c",
+  "program_sha256": "784280f3963762ccd130b669113ba1202842f4168c934f356c16f6087a74035f",
+  "exporter_sha256": "018b1f61c75b31dd0138f782c58cc7321cfb0ba4c2cd85c778fd1fae961ff641",
+  "data_first": "1966Q1",
+  "sample_first": "1976Q1",
+  "score_first": "1977Q1",
+  "last": "2004Q4",
+  "log_likelihood": -12.336831880757977,
+  "estimates": {
+    "stderr e": 0.27014487980019725,
+    "rho": 0.87774789766872,
+    "mu": 0.7916742957744609
+  }
+}

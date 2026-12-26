@@ -14,10 +14,44 @@ Companions to ``compare.py`` (DM / GW): tools for evaluating
 """
 from __future__ import annotations
 
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
+import pandas as pd
 from scipy.stats import norm, kstest, t as t_dist
+
+from ._crps import _ensemble_crps
+
+
+def _ks_uniformity_kernel(pits: np.ndarray) -> tuple[float, float]:
+    """Shared Kolmogorov-Smirnov U(0, 1) uniformity kernel returning ``(stat, p_value)``."""
+    u = np.asarray(pits, dtype=float).ravel()
+    ks = kstest(u, "uniform", args=(0.0, 1.0))
+    return float(ks.statistic), float(ks.pvalue)
+
+
+def _crps_gaussian_kernel(
+    y: np.ndarray,
+    mu: np.ndarray,
+    sigma: np.ndarray,
+    *,
+    ravel: bool = True,
+) -> np.ndarray:
+    """Shared analytical Gaussian CRPS kernel across ``forecast`` and ``nowcast``."""
+    y_arr = np.asarray(y, dtype=float)
+    mu_arr = np.asarray(mu, dtype=float)
+    sig_arr = np.asarray(sigma, dtype=float)
+    if ravel:
+        y_arr = y_arr.ravel()
+        mu_arr = mu_arr.ravel()
+        sig_arr = sig_arr.ravel()
+    sigma_safe = np.maximum(sig_arr, 1e-12)
+    z = (y_arr - mu_arr) / sigma_safe
+    return sigma_safe * (
+        z * (2.0 * norm.cdf(z) - 1.0)
+        + 2.0 * norm.pdf(z)
+        - 1.0 / np.sqrt(np.pi)
+    )
 
 
 def pit(y: np.ndarray, cdf_fn: Callable[[float, int], float]) -> np.ndarray:
@@ -31,11 +65,39 @@ def pit(y: np.ndarray, cdf_fn: Callable[[float, int], float]) -> np.ndarray:
     return np.array([float(cdf_fn(y[t], t)) for t in range(len(y))])
 
 
-def pit_uniformity_test(pits: np.ndarray) -> dict:
-    """Kolmogorov-Smirnov test of H_0: PIT ~ Uniform(0, 1)."""
-    pits = np.asarray(pits, dtype=float).ravel()
-    ks = kstest(pits, "uniform")
-    return {"stat": float(ks.statistic), "p_value": float(ks.pvalue)}
+def pit_uniformity_test(
+    pits: np.ndarray | pd.Series | Sequence[float],
+    ensemble_or_pit: np.ndarray | pd.Series | None = None,
+    mu: np.ndarray | pd.Series | None = None,
+    sigma: np.ndarray | pd.Series | None = None,
+    *,
+    n_bins: int = 10,
+    alpha: float = 0.05,
+    full_result: bool = False,
+) -> dict[str, float] | Any:
+    """Kolmogorov-Smirnov (and optional Berkowitz LR) test of ``H_0: PIT ~ Uniform(0, 1)``.
+
+    When called with a single 1-D vector ``pits`` and ``full_result=False`` (the
+    default), returns ``{"stat": ks_stat, "p_value": ks_pvalue}``. When ``mu``/``sigma``,
+    ``ensemble_or_pit``, or ``full_result=True`` is supplied, delegates to the
+    shared evaluation kernel and returns :class:`~puremacro.nowcast.PITUniformityResult`.
+    """
+    if ensemble_or_pit is None and mu is None and sigma is None and not full_result:
+        stat, p_val = _ks_uniformity_kernel(np.asarray(pits, dtype=float))
+        return {"stat": stat, "p_value": p_val}
+    from puremacro.nowcast.evaluation import pit_uniformity_test as _eval_pit_test
+
+    if ensemble_or_pit is None and mu is None and sigma is None:
+        u = np.asarray(pits, dtype=float).ravel()
+        return _eval_pit_test(u, ensemble_or_pit=u, n_bins=n_bins, alpha=alpha)
+    return _eval_pit_test(
+        pits,
+        ensemble_or_pit=ensemble_or_pit,
+        mu=mu,
+        sigma=sigma,
+        n_bins=n_bins,
+        alpha=alpha,
+    )
 
 
 def crps_gaussian(y: np.ndarray, mu: np.ndarray, sigma: np.ndarray) -> np.ndarray:
@@ -45,31 +107,22 @@ def crps_gaussian(y: np.ndarray, mu: np.ndarray, sigma: np.ndarray) -> np.ndarra
     where z = (y_t - mu_t) / sigma_t. Returns the per-t array; the mean
     is the usual scalar score.
     """
-    y = np.asarray(y, dtype=float).ravel()
-    mu = np.asarray(mu, dtype=float).ravel()
-    sigma = np.asarray(sigma, dtype=float).ravel()
-    z = (y - mu) / np.maximum(sigma, 1e-12)
-    return sigma * (z * (2 * norm.cdf(z) - 1.0)
-                    + 2 * norm.pdf(z)
-                    - 1.0 / np.sqrt(np.pi))
+    return _crps_gaussian_kernel(y, mu, sigma, ravel=True)
 
 
-def crps_ensemble(y: np.ndarray, samples: np.ndarray) -> np.ndarray:
-    """Fair CRPS from an M-member ensemble (Gneiting-Raftery 2007 eq. 27).
+def crps_ensemble(
+    y: np.ndarray,
+    samples: np.ndarray,
+    *,
+    fair: bool = True,
+) -> np.ndarray:
+    """Ensemble CRPS for M draws per period (default Gneiting-Raftery fair estimator).
 
-    samples : (T, M) — M draws from the predictive at each t.
-    Returns per-t CRPS.
+    Supply one observation per row of a nonempty (T, M) ensemble. Returns
+    T scores. A single draw gives absolute error. NaNs propagate by row.
+    Pass ``fair=False`` for the empirical-CDF denominator ``2 M^2``.
     """
-    y = np.asarray(y, dtype=float).ravel()
-    s = np.asarray(samples, dtype=float)
-    T, M = s.shape
-    term1 = np.mean(np.abs(s - y[:, None]), axis=1)
-    term2 = np.zeros(T)
-    for t in range(T):
-        st = s[t]
-        diffs = np.abs(st[:, None] - st[None, :])
-        term2[t] = diffs.sum() / (M * (M - 1)) if M > 1 else 0.0
-    return term1 - 0.5 * term2
+    return _ensemble_crps(y, samples, fair=bool(fair))
 
 
 def klic_amisano_giacomini(

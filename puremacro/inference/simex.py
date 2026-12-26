@@ -8,6 +8,7 @@ Carroll, R.J., Ruppert, D., Stefanski, L.A., and Crainiceanu, C.M. (2006).
     Measurement Error in Nonlinear Models: A Modern Perspective. CRC Press.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Sequence
@@ -17,7 +18,7 @@ __all__ = ["SIMEXResult", "simex_ols"]
 
 
 @dataclass(frozen=True)
-class SIMEXResult:
+class SIMEXResult(_TabularResultMixin):
     """Result of :func:`simex_ols`.
 
     Attributes

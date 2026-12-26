@@ -20,16 +20,95 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 _TOOLS_DIR = Path(__file__).resolve().parent
+_SF_DATALESS: int = getattr(stat, "SF_DATALESS", 0x40000000)
+_EVICTION_DEFAULT_DIRS: tuple[str, ...] = ("puremacro", "tests", "docs")
+_EVICTION_SKIP_DIRS: frozenset[str] = frozenset(
+    {"__pycache__", "node_modules", ".git", "dist", "build", ".ipynb_checkpoints", ".pytest_cache"}
+)
+_WHEEL_MAX_BYTES: int = int(10.5 * 1_000_000)
+
+
+def scan_icloud_evicted_files(
+    repo_root: Path,
+    *,
+    check_git_packs: bool = False,
+) -> list[str]:
+    """Scan ``puremacro/``, ``tests/``, ``docs/``, and ``tools/*.py`` via ``os.lstat`` for evicted files."""
+    root = Path(repo_root)
+    evicted: list[str] = []
+
+    def _evicted(st: os.stat_result) -> bool:
+        if getattr(st, "st_flags", 0) & _SF_DATALESS:
+            return True
+        return bool(stat.S_ISREG(st.st_mode) and st.st_size > 0 and getattr(st, "st_blocks", 1) == 0)
+
+    for rel_dir in _EVICTION_DEFAULT_DIRS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in _EVICTION_SKIP_DIRS)
+            for fname in sorted(filenames):
+                full = Path(dirpath) / fname
+                try:
+                    st = os.lstat(full)
+                except OSError:
+                    continue
+                if _evicted(st):
+                    evicted.append(full.relative_to(root).as_posix())
+
+    tools_dir = root / "tools"
+    if tools_dir.is_dir():
+        for py_file in sorted(tools_dir.glob("*.py")):
+            try:
+                st = os.lstat(py_file)
+            except OSError:
+                continue
+            if _evicted(st):
+                evicted.append(py_file.relative_to(root).as_posix())
+
+    if check_git_packs:
+        pack_dir = root / ".git" / "objects" / "pack"
+        if pack_dir.is_dir():
+            for entry in sorted(pack_dir.iterdir()):
+                try:
+                    st = os.lstat(entry)
+                except OSError:
+                    continue
+                if _evicted(st):
+                    evicted.append(entry.relative_to(root).as_posix())
+
+    return sorted(set(evicted))
+
+
+def format_icloud_eviction_report(evicted: list[str], repo_root: Path) -> str:
+    """Return actionable ``brctl download`` hydration guidance for evicted files."""
+    root = Path(repo_root).resolve()
+    top_dirs = sorted({rel.split("/", 1)[0] for rel in evicted})
+    lines = [
+        f"local_ci iCloud preflight FAILED: {len(evicted)} evicted file(s) (SF_DATALESS / st_blocks == 0):"
+    ]
+    for rel in evicted[:15]:
+        lines.append(f"  - {rel}")
+    if len(evicted) > 15:
+        lines.append(f"  ... and {len(evicted) - 15} more")
+    lines.append("Hydrate before running local_ci:")
+    for d in top_dirs:
+        target = root / (".git/objects/pack" if d == ".git" else d)
+        lines.append(f'  brctl download "{target}"')
+    return "\n".join(lines)
 
 
 def _load_affected_tests():
@@ -92,20 +171,68 @@ def _clean_git_env() -> dict[str, str]:
     return env
 
 
-def _run_git(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-c", "core.quotepath=false", *args],
-        cwd=str(repo_root),
-        env=_clean_git_env(),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+def _run_git(
+    repo_root: Path,
+    args: list[str],
+    *,
+    timeout: float = 15.0,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            ["git", "-c", "core.quotepath=false", *args],
+            cwd=str(repo_root),
+            env=_clean_git_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(["git", *args], 1, stdout="", stderr="git timed out or unavailable")
+
+
+def _read_git_head_fallback(repo_root: Path) -> tuple[str, str]:
+    """Read `(branch, sha)` directly from `.git/HEAD` without spawning `git`."""
+    dot_git = repo_root / ".git"
+    if dot_git.is_file():
+        txt = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+        if txt.startswith("gitdir:"):
+            rel = txt.split(":", 1)[1].strip()
+            dot_git = (repo_root / rel).resolve()
+    head_file = dot_git / "HEAD"
+    if not head_file.is_file():
+        return "unknown", "unknown"
+    head_txt = head_file.read_text(encoding="utf-8", errors="replace").strip()
+    if head_txt.startswith("ref:"):
+        ref = head_txt.split(":", 1)[1].strip()
+        branch = ref.removeprefix("refs/heads/")
+        ref_path = dot_git / ref
+        if ref_path.is_file():
+            return branch, ref_path.read_text(encoding="utf-8", errors="replace").strip()
+        common_dir_file = dot_git / "commondir"
+        if common_dir_file.is_file():
+            common_dir = (dot_git / common_dir_file.read_text(encoding="utf-8").strip()).resolve()
+            common_ref = common_dir / ref
+            if common_ref.is_file():
+                return branch, common_ref.read_text(encoding="utf-8", errors="replace").strip()
+        return branch, "unknown"
+    return "HEAD", head_txt or "unknown"
 
 
 def _git_common_root(repo_root: Path) -> Path | None:
     """Return the main checkout root when running inside a git worktree."""
+    dot_git = repo_root / ".git"
+    if dot_git.is_file():
+        txt = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+        if txt.startswith("gitdir:"):
+            gitdir = Path(txt.split(":", 1)[1].strip())
+            if not gitdir.is_absolute():
+                gitdir = (repo_root / gitdir).resolve()
+            commondir_file = gitdir / "commondir"
+            if commondir_file.is_file():
+                common = (gitdir / commondir_file.read_text(encoding="utf-8").strip()).resolve()
+                return common.parent if common.name == ".git" else common
     res = _run_git(repo_root, ["rev-parse", "--git-common-dir"])
     if res.returncode != 0 or not res.stdout.strip():
         return None
@@ -212,12 +339,15 @@ def _build_env(repo_root: Path, overrides: dict[str, str]) -> dict[str, str]:
 
 
 def _git_metadata(repo_root: Path) -> dict[str, object]:
+    fb_branch, fb_sha = _read_git_head_fallback(repo_root)
+    if scan_icloud_evicted_files(repo_root, check_git_packs=True):
+        return {"sha": fb_sha, "branch": fb_branch, "dirty": False}
     sha_res = _run_git(repo_root, ["rev-parse", "HEAD"])
     branch_res = _run_git(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"])
     status_res = _run_git(repo_root, ["status", "--porcelain"])
     return {
-        "sha": sha_res.stdout.strip() if sha_res.returncode == 0 else "unknown",
-        "branch": branch_res.stdout.strip() if branch_res.returncode == 0 else "unknown",
+        "sha": sha_res.stdout.strip() if sha_res.returncode == 0 else fb_sha,
+        "branch": branch_res.stdout.strip() if branch_res.returncode == 0 else fb_branch,
         "dirty": bool(status_res.stdout.strip()) if status_res.returncode == 0 else False,
     }
 
@@ -225,13 +355,16 @@ def _git_metadata(repo_root: Path) -> dict[str, object]:
 def _pytest_command(
     python_exe: str,
     *,
-    workers: int,
+    workers: int | str,
     has_xdist: bool,
     extra_args: list[str],
 ) -> list[str]:
     cmd = [python_exe, "-m", "pytest"]
-    if has_xdist and workers > 1:
-        cmd.extend(["-n", str(workers), "--dist", "loadfile", "--no-loadscope-reorder"])
+    if has_xdist:
+        if workers == "auto" or workers == 0:
+            cmd.extend(["-n", "auto", "--dist", "loadfile", "--no-loadscope-reorder"])
+        elif isinstance(workers, int) and workers > 1:
+            cmd.extend(["-n", str(workers), "--dist", "loadfile", "--no-loadscope-reorder"])
     cmd.extend(extra_args)
     return cmd
 
@@ -267,7 +400,52 @@ def _run_wheel_examples(spec: StepSpec, repo_root: Path, log_path: Path) -> tupl
             log_path.write_text("\n".join(chunks), encoding="utf-8")
             return 1, "\n".join(chunks)
 
-        smoke_cmd = [py, str(repo_root / "tools" / "check_installed_examples.py"), str(wheels[-1])]
+        built_wheel = wheels[-1]
+        hygiene_errors: list[str] = []
+        wheel_bytes = built_wheel.stat().st_size
+        if wheel_bytes >= _WHEEL_MAX_BYTES:
+            hygiene_errors.append(
+                f"wheel size {wheel_bytes / 1e6:.2f} MB >= {_WHEEL_MAX_BYTES / 1e6:.2f} MB budget"
+            )
+        with zipfile.ZipFile(built_wheel) as zf:
+            names = zf.namelist()
+        test_entries = [n for n in names if Path(n).name.startswith("test_") and n.endswith(".py")]
+        png_entries = [n for n in names if n.lower().endswith(".png")]
+        if test_entries:
+            hygiene_errors.append(f"wheel ships {len(test_entries)} test_*.py file(s): {test_entries[:5]}")
+        if png_entries:
+            hygiene_errors.append(f"wheel ships {len(png_entries)} .png file(s): {png_entries[:5]}")
+        if hygiene_errors:
+            chunks.append("\nwheel hygiene FAIL:\n  " + "\n  ".join(hygiene_errors))
+            text = "\n".join(chunks)
+            log_path.write_text(text, encoding="utf-8")
+            return 1, text
+        chunks.append(
+            f"\nwheel hygiene PASS: {wheel_bytes / 1e6:.2f} MB, 0 test_*.py, 0 .png ({len(names)} entries)\n"
+        )
+
+        guard_script = repo_root / "tools" / "research_guard.py"
+        if guard_script.is_file():
+            guard_cmd = [py, str(guard_script), str(built_wheel)]
+            chunks.append(f"\n$ {' '.join(guard_cmd)}\n")
+            guard_res = subprocess.run(
+                guard_cmd,
+                cwd=str(repo_root),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            chunks.append(guard_res.stdout)
+            if guard_res.stderr:
+                chunks.append(guard_res.stderr)
+            if guard_res.returncode != 0:
+                text = "\n".join(chunks)
+                log_path.write_text(text, encoding="utf-8")
+                return guard_res.returncode, text
+
+        smoke_cmd = [py, str(repo_root / "tools" / "check_installed_examples.py"), str(built_wheel)]
         chunks.append(f"\n$ {' '.join(smoke_cmd)}\n")
         smoke_res = subprocess.run(
             smoke_cmd,
@@ -795,8 +973,13 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument(
         "--workers",
         type=int,
-        default=10,
-        help="pytest-xdist worker count when xdist is available (default: 10).",
+        default=0,
+        help="pytest-xdist worker count when xdist is available (0 = -n auto, default: 0).",
+    )
+    common.add_argument(
+        "--check-git-packs",
+        action="store_true",
+        help="Also scan .git/objects/pack/ for iCloud-evicted packfiles before running.",
     )
     common.add_argument(
         "--report-only",
@@ -869,8 +1052,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(raw_argv)
 
-    if args.workers < 1:
-        print(f"local_ci error: --workers must be >= 1 (got {args.workers})", file=sys.stderr)
+    if args.workers < 0:
+        print(f"local_ci error: --workers must be >= 0 (got {args.workers}; 0 = auto)", file=sys.stderr)
         return 2
 
     try:
@@ -879,6 +1062,11 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, RuntimeError) as exc:
         print(f"local_ci error: {exc}", file=sys.stderr)
         return 2
+
+    evicted = scan_icloud_evicted_files(repo_root, check_git_packs=args.check_git_packs)
+    if evicted:
+        print(format_icloud_eviction_report(evicted, repo_root), file=sys.stderr)
+        return 1
 
     primary_ver = _probe_python_version(primary_py)
     py314 = _find_venv_python(repo_root, ".venv")

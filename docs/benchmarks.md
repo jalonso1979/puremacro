@@ -1,36 +1,50 @@
 > 🇬🇧 English · 🇪🇸 [Español](es/benchmarks.md)
 
-# Computational Performance Benchmarks
+# Computational Performance & Deterministic Regression Benchmarks
 
-`puremacro` is engineered for ultra-fast, zero-overhead execution using vectorized NumPy and SciPy routines.
-
----
-
-## Runtime Benchmarks (Apple Silicon M-Series, Python 3.11)
-
-The table below reports mean execution times across `n_runs=5` iterations measured on 2026-11-15 (`puremacro` 6.6.0 tree, Python 3.11, Apple Silicon M-Series):
-
-| Engine | Runtime (ms) | Target Reference | Implementation Details |
-| :--- | :--- | :--- | :--- |
-| **VAR(4) + Cholesky IRF** ($T=1000, N=5, H=40$) | **0.60 ms** | MATLAB / statsmodels | Pure NumPy vectorized MA recursion |
-| **Sequence-Space HANK GE Solve** ($T=40, N_a=50$) | **36.06 ms** | Julia SSJ / Python SSJ | EGM + $O(T^3)$ direct matrix inversion |
-| **DICE Climate Simulation** ($150\text{ yr}, 3\text{-box}$) | **8.77 ms** | GAMS / DICE2016 | Vectorized reservoir transition cycle |
-| **Mixed-Frequency DFM Nowcast** ($T=120, N=15$) | **3.31 ms** | NY Fed / MATLAB | EM SVD missing-value convergence |
-| **Elastic Net Coordinate Descent** ($T=200, P=40, 30\lambda$) | **31.43 ms** | glmnet / scikit-learn | Pure NumPy soft-thresholding loop |
-| **Bandpass (CF) + Beveridge-Nelson** ($T=500$) | **2.45 ms** | MATLAB / Stata `tsfilter` | Linear-time state space projection |
-
-The timings above are the reference CPU NumPy/SciPy code paths. The
-hardware-accelerated alternatives are documented elsewhere: the `backend=`
-keyword of the spatial solver in
-[`docs/spatial_and_trade_ge.md`](spatial_and_trade_ge.md) and the continuous-time
-HJB solver in [`docs/vfi_hjb_continuous.md`](vfi_hjb_continuous.md).
+`puremacro` combines vectorized NumPy/SciPy numerical kernels with hardware-independent CI regression gates on peak `tracemalloc` heap allocations, solver iteration/Krylov matvec counts, numerical accuracy residuals, and PEP 562 cold-import module ceilings.
 
 ---
 
-## Reproducing Benchmarks
+## Canonical 10-Workload Deterministic Gate (`--profile smoke`)
 
-Run the automated benchmark suite locally:
+Shared CI runners exhibit noisy wall-clock timings, so `benchmarks/baselines.json` gates deterministic invariants—peak traced heap memory (`<= +15%` ceiling), exact iteration/matvec work units, and independent residual accuracy:
+
+| Workload (`family`) | Mean Runtime | Peak `tracemalloc` (Ceiling) | Deterministic Work Units | Accuracy Gate |
+| :--- | ---: | ---: | :--- | ---: |
+| `pf_krylov_T16` (`pf`) | 52.52 ms | 76.4 KiB (`<= 87.8`) | `jvp_evaluations=26` | `<= 1.0e-08` |
+| `dsge_rbc_order2` (`dsge`) | 33.92 ms | 1349.1 KiB (`<= 1551.5`) | `perturbation_variables=4` | `<= 1.0e-10` |
+| `hank_T12` (`hank`) | 166.47 ms | 122.4 KiB (`<= 140.7`) | `sequence_horizon=12` | `<= 1.0e-08` |
+| `hank_2asset_T8` (`hank2`) | 1121.77 ms | 976.0 KiB (`<= 1122.5`) | `portfolio_grid_states=200` | `<= 1.0e-10` |
+| `var_bootstrap_B16` (`var`) | 4.16 ms | 148.9 KiB (`<= 171.2`) | `bootstrap_draws=16` | `<= 1.0e-10` |
+| `sovereign_monotone_nb25` (`sovereign`) | 77.58 ms | 178.3 KiB (`<= 205.1`) | `bellman_iterations=106` | `<= 1.0e-07` |
+| `trade_ces_newton_3x2` (`trade`) | 3.15 ms | 69.7 KiB (`<= 80.1`) | `newton_iterations=3` | `<= 1.0e-10` |
+| `mrio_S8` (`mrio`) | 0.52 ms | 13.2 KiB (`<= 36.8`) | `aggregated_csr_nnz=34` | `<= 1.0e-10` |
+| `hjb_achdou_Na60` (`hjb`) | 36.36 ms | 174.2 KiB (`<= 200.3`) | `ge_bisection_iterations=6` | `<= 1.5e-04` |
+| `cold_import_budgets` (`cold_import`) | 6437.90 ms | 96.7 KiB (`<= 111.2`) | `max_puremacro_modules_loaded=13` | `<= 0.0e+00` |
+
+---
+
+## PEP 562 Subpackage Cold-Import Budgets
+
+Every domain subpackage enforces a clean-subprocess cold-import budget of `<= 25` `puremacro.*` modules with zero eager `matplotlib` imports for fast WebAssembly/Pyodide startup:
+
+| Subpackage | Loaded `puremacro.*` Modules | CI Ceiling | `matplotlib` Loaded? |
+| :--- | ---: | ---: | :--- |
+| `puremacro.dsge` | `5` | `<= 25` | `False` |
+| `puremacro.dp` | `13` | `<= 25` | `False` |
+| `puremacro.var` | `4` | `<= 25` | `False` |
+| `puremacro.lp` | `6` | `<= 25` | `False` |
+| `puremacro.timeseries` | `8` | `<= 25` | `False` |
+| `puremacro.panels` | `6` | `<= 25` | `False` |
+
+---
+
+## Reproducing & Verifying Benchmarks Locally
+
+Run the 10-workload deterministic regression check or the multi-size scaling sweep:
 
 ```bash
-python benchmarks/benchmark_suite.py
+python benchmarks/benchmark_scaling.py --profile smoke --repetitions 1 --check
+python benchmarks/benchmark_scaling.py --profile smoke --repetitions 3 --output scaling.json
 ```

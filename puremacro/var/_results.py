@@ -1,5 +1,6 @@
 """Frozen-dataclass result objects for puremacro.var.* estimators."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 
@@ -9,7 +10,7 @@ from puremacro.solvers.diagnostics import SolverDiagnosticRecord, make_solver_di
 
 
 @dataclass(frozen=True)
-class VarEstimateResult:
+class VarEstimateResult(_TabularResultMixin):
     """Result of :func:`puremacro.var.estimate.estimate_var`.
 
     Attributes

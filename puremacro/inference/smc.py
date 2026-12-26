@@ -10,6 +10,7 @@ Following Herbst & Schorfheide (2014, 2016), provides:
    estimation with importance-sampling diagnostics.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 import time
@@ -184,7 +185,7 @@ def _sample_from_prior(spec: Any, n: int, rng: np.random.Generator) -> np.ndarra
 # ===========================================================================
 
 @dataclass(frozen=True)
-class SMCResult:
+class SMCResult(_TabularResultMixin):
     """Sequential Monte Carlo posterior sampling result.
 
     Attributes

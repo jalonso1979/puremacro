@@ -26,150 +26,164 @@ A reusable, multi-backend (numpy/numba/mlx/cupy) solver for dynamic economic mod
 """
 from __future__ import annotations
 
-from puremacro.vfi.equilibrium_linearization import linearize_aiyagari, linearize_projection
+import importlib
+from typing import TYPE_CHECKING, Any
 
-from puremacro.vfi.discretize import (
-    combine_markov_chains,
-    farmer_toda,
-    markov_stationary,
-    rouwenhorst,
-    tauchen,
-)
-from puremacro.vfi.problem import VFIProblem, VFISolution
-from puremacro.vfi.distribution import (
-    joint_transition_matrix,
-    lottery_distribution,
-    lottery_push,
-    push_distribution,
-    stationary_distribution,
-)
-from puremacro.vfi.transition import TransitionPath, transition_path
-from puremacro.vfi.aggregate import aggregate, evaluate_on_grid, lorenz_and_gini, weighted_quantile
-from puremacro.vfi.equilibrium import (
-    EquilibriumResult,
-    PermanentTypesEquilibrium,
-    stationary_equilibrium,
-    stationary_equilibrium_types,
-)
-from puremacro.vfi.finite_horizon import (
-    FiniteHorizonProblem,
-    FiniteHorizonSolution,
-    age_profile,
-    cross_section,
-    life_cycle_distribution,
-)
-from puremacro.vfi.examples import (
-    aiyagari_steady_state,
-    hopenhayn_equilibrium,
-    huggett_steady_state,
-    life_cycle_profile,
-    neoclassical_growth,
-    two_asset_profile,
-)
-from puremacro.vfi.olg import (
-    OLGEquilibrium,
-    olg_aggregate,
-    olg_stationary_equilibrium,
-    stationary_age_weights,
-)
-from puremacro.vfi.simulate import empirical_distribution, simulate_panel
-from puremacro.vfi.case2 import Case2Problem, Case2Solution
-from puremacro.vfi.epstein_zin import EpsteinZinProblem, EpsteinZinSolution
-from puremacro.vfi.compat import value_fn_iter_case1
-from puremacro.vfi.estimate import EstimationResult, estimate_method_of_moments
-from puremacro.vfi.egm import EGMSolution, solve_egm
-from puremacro.vfi.permanent_types import PermanentTypesSolution, solve_permanent_types
-from puremacro.vfi.firm_dynamics import (
-    FirmEntryExitEquilibrium,
-    firm_stationary_distribution,
-    firm_value_with_exit,
-    free_entry_price,
-)
-from puremacro.vfi.model import Model
-from puremacro.vfi.krusell_smith import (
-    KSEquilibrium,
-    krusell_smith,
-    ks_exog_transition,
-    ks_simulate,
-)
-from puremacro.vfi.collocation import (
-    CollocationBasis,
-    CollocationProblem,
-    CollocationSolution,
-    solve_collocation,
-)
-from puremacro.vfi.fem import (
-    FEMMesh,
-    FEMProblem,
-    FEMSolution,
-    solve_fem,
-)
-from puremacro.vfi.continuous_distribution import (
-    AiyagariContinuousEquilibrium,
-    AiyagariContinuousModel,
-    ContinuousDistributionResult,
-    ContinuousEquilibriumResult,
-    ContinuousStationaryDistribution,
-    build_continuous_transition_matrix,
-    continuous_push_distribution,
-    continuous_stationary_distribution,
-    continuous_stationary_equilibrium,
-    solve_aiyagari_continuous,
-    young_lottery_weights,
-    young_stationary_distribution,
-    young_step,
-    young_transition_matrix,
-)
-from puremacro.vfi.splines import (
-    CubicBSplineBasis,
-    SchumakerSpline,
-    SplineBasis,
-    SplineCollocationProblem,
-    SplineCollocationSolution,
-    solve_spline_collocation,
-)
-from puremacro.vfi.smolyak import (
-    SmolyakBasis,
-    SmolyakGrid,
-    SmolyakProblem,
-    SmolyakSolution,
-    solve_smolyak,
-)
-from puremacro.vfi.dcegm import (
-    ChoiceMapping,
-    DCEGMProblem,
-    DCEGMSolution,
-    UpperEnvelopeResult,
-    solve_dcegm,
-    upper_envelope,
-)
-from puremacro.vfi.continuous_transition import (
-    ContinuousTransitionResult,
-    TransitionShock,
-    continuous_mit_shock,
-    solve_continuous_transition,
-)
-from puremacro.vfi.analytic_gradients import (
-    AnalyticGradientResult,
-    compute_ift_gradients,
-    equilibrium_parameter_jacobian,
-    gmm_objective_and_gradient,
-    policy_parameter_jacobian,
-)
-from puremacro.vfi.deep_macro import (
-    AdamOptimizer,
-    DeepMacroMLP,
-    DeepMacroModel,
-    DeepMacroSolution,
-    solve_deep_macro,
-)
-from puremacro.vfi.hjb_achdou import (
-    AiyagariContinuousHJBResult,
-    HJBSolution,
-    solve_aiyagari_continuous_hjb,
-    solve_hjb_achdou,
-    solve_kfe_achdou,
-)
+from puremacro._lazy_init import bind_lazy_exports
+
+if TYPE_CHECKING:
+    from .aggregate import aggregate, evaluate_on_grid, lorenz_and_gini, weighted_quantile
+    from .analytic_gradients import (
+        AnalyticGradientResult,
+        compute_ift_gradients,
+        equilibrium_parameter_jacobian,
+        gmm_objective_and_gradient,
+        policy_parameter_jacobian,
+    )
+    from .case2 import Case2Problem, Case2Solution
+    from .collocation import (
+        CollocationBasis,
+        CollocationProblem,
+        CollocationSolution,
+        solve_collocation,
+    )
+    from .compat import value_fn_iter_case1
+    from .continuous_distribution import (
+        AiyagariContinuousEquilibrium,
+        AiyagariContinuousModel,
+        ContinuousDistributionResult,
+        ContinuousEquilibriumResult,
+        ContinuousStationaryDistribution,
+        build_continuous_transition_matrix,
+        continuous_push_distribution,
+        continuous_stationary_distribution,
+        continuous_stationary_equilibrium,
+        solve_aiyagari_continuous,
+        young_lottery_weights,
+        young_stationary_distribution,
+        young_step,
+        young_transition_matrix,
+    )
+    from .continuous_transition import (
+        ContinuousTransitionResult,
+        TransitionShock,
+        continuous_mit_shock,
+        solve_continuous_transition,
+    )
+    from .dcegm import (
+        ChoiceMapping,
+        DCEGMProblem,
+        DCEGMSolution,
+        UpperEnvelopeResult,
+        solve_dcegm,
+        upper_envelope,
+    )
+    from .deep_macro import (
+        AdamOptimizer,
+        DeepMacroMLP,
+        DeepMacroModel,
+        DeepMacroSolution,
+        solve_deep_macro,
+    )
+    from .discretize import (
+        combine_markov_chains,
+        farmer_toda,
+        markov_stationary,
+        rouwenhorst,
+        tauchen,
+    )
+    from .distribution import (
+        joint_transition_matrix,
+        lottery_distribution,
+        lottery_push,
+        push_distribution,
+        stationary_distribution,
+    )
+    from .egm import EGMSolution, solve_egm
+    from .epstein_zin import EpsteinZinProblem, EpsteinZinSolution
+    from .equilibrium import (
+        EquilibriumResult,
+        PermanentTypesEquilibrium,
+        stationary_equilibrium,
+        stationary_equilibrium_types,
+    )
+    from .equilibrium_linearization import linearize_aiyagari, linearize_projection
+    from .estimate import EstimationResult, estimate_method_of_moments
+    from .examples import (
+        aiyagari_steady_state,
+        hopenhayn_equilibrium,
+        huggett_steady_state,
+        life_cycle_profile,
+        neoclassical_growth,
+        two_asset_profile,
+    )
+    from .fem import FEMMesh, FEMProblem, FEMSolution, solve_fem
+    from .finite_horizon import (
+        FiniteHorizonProblem,
+        FiniteHorizonSolution,
+        age_profile,
+        cross_section,
+        life_cycle_distribution,
+    )
+    from .firm_dynamics import (
+        FirmEntryExitEquilibrium,
+        firm_stationary_distribution,
+        firm_value_with_exit,
+        free_entry_price,
+    )
+    from .hjb_achdou import (
+        AiyagariContinuousHJBResult,
+        HJBSolution,
+        TwoAssetHJBSolution,
+        solve_aiyagari_continuous_hjb,
+        solve_hjb_achdou,
+        solve_kfe_achdou,
+        solve_two_asset_hjb_achdou,
+        solve_two_asset_kfe_achdou,
+    )
+    from .hjb_transition import (
+        HJBSequenceJacobianResult,
+        HJBTransitionResult,
+        hjb_sequence_jacobian,
+        solve_hjb_transition,
+    )
+    from .krusell_smith import (
+        KSEquilibrium,
+        krusell_smith,
+        ks_exog_transition,
+        ks_simulate,
+    )
+    from .model import Model
+    from .olg import (
+        OLGEquilibrium,
+        OLGMultiPriceEquilibrium,
+        OLGTransitionResult,
+        cohort_welfare_cev,
+        olg_aggregate,
+        olg_multi_price_equilibrium,
+        olg_stationary_equilibrium,
+        olg_transition_path,
+        stationary_age_weights,
+    )
+    from .permanent_types import PermanentTypesSolution, solve_permanent_types
+    from .problem import VFIProblem, VFISolution
+    from .simulate import empirical_distribution, simulate_panel
+    from .smolyak import (
+        SmolyakBasis,
+        SmolyakGrid,
+        SmolyakProblem,
+        SmolyakSolution,
+        solve_smolyak,
+    )
+    from .splines import (
+        CubicBSplineBasis,
+        SchumakerSpline,
+        SplineBasis,
+        SplineCollocationProblem,
+        SplineCollocationSolution,
+        solve_spline_collocation,
+    )
+    from .transition import TransitionPath, transition_path
 
 __all__ = [
     "VFIProblem", "VFISolution", "tauchen", "rouwenhorst", "farmer_toda",
@@ -191,6 +205,8 @@ __all__ = [
     "solve_egm", "EGMSolution",
     "solve_permanent_types", "PermanentTypesSolution",
     "stationary_age_weights", "olg_aggregate", "olg_stationary_equilibrium", "OLGEquilibrium",
+    "OLGMultiPriceEquilibrium", "OLGTransitionResult",
+    "olg_multi_price_equilibrium", "olg_transition_path", "cohort_welfare_cev",
     "EpsteinZinProblem", "EpsteinZinSolution",
     "firm_value_with_exit", "firm_stationary_distribution",
     "free_entry_price", "FirmEntryExitEquilibrium",
@@ -215,5 +231,191 @@ __all__ = [
     "AnalyticGradientResult", "compute_ift_gradients", "policy_parameter_jacobian", "equilibrium_parameter_jacobian", "gmm_objective_and_gradient",
     "DeepMacroModel", "DeepMacroMLP", "DeepMacroSolution", "solve_deep_macro", "AdamOptimizer",
     "HJBSolution", "solve_hjb_achdou", "solve_kfe_achdou", "solve_aiyagari_continuous_hjb", "AiyagariContinuousHJBResult",
+    "TwoAssetHJBSolution", "solve_two_asset_hjb_achdou", "solve_two_asset_kfe_achdou",
+    "HJBTransitionResult", "HJBSequenceJacobianResult", "solve_hjb_transition", "hjb_sequence_jacobian",
 ]
 
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "linearize_aiyagari": (".equilibrium_linearization", "linearize_aiyagari"),
+    "linearize_projection": (".equilibrium_linearization", "linearize_projection"),
+    "combine_markov_chains": (".discretize", "combine_markov_chains"),
+    "farmer_toda": (".discretize", "farmer_toda"),
+    "markov_stationary": (".discretize", "markov_stationary"),
+    "rouwenhorst": (".discretize", "rouwenhorst"),
+    "tauchen": (".discretize", "tauchen"),
+    "VFIProblem": (".problem", "VFIProblem"),
+    "VFISolution": (".problem", "VFISolution"),
+    "joint_transition_matrix": (".distribution", "joint_transition_matrix"),
+    "lottery_distribution": (".distribution", "lottery_distribution"),
+    "lottery_push": (".distribution", "lottery_push"),
+    "push_distribution": (".distribution", "push_distribution"),
+    "stationary_distribution": (".distribution", "stationary_distribution"),
+    "TransitionPath": (".transition", "TransitionPath"),
+    "transition_path": (".transition", "transition_path"),
+    "aggregate": (".aggregate", "aggregate"),
+    "evaluate_on_grid": (".aggregate", "evaluate_on_grid"),
+    "lorenz_and_gini": (".aggregate", "lorenz_and_gini"),
+    "weighted_quantile": (".aggregate", "weighted_quantile"),
+    "EquilibriumResult": (".equilibrium", "EquilibriumResult"),
+    "PermanentTypesEquilibrium": (".equilibrium", "PermanentTypesEquilibrium"),
+    "stationary_equilibrium": (".equilibrium", "stationary_equilibrium"),
+    "stationary_equilibrium_types": (".equilibrium", "stationary_equilibrium_types"),
+    "FiniteHorizonProblem": (".finite_horizon", "FiniteHorizonProblem"),
+    "FiniteHorizonSolution": (".finite_horizon", "FiniteHorizonSolution"),
+    "age_profile": (".finite_horizon", "age_profile"),
+    "cross_section": (".finite_horizon", "cross_section"),
+    "life_cycle_distribution": (".finite_horizon", "life_cycle_distribution"),
+    "aiyagari_steady_state": (".examples", "aiyagari_steady_state"),
+    "hopenhayn_equilibrium": (".examples", "hopenhayn_equilibrium"),
+    "huggett_steady_state": (".examples", "huggett_steady_state"),
+    "life_cycle_profile": (".examples", "life_cycle_profile"),
+    "neoclassical_growth": (".examples", "neoclassical_growth"),
+    "two_asset_profile": (".examples", "two_asset_profile"),
+    "OLGEquilibrium": (".olg", "OLGEquilibrium"),
+    "OLGMultiPriceEquilibrium": (".olg", "OLGMultiPriceEquilibrium"),
+    "OLGTransitionResult": (".olg", "OLGTransitionResult"),
+    "cohort_welfare_cev": (".olg", "cohort_welfare_cev"),
+    "olg_aggregate": (".olg", "olg_aggregate"),
+    "olg_multi_price_equilibrium": (".olg", "olg_multi_price_equilibrium"),
+    "olg_stationary_equilibrium": (".olg", "olg_stationary_equilibrium"),
+    "olg_transition_path": (".olg", "olg_transition_path"),
+    "stationary_age_weights": (".olg", "stationary_age_weights"),
+    "empirical_distribution": (".simulate", "empirical_distribution"),
+    "simulate_panel": (".simulate", "simulate_panel"),
+    "Case2Problem": (".case2", "Case2Problem"),
+    "Case2Solution": (".case2", "Case2Solution"),
+    "EpsteinZinProblem": (".epstein_zin", "EpsteinZinProblem"),
+    "EpsteinZinSolution": (".epstein_zin", "EpsteinZinSolution"),
+    "value_fn_iter_case1": (".compat", "value_fn_iter_case1"),
+    "EstimationResult": (".estimate", "EstimationResult"),
+    "estimate_method_of_moments": (".estimate", "estimate_method_of_moments"),
+    "EGMSolution": (".egm", "EGMSolution"),
+    "solve_egm": (".egm", "solve_egm"),
+    "PermanentTypesSolution": (".permanent_types", "PermanentTypesSolution"),
+    "solve_permanent_types": (".permanent_types", "solve_permanent_types"),
+    "FirmEntryExitEquilibrium": (".firm_dynamics", "FirmEntryExitEquilibrium"),
+    "firm_stationary_distribution": (".firm_dynamics", "firm_stationary_distribution"),
+    "firm_value_with_exit": (".firm_dynamics", "firm_value_with_exit"),
+    "free_entry_price": (".firm_dynamics", "free_entry_price"),
+    "Model": (".model", "Model"),
+    "KSEquilibrium": (".krusell_smith", "KSEquilibrium"),
+    "krusell_smith": (".krusell_smith", "krusell_smith"),
+    "ks_exog_transition": (".krusell_smith", "ks_exog_transition"),
+    "ks_simulate": (".krusell_smith", "ks_simulate"),
+    "CollocationBasis": (".collocation", "CollocationBasis"),
+    "CollocationProblem": (".collocation", "CollocationProblem"),
+    "CollocationSolution": (".collocation", "CollocationSolution"),
+    "solve_collocation": (".collocation", "solve_collocation"),
+    "FEMMesh": (".fem", "FEMMesh"),
+    "FEMProblem": (".fem", "FEMProblem"),
+    "FEMSolution": (".fem", "FEMSolution"),
+    "solve_fem": (".fem", "solve_fem"),
+    "AiyagariContinuousEquilibrium": (".continuous_distribution", "AiyagariContinuousEquilibrium"),
+    "AiyagariContinuousModel": (".continuous_distribution", "AiyagariContinuousModel"),
+    "ContinuousDistributionResult": (".continuous_distribution", "ContinuousDistributionResult"),
+    "ContinuousEquilibriumResult": (".continuous_distribution", "ContinuousEquilibriumResult"),
+    "ContinuousStationaryDistribution": (".continuous_distribution", "ContinuousStationaryDistribution"),
+    "build_continuous_transition_matrix": (".continuous_distribution", "build_continuous_transition_matrix"),
+    "continuous_push_distribution": (".continuous_distribution", "continuous_push_distribution"),
+    "continuous_stationary_distribution": (".continuous_distribution", "continuous_stationary_distribution"),
+    "continuous_stationary_equilibrium": (".continuous_distribution", "continuous_stationary_equilibrium"),
+    "solve_aiyagari_continuous": (".continuous_distribution", "solve_aiyagari_continuous"),
+    "young_lottery_weights": (".continuous_distribution", "young_lottery_weights"),
+    "young_stationary_distribution": (".continuous_distribution", "young_stationary_distribution"),
+    "young_step": (".continuous_distribution", "young_step"),
+    "young_transition_matrix": (".continuous_distribution", "young_transition_matrix"),
+    "CubicBSplineBasis": (".splines", "CubicBSplineBasis"),
+    "SchumakerSpline": (".splines", "SchumakerSpline"),
+    "SplineBasis": (".splines", "SplineBasis"),
+    "SplineCollocationProblem": (".splines", "SplineCollocationProblem"),
+    "SplineCollocationSolution": (".splines", "SplineCollocationSolution"),
+    "solve_spline_collocation": (".splines", "solve_spline_collocation"),
+    "SmolyakBasis": (".smolyak", "SmolyakBasis"),
+    "SmolyakGrid": (".smolyak", "SmolyakGrid"),
+    "SmolyakProblem": (".smolyak", "SmolyakProblem"),
+    "SmolyakSolution": (".smolyak", "SmolyakSolution"),
+    "solve_smolyak": (".smolyak", "solve_smolyak"),
+    "ChoiceMapping": (".dcegm", "ChoiceMapping"),
+    "DCEGMProblem": (".dcegm", "DCEGMProblem"),
+    "DCEGMSolution": (".dcegm", "DCEGMSolution"),
+    "UpperEnvelopeResult": (".dcegm", "UpperEnvelopeResult"),
+    "solve_dcegm": (".dcegm", "solve_dcegm"),
+    "upper_envelope": (".dcegm", "upper_envelope"),
+    "ContinuousTransitionResult": (".continuous_transition", "ContinuousTransitionResult"),
+    "TransitionShock": (".continuous_transition", "TransitionShock"),
+    "continuous_mit_shock": (".continuous_transition", "continuous_mit_shock"),
+    "solve_continuous_transition": (".continuous_transition", "solve_continuous_transition"),
+    "AnalyticGradientResult": (".analytic_gradients", "AnalyticGradientResult"),
+    "compute_ift_gradients": (".analytic_gradients", "compute_ift_gradients"),
+    "equilibrium_parameter_jacobian": (".analytic_gradients", "equilibrium_parameter_jacobian"),
+    "gmm_objective_and_gradient": (".analytic_gradients", "gmm_objective_and_gradient"),
+    "policy_parameter_jacobian": (".analytic_gradients", "policy_parameter_jacobian"),
+    "AdamOptimizer": (".deep_macro", "AdamOptimizer"),
+    "DeepMacroMLP": (".deep_macro", "DeepMacroMLP"),
+    "DeepMacroModel": (".deep_macro", "DeepMacroModel"),
+    "DeepMacroSolution": (".deep_macro", "DeepMacroSolution"),
+    "solve_deep_macro": (".deep_macro", "solve_deep_macro"),
+    "AiyagariContinuousHJBResult": (".hjb_achdou", "AiyagariContinuousHJBResult"),
+    "HJBSolution": (".hjb_achdou", "HJBSolution"),
+    "TwoAssetHJBSolution": (".hjb_achdou", "TwoAssetHJBSolution"),
+    "solve_aiyagari_continuous_hjb": (".hjb_achdou", "solve_aiyagari_continuous_hjb"),
+    "solve_hjb_achdou": (".hjb_achdou", "solve_hjb_achdou"),
+    "solve_kfe_achdou": (".hjb_achdou", "solve_kfe_achdou"),
+    "solve_two_asset_hjb_achdou": (".hjb_achdou", "solve_two_asset_hjb_achdou"),
+    "solve_two_asset_kfe_achdou": (".hjb_achdou", "solve_two_asset_kfe_achdou"),
+    "HJBSequenceJacobianResult": (".hjb_transition", "HJBSequenceJacobianResult"),
+    "HJBTransitionResult": (".hjb_transition", "HJBTransitionResult"),
+    "hjb_sequence_jacobian": (".hjb_transition", "hjb_sequence_jacobian"),
+    "solve_hjb_transition": (".hjb_transition", "solve_hjb_transition"),
+}
+
+_COMPAT_SUBMODULES = frozenset({
+    "equilibrium_linearization",
+    "discretize",
+    "returnfn",
+    "kernels",
+    "solve",
+    "problem",
+    "distribution",
+    "transition",
+    "permanent_types",
+    "equilibrium",
+    "finite_horizon",
+    "firm_dynamics",
+    "examples",
+    "olg",
+    "simulate",
+    "case2",
+    "epstein_zin",
+    "compat",
+    "estimate",
+    "egm",
+    "model",
+    "continuous_distribution",
+    "collocation",
+    "fem",
+    "splines",
+    "smolyak",
+    "dcegm",
+    "continuous_transition",
+    "analytic_gradients",
+    "deep_macro",
+    "hjb_achdou",
+    "hjb_transition",
+})
+
+
+def _extra_getattr(name: str) -> Any:
+    if name in _COMPAT_SUBMODULES:
+        mod = importlib.import_module(f".{name}", __name__)
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__getattr__, __dir__ = bind_lazy_exports(
+    __name__,
+    globals(),
+    _LAZY_EXPORTS,
+    extra_getattr=_extra_getattr,
+)

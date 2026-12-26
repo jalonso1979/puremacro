@@ -104,6 +104,13 @@ de todas las transiciones es 1.09e-29. La calibración original reproduce la
 discretización de los autores; la ampliada cumple el criterio de refinamiento
 declarado. Esto no certifica cada malla intermedia de ingreso.
 
+El criterio de masa en el último nodo puede pasar por alto decisiones
+individuales fuera de la malla. En el [estudio de identificación](hank_identification.md)
+un hogar en el estado estacionario de la malla de 500 × 31 eligió 601.227
+con un límite de 600. La nueva función de momentos rechaza esa malla aunque
+se cumpla el criterio agregado de refinamiento. El objetivo de 31 estados
+del estudio utiliza el límite de 900.
+
 Se valida una transición monetaria determinista con previsión perfecta alrededor
 de un estado estacionario publicado. Esto no demuestra precisión para choques
 grandes arbitrarios, un límite inferior vinculante de tasas, dos activos o

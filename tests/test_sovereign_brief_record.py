@@ -196,7 +196,10 @@ _EQUIVALENT_LIBRARY_HASHES = {
         'cb0655d94f4f5dc01c1f71979e8bb71551d98ed5ac90e18a79d4f420b3c7e467',
         # Fiscal-rule column penalty, default None and sliced per income batch;
         # without it every operation is unchanged (test_bit_identity.py).
-        'e9977bcffc32e07146effc934c146d619d4b40bd29a31b4636d965973eeb83a5'),
+        'e9977bcffc32e07146effc934c146d619d4b40bd29a31b4636d965973eeb83a5',
+        # Optional backend="numpy" default dispatch; default NumPy path is
+        # bit-identical (test_bit_identity.py, test_accel_s4_stage3.py).
+        'aae252e13464fe3e2ec5dfa2c798d4de164754d49870c976195e0b72dfca4423'),
     'puremacro/sovereign/arellano.py': (
         'd434bded913776d47a740ca5e35ce3b7a8e7047d3efbafce89b09d5e5b2655a2',
         # Explicit debt grids are optional; unchanged default calls retain the
@@ -205,7 +208,13 @@ _EQUIVALENT_LIBRARY_HASHES = {
         # Private Bellman core with resource/utility/flow hooks for fiscal
         # rules; brief scenarios stay bit-identical to the pinned 6.0.1 solver
         # (test_brief_scenarios_bit_identical_to_legacy).
-        '990900ef48024c3dbc34e58dc186202056c339e14025749f60ab93b34aa9c8f9'),
+        '990900ef48024c3dbc34e58dc186202056c339e14025749f60ab93b34aa9c8f9',
+        # Optional backend="numpy" default dispatch; default NumPy path and
+        # metadata stay bit-identical (test_bit_identity.py, test_accel_s4_stage3.py).
+        '8a632b7e49d5b4086248df454f98c9055a864ca61a39783ab45334196790338d',
+        # Optional long_term_method=("ev1_inclusive"|"chatterjee_eyigungor");
+        # default "legacy_boltzmann" stays bit-identical across all brief calls.
+        'dc8eee93247b298d4c792917879c53d810e92205b4f9dbd11bf17b368c2cd42b'),
     'puremacro/sovereign/_results.py': (
         'fc97e14a0e10a450f9e2cacf965cffc8f42a1acc5e6d1c18fae9cb61a1cec3db',
         '21e0bd69e131b5bf3171c96ed79bc0ebf2ed38e86f115a8de82cf6491e922a98',

@@ -16,7 +16,12 @@ def diagnose(model, method, parameters, moments):
 
     if model.kind != "dp" and (method is not None or parameters or moments):
         raise ValueError("method and moment design checks require a DP model")
-    if model.kind == "dynare":
+    if model.kind == "occbin":
+        ok = spec.shock in spec.shocks and spec.horizon >= 1 and np.isfinite(spec.shock_size)
+        add("constraint", "pass" if ok else "fail", f"One linear constraint {spec.constraint_name} over {spec.horizon} periods.")
+        add("surprise", "info", f"Declared first-period surprise {spec.shock} = {spec.shock_size:g}.")
+        add("scope", "info", "Run the program to check convergence and binding dates.")
+    elif model.kind == "dynare":
         from .dsge._preflight import diagnose_dynare
 
         diagnose_dynare(model, add)
@@ -57,6 +62,12 @@ def diagnose(model, method, parameters, moments):
                     "info",
                     "Order condition met. Check the fitted Jacobian rank.",
                 )
+    elif model.kind in ("two_asset_economy", "lifecycle", "pension_ge"):
+        spec._diagnose(add)
+    elif model.kind == "risk_ha":
+        add("types", "pass", spec.explain())
+        add("grid", "pass", f"{len(spec.model.assets)} assets. Inspect the ceiling for each group.")
+        add("scope", "info", "Permanent ownership and patience. Independent mean-zero return shocks.")
     elif model.kind == "olg":
         ages = len(spec.survival)
         add(
@@ -92,10 +103,7 @@ def diagnose(model, method, parameters, moments):
             try:
                 _, inputs = spec._schedule(1, {}, {})
                 env, _ = spec._prices(np.array([list(spec.unknowns.values())]), inputs)
-                if spec.beta * (1 + env["r"][0]) >= 1:
-                    raise ValueError(
-                        "beta*(1+r) must be below one at the stationary guess"
-                    )
+                spec._check_stationary_rate(env["r"][0])
             except (ValueError, ArithmeticError) as exc:
                 add("initial_guess", "fail", f"Inspect the unknowns block. {exc}")
             else:
@@ -104,6 +112,11 @@ def diagnose(model, method, parameters, moments):
                     "pass",
                     "Positive resources at the debt limit and beta*(1+r) < 1",
                 )
+            if spec.types:
+                details = ", ".join(
+                    f"{name} (share {w:g}, beta {b:g})" for name, (w, b) in spec.types.items()
+                )
+                add("types", "info", f"Permanent household types: {details}")
             add(
                 "accounts",
                 "info" if spec._checks else "warning",

@@ -16,6 +16,7 @@ mirrors the engine's GE/transition seams: the user provides the model-specific
 moments, the estimator drives the optimization.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -24,7 +25,7 @@ from scipy.optimize import minimize
 
 
 @dataclass(frozen=True)
-class EstimationResult:
+class EstimationResult(_TabularResultMixin):
     """A method-of-moments estimate."""
     theta: np.ndarray          # estimated parameter vector
     objective: float           # minimized weighted moment distance

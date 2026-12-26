@@ -21,6 +21,15 @@ from puremacro.fetch._static_tables import (
     manuf_naics2_prefix,
 )
 from .bartik import build_county_epu, build_exposure_iv
+from puremacro.fetch.subnational import (
+    EurostatNuts2AccountingReport,
+    MexicoAccountingReport,
+    build_eurostat_nuts2_panel,
+    build_mexico_state_panel,
+    load_mx_state_centroids,
+    validate_eurostat_nuts2_accounting,
+    validate_mexico_state_accounting,
+)
 from puremacro.regime_dates import assign_regime  # assign_regime not yet absorbed into puremacro.regimes
 from .sa import deseasonalize, residual_seasonality_F
 
@@ -626,3 +635,18 @@ def build_all(
         "coverage": coverage_path,
         "sa_audit": sa_audit_path,
     }
+
+
+__all__ = [
+    "EurostatNuts2AccountingReport",
+    "MexicoAccountingReport",
+    "attach_structural_covariates",
+    "build_all",
+    "build_county_quarterly_panel",
+    "build_eurostat_nuts2_panel",
+    "build_mexico_state_panel",
+    "build_state_monthly_panel",
+    "load_mx_state_centroids",
+    "validate_eurostat_nuts2_accounting",
+    "validate_mexico_state_accounting",
+]

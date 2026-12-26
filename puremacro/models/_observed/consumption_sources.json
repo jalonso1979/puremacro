@@ -1,0 +1,21 @@
+{
+  "sources": [
+    {
+      "url": "https://www.philadelphiafed.org/-/media/FRBP/Assets/Surveys-And-Data/real-time-data/data-files/xlsx/RCONQvQd.xlsx",
+      "filename": "RCONQvQd.xlsx",
+      "sha256": "66d46bad3d1c64eb91514c21f18a46f3aefb661c2d0333edf8789b7c4f41c49b"
+    },
+    {
+      "url": "https://www.frbsf.org/wp-content/uploads/monetary-policy-surprises-data.xlsx",
+      "filename": "monetary-policy-surprises-data.xlsx",
+      "sha256": "708606624de050cdaf6fd850a320b38d45099ab7c2398e01ba12dcece5743668"
+    }
+  ],
+  "sample": [
+    "1988Q2",
+    "2019Q4"
+  ],
+  "surprises": "Monthly (update 2023), MPS and MPS_ORTH summed over three months in percentage points",
+  "growth": "100 times the log ratio of consecutive quarterly real PCE levels, separately by RCON vintage",
+  "sha256": "68d88904cd4250ba44c721527f9a779a6d422e3c007e20e4817ed453396acbfa"
+}

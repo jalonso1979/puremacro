@@ -327,15 +327,15 @@ def test_flat_ces_equilibrium_parity_postprocessing_and_welfare(case, sigma):
     assert w.ev_pct_consumption == pytest.approx(ref.ev_pct_consumption, abs=1e-7)
 
 
-def test_nested_result_is_rejected_by_hicksian_welfare_audit(hand):
+def test_nested_result_supports_hicksian_welfare(hand):
     calib = hand["calib"]; ta, tf = hand["tariffs"]
     tech = NestedCESTechnology(.3, .5, 1.5, .8)
     counter = solve_ces_block_newton(calib, ta, tf, technology=tech)
     base = solve_ces_block_newton(calib, technology=tech)
-    assert counter.equilibrium.metadata["hicksian_welfare_supported"] is False
-    with pytest.raises(ValueError, match="audit"):
-        compute_hicksian_welfare(calib, counter.equilibrium, base_result=base.equilibrium, target_country="A",
+    assert counter.equilibrium.metadata["hicksian_welfare_supported"] is True
+    w = compute_hicksian_welfare(calib, counter.equilibrium, base_result=base.equilibrium, target_country="A",
                                  consumption_categories=(0, 2))
+    assert np.isfinite(w.ev) and np.isfinite(w.ev_pct_consumption)
 
 
 # ---------------------------------------------------------------------------

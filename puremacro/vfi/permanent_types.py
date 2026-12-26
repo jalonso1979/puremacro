@@ -10,6 +10,7 @@ policy and grids); the population mixture measure ``sum_t w_t * mu_t`` is only
 defined when the types share an (a, z) grid.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -19,7 +20,7 @@ from puremacro.vfi.problem import VFIProblem, VFISolution
 
 
 @dataclass(frozen=True)
-class PermanentTypesSolution:
+class PermanentTypesSolution(_TabularResultMixin):
     """Per-type solved problems / distributions plus their population masses."""
     problems: tuple
     solutions: tuple

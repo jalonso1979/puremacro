@@ -16,51 +16,56 @@ Implements:
 5. Stochastic (reduced-form) and structural (solved fiscal model) debt
    sustainability analysis (DSA) simulations.
 """
-from puremacro.sovereign._results import (
-    FiscalSovereignResult,
-    RestructuringResult,
-    SovereignDefaultResult,
-    StochasticDSAResult,
-    SuddenStopResult,
-)
-from puremacro.sovereign.arellano import solve_sovereign_default
-from puremacro.sovereign.adaptation import (
-    SovereignAdaptationParameters,
-    SovereignAdaptationResult,
-    AdaptationDistribution,
-    solve_sovereign_adaptation,
-    audit_sovereign_adaptation,
-    audit_adaptation_distribution,
-)
-from puremacro.sovereign.banking import (
-    SovereignBankingParameters,
-    SovereignBankingEquilibrium,
-    SovereignBankingResult,
-    sovereign_bank_accounts,
-    solve_sovereign_banking,
-    audit_sovereign_banking,
-)
-from puremacro.sovereign.dsa import (
-    FiscalReactionEstimateResult,
-    FiscalReactionFunction,
-    compare_fiscal_rules_dsa,
-    estimate_fiscal_reaction_function,
-    fit_stochastic_dsa_from_data,
-    simulate_fiscal_dsa,
-    simulate_stochastic_dsa,
-)
-from puremacro.sovereign.fiscal import solve_fiscal_sovereign_default
-from puremacro.sovereign.measurement import ergodic_moments, value_of_market_access
-from puremacro.sovereign.mendoza import solve_sudden_stop
-from puremacro.sovereign.restructuring import (
-    decompose_spread_term_structure,
-    evaluate_debt_restructuring,
-)
-from puremacro.sovereign.rules import FiscalRule
-from puremacro.sovereign.smm import (
-    SovereignSMMResult,
-    calibrate_fiscal_sovereign_smm,
-)
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+from puremacro._lazy_init import bind_lazy_exports
+
+if TYPE_CHECKING:
+    from ._results import (
+        FiscalSovereignResult,
+        RestructuringResult,
+        SovereignDefaultResult,
+        StochasticDSAResult,
+        SuddenStopResult,
+    )
+    from .adaptation import (
+        AdaptationDistribution,
+        SovereignAdaptationParameters,
+        SovereignAdaptationResult,
+        audit_adaptation_distribution,
+        audit_sovereign_adaptation,
+        solve_sovereign_adaptation,
+    )
+    from .arellano import solve_sovereign_default, solve_sovereign_long_term
+    from .banking import (
+        SovereignBankingEquilibrium,
+        SovereignBankingParameters,
+        SovereignBankingResult,
+        audit_sovereign_banking,
+        solve_sovereign_banking,
+        sovereign_bank_accounts,
+    )
+    from .dsa import (
+        FiscalReactionEstimateResult,
+        FiscalReactionFunction,
+        compare_fiscal_rules_dsa,
+        estimate_fiscal_reaction_function,
+        fit_stochastic_dsa_from_data,
+        simulate_fiscal_dsa,
+        simulate_stochastic_dsa,
+    )
+    from .fiscal import solve_fiscal_sovereign_default
+    from .measurement import ergodic_moments, value_of_market_access
+    from .mendoza import compute_pigouvian_debt_tax, solve_sudden_stop
+    from .restructuring import (
+        decompose_spread_term_structure,
+        evaluate_debt_restructuring,
+    )
+    from .rules import FiscalRule
+    from .smm import SovereignSMMResult, calibrate_fiscal_sovereign_smm
 
 __all__ = [
     "SovereignAdaptationParameters",
@@ -82,8 +87,10 @@ __all__ = [
     "RestructuringResult",
     "StochasticDSAResult",
     "solve_sovereign_default",
+    "solve_sovereign_long_term",
     "solve_fiscal_sovereign_default",
     "solve_sudden_stop",
+    "compute_pigouvian_debt_tax",
     "decompose_spread_term_structure",
     "evaluate_debt_restructuring",
     "ergodic_moments",
@@ -98,3 +105,74 @@ __all__ = [
     "SovereignSMMResult",
     "calibrate_fiscal_sovereign_smm",
 ]
+
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "FiscalSovereignResult": ("._results", "FiscalSovereignResult"),
+    "RestructuringResult": ("._results", "RestructuringResult"),
+    "SovereignDefaultResult": ("._results", "SovereignDefaultResult"),
+    "StochasticDSAResult": ("._results", "StochasticDSAResult"),
+    "SuddenStopResult": ("._results", "SuddenStopResult"),
+    "solve_sovereign_default": (".arellano", "solve_sovereign_default"),
+    "solve_sovereign_long_term": (".arellano", "solve_sovereign_long_term"),
+    "SovereignAdaptationParameters": (".adaptation", "SovereignAdaptationParameters"),
+    "SovereignAdaptationResult": (".adaptation", "SovereignAdaptationResult"),
+    "AdaptationDistribution": (".adaptation", "AdaptationDistribution"),
+    "solve_sovereign_adaptation": (".adaptation", "solve_sovereign_adaptation"),
+    "audit_sovereign_adaptation": (".adaptation", "audit_sovereign_adaptation"),
+    "audit_adaptation_distribution": (".adaptation", "audit_adaptation_distribution"),
+    "SovereignBankingParameters": (".banking", "SovereignBankingParameters"),
+    "SovereignBankingEquilibrium": (".banking", "SovereignBankingEquilibrium"),
+    "SovereignBankingResult": (".banking", "SovereignBankingResult"),
+    "sovereign_bank_accounts": (".banking", "sovereign_bank_accounts"),
+    "solve_sovereign_banking": (".banking", "solve_sovereign_banking"),
+    "audit_sovereign_banking": (".banking", "audit_sovereign_banking"),
+    "FiscalReactionEstimateResult": (".dsa", "FiscalReactionEstimateResult"),
+    "FiscalReactionFunction": (".dsa", "FiscalReactionFunction"),
+    "compare_fiscal_rules_dsa": (".dsa", "compare_fiscal_rules_dsa"),
+    "estimate_fiscal_reaction_function": (".dsa", "estimate_fiscal_reaction_function"),
+    "fit_stochastic_dsa_from_data": (".dsa", "fit_stochastic_dsa_from_data"),
+    "simulate_fiscal_dsa": (".dsa", "simulate_fiscal_dsa"),
+    "simulate_stochastic_dsa": (".dsa", "simulate_stochastic_dsa"),
+    "solve_fiscal_sovereign_default": (".fiscal", "solve_fiscal_sovereign_default"),
+    "ergodic_moments": (".measurement", "ergodic_moments"),
+    "value_of_market_access": (".measurement", "value_of_market_access"),
+    "solve_sudden_stop": (".mendoza", "solve_sudden_stop"),
+    "compute_pigouvian_debt_tax": (".mendoza", "compute_pigouvian_debt_tax"),
+    "decompose_spread_term_structure": (".restructuring", "decompose_spread_term_structure"),
+    "evaluate_debt_restructuring": (".restructuring", "evaluate_debt_restructuring"),
+    "FiscalRule": (".rules", "FiscalRule"),
+    "SovereignSMMResult": (".smm", "SovereignSMMResult"),
+    "calibrate_fiscal_sovereign_smm": (".smm", "calibrate_fiscal_sovereign_smm"),
+}
+
+_COMPAT_SUBMODULES = frozenset({
+    "_results",
+    "_monotone",
+    "_fiscal_paths",
+    "arellano",
+    "adaptation",
+    "banking",
+    "dsa",
+    "rules",
+    "fiscal",
+    "measurement",
+    "mendoza",
+    "restructuring",
+    "smm",
+})
+
+
+def _extra_getattr(name: str) -> Any:
+    if name in _COMPAT_SUBMODULES:
+        mod = importlib.import_module(f".{name}", __name__)
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__getattr__, __dir__ = bind_lazy_exports(
+    __name__,
+    globals(),
+    _LAZY_EXPORTS,
+    extra_getattr=_extra_getattr,
+)

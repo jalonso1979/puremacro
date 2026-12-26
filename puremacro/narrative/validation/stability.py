@@ -7,6 +7,7 @@ table and by NB28/31/32/34 builders to stamp ``meta["stability"]``
 in each index's ``*_meta.json``.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import datetime as dt
 import itertools
@@ -23,7 +24,7 @@ _AXES = ("kernel", "lexicon_variant", "base_period", "leave_out")
 
 
 @dataclass
-class NarrativeStabilityReport:
+class NarrativeStabilityReport(_TabularResultMixin):
     """Run a perturbation grid against a single index.
 
     Parameters

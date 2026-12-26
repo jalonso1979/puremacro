@@ -45,6 +45,7 @@ Historical Shock Decomposition:
     case rather than the mismatch being absorbed into 'actual'.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -65,7 +66,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class FEVDResult:
+class FEVDResult(_TabularResultMixin):
     """Forecast Error Variance Decomposition (FEVD) result container.
 
     Attributes
@@ -229,7 +230,7 @@ class FEVDResult:
 
 
 @dataclass(frozen=True)
-class ShockDecompResult:
+class ShockDecompResult(_TabularResultMixin):
     """Historical Shock Decomposition result container.
 
     Attributes

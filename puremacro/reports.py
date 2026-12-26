@@ -22,6 +22,7 @@ hold package-wide:
   rendered as a column; any other index is.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass, field
@@ -425,7 +426,7 @@ def summary_to_typst(d: dict, *, title: str = "Result") -> str:
 # Lightweight dataclass wrappers
 # ---------------------------------------------------------------------------
 @dataclass
-class IRFResult:
+class IRFResult(_TabularResultMixin):
     """Wraps a triple (point, lower, upper) of IRF arrays (H+1, n_resp, n_shock).
 
     ``to_markdown`` / ``to_latex`` / ``to_typst`` all render the same
@@ -487,7 +488,7 @@ class IRFResult:
 
 
 @dataclass
-class LPResult:
+class LPResult(_TabularResultMixin):
     """Wraps the DataFrame returned by ``lp_hac``, ``panel_lp``, etc."""
     df: pd.DataFrame
     method: str = "lp"

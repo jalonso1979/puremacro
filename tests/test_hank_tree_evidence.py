@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / "tests/fixtures/hank_scenario_tree"
 
@@ -19,7 +21,7 @@ def test_tree_record_authenticates_sources_and_declares_omitted_arrays():
     record = _record()
     assert record["extension_complete"]
     for name, digest in record["sources"].items():
-        assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest() == digest, name
+        assert hashlib.sha256(hank_source(ROOT / name, digest).read_bytes()).hexdigest() == digest, name
     retention = json.loads((EVIDENCE / "retention.json").read_text())
     for name, digest in retention["retained"].items():
         assert hashlib.sha256((EVIDENCE/name).read_bytes()).hexdigest() == digest, name

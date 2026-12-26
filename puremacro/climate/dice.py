@@ -33,6 +33,7 @@ in ``dt``, so a 10-year run samples the 5-year dynamics rather than running
 them at a different speed.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 from dataclasses import dataclass, field
@@ -231,7 +232,7 @@ def _simulate_path(
 
 
 @dataclass(frozen=True)
-class DICEResult:
+class DICEResult(_TabularResultMixin):
     """Simulation results from the DICE forward simulator.
 
     Attributes

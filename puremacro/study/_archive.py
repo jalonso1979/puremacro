@@ -1,7 +1,6 @@
-"""Versioned, bounded study archives. No pickle, code imports or model execution."""
+"""Versioned, bounded study archives (FORMAT_VERSION = 3). No pickle, code imports or model execution."""
 from __future__ import annotations
 
-from dataclasses import asdict
 import io
 import json
 import math
@@ -13,11 +12,13 @@ import numpy as np
 import pandas as pd
 
 from puremacro.runtime import store
-from ._core import StudyResult, StudySpec, VariableSpec, _finite, _hash, _json, _expected_grid
+from ._core import StudyResult, StudySpec, VariableSpec, _expected_grid, _finite, _hash, _json, _panel_effective_samples
+from .spec_io import method_contract, spec_from_dict
 
 if TYPE_CHECKING:
     from ._scenario import ScenarioResult
 
+FORMAT_VERSION = 3
 _FRAMES = ("inputs", "data", "results", "audits")
 _LIMIT = 64 * 1024 * 1024
 
@@ -74,28 +75,50 @@ def _check_frame_payload(payload: bytes, max_bytes: int) -> int:
                     raise ValueError("frame array shape exceeds its payload or size limit")
         total = sum(item.file_size for item in archive.infolist())
     # The runtime store also reads v1 frames, which have no attrs. A study
-    # archive must use v2 so provenance can never disappear silently.
+    # archive must use v2 or v3 so provenance can never disappear silently.
     with np.load(io.BytesIO(payload), allow_pickle=False) as arrays:
         schema = json.loads(bytes(arrays["__puremacro_schema__"]).decode("utf-8"),
                             object_pairs_hook=_pairs, parse_constant=_reject_constant)
-        if schema.get("version") != 2 or "attrs" not in schema:
-            raise ValueError("study frame requires version-2 metadata with attrs")
+        if schema.get("version") not in (2, FORMAT_VERSION) or "attrs" not in schema:
+            raise ValueError("study frame requires version-2 or version-3 metadata with attrs")
     return total
+
+
+def _expected_spec_dict_for_version(spec: StudySpec, schema_version: int) -> dict[str, Any]:
+    full = spec.to_dict()
+    if schema_version == 1:
+        legacy_only = {
+            "name", "method", "variables", "responses", "shock", "frequency",
+            "identification", "lags", "horizon", "shock_size", "controls",
+            "ordering", "sample_start", "sample_end", "ci", "seed", "n_boot",
+        }
+        return {k: v for k, v in full.items() if k in legacy_only}
+    return full
 
 
 def _validate(result: StudyResult) -> None:
     manifest = result.manifest
-    if manifest.get("format") != "puremacro-study" or type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1:
+    schema_ver = manifest.get("schema_version")
+    if manifest.get("format") != "puremacro-study" or type(schema_ver) is not int or schema_ver not in (1, 2, FORMAT_VERSION):
         raise ValueError("unsupported study archive format/version")
-    expected_keys = {"format", "schema_version", "spec", "spec_sha256", "frames", "versions", "runtime", "sample",
-                     "assumptions", "numerical_diagnostics", "scope", "record_sha256"}
+    expected_keys = {
+        "format", "schema_version", "spec", "spec_sha256", "frames", "versions",
+        "runtime", "sample", "assumptions", "numerical_diagnostics", "scope", "record_sha256",
+    }
     if set(manifest) != expected_keys:
         raise ValueError("study manifest has missing or unknown fields")
     record = manifest.pop("record_sha256")
     if record != _hash(_json(manifest).encode()):
         raise ValueError("study manifest hash mismatch")
-    if _json(asdict(result.spec)) != _json(manifest["spec"]) or manifest["spec_sha256"] != _hash(_json(manifest["spec"]).encode()):
+
+    expected_spec = _expected_spec_dict_for_version(result.spec, schema_ver)
+    full_spec = result.spec.to_dict()
+    manifest_spec_json = _json(manifest["spec"])
+    if manifest_spec_json not in (_json(expected_spec), _json(full_spec)):
         raise ValueError("study specification hash mismatch")
+    if manifest["spec_sha256"] != _hash(manifest_spec_json.encode()):
+        raise ValueError("study specification hash mismatch")
+
     if len(result._frames) != 4 or set(dict(result._frames)) != set(_FRAMES) or set(manifest["frames"]) != set(_FRAMES):
         raise ValueError("study requires exactly inputs, data, results and audits")
     decoded = {}
@@ -107,29 +130,56 @@ def _validate(result: StudyResult) -> None:
             raise ValueError(f"empty or duplicate-column study frame: {name}")
         _finite(frame, name)
         decoded[name] = frame
+
     spec = result.spec
-    for name in ("inputs", "data"):
-        frame = decoded[name]
-        if list(frame.columns) != [v.name for v in spec.variables] or not isinstance(frame.index, (pd.DatetimeIndex, pd.PeriodIndex)):
-            raise ValueError(f"invalid {name} schema")
-        if any(not pd.api.types.is_numeric_dtype(frame[c]) or pd.api.types.is_bool_dtype(frame[c]) for c in frame):
-            raise ValueError(f"{name} must contain real numeric values")
-        if frame.index.hasnans or not frame.index.is_unique or not frame.index.is_monotonic_increasing or not frame.index.equals(_expected_grid(frame.index, spec.frequency)):
-            raise ValueError(f"invalid {name} sample dates/frequency")
-    raw, data = decoded["inputs"], decoded["data"]
-    first = int(any(v.transform in {"diff", "logdiff"} for v in spec.variables))
-    if not data.index.equals(raw.index[first:]):
-        raise ValueError("transformed sample does not match the declared differencing policy")
+    contract = method_contract(spec.method)
+    var_names = [v.name for v in spec.variables]
+    has_diff = int(any(v.transform in {"diff", "logdiff"} for v in spec.variables))
+
+    if spec.is_panel:
+        for name in ("inputs", "data"):
+            frame = decoded[name]
+            if list(frame.columns) != var_names or not isinstance(frame.index, pd.MultiIndex) or frame.index.nlevels != 2:
+                raise ValueError(f"invalid panel {name} schema")
+            if any(not pd.api.types.is_numeric_dtype(frame[c]) or pd.api.types.is_bool_dtype(frame[c]) for c in frame):
+                raise ValueError(f"{name} must contain real numeric values")
+            if frame.index.has_duplicates or frame.index.get_level_values(0).isna().any():
+                raise ValueError(f"invalid panel {name} coordinates")
+            t_lvl = frame.index.get_level_values(1)
+            if not isinstance(t_lvl, (pd.DatetimeIndex, pd.PeriodIndex)) or t_lvl.hasnans:
+                raise ValueError(f"invalid panel {name} dates")
+            for _, grp in frame.groupby(level=0, sort=False):
+                ent_t = grp.index.get_level_values(1)
+                if not ent_t.is_unique or not ent_t.is_monotonic_increasing or not ent_t.equals(_expected_grid(ent_t, spec.frequency)):
+                    raise ValueError(f"invalid panel {name} sample dates/frequency")
+        raw, data = decoded["inputs"], decoded["data"]
+        for (ent_r, grp_r), (ent_d, grp_d) in zip(raw.groupby(level=0, sort=False), data.groupby(level=0, sort=False)):
+            if ent_r != ent_d or not grp_d.index.get_level_values(1).equals(grp_r.index.get_level_values(1)[has_diff:]):
+                raise ValueError("transformed panel sample does not match the declared differencing policy")
+    else:
+        for name in ("inputs", "data"):
+            frame = decoded[name]
+            if list(frame.columns) != var_names or not isinstance(frame.index, (pd.DatetimeIndex, pd.PeriodIndex)):
+                raise ValueError(f"invalid {name} schema")
+            if any(not pd.api.types.is_numeric_dtype(frame[c]) or pd.api.types.is_bool_dtype(frame[c]) for c in frame):
+                raise ValueError(f"{name} must contain real numeric values")
+            if frame.index.hasnans or not frame.index.is_unique or not frame.index.is_monotonic_increasing or not frame.index.equals(_expected_grid(frame.index, spec.frequency)):
+                raise ValueError(f"invalid {name} sample dates/frequency")
+        raw, data = decoded["inputs"], decoded["data"]
+        if not data.index.equals(raw.index[has_diff:]):
+            raise ValueError("transformed sample does not match the declared differencing policy")
+
     results = decoded["results"]
     cols = {"response", "horizon", "estimate", "n_obs", "unit", "shock_unit"}
-    if spec.method == "lp":
+    if contract.has_se_column:
         cols |= {"lower", "upper", "se"}
-    elif spec.n_boot:
+    elif contract.always_has_intervals or spec.n_boot > 0:
         cols |= {"lower", "upper"}
     if set(results) != cols:
         raise ValueError("invalid numerical result schema")
-    if len(results) != len(spec.responses) * (spec.horizon + 1) or max(1, spec.lags) >= len(data) or (spec.method == "lp" and max(1, spec.lags) + spec.horizon >= len(data)):
-        raise ValueError("result dimensions exceed the input sample")
+
+    if len(results) != len(spec.responses) * (spec.horizon + 1):
+        raise ValueError("result dimensions exceed or miss the declared responses/horizons")
     expected = [(response, h) for response in spec.responses for h in range(spec.horizon + 1)]
     if list(zip(results["response"], results["horizon"])) != expected:
         raise ValueError("missing, duplicated or reordered result coordinates")
@@ -141,20 +191,77 @@ def _validate(result: StudyResult) -> None:
     units = {v.name: v.unit for v in spec.variables}
     if results["unit"].tolist() != [units[r] for r, _ in expected] or set(results["shock_unit"]) != {units[spec.shock]}:
         raise ValueError("result units do not match the specification")
-    offset = max(1, spec.lags) if spec.method == "lp" else spec.lags
-    samples = [{"horizon": h, "start": str(data.index[offset]),
-                "end": str(data.index[-h - 1] if spec.method == "lp" else data.index[-1]),
-                "n_obs": len(data) - offset - (h if spec.method == "lp" else 0)}
-               for h in range(spec.horizon + 1)]
-    sample = {"raw_start": str(raw.index[0]), "raw_end": str(raw.index[-1]), "raw_n_obs": len(raw),
-              "transformed_start": str(data.index[0]), "transformed_end": str(data.index[-1]),
-              "transformed_n_obs": len(data), "effective_by_horizon": samples}
-    if manifest["sample"] != sample or results["n_obs"].tolist() != [samples[h]["n_obs"] for _, h in expected]:
-        raise ValueError("sample manifest/counts do not match input dates and estimator conventions")
+
+    opts = spec.options_dict
+    if spec.is_panel:
+        raw_t = raw.index.get_level_values(1)
+        tr_t = data.index.get_level_values(1)
+        offset = (1 + spec.lags) if spec.method == "lp_did" else max(1, spec.lags)
+        expected_samples = _panel_effective_samples(data, offset=offset, horizon=spec.horizon, shrinks=True)
+        stored_eff = manifest["sample"].get("effective_by_horizon", [])
+        if len(stored_eff) != spec.horizon + 1:
+            raise ValueError("sample manifest horizon count mismatch")
+        if spec.method in ("lp_did", "cce_panel_lp"):
+            # Clean-control DiD and CCE-MG drop non-identifying observations per horizon;
+            # verify positive integer bounds <= panel ceiling and exact result n_obs match.
+            for h in range(spec.horizon + 1):
+                if stored_eff[h].get("horizon") != h or not (0 < int(stored_eff[h].get("n_obs", 0)) <= expected_samples[h]["n_obs"]):
+                    raise ValueError("sample manifest/counts exceed available panel observations")
+            expected_samples = stored_eff
+        expected_sample_meta = {
+            "raw_start": str(raw_t.min()),
+            "raw_end": str(raw_t.max()),
+            "raw_n_obs": len(raw),
+            "transformed_start": str(tr_t.min()),
+            "transformed_end": str(tr_t.max()),
+            "transformed_n_obs": len(data),
+            "effective_by_horizon": expected_samples,
+        }
+        if manifest["sample"] != expected_sample_meta or results["n_obs"].tolist() != [expected_samples[h]["n_obs"] for _, h in expected]:
+            raise ValueError("sample manifest/counts do not match panel dates and estimator conventions")
+    else:
+        is_svar = contract.family == "svar"
+        if spec.method == "la_lp":
+            offset = max(1, spec.lags + int(opts.get("extra_lags", 1)))
+        elif spec.method == "bayesian_lp":
+            train_frac = float(opts.get("training_fraction", 0.0))
+            offset = (int(np.floor(train_frac * len(data))) if train_frac > 0.0 else 0) + max(1, spec.lags)
+        elif is_svar:
+            offset = spec.lags
+        else:
+            offset = max(1, spec.lags)
+        if offset >= len(data) or (not is_svar and offset + spec.horizon >= len(data)):
+            raise ValueError("result dimensions exceed the input sample")
+        samples = [
+            {
+                "horizon": h,
+                "start": str(data.index[offset]),
+                "end": str(data.index[-1] if is_svar else data.index[-h - 1]),
+                "n_obs": len(data) - offset - (0 if is_svar else h),
+            }
+            for h in range(spec.horizon + 1)
+        ]
+        sample = {
+            "raw_start": str(raw.index[0]),
+            "raw_end": str(raw.index[-1]),
+            "raw_n_obs": len(raw),
+            "transformed_start": str(data.index[0]),
+            "transformed_end": str(data.index[-1]),
+            "transformed_n_obs": len(data),
+            "effective_by_horizon": samples,
+        }
+        if manifest["sample"] != sample or results["n_obs"].tolist() != [samples[h]["n_obs"] for _, h in expected]:
+            raise ValueError("sample manifest/counts do not match input dates and estimator conventions")
+
     assumptions = manifest["assumptions"]
-    for key, value in {"identification": spec.identification, "shock": spec.shock, "shock_size": spec.shock_size,
-                       "shock_unit": units[spec.shock], "response_convention": spec.response_convention,
-                       "frequency": spec.frequency}.items():
+    for key, value in {
+        "identification": spec.identification,
+        "shock": spec.shock,
+        "shock_size": spec.shock_size,
+        "shock_unit": units[spec.shock],
+        "response_convention": spec.response_convention,
+        "frequency": spec.frequency,
+    }.items():
         if assumptions.get(key) != value:
             raise ValueError(f"assumption {key} does not match the specification")
     if "lower" in results and (results["lower"] > results["upper"]).any():
@@ -195,7 +302,7 @@ def save_study(result: StudyResult | ScenarioResult, path: str | Path | None = N
 
 
 def load_study(source: str | Path | bytes, *, max_bytes: int = _LIMIT) -> StudyResult | ScenarioResult:
-    """Verify and load a study without executing estimators or user code.
+    """Verify and load a study (v1, v2, or v3) without executing estimators or user code.
 
     The compressed input, outer archive and cumulative inner frame payloads
     are bounded by ``max_bytes``. Members are read in memory, never extracted.
@@ -228,8 +335,7 @@ def load_study(source: str | Path | bytes, *, max_bytes: int = _LIMIT) -> StudyR
         remaining = max_bytes
         for _, frame_payload in frames:
             remaining -= _check_frame_payload(frame_payload, remaining)
-        raw_spec = manifest["spec"]
-        spec = StudySpec(**{**raw_spec, "variables": tuple(VariableSpec(**v) for v in raw_spec["variables"])})
+        spec = spec_from_dict(manifest["spec"])
         result = StudyResult(spec, frames, _json(manifest))
         _validate(result)
     except (KeyError, IndexError, AttributeError, TypeError, UnicodeDecodeError, zipfile.BadZipFile, OSError, OverflowError, RecursionError) as exc:

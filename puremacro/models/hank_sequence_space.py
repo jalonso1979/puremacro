@@ -46,7 +46,10 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
+from scipy import sparse
+from scipy.sparse.linalg import spsolve
 
+import puremacro._backend as _bk
 from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 # Two-state idiosyncratic productivity process shared by every household block
@@ -70,12 +73,360 @@ _FD_STEP = 1e-4
 # Household block primitives
 # ---------------------------------------------------------------------------
 
-def _income_process(n_s: int) -> tuple[np.ndarray, np.ndarray]:
-    if n_s != len(_S_GRID):
-        raise ValueError(
-            f"the household block ships a {len(_S_GRID)}-state income process; got n_s={n_s}"
+def _resolve_hank_backend(backend: str) -> str:
+    if backend not in ("numpy", "numba", "auto"):
+        raise ValueError(f"Unknown backend {backend!r}; expected 'numpy', 'numba', or 'auto'")
+    if backend == "auto":
+        return "numba" if _bk.backend_available("numba") else "numpy"
+    return backend
+
+
+def _augment_superstar_chain(
+    s_base: np.ndarray,
+    pi_base: np.ndarray,
+    superstar: Mapping[str, Any] | bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Append 1 or more Pareto superstar-earner states to a base Markov chain."""
+    from puremacro.vfi.discretize import markov_stationary
+
+    cfg = {} if isinstance(superstar, bool) else dict(superstar)
+    n_base = len(s_base)
+    k_star = int(cfg.get("n_states", cfg.get("n_superstar", 1)))
+    if k_star < 1:
+        raise ValueError(f"superstar n_states must be >= 1; got {k_star}")
+    entry_prob = float(cfg.get("entry_prob", cfg.get("prob_enter", 0.002)))
+    retain_prob = float(cfg.get("retain_prob", cfg.get("prob_stay", 0.965)))
+    pareto_alpha = float(cfg.get("pareto_alpha", cfg.get("alpha", 1.6)))
+    scale = float(cfg.get("scale", cfg.get("multiplier", 18.0)))
+    if not (0.0 < entry_prob < 0.5 and 0.0 <= retain_prob < 1.0 and pareto_alpha > 1.0 and scale > 1.0):
+        raise ValueError("Invalid superstar configuration parameters")
+
+    stat_base = markov_stationary(pi_base)
+    if k_star == 1:
+        s_star = np.array([scale * float(np.max(s_base))], dtype=float)
+        star_entry_weights = np.array([1.0], dtype=float)
+        P_star_inner = np.array([[retain_prob]], dtype=float)
+    else:
+        # Quantile-spaced Pareto ladder above scale * max(s_base)
+        u_q = (np.arange(k_star, dtype=float) + 0.5) / float(k_star)
+        s_star = scale * float(np.max(s_base)) * ((1.0 - u_q) ** (-1.0 / pareto_alpha))
+        tail_mass = (s_star / s_star[0]) ** (-pareto_alpha)
+        star_entry_weights = tail_mass / np.sum(tail_mass)
+        # Sticky diagonal + small mixing across Pareto rungs summing to retain_prob per row
+        P_star_inner = (
+            0.85 * retain_prob * np.eye(k_star)
+            + 0.15 * retain_prob * np.broadcast_to(star_entry_weights[None, :], (k_star, k_star))
         )
-    return _S_GRID.copy(), _PI_S.copy()
+
+    n_tot = n_base + k_star
+    P_aug = np.zeros((n_tot, n_tot), dtype=float)
+    P_aug[:n_base, :n_base] = (1.0 - entry_prob) * pi_base
+    P_aug[:n_base, n_base:] = entry_prob * star_entry_weights[None, :]
+    P_aug[n_base:, n_base:] = P_star_inner
+    P_aug[n_base:, :n_base] = (1.0 - retain_prob) * stat_base[None, :]
+
+    s_aug = np.concatenate([s_base, s_star])
+    stat_aug = markov_stationary(P_aug)
+    mean_s = float(stat_aug @ s_aug)
+    s_aug = s_aug / mean_s
+    return s_aug, P_aug
+
+
+def build_hank_income_process(
+    n_s: int = 2,
+    income_process: Any = None,
+    *,
+    rho: float = 0.966,
+    sigma: float = 0.13,
+    superstar: Mapping[str, Any] | bool | None = None,
+    normalize: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Construct a validated idiosyncratic productivity Markov chain ``(s_grid, pi_s)``.
+
+    Supports:
+    * ``income_process=None`` with ``n_s=2``: canonical ``[0.5, 1.5]`` chain;
+    * ``income_process=None`` with ``n_s > 2`` or ``'rouwenhorst'`` / ``'farmer_toda'`` / ``'tauchen'``:
+      discretized log-AR(1) via :mod:`puremacro.vfi.discretize`;
+    * Explicit ``(s_grid, pi_s)`` tuples, ``dp.Markov`` objects, or dicts with
+      optional ``superstar`` Pareto earner states.
+    """
+    from puremacro.vfi.discretize import combine_markov_chains, farmer_toda, markov_stationary, rouwenhorst, tauchen
+
+    if isinstance(n_s, bool) or not isinstance(n_s, (int, np.integer)) or int(n_s) < 2:
+        raise ValueError(f"n_s must be an integer >= 2; got {n_s!r}")
+    n_s_int = int(n_s)
+
+    if income_process is None and superstar is None:
+        if n_s_int == len(_S_GRID):
+            return _S_GRID.copy(), _PI_S.copy()
+        log_g, P = rouwenhorst(n_s_int, float(rho), float(sigma))
+        s_raw = np.exp(log_g)
+        stat = markov_stationary(P)
+        return s_raw / float(stat @ s_raw), P
+
+    spec = income_process
+    explicit_norm = normalize
+
+    if spec is None:
+        if n_s_int == 2:
+            s_grid, pi_s = _S_GRID.copy(), _PI_S.copy()
+        else:
+            log_g, pi_s = rouwenhorst(n_s_int, float(rho), float(sigma))
+            s_grid = np.exp(log_g)
+    elif isinstance(spec, str):
+        method = spec.strip().lower()
+        if method in ("two_state", "default"):
+            s_grid, pi_s = _S_GRID.copy(), _PI_S.copy()
+        elif method == "rouwenhorst":
+            log_g, pi_s = rouwenhorst(n_s_int, float(rho), float(sigma))
+            s_grid = np.exp(log_g)
+        elif method in ("farmer_toda", "farmer-toda"):
+            log_g, pi_s = farmer_toda(n_s_int, float(rho), float(sigma))
+            s_grid = np.exp(log_g)
+        elif method == "tauchen":
+            log_g, pi_s = tauchen(n_s_int, float(rho), float(sigma))
+            s_grid = np.exp(log_g)
+        else:
+            raise ValueError(
+                f"Unknown income_process method {spec!r}; choose 'two_state', 'rouwenhorst', 'farmer_toda', or 'tauchen'"
+            )
+    elif hasattr(spec, "P") and (hasattr(spec, "values") or hasattr(spec, "grid")):
+        raw_vals = getattr(spec, "values", getattr(spec, "grid", None))
+        s_grid = np.asarray(raw_vals, dtype=float).ravel()
+        pi_s = np.asarray(spec.P, dtype=float)
+        explicit_norm = False
+    elif isinstance(spec, (tuple, list)) and len(spec) == 2:
+        s_grid = np.asarray(spec[0], dtype=float).ravel()
+        pi_s = np.asarray(spec[1], dtype=float)
+        explicit_norm = False
+    elif isinstance(spec, Mapping):
+        superstar = spec.get("superstar", superstar)
+        if any(k in spec for k in ("s_grid", "grid", "states")):
+            g_key = "s_grid" if "s_grid" in spec else ("grid" if "grid" in spec else "states")
+            p_key = "pi_s" if "pi_s" in spec else ("P" if "P" in spec else "transition")
+            if p_key not in spec:
+                raise ValueError("Explicit income_process mapping must include 'pi_s' (or 'P' / 'transition')")
+            s_grid = np.asarray(spec[g_key], dtype=float).ravel()
+            pi_s = np.asarray(spec[p_key], dtype=float)
+            explicit_norm = bool(spec.get("normalize", False))
+        elif "chains" in spec:
+            vals, pi_s = combine_markov_chains(*spec["chains"])
+            s_grid = np.exp(vals.sum(axis=1)) if spec.get("log_additive", True) else vals.prod(axis=1)
+            explicit_norm = bool(spec.get("normalize", True))
+        else:
+            method = str(spec.get("method", "rouwenhorst")).strip().lower()
+            n_eff = int(spec.get("n_s", spec.get("n", n_s_int)))
+            rho_eff = float(spec.get("rho", rho))
+            sig_eff = float(spec.get("sigma", spec.get("sigma_eps", sigma)))
+            m_eff = float(spec.get("m", 3.0))
+            if method in ("two_state", "default"):
+                s_grid, pi_s = _S_GRID.copy(), _PI_S.copy()
+            elif method == "rouwenhorst":
+                log_g, pi_s = rouwenhorst(n_eff, rho_eff, sig_eff)
+                s_grid = np.exp(log_g)
+            elif method in ("farmer_toda", "farmer-toda"):
+                log_g, pi_s = farmer_toda(n_eff, rho_eff, sig_eff, m=m_eff)
+                s_grid = np.exp(log_g)
+            elif method == "tauchen":
+                log_g, pi_s = tauchen(n_eff, rho_eff, sig_eff, m=m_eff)
+                s_grid = np.exp(log_g)
+            else:
+                raise ValueError(f"Unknown income_process method {method!r}")
+            explicit_norm = bool(spec.get("normalize", True))
+    else:
+        raise TypeError(f"Unsupported income_process specification of type {type(spec).__name__}")
+
+    if s_grid.ndim != 1 or len(s_grid) < 2 or not np.all(np.isfinite(s_grid)) or np.any(s_grid <= 0.0):
+        raise ValueError("s_grid must be a 1D positive finite array with at least 2 states")
+    if pi_s.shape != (len(s_grid), len(s_grid)) or not np.all(np.isfinite(pi_s)):
+        raise ValueError(f"pi_s must have shape ({len(s_grid)}, {len(s_grid)}) with finite entries")
+    if np.any(pi_s < -1e-12) or not np.allclose(pi_s.sum(axis=1), 1.0, atol=1e-8):
+        raise ValueError("pi_s must be non-negative and row-stochastic")
+    pi_s = np.clip(pi_s, 0.0, None)
+    pi_s = pi_s / pi_s.sum(axis=1, keepdims=True)
+
+    if superstar:
+        s_grid, pi_s = _augment_superstar_chain(s_grid, pi_s, superstar)
+    elif explicit_norm:
+        stat = markov_stationary(pi_s)
+        s_grid = s_grid / float(stat @ s_grid)
+
+    return s_grid.copy(), pi_s.copy()
+
+
+def _income_process(n_s: int = 2, income_process: Any = None) -> tuple[np.ndarray, np.ndarray]:
+    if income_process is None and int(n_s) == len(_S_GRID):
+        return _S_GRID.copy(), _PI_S.copy()
+    return build_hank_income_process(n_s=n_s, income_process=income_process)
+
+
+def _resolve_household_heterogeneity(
+    *,
+    n_s: int,
+    beta: float,
+    income_process: Any = None,
+    permanent_types: Any = None,
+) -> dict[str, Any]:
+    """Build unified discrete state space over Markov shocks + optional permanent types."""
+    from puremacro.vfi.discretize import markov_stationary
+    from puremacro.vfi.permanent_types import PermanentTypesSolution
+
+    s_base, pi_base = _income_process(n_s, income_process)
+    n_base = len(s_base)
+    stat_base = markov_stationary(pi_base)
+
+    if permanent_types is None:
+        N_ss = float(stat_base @ s_base)
+        return {
+            "s_grid": s_base,
+            "pi_s": pi_base,
+            "beta_vec": np.full(n_base, float(beta), dtype=float),
+            "r_spread": np.zeros(n_base, dtype=float),
+            "r_b_spread": np.zeros(n_base, dtype=float),
+            "r_a_spread": np.zeros(n_base, dtype=float),
+            "type_weights": np.array([1.0], dtype=float),
+            "block_slices": ((0, n_base, 1.0),),
+            "stat_weights": stat_base,
+            "N_ss": N_ss,
+            "has_permanent_types": False,
+        }
+
+    if isinstance(permanent_types, PermanentTypesSolution):
+        w_arr = np.asarray(permanent_types.weights, dtype=float).ravel()
+        type_specs = [
+            {"weight": float(w_arr[k]), "beta": float(getattr(permanent_types.problems[k], "beta", beta))}
+            for k in range(len(w_arr))
+        ]
+    elif isinstance(permanent_types, Sequence):
+        type_specs = [dict(item) for item in permanent_types]
+    else:
+        raise TypeError("permanent_types must be a sequence of type dicts or a vfi.PermanentTypesSolution")
+
+    if len(type_specs) < 1:
+        raise ValueError("permanent_types must contain at least 1 type")
+
+    weights = np.array(
+        [float(sp.get("weight", sp.get("mass", sp.get("prob", 1.0 / len(type_specs))))) for sp in type_specs],
+        dtype=float,
+    )
+    if np.any(weights <= 0.0) or not np.isclose(float(weights.sum()), 1.0, atol=1e-8):
+        raise ValueError(f"permanent_types weights must be positive and sum to 1; got {weights}")
+    weights = weights / float(weights.sum())
+
+    K = len(type_specs)
+    M = K * n_base
+    pi_tot = np.kron(np.eye(K, dtype=float), pi_base)
+    stat_tot = np.kron(weights, stat_base)
+
+    s_parts: list[np.ndarray] = []
+    beta_parts: list[np.ndarray] = []
+    r_sp_parts: list[np.ndarray] = []
+    rb_sp_parts: list[np.ndarray] = []
+    ra_sp_parts: list[np.ndarray] = []
+    blocks: list[tuple[int, int, float]] = []
+
+    for k, sp in enumerate(type_specs):
+        b_k = float(sp.get("beta", beta))
+        if not (0.0 < b_k < 1.0):
+            raise ValueError(f"permanent type {k} beta must lie in (0, 1); got {b_k}")
+        sc_k = float(sp.get("scale", sp.get("productivity_scale", 1.0)))
+        if sc_k <= 0.0:
+            raise ValueError(f"permanent type {k} productivity scale must be > 0; got {sc_k}")
+        rsp = float(sp.get("r_spread", 0.0))
+        rb_sp = float(sp.get("r_b_spread", rsp))
+        ra_sp = float(sp.get("r_a_spread", rsp))
+        s_parts.append(sc_k * s_base)
+        beta_parts.append(np.full(n_base, b_k, dtype=float))
+        r_sp_parts.append(np.full(n_base, rsp, dtype=float))
+        rb_sp_parts.append(np.full(n_base, rb_sp, dtype=float))
+        ra_sp_parts.append(np.full(n_base, ra_sp, dtype=float))
+        blocks.append((k * n_base, (k + 1) * n_base, float(weights[k])))
+
+    s_tot = np.concatenate(s_parts)
+    if any("scale" in sp or "productivity_scale" in sp for sp in type_specs):
+        s_tot = s_tot / float(stat_tot @ s_tot)
+    N_ss = float(stat_tot @ s_tot)
+
+    return {
+        "s_grid": s_tot,
+        "pi_s": pi_tot,
+        "beta_vec": np.concatenate(beta_parts),
+        "r_spread": np.concatenate(r_sp_parts),
+        "r_b_spread": np.concatenate(rb_sp_parts),
+        "r_a_spread": np.concatenate(ra_sp_parts),
+        "type_weights": weights,
+        "block_slices": tuple(blocks),
+        "stat_weights": stat_tot,
+        "N_ss": N_ss,
+        "has_permanent_types": True,
+    }
+
+
+def wealth_distribution_moments(
+    D: np.ndarray,
+    a_grid: np.ndarray,
+    b_grid: np.ndarray | None = None,
+    *,
+    Y_quarterly: float | None = None,
+) -> dict[str, float]:
+    """Compute cross-sectional wealth Gini, top shares, and annual wealth-to-output ratio."""
+    D_arr = np.asarray(D, dtype=float)
+    D_arr = np.maximum(D_arr, 0.0)
+    D_arr = D_arr / float(D_arr.sum())
+    a_g = np.asarray(a_grid, dtype=float)
+
+    if b_grid is None:
+        if D_arr.ndim == 2:
+            masses = D_arr.sum(axis=1)
+        else:
+            masses = D_arr.ravel()
+        wealth_vals = a_g
+    else:
+        b_g = np.asarray(b_grid, dtype=float)
+        joint = D_arr.sum(axis=2) if D_arr.ndim == 3 else D_arr
+        wealth_vals = (a_g[:, None] + b_g[None, :]).ravel()
+        masses = joint.ravel()
+
+    order = np.argsort(wealth_vals, kind="stable")
+    w_sorted = wealth_vals[order]
+    m_sorted = masses[order]
+    keep = m_sorted > 0.0
+    w_sorted = w_sorted[keep]
+    m_sorted = m_sorted[keep]
+
+    mean_w = float(np.sum(m_sorted * w_sorted))
+    cum_pop = np.cumsum(m_sorted)
+    cum_pop[-1] = 1.0
+    pop_lo = cum_pop - m_sorted
+
+    if abs(mean_w) <= 1e-15:
+        gini = 0.0
+        top1 = top10 = bot50 = 0.0
+    else:
+        cum_w = np.cumsum(m_sorted * w_sorted)
+        w_lo = cum_w - m_sorted * w_sorted
+        # Exact trapezoidal Lorenz integral: B = sum m_i * (w_lo_i + 0.5 * m_i * w_i) / mean_w
+        lorenz_area = float(np.sum(m_sorted * (w_lo + 0.5 * m_sorted * w_sorted)) / mean_w)
+        gini = float(np.clip(1.0 - 2.0 * lorenz_area, 0.0, 1.0))
+
+        def _share_in_window(lo_p: float, hi_p: float) -> float:
+            ov = np.clip(np.minimum(cum_pop, hi_p) - np.maximum(pop_lo, lo_p), 0.0, None)
+            return float(np.sum(ov * w_sorted) / mean_w)
+
+        top1 = _share_in_window(0.99, 1.0)
+        top10 = _share_in_window(0.90, 1.0)
+        bot50 = _share_in_window(0.0, 0.50)
+
+    out = {
+        "mean_wealth": mean_w,
+        "wealth_gini": gini,
+        "top_1pct_wealth_share": top1,
+        "top_10pct_wealth_share": top10,
+        "bottom_50pct_wealth_share": bot50,
+    }
+    if Y_quarterly is not None and Y_quarterly > 0.0:
+        out["K_to_Y_annual"] = float(mean_w / (4.0 * float(Y_quarterly)))
+    return out
 
 
 def _asset_grid(n_a: int, a_max: float) -> np.ndarray:
@@ -87,10 +438,13 @@ def _egm_step(
     a_grid: np.ndarray,
     s_grid: np.ndarray,
     pi_s: np.ndarray,
-    beta: float,
+    beta: float | np.ndarray,
     gamma: float,
     r_t: float,
     w_t: float,
+    *,
+    r_spread: np.ndarray | None = None,
+    backend: str = "numpy",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One backward EGM step.
 
@@ -98,20 +452,60 @@ def _egm_step(
     ``(1 + r_{t+1}) u'(c_{t+1}(a', s'))``.  Returns ``(V_t, c_t, a_t)`` on the
     asset grid given the realised return ``r_t`` and wage ``w_t`` at date ``t``.
     """
+    n_s = len(s_grid)
+    eff_bk = _resolve_hank_backend(backend)
+    if eff_bk == "numba":
+        from ._hank_kernels_accel import egm_1d_step_kernel
+
+        beta_s = (
+            np.full(n_s, float(beta), dtype=np.float64)
+            if np.ndim(beta) == 0
+            else np.ascontiguousarray(beta, dtype=np.float64)
+        )
+        r_s = (
+            np.full(n_s, float(r_t), dtype=np.float64)
+            if r_spread is None
+            else np.ascontiguousarray(float(r_t) + np.asarray(r_spread, dtype=np.float64), dtype=np.float64)
+        )
+        y_s = np.ascontiguousarray(float(w_t) * np.asarray(s_grid, dtype=np.float64), dtype=np.float64)
+        return egm_1d_step_kernel(
+            np.ascontiguousarray(V_next, dtype=np.float64),
+            np.ascontiguousarray(a_grid, dtype=np.float64),
+            np.ascontiguousarray(pi_s, dtype=np.float64),
+            beta_s,
+            float(gamma),
+            r_s,
+            y_s,
+        )
+
     exp_V = V_next @ pi_s.T
-    c_endo = (beta * np.maximum(exp_V, 1e-300)) ** (-1.0 / gamma)
-    R = max(1.0 + r_t, 1e-6)
+    beta_arr = float(beta) if np.ndim(beta) == 0 else np.asarray(beta, dtype=float)[None, :]
+    c_endo = (beta_arr * np.maximum(exp_V, 1e-300)) ** (-1.0 / gamma)
     c_t = np.empty_like(c_endo)
     a_t = np.empty_like(c_endo)
-    for j in range(len(s_grid)):
-        y = w_t * s_grid[j]
-        a_endo = (c_endo[:, j] + a_grid - y) / R
-        cash = R * a_grid + y
-        c = np.interp(a_grid, a_endo, c_endo[:, j])
-        c = np.maximum(np.minimum(c, cash), 1e-12)  # a' >= 0 binds where c would exceed cash
-        c_t[:, j] = c
-        a_t[:, j] = cash - c
-    V_t = R * c_t ** (-gamma)
+    if r_spread is None:
+        R = max(1.0 + r_t, 1e-6)
+        for j in range(n_s):
+            y = w_t * s_grid[j]
+            a_endo = (c_endo[:, j] + a_grid - y) / R
+            cash = R * a_grid + y
+            c = np.interp(a_grid, a_endo, c_endo[:, j])
+            c = np.maximum(np.minimum(c, cash), 1e-12)  # a' >= 0 binds where c would exceed cash
+            c_t[:, j] = c
+            a_t[:, j] = cash - c
+        V_t = R * c_t ** (-gamma)
+    else:
+        R_vec = np.maximum(1.0 + r_t + np.asarray(r_spread, dtype=float), 1e-6)
+        for j in range(n_s):
+            R_j = float(R_vec[j])
+            y = w_t * s_grid[j]
+            a_endo = (c_endo[:, j] + a_grid - y) / R_j
+            cash = R_j * a_grid + y
+            c = np.interp(a_grid, a_endo, c_endo[:, j])
+            c = np.maximum(np.minimum(c, cash), 1e-12)
+            c_t[:, j] = c
+            a_t[:, j] = cash - c
+        V_t = R_vec[None, :] * (c_t ** (-gamma))
     return V_t, c_t, a_t
 
 
@@ -128,8 +522,24 @@ def _lottery(a_dest: np.ndarray, a_grid: np.ndarray) -> tuple[np.ndarray, np.nda
     return idx_l, idx_h, 1.0 - w_h, w_h
 
 
-def _forward_step(D: np.ndarray, a_pol: np.ndarray, a_grid: np.ndarray, pi_s: np.ndarray) -> np.ndarray:
+def _forward_step(
+    D: np.ndarray,
+    a_pol: np.ndarray,
+    a_grid: np.ndarray,
+    pi_s: np.ndarray,
+    *,
+    backend: str = "numpy",
+) -> np.ndarray:
     """Push the distribution one period forward: D_{t+1}(a', s') = sum_s pi(s, s') Lottery(a_pol) D_t(., s)."""
+    if _resolve_hank_backend(backend) == "numba":
+        from ._hank_kernels_accel import lottery_1d_forward_kernel
+
+        return lottery_1d_forward_kernel(
+            np.ascontiguousarray(D, dtype=np.float64),
+            np.ascontiguousarray(a_pol, dtype=np.float64),
+            np.ascontiguousarray(a_grid, dtype=np.float64),
+            np.ascontiguousarray(pi_s, dtype=np.float64),
+        )
     idx_l, idx_h, w_l, w_h = _lottery(a_pol, a_grid)
     n_a, n_s = D.shape
     D_end = np.zeros_like(D)
@@ -210,6 +620,11 @@ class _HouseholdBlock:
     N_ss: float
     egm_iterations: int
     converged: bool
+    beta_vec: np.ndarray | None = None
+    r_spread: np.ndarray | None = None
+    type_weights: np.ndarray | None = None
+    spread_bill_ss: float = 0.0
+    backend: str = "numpy"
 
     @property
     def C_ss(self) -> float:
@@ -217,33 +632,79 @@ class _HouseholdBlock:
 
     @property
     def tax_rate(self) -> float:
-        """Steady-state labour-income tax rate tau_ss = r_ss B / (w_ss N_ss)."""
-        return self.r_ss * self.B / (self.w_ss * self.N_ss)
+        """Steady-state labour-income tax rate tau_ss = (r_ss B + spread_bill) / (w_ss N_ss)."""
+        return (self.r_ss * self.B + self.spread_bill_ss) / (self.w_ss * self.N_ss)
 
     def net_wage(self, r_t: float, w_t: float) -> float:
-        """After-tax wage (1 - tau_t) w_t with tau_t w_t N_ss = r_t B (balanced budget)."""
-        return w_t - r_t * self.B / self.N_ss
+        """After-tax wage (1 - tau_t) w_t with tau_t w_t N_ss = r_t B + spread_bill_ss."""
+        return w_t - (r_t * self.B + self.spread_bill_ss) / self.N_ss
 
 
-def _stationary_labour(s_grid: np.ndarray, pi_s: np.ndarray) -> float:
+def _stationary_labour(
+    s_grid: np.ndarray,
+    pi_s: np.ndarray,
+    stat_weights: np.ndarray | None = None,
+) -> float:
     """Aggregate efficiency units of labour N = sum_s pi_stat(s) s."""
-    w, v = np.linalg.eig(pi_s.T)
-    k = int(np.argmin(np.abs(w - 1.0)))
-    p = np.real(v[:, k])
-    p = p / p.sum()
-    return float(np.dot(p, s_grid))
+    if stat_weights is not None:
+        p = np.asarray(stat_weights, dtype=float)
+        return float(np.dot(p / p.sum(), s_grid))
+    try:
+        from puremacro.vfi.discretize import markov_stationary
+
+        p = markov_stationary(pi_s)
+        return float(np.dot(p, s_grid))
+    except ValueError:
+        w, v = np.linalg.eig(pi_s.T)
+        close = np.flatnonzero(np.abs(w - 1.0) < 1e-8)
+        if close.size > 1:
+            p = np.mean(np.abs(np.real(v[:, close])), axis=1)
+        else:
+            k = int(np.argmin(np.abs(w - 1.0)))
+            p = np.maximum(np.real(v[:, k]), 0.0)
+        p = p / p.sum()
+        return float(np.dot(p, s_grid))
+
+
+def _stationary_distribution_blocks(
+    a_pol: np.ndarray,
+    a_grid: np.ndarray,
+    pi_s: np.ndarray,
+    block_slices: Sequence[tuple[int, int, float]] | None = None,
+    *,
+    build_full_lambda: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build full transition matrix Lambda and stationary distribution across 1 or more permanent types."""
+    if block_slices is None or len(block_slices) <= 1:
+        Lam = _build_transition_matrix(a_pol, a_grid, pi_s)
+        D = _stationary_distribution(Lam).reshape(a_pol.shape)
+        return Lam, D
+    D = np.zeros_like(a_pol, dtype=float)
+    for c0, c1, w_k in block_slices:
+        Lam_k = _build_transition_matrix(a_pol[:, c0:c1], a_grid, pi_s[c0:c1, c0:c1])
+        D_k = _stationary_distribution(Lam_k).reshape(a_pol.shape[0], c1 - c0)
+        D[:, c0:c1] = float(w_k) * D_k
+    D = D / float(D.sum())
+    Lam = _build_transition_matrix(a_pol, a_grid, pi_s) if build_full_lambda else np.zeros((0, 0))
+    return Lam, D
 
 
 def _egm_fixed_point(
     V0: np.ndarray, c0: np.ndarray, a_grid: np.ndarray, s_grid: np.ndarray, pi_s: np.ndarray,
-    beta: float, gamma: float, r: float, w_net: float,
+    beta: float | np.ndarray, gamma: float, r: float, w_net: float,
+    *,
+    r_spread: np.ndarray | None = None,
+    backend: str = "numpy",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, bool]:
     V, c = V0, c0
     a = np.zeros_like(c)
     converged = False
     it = 0
     for it in range(1, _EGM_MAX_ITER + 1):
-        V_new, c_new, a_new = _egm_step(V, a_grid, s_grid, pi_s, beta, gamma, r, w_net)
+        V_new, c_new, a_new = _egm_step(
+            V, a_grid, s_grid, pi_s, beta, gamma, r, w_net,
+            r_spread=r_spread, backend=backend,
+        )
         err = float(np.max(np.abs(c_new - c)))
         V, c, a = V_new, c_new, a_new
         if err < _EGM_TOL:
@@ -260,63 +721,112 @@ def _solve_household_block(
     n_a: int,
     a_max: float,
     w_ss: float = _W_SS,
+    n_s: int = 2,
+    income_process: Any = None,
+    permanent_types: Any = None,
+    backend: str = "numpy",
 ) -> _HouseholdBlock:
-    """Steady state with constant government debt B = A_ss financed by a labour-income tax.
-
-    Households hold the government's debt; the interest bill ``r_ss B`` is paid
-    for by a proportional tax on labour income, ``tau_ss w_ss N = r_ss B``.  The
-    debt level is pinned down by the households' own asset demand, ``B = A_ss``,
-    which is solved as a fixed point (secant iterations, each one a full EGM
-    solve warm-started from the previous policy).
-    """
+    """Steady state with constant government debt B = A_ss financed by a labour-income tax."""
+    eff_bk = _resolve_hank_backend(backend)
     a_grid = _asset_grid(n_a, a_max)
-    s_grid, pi_s = _income_process(len(_S_GRID))
-    N_ss = _stationary_labour(s_grid, pi_s)
-    c = r_ss * a_grid[:, None] + w_ss * s_grid[None, :]
-    V = (1.0 + r_ss) * c ** (-gamma)
+    het = _resolve_household_heterogeneity(
+        n_s=n_s, beta=beta, income_process=income_process, permanent_types=permanent_types
+    )
+    s_grid = het["s_grid"]
+    pi_s = het["pi_s"]
+    N_ss = float(het["N_ss"])
+    has_ptypes = bool(het["has_permanent_types"])
+    beta_eff: float | np.ndarray = het["beta_vec"] if has_ptypes else float(beta)
+    r_sp_eff: np.ndarray | None = (
+        het["r_spread"] if (has_ptypes and np.any(het["r_spread"] != 0.0)) else None
+    )
+    block_slices = het["block_slices"] if has_ptypes else None
+
+    r_row = (r_ss + r_sp_eff)[None, :] if r_sp_eff is not None else r_ss
+    c = np.maximum(r_row * a_grid[:, None] + w_ss * s_grid[None, :], 1e-8)
+    V = (1.0 + r_row) * c ** (-gamma)
     a = np.zeros_like(c)
     Lam = np.zeros((c.size, c.size))
     D = np.zeros_like(c)
+    spread_bill = 0.0
     it_total = 0
     converged = False
 
-    def assets_at(B: float) -> float:
-        nonlocal V, c, a, Lam, D, it_total, converged
-        w_net = w_ss - r_ss * B / N_ss
+    def assets_at(tax_bill: float) -> tuple[float, float]:
+        nonlocal V, c, a, Lam, D, spread_bill, it_total, converged
+        w_net = w_ss - tax_bill / N_ss
         if w_net <= 0:
             raise ValueError(
-                f"r_ss * B / N exceeds the wage (B={B:.3f}): the interest bill cannot be financed by labour taxes"
+                f"tax bill {tax_bill:.3f} / N exceeds the wage: the interest bill cannot be financed by labour taxes"
             )
-        V, c, a, it, converged = _egm_fixed_point(V, c, a_grid, s_grid, pi_s, beta, gamma, r_ss, w_net)
+        V, c, a, it, converged = _egm_fixed_point(
+            V, c, a_grid, s_grid, pi_s, beta_eff, gamma, r_ss, w_net,
+            r_spread=r_sp_eff, backend=eff_bk,
+        )
         it_total += it
-        Lam = _build_transition_matrix(a, a_grid, pi_s)
-        D = _stationary_distribution(Lam).reshape(a.shape)
-        return float(np.sum(D.sum(axis=1) * a_grid))
+        Lam, D = _stationary_distribution_blocks(
+            a, a_grid, pi_s, block_slices, build_full_lambda=(block_slices is None or len(block_slices) <= 1)
+        )
+        A_val = float(np.sum(D.sum(axis=1) * a_grid))
+        spread_bill = (
+            float(np.sum(D * (a_grid[:, None] * r_sp_eff[None, :])))
+            if r_sp_eff is not None
+            else 0.0
+        )
+        return A_val, r_ss * A_val + spread_bill
 
-    B_prev = 0.0
-    f_prev = assets_at(B_prev) - B_prev
-    B_cur = B_prev + f_prev
-    f_cur = assets_at(B_cur) - B_cur
-    fiscal_converged = abs(f_cur) < 1e-10 * max(1.0, abs(B_cur))
-    for _ in range(50):
-        if fiscal_converged:
-            break
-        denom = f_cur - f_prev
-        step = -f_cur * (B_cur - B_prev) / denom if abs(denom) > 1e-14 else f_cur
-        B_prev, f_prev = B_cur, f_cur
-        B_cur = B_cur + step
-        f_cur = assets_at(B_cur) - B_cur
+    if r_sp_eff is None:
+        # Exact original secant recursion on B for bit-identical 2-state baseline
+        def _only_assets(B_try: float) -> float:
+            return assets_at(r_ss * B_try)[0]
+
+        B_prev = 0.0
+        f_prev = _only_assets(B_prev) - B_prev
+        B_cur = B_prev + f_prev
+        f_cur = _only_assets(B_cur) - B_cur
         fiscal_converged = abs(f_cur) < 1e-10 * max(1.0, abs(B_cur))
+        for _ in range(50):
+            if fiscal_converged:
+                break
+            denom = f_cur - f_prev
+            step = -f_cur * (B_cur - B_prev) / denom if abs(denom) > 1e-14 else f_cur
+            B_prev, f_prev = B_cur, f_cur
+            B_cur = B_cur + step
+            f_cur = _only_assets(B_cur) - B_cur
+            fiscal_converged = abs(f_cur) < 1e-10 * max(1.0, abs(B_cur))
+    else:
+        tb_prev = 0.0
+        A_prev, req_prev = assets_at(tb_prev)
+        f_prev = req_prev - tb_prev
+        tb_cur = req_prev
+        A_cur, req_cur = assets_at(tb_cur)
+        f_cur = req_cur - tb_cur
+        fiscal_converged = abs(f_cur) < 1e-10 * max(1.0, abs(tb_cur))
+        for _ in range(60):
+            if fiscal_converged:
+                break
+            denom = f_cur - f_prev
+            step = -f_cur * (tb_cur - tb_prev) / denom if abs(denom) > 1e-14 else f_cur
+            tb_prev, f_prev = tb_cur, f_cur
+            tb_cur = max(0.0, tb_cur + step)
+            A_cur, req_cur = assets_at(tb_cur)
+            f_cur = req_cur - tb_cur
+            fiscal_converged = abs(f_cur) < 1e-10 * max(1.0, abs(tb_cur))
+        B_cur = A_cur
+
+    if block_slices is not None and len(block_slices) > 1 and Lam.size == 0:
+        Lam = _build_transition_matrix(a, a_grid, pi_s)
+
     if not converged:
         warnings.warn(
             f"EGM steady state did not converge to {_EGM_TOL:.0e} in {_EGM_MAX_ITER} iterations "
-            f"(beta*(1+r_ss)={beta * (1.0 + r_ss):.6f}); transitions will not start from an exact fixed point",
+            f"(beta*(1+r_ss)={float(np.max(beta_eff)) * (1.0 + r_ss):.6f}); transitions will not start from an exact fixed point",
             RuntimeWarning,
             stacklevel=3,
         )
     if not fiscal_converged:
         warnings.warn(
-            f"government debt fixed point B = A_ss did not converge (|A_ss - B| = {abs(f_cur):.2e})",
+            f"government debt fixed point B = A_ss did not converge (residual = {abs(f_cur):.2e})",
             RuntimeWarning,
             stacklevel=3,
         )
@@ -324,10 +834,15 @@ def _solve_household_block(
         a_grid=a_grid, s_grid=s_grid, pi_s=pi_s, beta=beta, gamma=gamma, r_ss=r_ss, w_ss=w_ss,
         V_ss=V, c_ss=c, a_ss=a, D_ss=D, Lambda=Lam, B=B_cur, N_ss=N_ss,
         egm_iterations=it_total, converged=converged and fiscal_converged,
+        beta_vec=het["beta_vec"] if has_ptypes else None,
+        r_spread=r_sp_eff,
+        type_weights=het["type_weights"] if has_ptypes else None,
+        spread_bill_ss=spread_bill,
+        backend=eff_bk,
     )
 
 
-def _household_block_from_result(ss: "SequenceSpaceHANKResult") -> _HouseholdBlock:
+def _household_block_from_result(ss: "SequenceSpaceHANKResult", *, backend: str | None = None) -> _HouseholdBlock:
     c_ss = np.asarray(ss.policy_c, dtype=float)
     a_ss = np.asarray(ss.policy_a, dtype=float)
     D_ss = np.asarray(ss.distribution, dtype=float)
@@ -337,18 +852,32 @@ def _household_block_from_result(ss: "SequenceSpaceHANKResult") -> _HouseholdBlo
             "(as returned by solve_hank_sequence_space)"
         )
     a_grid = np.asarray(ss.asset_grid, dtype=float)
-    s_grid, pi_s = _income_process(c_ss.shape[1])
+    if getattr(ss, "s_grid", None) is not None and getattr(ss, "pi_s", None) is not None:
+        s_grid = np.asarray(ss.s_grid, dtype=float)
+        pi_s = np.asarray(ss.pi_s, dtype=float)
+    else:
+        s_grid, pi_s = _income_process(c_ss.shape[1])
+    beta_vec = None if getattr(ss, "beta_grid", None) is None else np.asarray(ss.beta_grid, dtype=float)
+    r_spread = None if getattr(ss, "r_spread", None) is None else np.asarray(ss.r_spread, dtype=float)
+    type_weights = None if getattr(ss, "type_weights", None) is None else np.asarray(ss.type_weights, dtype=float)
+    stat_s = D_ss.sum(axis=0)
+    N_ss = float(np.dot(stat_s, s_grid)) if abs(float(stat_s.sum()) - 1.0) < 1e-6 else _stationary_labour(s_grid, pi_s)
     Lam = np.asarray(ss.trans_matrix, dtype=float)
     if Lam.shape != (c_ss.size, c_ss.size):
         Lam = _build_transition_matrix(a_ss, a_grid, pi_s)
     B = float(ss.government_debt)
     if not np.isfinite(B):
         B = float(np.sum(D_ss.sum(axis=1) * a_grid))
+    r_row = (float(ss.r_ss) + r_spread)[None, :] if r_spread is not None else float(ss.r_ss)
+    spread_bill = float(np.sum(D_ss * (a_grid[:, None] * r_spread[None, :]))) if r_spread is not None else 0.0
+    eff_bk = _resolve_hank_backend(backend or "numpy")
     return _HouseholdBlock(
         a_grid=a_grid, s_grid=s_grid, pi_s=pi_s, beta=float(ss.beta), gamma=float(ss.gamma),
-        r_ss=float(ss.r_ss), w_ss=float(ss.w_ss), V_ss=(1.0 + float(ss.r_ss)) * c_ss ** (-float(ss.gamma)),
-        c_ss=c_ss, a_ss=a_ss, D_ss=D_ss, Lambda=Lam, B=B, N_ss=_stationary_labour(s_grid, pi_s),
+        r_ss=float(ss.r_ss), w_ss=float(ss.w_ss), V_ss=(1.0 + r_row) * c_ss ** (-float(ss.gamma)),
+        c_ss=c_ss, a_ss=a_ss, D_ss=D_ss, Lambda=Lam, B=B, N_ss=N_ss,
         egm_iterations=0, converged=bool(ss.ss_converged),
+        beta_vec=beta_vec, r_spread=r_spread, type_weights=type_weights,
+        spread_bill_ss=spread_bill, backend=eff_bk,
     )
 
 
@@ -377,14 +906,17 @@ def _household_transition(
     a_path = np.empty((T, n_a, n_s))
     # Date-T policy: steady-state continuation, but the realised return r_T is whatever
     # the GE block set at T - 1 (this is exactly what the Fake News column s = T perturbs).
+    beta_eff: float | np.ndarray = hh.beta_vec if hh.beta_vec is not None else hh.beta
     V_next, terminal_c, _ = _egm_step(
-        hh.V_ss, hh.a_grid, hh.s_grid, hh.pi_s, hh.beta, hh.gamma, float(rr_seq[T]),
+        hh.V_ss, hh.a_grid, hh.s_grid, hh.pi_s, beta_eff, hh.gamma, float(rr_seq[T]),
         hh.net_wage(float(rr_seq[T]), hh.w_ss),
+        r_spread=hh.r_spread, backend=hh.backend,
     )
     for t in range(T - 1, -1, -1):
         V_next, c_path[t], a_path[t] = _egm_step(
-            V_next, hh.a_grid, hh.s_grid, hh.pi_s, hh.beta, hh.gamma, float(rr_seq[t]),
+            V_next, hh.a_grid, hh.s_grid, hh.pi_s, beta_eff, hh.gamma, float(rr_seq[t]),
             hh.net_wage(float(rr_seq[t]), float(w_seq[t])),
+            r_spread=hh.r_spread, backend=hh.backend,
         )
     D = hh.D_ss.copy()
     C = np.empty(T)
@@ -393,7 +925,7 @@ def _household_transition(
         distributions[0] = D
     for t in range(T):
         C[t] = float(np.sum(D * c_path[t]))
-        D = _forward_step(D, a_path[t], hh.a_grid, hh.pi_s)
+        D = _forward_step(D, a_path[t], hh.a_grid, hh.pi_s, backend=hh.backend)
         if distributions is not None:
             distributions[t + 1] = D
     if audit_paths is not None and distributions is not None:
@@ -423,13 +955,15 @@ def _fake_news_inputs(
     """
     if shock_input not in ("r", "w"):
         raise ValueError("shock_input must be 'r' or 'w'")
-    args = (hh.a_grid, hh.s_grid, hh.pi_s, hh.beta, hh.gamma)
+    beta_eff: float | np.ndarray = hh.beta_vec if hh.beta_vec is not None else hh.beta
+    args = (hh.a_grid, hh.s_grid, hh.pi_s, beta_eff, hh.gamma)
+    egm_kw: dict[str, Any] = {"r_spread": hh.r_spread, "backend": hh.backend}
     w_net_ss = hh.net_wage(hh.r_ss, hh.w_ss)
-    base_V, base_c, base_a = _egm_step(hh.V_ss, *args, hh.r_ss, w_net_ss)
-    D1_base = _forward_step(hh.D_ss, base_a, hh.a_grid, hh.pi_s)
+    base_V, base_c, base_a = _egm_step(hh.V_ss, *args, hh.r_ss, w_net_ss, **egm_kw)
+    D1_base = _forward_step(hh.D_ss, base_a, hh.a_grid, hh.pi_s, backend=hh.backend)
     r_p = hh.r_ss + (h if shock_input == "r" else 0.0)
     w_p = hh.w_ss + (h if shock_input == "w" else 0.0)
-    V_p, c_p, a_p = _egm_step(hh.V_ss, *args, r_p, hh.net_wage(r_p, w_p))
+    V_p, c_p, a_p = _egm_step(hh.V_ss, *args, r_p, hh.net_wage(r_p, w_p), **egm_kw)
     N = hh.c_ss.size
     dc = np.zeros((T, N))
     dD1 = np.zeros((T, N))
@@ -438,12 +972,12 @@ def _fake_news_inputs(
     da_k = (a_p - base_a) / h
     for k in range(T):
         if k > 0:
-            V_k, c_k, a_k = _egm_step(hh.V_ss + h * dV, *args, hh.r_ss, w_net_ss)
+            V_k, c_k, a_k = _egm_step(hh.V_ss + h * dV, *args, hh.r_ss, w_net_ss, **egm_kw)
             dV = (V_k - base_V) / h
             dc_k = (c_k - base_c) / h
             da_k = (a_k - base_a) / h
         dc[k] = dc_k.ravel()
-        dD1[k] = ((_forward_step(hh.D_ss, base_a + h * da_k, hh.a_grid, hh.pi_s) - D1_base) / h).ravel()
+        dD1[k] = ((_forward_step(hh.D_ss, base_a + h * da_k, hh.a_grid, hh.pi_s, backend=hh.backend) - D1_base) / h).ravel()
     return dc, dD1
 
 
@@ -799,6 +1333,11 @@ class SequenceSpaceHANKResult:
     government_debt: float = float("nan")
     tax_rate: float = float("nan")
     ss_converged: bool = True
+    s_grid: np.ndarray | None = None
+    pi_s: np.ndarray | None = None
+    beta_grid: np.ndarray | None = None
+    r_spread: np.ndarray | None = None
+    type_weights: np.ndarray | None = None
 
     def summary(self) -> str:
         y_pk, y_at = _peak(self.irf_output)
@@ -1242,7 +1781,10 @@ def simulate_targeted_transfer(
     if T < 1:
         raise ValueError("T must be a positive integer")
     n_a, n_s = c_ss.shape
-    _, pi_s = _income_process(n_s)
+    if ss_model is not None and getattr(ss_model, "pi_s", None) is not None:
+        pi_s = np.asarray(ss_model.pi_s, dtype=float)
+    else:
+        _, pi_s = _income_process(n_s)
     D_a = D_arr.sum(axis=1)
     W = _decile_weights(D_a)
 
@@ -1356,6 +1898,10 @@ def solve_hank_sequence_space(
     shock_rho: float = 0.7,
     n_a: int = 50,
     a_max: float = 30.0,
+    n_s: int = 2,
+    income_process: Any = None,
+    permanent_types: Any = None,
+    backend: str = "numpy",
 ) -> SequenceSpaceHANKResult:
     """Solve the HANK steady state, its Fake News Jacobians and the linear GE response.
 
@@ -1389,7 +1935,17 @@ def solve_hank_sequence_space(
     T = int(T)
     if T < 1:
         raise ValueError("T must be a positive integer")
-    hh = _solve_household_block(beta=float(beta), gamma=float(gamma), r_ss=float(r_ss), n_a=int(n_a), a_max=float(a_max))
+    hh = _solve_household_block(
+        beta=float(beta),
+        gamma=float(gamma),
+        r_ss=float(r_ss),
+        n_a=int(n_a),
+        a_max=float(a_max),
+        n_s=int(n_s),
+        income_process=income_process,
+        permanent_types=permanent_types,
+        backend=backend,
+    )
     D = hh.D_ss
     D_a = D.sum(axis=1)
 
@@ -1437,6 +1993,11 @@ def solve_hank_sequence_space(
         government_debt=hh.B,
         tax_rate=hh.tax_rate,
         ss_converged=hh.converged,
+        s_grid=hh.s_grid.copy(),
+        pi_s=hh.pi_s.copy(),
+        beta_grid=None if hh.beta_vec is None else hh.beta_vec.copy(),
+        r_spread=None if hh.r_spread is None else hh.r_spread.copy(),
+        type_weights=None if hh.type_weights is None else hh.type_weights.copy(),
     )
 
 
@@ -2025,10 +2586,90 @@ def _stationary_distribution_2d(Lam: np.ndarray) -> np.ndarray:
     return D / D.sum()
 
 
+def _stationary_distribution_2d_sparse(
+    a_pol: np.ndarray,
+    b_pol: np.ndarray,
+    a_grid: np.ndarray,
+    b_grid: np.ndarray,
+    pi_s: np.ndarray,
+) -> np.ndarray:
+    """Memory-lean sparse CSC stationary distribution for large 2D state spaces (e.g. 50x50x7)."""
+    na, nb, ns = a_pol.shape
+    N = na * nb * ns
+    idx_al, idx_ah, w_al, w_ah, idx_bl, idx_bh, w_bl, w_bh = _lottery_2d(a_pol, b_pol, a_grid, b_grid)
+    cols = (
+        np.arange(na)[:, None, None] * (nb * ns)
+        + np.arange(nb)[None, :, None] * ns
+        + np.arange(ns)[None, None, :]
+    ).ravel()
+
+    row_parts: list[np.ndarray] = []
+    col_parts: list[np.ndarray] = []
+    val_parts: list[np.ndarray] = []
+    for s_next in range(ns):
+        p = pi_s[:, s_next][None, None, :]
+        for ia, wa in ((idx_al, w_al), (idx_ah, w_ah)):
+            for ib, wb in ((idx_bl, w_bl), (idx_bh, w_bh)):
+                w_tot = (wa * wb * p).ravel()
+                nz = w_tot > 0.0
+                if np.any(nz):
+                    r_idx = (ia * (nb * ns) + ib * ns + s_next).ravel()[nz]
+                    row_parts.append(r_idx)
+                    col_parts.append(cols[nz])
+                    val_parts.append(w_tot[nz])
+
+    Lam_sp = sparse.csc_matrix(
+        (np.concatenate(val_parts), (np.concatenate(row_parts), np.concatenate(col_parts))),
+        shape=(N, N),
+    )
+    A_sp = (Lam_sp - sparse.eye(N, format="csc")).tolil()
+    A_sp[-1, :] = 1.0
+    rhs = np.zeros(N, dtype=float)
+    rhs[-1] = 1.0
+    try:
+        D = np.asarray(spsolve(A_sp.tocsc(), rhs), dtype=float)
+        if (
+            np.all(np.isfinite(D))
+            and float(D.min()) > -1e-9
+            and float(np.max(np.abs(Lam_sp @ D - D))) < 1e-10
+        ):
+            D = np.maximum(D, 0.0)
+            return D / float(D.sum())
+    except Exception:
+        pass
+    D = np.full(N, 1.0 / N, dtype=float)
+    for _ in range(200000):
+        D_new = Lam_sp @ D
+        if float(np.max(np.abs(D_new - D))) < 1e-13:
+            D = D_new
+            break
+        D = D_new
+    D = np.maximum(D, 0.0)
+    return D / float(D.sum())
+
+
 def _two_asset_forward(
-    D: np.ndarray, a_pol: np.ndarray, b_pol: np.ndarray, a_grid: np.ndarray, b_grid: np.ndarray, pi_s: np.ndarray,
+    D: np.ndarray,
+    a_pol: np.ndarray,
+    b_pol: np.ndarray,
+    a_grid: np.ndarray,
+    b_grid: np.ndarray,
+    pi_s: np.ndarray,
+    *,
+    backend: str = "numpy",
 ) -> np.ndarray:
     """D_{t+1} = Lambda(a_pol, b_pol) D_t without forming Lambda (same lottery as _build_transition_matrix_2d)."""
+    if _resolve_hank_backend(backend) == "numba":
+        from ._hank_kernels_accel import lottery_2d_forward_kernel
+
+        return lottery_2d_forward_kernel(
+            np.ascontiguousarray(D, dtype=np.float64),
+            np.ascontiguousarray(a_pol, dtype=np.float64),
+            np.ascontiguousarray(b_pol, dtype=np.float64),
+            np.ascontiguousarray(a_grid, dtype=np.float64),
+            np.ascontiguousarray(b_grid, dtype=np.float64),
+            np.ascontiguousarray(pi_s, dtype=np.float64),
+        )
     na, nb, ns = D.shape
     idx_al, idx_ah, w_al, w_ah, idx_bl, idx_bh, w_bl, w_bh = _lottery_2d(a_pol, b_pol, a_grid, b_grid)
     D_end = np.zeros_like(D)
@@ -2047,9 +2688,27 @@ def _two_asset_forward(
 
 
 def _two_asset_expectation(
-    E: np.ndarray, a_pol: np.ndarray, b_pol: np.ndarray, a_grid: np.ndarray, b_grid: np.ndarray, pi_s: np.ndarray,
+    E: np.ndarray,
+    a_pol: np.ndarray,
+    b_pol: np.ndarray,
+    a_grid: np.ndarray,
+    b_grid: np.ndarray,
+    pi_s: np.ndarray,
+    *,
+    backend: str = "numpy",
 ) -> np.ndarray:
     """Lambda' E: expected next-period value of E for every current state (transpose of _two_asset_forward)."""
+    if _resolve_hank_backend(backend) == "numba":
+        from ._hank_kernels_accel import lottery_2d_transpose_kernel
+
+        return lottery_2d_transpose_kernel(
+            np.ascontiguousarray(E, dtype=np.float64),
+            np.ascontiguousarray(a_pol, dtype=np.float64),
+            np.ascontiguousarray(b_pol, dtype=np.float64),
+            np.ascontiguousarray(a_grid, dtype=np.float64),
+            np.ascontiguousarray(b_grid, dtype=np.float64),
+            np.ascontiguousarray(pi_s, dtype=np.float64),
+        )
     idx_al, idx_ah, w_al, w_ah, idx_bl, idx_bh, w_bl, w_bh = _lottery_2d(a_pol, b_pol, a_grid, b_grid)
     EV = E @ pi_s.T
     s_idx = np.arange(E.shape[2])[None, None, :]
@@ -2099,6 +2758,11 @@ class _TwoAssetHouseholdBlock:
     iterations: int = 0
     residual: float = float("nan")
     tol: float = _TA_EGM_TOL
+    beta_vec: np.ndarray | None = None
+    r_b_spread: np.ndarray | None = None
+    r_a_spread: np.ndarray | None = None
+    type_weights: np.ndarray | None = None
+    backend: str = "numpy"
 
     @property
     def C_ss(self) -> float:
@@ -2170,8 +2834,13 @@ class _TwoAssetHouseholdBlock:
 
     @property
     def budget_residual(self) -> float:
-        """C + CHI - (w N + r_b B + r_a A): zero up to rounding when no wealth leaks at the grid edges."""
-        return self.Y_ss - (self.w_ss * self.N_ss + self.r_b_ss * self.B_ss + self.r_a_ss * self.A_ss)
+        """C + CHI - (w N + r_b B + r_a A + spread_terms): zero up to rounding when no wealth leaks."""
+        spread_inc = 0.0
+        if self.r_b_spread is not None:
+            spread_inc += float(np.sum(self.D_ss * (self.b_grid[None, :, None] * self.r_b_spread[None, None, :])))
+        if self.r_a_spread is not None:
+            spread_inc += float(np.sum(self.D_ss * (self.a_grid[:, None, None] * self.r_a_spread[None, None, :])))
+        return self.Y_ss - (self.w_ss * self.N_ss + self.r_b_ss * self.B_ss + self.r_a_ss * self.A_ss + spread_inc)
 
     def mpc(self, h: float = 1e-5) -> np.ndarray:
         """Quarterly MPC out of a one-off lump-sum transfer, per state (central difference of size h)."""
@@ -2214,7 +2883,7 @@ def _two_asset_step(
     b_grid: np.ndarray,
     s_grid: np.ndarray,
     pi_s: np.ndarray,
-    beta: float,
+    beta: float | np.ndarray,
     gamma: float,
     r_b: float,
     r_a: float,
@@ -2223,6 +2892,10 @@ def _two_asset_step(
     chi_1: float,
     a_bar: float,
     transfer: float = 0.0,
+    *,
+    r_b_spread: np.ndarray | None = None,
+    r_a_spread: np.ndarray | None = None,
+    backend: str = "numpy",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """One backward EGM step of the two-asset household block.
 
@@ -2233,6 +2906,45 @@ def _two_asset_step(
     ``(Va_t, Vb_t, c_t, a'_t, b'_t, d_t, chi_t)`` on the ``(a, b, s)`` grid.
     """
     na, nb, ns = len(a_grid), len(b_grid), len(s_grid)
+    eff_bk = _resolve_hank_backend(backend)
+    has_hetero_rates = (r_b_spread is not None) or (r_a_spread is not None) or (np.ndim(beta) > 0)
+    if eff_bk == "numba" or has_hetero_rates:
+        from ._hank_kernels_accel import egm_2d_step_kernel
+
+        beta_s = (
+            np.full(ns, float(beta), dtype=np.float64)
+            if np.ndim(beta) == 0
+            else np.ascontiguousarray(beta, dtype=np.float64)
+        )
+        rb_s = (
+            np.full(ns, float(r_b), dtype=np.float64)
+            if r_b_spread is None
+            else np.ascontiguousarray(float(r_b) + np.asarray(r_b_spread, dtype=np.float64), dtype=np.float64)
+        )
+        ra_s = (
+            np.full(ns, float(r_a), dtype=np.float64)
+            if r_a_spread is None
+            else np.ascontiguousarray(float(r_a) + np.asarray(r_a_spread, dtype=np.float64), dtype=np.float64)
+        )
+        fn_2d = egm_2d_step_kernel if eff_bk == "numba" else egm_2d_step_kernel.py_func
+        return fn_2d(
+            np.ascontiguousarray(Va_next, dtype=np.float64),
+            np.ascontiguousarray(Vb_next, dtype=np.float64),
+            np.ascontiguousarray(a_grid, dtype=np.float64),
+            np.ascontiguousarray(b_grid, dtype=np.float64),
+            np.ascontiguousarray(s_grid, dtype=np.float64),
+            np.ascontiguousarray(pi_s, dtype=np.float64),
+            beta_s,
+            float(gamma),
+            rb_s,
+            ra_s,
+            float(z),
+            float(chi_0),
+            float(chi_1),
+            float(a_bar),
+            float(transfer),
+        )
+
     a = a_grid
     Wa = beta * (Va_next @ pi_s.T)  # W[a', b', s] = beta E[V(a', b', s') | s]
     Wb = beta * (Vb_next @ pi_s.T)
@@ -2358,12 +3070,16 @@ def _two_asset_backward(
     transfer: float = 0.0,
 ):
     """_two_asset_step at the household block's parameters (inputs default to their steady-state values)."""
+    beta_eff: float | np.ndarray = hh.beta_vec if hh.beta_vec is not None else hh.beta
     return _two_asset_step(
-        Va_next, Vb_next, hh.a_grid, hh.b_grid, hh.s_grid, hh.pi_s, hh.beta, hh.gamma,
+        Va_next, Vb_next, hh.a_grid, hh.b_grid, hh.s_grid, hh.pi_s, beta_eff, hh.gamma,
         hh.r_b_ss if r_b is None else float(r_b),
         hh.r_a_ss if r_a is None else float(r_a),
         hh.w_ss if z is None else float(z),
         hh.chi_0, hh.chi_1, hh.a_bar, float(transfer),
+        r_b_spread=hh.r_b_spread,
+        r_a_spread=hh.r_a_spread,
+        backend=hh.backend,
     )
 
 
@@ -2383,15 +3099,16 @@ def _two_asset_floored_states(
     bp: np.ndarray,
     chi: np.ndarray,
     transfer: float = 0.0,
+    *,
+    r_b_spread: np.ndarray | None = None,
+    r_a_spread: np.ndarray | None = None,
 ) -> int:
-    """Number of states where the consumption floor of _two_asset_step binds.
-
-    There ``c = _TA_C_FLOOR > cash - a' - b' - chi``, so the budget constraint
-    fails; a correct solution has none.
-    """
+    """Number of states where the consumption floor of _two_asset_step binds."""
+    rb_eff = r_b if r_b_spread is None else (r_b + r_b_spread[None, None, :])
+    ra_eff = r_a if r_a_spread is None else (r_a + r_a_spread[None, None, :])
     cash = (
-        (1.0 + r_b) * b_grid[None, :, None]
-        + (1.0 + r_a) * a_grid[:, None, None]
+        (1.0 + rb_eff) * b_grid[None, :, None]
+        + (1.0 + ra_eff) * a_grid[:, None, None]
         + z * s_grid[None, None, :]
         + transfer
     )
@@ -2415,6 +3132,10 @@ def _solve_two_asset_household_block(
     max_iter: int = _TA_EGM_MAX_ITER,
     tol: float = _TA_EGM_TOL,
     a_bar: float = 0.25,
+    n_s: int = 2,
+    income_process: Any = None,
+    permanent_types: Any = None,
+    backend: str = "numpy",
 ) -> _TwoAssetHouseholdBlock:
     """Solve the two-asset stationary household problem and its stationary distribution.
 
@@ -2449,24 +3170,43 @@ def _solve_two_asset_household_block(
         raise ValueError("need a_max > 0, b_max > b_min and at least 3 points on each grid")
     if r_b_ss <= -1 or r_a_ss <= -1:
         raise ValueError("returns must exceed -100%")
-    s_grid, pi_s = _income_process(len(_S_GRID))
-    if b_min < 0 and (1.0 + r_b_ss) * b_min - b_min + w_ss * s_grid.min() <= 0:
+    eff_bk = _resolve_hank_backend(backend)
+    het = _resolve_household_heterogeneity(
+        n_s=n_s, beta=beta, income_process=income_process, permanent_types=permanent_types
+    )
+    s_grid = het["s_grid"]
+    pi_s = het["pi_s"]
+    has_ptypes = bool(het["has_permanent_types"])
+    beta_eff: float | np.ndarray = het["beta_vec"] if has_ptypes else float(beta)
+    rb_sp_eff: np.ndarray | None = (
+        het["r_b_spread"] if (has_ptypes and np.any(het["r_b_spread"] != 0.0)) else None
+    )
+    ra_sp_eff: np.ndarray | None = (
+        het["r_a_spread"] if (has_ptypes and np.any(het["r_a_spread"] != 0.0)) else None
+    )
+
+    rb_min = r_b_ss + (0.0 if rb_sp_eff is None else float(np.min(rb_sp_eff)))
+    if b_min < 0 and (1.0 + rb_min) * b_min - b_min + w_ss * s_grid.min() <= 0:
         raise ValueError("b_min is below the natural borrowing limit: consumption cannot stay positive")
     a_grid = _two_asset_grid(0.0, float(a_max), int(n_a))
     b_grid = _two_asset_grid(float(b_min), float(b_max), int(n_b))
 
-    c = (
+    rb_3d = r_b_ss if rb_sp_eff is None else (r_b_ss + rb_sp_eff[None, None, :])
+    ra_3d = r_a_ss if ra_sp_eff is None else (r_a_ss + ra_sp_eff[None, None, :])
+    c = np.maximum(
         w_ss * s_grid[None, None, :]
-        + r_b_ss * (b_grid[None, :, None] - min(b_min, 0.0))
-        + r_a_ss * a_grid[:, None, None]
+        + rb_3d * (b_grid[None, :, None] - min(b_min, 0.0))
+        + ra_3d * a_grid[:, None, None],
+        1e-8,
     )
-    Va = (1.0 + r_a_ss) * c ** (-gamma)
-    Vb = (1.0 + r_b_ss) * c ** (-gamma)
+    Va = (1.0 + ra_3d) * c ** (-gamma)
+    Vb = (1.0 + rb_3d) * c ** (-gamma)
     ap = np.zeros_like(c)
     bp = np.zeros_like(c)
     d = np.zeros_like(c)
     chi = np.zeros_like(c)
-    params = (a_grid, b_grid, s_grid, pi_s, beta, gamma, r_b_ss, r_a_ss, w_ss, chi_0, chi_1, a_bar)
+    params = (a_grid, b_grid, s_grid, pi_s, beta_eff, gamma, r_b_ss, r_a_ss, w_ss, chi_0, chi_1, a_bar)
+    step_kw: dict[str, Any] = {"r_b_spread": rb_sp_eff, "r_a_spread": ra_sp_eff, "backend": eff_bk}
 
     converged = False
     stalled = False
@@ -2475,7 +3215,7 @@ def _solve_two_asset_household_block(
     history: list[float] = []
     win = _TA_EGM_STALL_WINDOW
     for it in range(1, int(max_iter) + 1):
-        Va, Vb, c_new, ap_new, bp_new, d, chi = _two_asset_step(Va, Vb, *params)
+        Va, Vb, c_new, ap_new, bp_new, d, chi = _two_asset_step(Va, Vb, *params, **step_kw)
         resid = float(max(
             np.max(np.abs(c_new - c)), np.max(np.abs(ap_new - ap)), np.max(np.abs(bp_new - bp)),
         ))
@@ -2494,12 +3234,15 @@ def _solve_two_asset_household_block(
         why = "the residual stalled (the iteration cycles) at" if stalled else "sup-norm policy change"
         warnings.warn(
             f"two-asset household block did not converge: {why} {resid:.2e} after {it} "
-            f"iterations (tol {tol:.0e}; beta*(1+r_a)={beta * (1.0 + r_a_ss):.4f}, "
-            f"beta*(1+r_b)={beta * (1.0 + r_b_ss):.4f}, chi_1={chi_1:g})",
+            f"iterations (tol {tol:.0e}; beta*(1+r_a)={float(np.max(beta_eff)) * (1.0 + r_a_ss):.4f}, "
+            f"beta*(1+r_b)={float(np.max(beta_eff)) * (1.0 + r_b_ss):.4f}, chi_1={chi_1:g})",
             RuntimeWarning,
             stacklevel=2,
         )
-    n_floor = _two_asset_floored_states(a_grid, b_grid, s_grid, r_b_ss, r_a_ss, w_ss, ap, bp, chi)
+    n_floor = _two_asset_floored_states(
+        a_grid, b_grid, s_grid, r_b_ss, r_a_ss, w_ss, ap, bp, chi,
+        r_b_spread=rb_sp_eff, r_a_spread=ra_sp_eff,
+    )
     if n_floor:
         warnings.warn(
             f"two-asset household block: the consumption floor binds in {n_floor} states, so the budget "
@@ -2507,10 +3250,35 @@ def _solve_two_asset_household_block(
             RuntimeWarning,
             stacklevel=2,
         )
-    Lam = _build_transition_matrix_2d(ap, bp, a_grid, b_grid, pi_s)
-    D_ss = _stationary_distribution_2d(Lam).reshape(ap.shape)
-    stat_ok = bool(np.all(np.isfinite(D_ss)) and abs(D_ss.sum() - 1.0) < 1e-10
-                   and np.max(np.abs(Lam @ D_ss.ravel() - D_ss.ravel())) < 1e-10)
+
+    N_cells = ap.size
+    if has_ptypes:
+        D_ss = np.zeros_like(ap, dtype=float)
+        for c0, c1, w_k in het["block_slices"]:
+            n_bk = ap.shape[0] * ap.shape[1] * (c1 - c0)
+            if n_bk <= 3000:
+                Lam_k = _build_transition_matrix_2d(ap[:, :, c0:c1], bp[:, :, c0:c1], a_grid, b_grid, pi_s[c0:c1, c0:c1])
+                D_k = _stationary_distribution_2d(Lam_k).reshape(ap.shape[0], ap.shape[1], c1 - c0)
+            else:
+                D_k = _stationary_distribution_2d_sparse(
+                    ap[:, :, c0:c1], bp[:, :, c0:c1], a_grid, b_grid, pi_s[c0:c1, c0:c1]
+                ).reshape(ap.shape[0], ap.shape[1], c1 - c0)
+            D_ss[:, :, c0:c1] = float(w_k) * D_k
+        D_ss = D_ss / float(D_ss.sum())
+        Lam = _build_transition_matrix_2d(ap, bp, a_grid, b_grid, pi_s) if N_cells <= 3000 else np.zeros((0, 0))
+    elif N_cells <= 3000:
+        Lam = _build_transition_matrix_2d(ap, bp, a_grid, b_grid, pi_s)
+        D_ss = _stationary_distribution_2d(Lam).reshape(ap.shape)
+    else:
+        Lam = np.zeros((0, 0))
+        D_ss = _stationary_distribution_2d_sparse(ap, bp, a_grid, b_grid, pi_s).reshape(ap.shape)
+
+    D_next_chk = _two_asset_forward(D_ss, ap, bp, a_grid, b_grid, pi_s, backend=eff_bk)
+    stat_ok = bool(
+        np.all(np.isfinite(D_ss))
+        and abs(float(D_ss.sum()) - 1.0) < 1e-10
+        and float(np.max(np.abs(D_next_chk - D_ss))) < 1e-10
+    )
 
     hh = _TwoAssetHouseholdBlock(
         a_grid=a_grid, b_grid=b_grid, s_grid=s_grid, pi_s=pi_s, beta=float(beta), gamma=float(gamma),
@@ -2518,6 +3286,11 @@ def _solve_two_asset_household_block(
         a_bar=float(a_bar), Va_ss=Va, Vb_ss=Vb, c_ss=c, d_ss=d, a_ss=ap, b_ss=bp, chi_ss=chi, D_ss=D_ss,
         Lambda=Lam, converged=bool(converged and stat_ok and n_floor == 0), iterations=int(it), residual=resid,
         tol=float(tol),
+        beta_vec=het["beta_vec"] if has_ptypes else None,
+        r_b_spread=rb_sp_eff,
+        r_a_spread=ra_sp_eff,
+        type_weights=het["type_weights"] if has_ptypes else None,
+        backend=eff_bk,
     )
     top = [
         (name, mass, bound)
@@ -2588,8 +3361,8 @@ def _two_asset_fake_news_inputs(
             o_dn = output_eval(dn, {inp: base[inp] - h})
         for o in dy:
             dy[o][k] = ((o_up[o] - o_dn[o]) / (2.0 * h)).ravel()
-        D_up = _two_asset_forward(hh.D_ss, up[3], up[4], hh.a_grid, hh.b_grid, hh.pi_s)
-        D_dn = _two_asset_forward(hh.D_ss, dn[3], dn[4], hh.a_grid, hh.b_grid, hh.pi_s)
+        D_up = _two_asset_forward(hh.D_ss, up[3], up[4], hh.a_grid, hh.b_grid, hh.pi_s, backend=hh.backend)
+        D_dn = _two_asset_forward(hh.D_ss, dn[3], dn[4], hh.a_grid, hh.b_grid, hh.pi_s, backend=hh.backend)
         dD1[k] = ((D_up - D_dn) / (2.0 * h)).ravel()
     return dy, dD1
 
@@ -2599,7 +3372,7 @@ def _two_asset_expectation_vectors(hh: _TwoAssetHouseholdBlock, y: np.ndarray, T
     E = np.empty((T,) + hh.c_ss.shape)
     E[0] = y
     for t in range(1, T):
-        E[t] = _two_asset_expectation(E[t - 1], hh.a_ss, hh.b_ss, hh.a_grid, hh.b_grid, hh.pi_s)
+        E[t] = _two_asset_expectation(E[t - 1], hh.a_ss, hh.b_ss, hh.a_grid, hh.b_grid, hh.pi_s, backend=hh.backend)
     return E.reshape(T, -1)
 
 
@@ -2745,10 +3518,13 @@ def _two_asset_transition(
         n_floor += _two_asset_floored_states(
             hh.a_grid, hh.b_grid, hh.s_grid, float(r_b_path[t]), float(r_a_path[t]), float(z_path[t]),
             step[3], step[4], step[6], float(transfer_path[t]),
+            r_b_spread=hh.r_b_spread, r_a_spread=hh.r_a_spread,
         )
         if diagnostics is not None:
-            resources = ((1+r_a_path[t])*hh.a_grid[:, None, None]
-                         + (1+r_b_path[t])*hh.b_grid[None, :, None]
+            rb_eff_t = r_b_path[t] if hh.r_b_spread is None else (r_b_path[t] + hh.r_b_spread[None, None, :])
+            ra_eff_t = r_a_path[t] if hh.r_a_spread is None else (r_a_path[t] + hh.r_a_spread[None, None, :])
+            resources = ((1+ra_eff_t)*hh.a_grid[:, None, None]
+                         + (1+rb_eff_t)*hh.b_grid[None, :, None]
                          + z_path[t]*hh.s_grid[None, None, :] + transfer_path[t])
             budget_error = max(budget_error, float(np.max(np.abs(step[2]+step[3]+step[4]+step[6]-resources))))
             if not all(np.all(np.isfinite(value)) for value in step) or np.any(step[2] <= 0) or n_floor or budget_error > 1e-8:
@@ -2766,7 +3542,7 @@ def _two_asset_transition(
     for t in range(T):
         for o in _TA_OUTPUTS:
             agg[o][t] = float(np.sum(D * pols[t][o]))
-        D = _two_asset_forward(D, pols[t]["A"], pols[t]["B"], hh.a_grid, hh.b_grid, hh.pi_s)
+        D = _two_asset_forward(D, pols[t]["A"], pols[t]["B"], hh.a_grid, hh.b_grid, hh.pi_s, backend=hh.backend)
         mass_error = max(mass_error, float(abs(np.sum(D)-1.0)))
         if diagnostics is not None and (not np.all(np.isfinite(D)) or np.min(D) < -1e-12 or mass_error > 1e-10):
             raise ValueError("nonlinear two-asset household trial has an invalid distribution")
@@ -2872,6 +3648,12 @@ class TwoAssetSequenceSpaceHANKResult:
     chi_0: float = 1.0
     chi_1: float = 1.0
     converged: bool = True
+    s_grid: np.ndarray | None = None
+    pi_s: np.ndarray | None = None
+    beta_grid: np.ndarray | None = None
+    r_b_spread: np.ndarray | None = None
+    r_a_spread: np.ndarray | None = None
+    type_weights: np.ndarray | None = None
 
     def summary(self) -> str:
         y_pk, y_at = _peak(self.irf_output)
@@ -3007,6 +3789,11 @@ def solve_two_asset_hank_sequence_space(
     b_min: float = 0.0,
     alpha_ab: float = 0.5,
     a_bar: float = 0.25,
+    *,
+    n_s: int = 2,
+    income_process: Any = None,
+    permanent_types: Any = None,
+    backend: str = "numpy",
 ) -> TwoAssetSequenceSpaceHANKResult:
     """Solve the two-asset HANK steady state, its Fake-News Jacobians and the linear GE response.
 
@@ -3080,6 +3867,10 @@ def solve_two_asset_hank_sequence_space(
         chi_0=float(chi_0),
         chi_1=float(chi_1),
         a_bar=float(a_bar),
+        n_s=int(n_s),
+        income_process=income_process,
+        permanent_types=permanent_types,
+        backend=backend,
     )
     shock_seq = float(shock_magnitude) * (float(shock_rho) ** np.arange(T))
     return _two_asset_ge_solve(hh, T, float(phi_pi), float(kappa), shock_seq, float(alpha_ab))
@@ -3181,6 +3972,12 @@ def _two_asset_ge_solve(
         chi_0=hh.chi_0,
         chi_1=hh.chi_1,
         converged=converged,
+        s_grid=hh.s_grid.copy(),
+        pi_s=hh.pi_s.copy(),
+        beta_grid=None if hh.beta_vec is None else hh.beta_vec.copy(),
+        r_b_spread=None if hh.r_b_spread is None else hh.r_b_spread.copy(),
+        r_a_spread=None if hh.r_a_spread is None else hh.r_a_spread.copy(),
+        type_weights=None if hh.type_weights is None else hh.type_weights.copy(),
     )
 
 
@@ -3816,6 +4613,8 @@ __all__ = [
     "FakeNewsResult",
     "FiscalTransferResult",
     "NonlinearHANKResult",
+    "build_hank_income_process",
+    "wealth_distribution_moments",
     "solve_hank_sequence_space",
     "solve_two_asset_hank_sequence_space",
     "fake_news_algorithm",

@@ -58,6 +58,7 @@ Solow, R. (1957). Technical change and the aggregate production function. *Revie
     Economics and Statistics* 39(3).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 
@@ -87,7 +88,7 @@ _QUARTERS_PER_YEAR = 4
 
 
 @dataclass(frozen=True)
-class CapitalResult:
+class CapitalResult(_TabularResultMixin):
     """Per-country capital stocks, the aggregate, and what to distrust about them.
 
     ``stocks`` is the panel: a ``(code, date)``-indexed frame carrying one column per
@@ -368,7 +369,7 @@ def _coverage(g: pd.DataFrame, assets: list[str]) -> np.ndarray:
 
 
 @dataclass(frozen=True)
-class TFPResult:
+class TFPResult(_TabularResultMixin):
     """A Solow residual and the pieces it was built from.
 
     ``tfp`` is a ``(code, date)``-indexed frame with ``log_tfp`` (the residual),

@@ -7,6 +7,7 @@ result objects: ``summary()`` (plain text), ``to_frame()`` (a tidy
 ``plot()`` (a matplotlib ``Figure``).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -46,7 +47,7 @@ def _kv_frame(rows: list[tuple[str, Any]], digits: int) -> pd.DataFrame:
 
 
 @dataclass(frozen=True)
-class ARTestResult:
+class ARTestResult(_TabularResultMixin):
     """Result of :func:`puremacro.inference.weak_iv.anderson_rubin_test`.
 
     Attributes
@@ -134,7 +135,7 @@ class ARTestResult:
 
 
 @dataclass(frozen=True)
-class SupTBandResult:
+class SupTBandResult(_TabularResultMixin):
     """Result of :func:`puremacro.inference.supt.supt_band`.
 
     Sup-t simultaneous confidence band of Montiel Olea & Plagborg-Møller
@@ -237,7 +238,7 @@ class SupTBandResult:
 
 
 @dataclass(frozen=True)
-class LewbelIVResult:
+class LewbelIVResult(_TabularResultMixin):
     """Result of :func:`puremacro.inference.lewbel_iv.lewbel_iv`.
 
     Lewbel (2012) 2SLS using instruments constructed from

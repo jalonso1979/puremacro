@@ -45,11 +45,43 @@ jobs:
           python -m build
       - name: Check artifacts for research content
         run: python tools/research_guard.py dist/*.whl dist/*.tar.gz
+      - name: Check clean-room wheel footprint and hygiene
+        run: |
+          python - <<'PY'
+          import glob, pathlib, sys, zipfile
+          wheels = sorted(glob.glob("dist/puremacro-*.whl"))
+          assert len(wheels) == 1, f"expected 1 wheel in dist/, got {wheels}"
+          whl = pathlib.Path(wheels[0])
+          max_bytes = int(10.5 * 1_000_000)
+          size = whl.stat().st_size
+          with zipfile.ZipFile(whl) as zf:
+              names = zf.namelist()
+          pngs = [n for n in names if n.lower().endswith(".png")]
+          tests = [n for n in names if pathlib.PurePosixPath(n).name.startswith("test_") and n.endswith(".py")]
+          assert not pngs, f"wheel contains .png files: {pngs[:10]}"
+          assert not tests, f"wheel contains test_*.py files: {tests[:10]}"
+          assert size < max_bytes, f"wheel size {size} bytes >= {max_bytes} bytes (10.5 MB)"
+          print(f"wheel hygiene PASS: {whl.name} ({size / 1e6:.2f} MB, 0 .png, 0 test_*.py)")
+          PY
       - name: Check metadata
         run: |
           python -m pip install --upgrade twine
           python -m twine check dist/*
       - name: Verify examples from the exact wheel to publish
         run: python tools/check_installed_examples.py dist/*.whl
+      - name: Set up Node.js for Gate 6 Pyodide verification
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: tools/pyodide/package-lock.json
+      - name: Install Pyodide runtime and test dependencies
+        run: |
+          python -m pip install -e ".[dev]"
+          npm --prefix tools/pyodide ci
+      - name: Run Gate 6 (Node Pyodide wheel smoke & validation gallery)
+        run: |
+          python tools/release_check.py --no-tests --pyodide
+          python tools/pyodide_gallery.py --wheel dist/*.whl
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

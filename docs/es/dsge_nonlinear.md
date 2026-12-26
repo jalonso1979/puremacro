@@ -113,16 +113,17 @@ Hay tres detalles que conviene conservar al migrar:
 - `read_mod(params=...)` vuelve a evaluar las expresiones de estado estacionario
   analítico, valores iniciales y covarianzas con la calibración combinada. Las
   expresiones de choques por fecha también usan esa calibración al ejecutarse.
-  `load_mod` conserva su comportamiento previo para la covarianza; use su
-  argumento `shock_cov=` para modificarla explícitamente.
+  Para archivos con parámetros calculados en `steady_state_model`,
+  `load_mod` también actualiza la covarianza al cambiar los insumos.
+  En los demás archivos conserva la covarianza original. Una matriz
+  explícita `shock_cov=` tiene prioridad.
 
-Calibre todos los parámetros y sustituya únicamente nombres declarados. Una
-sustitución no repite las asignaciones dependientes fuera de los bloques: si
-el archivo contiene `r=0.04; beta=1/(1+r);`, sustituir solo `r` deja `beta` en su
-valor calibrado. Sustituya ambos o use una expresión local `#` dependiente de
-parámetros cuando una identidad deba permanecer simbólica. Para otra
-calibración, cree otra especificación con `read_mod(source, params=...)`; esto
-también mantiene clara la procedencia del experimento.
+Las asignaciones externas a los bloques se evalúan al leer el archivo. Si
+`r=0.04; beta=1/(1+r);` aparece allí, cambiar solo `r` deja fija `beta`.
+Para mantener la identidad, declare `beta` como parámetro y escriba
+`beta=1/(1+r);` en `steady_state_model`. El método `spec.recalibrate({"r": .02})`
+devuelve otra especificación. El [programa DSGE](dsge_language.md) ilustra
+cómo cambian los niveles y las reglas de decisión.
 
 Un `Path` o una cadena sin punto y coma ni saltos de línea identifica un archivo.
 El código fuente con inclusiones relativas de macros puede usar `base_dir=`.

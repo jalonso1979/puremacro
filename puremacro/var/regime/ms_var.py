@@ -116,6 +116,7 @@ Meng, X.-L. and Rubin, D.B. (1993). Maximum likelihood estimation via
     the ECM algorithm: a general framework. Biometrika 80(2), 267-278.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -148,7 +149,7 @@ _LOG_2PI = float(np.log(2.0 * np.pi))
 
 
 @dataclass
-class MSVARResult:
+class MSVARResult(_TabularResultMixin):
     """Output of ``ms_var_fit`` (an MSIH(K)-VAR(p) with a shared ``A``).
 
     Attributes

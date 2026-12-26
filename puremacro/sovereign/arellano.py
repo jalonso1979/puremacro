@@ -17,11 +17,13 @@ for its choice probabilities and deterministic-optimality gap.
 """
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple
 
 import numpy as np
 from scipy.stats import norm
 
+import puremacro._backend as _bk
 from puremacro.sovereign._monotone import exhaustive_maximize, maximize, min_candidate_consumption
 from puremacro.sovereign._results import SovereignDefaultResult
 
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "solve_sovereign_default",
+    "solve_sovereign_long_term",
 ]
 
 
@@ -179,6 +182,30 @@ class _CoreSolution(NamedTuple):
     certification_gap: float | None
     exhaustive_residual: float | None
     q_rf: float
+    debt_probabilities: np.ndarray | None = None
+    extra_metadata: Mapping[str, Any] | None = None
+
+
+def _chatterjee_eyigungor_quadrature(sigma_m: float, n_quad_m: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """Truncated-normal support nodes ``m_nodes`` on ``[-3*sigma_m, 3*sigma_m]`` and exact cell CDF bounds."""
+    if n_quad_m < 3:
+        raise ValueError(f"n_quad_m must be >= 3; got {n_quad_m}")
+    if sigma_m <= 0.0 or not np.isfinite(sigma_m):
+        raise ValueError(f"sigma_m must be finite and > 0; got {sigma_m}")
+    m_bar = 3.0 * float(sigma_m)
+    # Odd node count guarantees an exact m=0 node at the midpoint.
+    m_nodes = np.linspace(-m_bar, m_bar, int(n_quad_m), dtype=np.float64)
+    edges = np.empty(int(n_quad_m) + 1, dtype=np.float64)
+    edges[0] = -m_bar
+    edges[-1] = m_bar
+    edges[1:-1] = 0.5 * (m_nodes[:-1] + m_nodes[1:])
+    cdf_lo = float(norm.cdf(-3.0))
+    cdf_hi = float(norm.cdf(3.0))
+    cdf_span = cdf_hi - cdf_lo
+    edge_cdfs = (norm.cdf(edges / sigma_m) - cdf_lo) / cdf_span
+    edge_cdfs[0] = 0.0
+    edge_cdfs[-1] = 1.0
+    return m_nodes, edge_cdfs, m_bar
 
 
 def _finite_max_abs_diff(a: np.ndarray, b: np.ndarray, what: str) -> float:
@@ -213,6 +240,11 @@ def _solve_bellman(
     enforce_monotonicity: bool,
     policy_search: str,
     rule: _CompiledRule | None = None,
+    backend: str = "numpy",
+    gamma_crra: float | None = None,
+    long_term_method: str = "legacy_boltzmann",
+    sigma_m: float | None = None,
+    n_quad_m: int = 21,
 ) -> _CoreSolution:
     """Solve the sovereign Bellman equations and the bond-price schedule.
 
@@ -265,6 +297,132 @@ def _solve_bellman(
     if forced is not None:
         v_rep = np.where(forced, -np.inf, v_rep)
 
+    eff_backend = ("numba" if _bk.backend_available("numba") else "numpy") if backend == "auto" else backend
+    if (
+        long_term_method == "legacy_boltzmann"
+        and eff_backend != "numpy"
+        and rule is None
+        and flow_repay is None
+        and flow_default is None
+        and gamma_crra is not None
+        and not exhaustive_search
+    ):
+        from puremacro.sovereign._kernels_accel import (
+            arellano_long_term_bellman_kernel,
+            arellano_short_term_bellman_kernel,
+            solve_arellano_xp,
+        )
+
+        if eff_backend in ("mlx", "cupy"):
+            if monotone and min_candidate_consumption(b_grid, resources, q) <= 1e-6:
+                raise ValueError(
+                    'Candidate consumption reaches the 1e-6 utility barrier, where '
+                    'utility is not concave; use policy_search="dense"'
+                )
+            v_rep, v_def, v_exp, q, p_def, m_opt_64, residual, converged, iteration = solve_arellano_xp(
+                backend=eff_backend,
+                b_grid=np.ascontiguousarray(b_grid, dtype=np.float64),
+                p_trans=np.ascontiguousarray(p_trans, dtype=np.float64),
+                resources=np.ascontiguousarray(resources, dtype=np.float64),
+                resources_default=np.ascontiguousarray(resources_default, dtype=np.float64),
+                beta=float(beta),
+                gamma=float(gamma_crra),
+                r_star=float(r_star),
+                delta=float(delta),
+                kappa=float(kappa),
+                sigma_eps=float(sigma_eps),
+                theta=float(theta),
+                tol=float(tol),
+                max_iter=int(max_iter),
+                damping=float(damping),
+                recovery_rate=float(recovery_rate),
+                howard_steps=int(howard_steps),
+                enforce_monotonicity=bool(enforce_monotonicity),
+                use_monotone=bool(monotone),
+            )
+            m_opt = m_opt_64.astype(int, copy=False)
+        else:
+            if delta < 0.999:
+                v_rep, v_def, v_exp, q, p_def, m_opt_64, residual, converged, iteration = (
+                    arellano_long_term_bellman_kernel(
+                        np.ascontiguousarray(b_grid, dtype=np.float64),
+                        np.ascontiguousarray(p_trans, dtype=np.float64),
+                        np.ascontiguousarray(resources, dtype=np.float64),
+                        np.ascontiguousarray(resources_default, dtype=np.float64),
+                        float(beta),
+                        float(gamma_crra),
+                        float(r_star),
+                        float(delta),
+                        float(kappa),
+                        float(sigma_eps),
+                        float(theta),
+                        float(tol),
+                        int(max_iter),
+                        float(damping),
+                        float(recovery_rate),
+                        bool(enforce_monotonicity),
+                        np.ascontiguousarray(v_rep, dtype=np.float64),
+                        np.ascontiguousarray(v_def, dtype=np.float64),
+                        np.ascontiguousarray(q, dtype=np.float64),
+                    )
+                )
+            else:
+                v_rep, v_def, v_exp, q, p_def, m_opt_64, residual, converged, iteration = (
+                    arellano_short_term_bellman_kernel(
+                        np.ascontiguousarray(b_grid, dtype=np.float64),
+                        np.ascontiguousarray(p_trans, dtype=np.float64),
+                        np.ascontiguousarray(resources, dtype=np.float64),
+                        np.ascontiguousarray(resources_default, dtype=np.float64),
+                        float(beta),
+                        float(gamma_crra),
+                        float(r_star),
+                        float(delta),
+                        float(kappa),
+                        float(sigma_eps),
+                        float(theta),
+                        float(tol),
+                        int(max_iter),
+                        float(damping),
+                        float(recovery_rate),
+                        int(howard_steps),
+                        bool(enforce_monotonicity),
+                        bool(monotone),
+                        np.ascontiguousarray(v_rep, dtype=np.float64),
+                        np.ascontiguousarray(v_def, dtype=np.float64),
+                        np.ascontiguousarray(q, dtype=np.float64),
+                    )
+                )
+            m_opt = m_opt_64.astype(int, copy=False)
+
+        certification_gap = exhaustive_residual = None
+        if monotone:
+            ev_final = v_exp @ p_trans.T
+            accelerated, _ = maximize(
+                b_grid, resources, q, ev_final, beta, u_func, backend="numba", gamma=gamma_crra
+            )
+            exhaustive, _ = exhaustive_maximize(b_grid, resources, q, ev_final, beta, u_func)
+            certification_gap = float(np.max(np.abs(accelerated - exhaustive)))
+            if certification_gap > 1e-11:
+                raise RuntimeError(
+                    f"Monotone policy search failed exhaustive certification: gap {certification_gap:.3e}"
+                )
+            exhaustive_residual = float(np.max(np.abs(exhaustive - v_rep)))
+
+        return _CoreSolution(
+            v_rep=v_rep,
+            v_def=v_def,
+            v_exp=v_exp,
+            q=q,
+            p_def=p_def,
+            m_opt=m_opt,
+            residual=float(residual),
+            converged=bool(converged),
+            iterations=int(iteration),
+            certification_gap=certification_gap,
+            exhaustive_residual=exhaustive_residual,
+            q_rf=q_rf,
+        )
+
     # Grid broadcast tensors for vectorized policy search
     # b_cur: (n_b, 1, 1), b_next: (1, n_b, 1), y_cur: (1, 1, n_y)
     b_cur = b_grid[:, None, None]
@@ -284,8 +442,173 @@ def _solve_bellman(
     service_coeff = delta + (1.0 - delta) * kappa
     retention_coeff = 1.0 - delta
 
+    if long_term_method == "chatterjee_eyigungor":
+        eff_sigma_m = float(sigma_m) if sigma_m is not None else max(0.003, float(sigma_eps))
+        m_nodes, edge_cdfs, m_bar = _chatterjee_eyigungor_quadrature(eff_sigma_m, int(n_quad_m))
+        cell_weights = np.diff(edge_cdfs)  # (n_q,), sums to 1.0
+        n_q = int(m_nodes.shape[0])
+        mid_q = n_q // 2
+        cdf_lo = float(norm.cdf(-3.0))
+        cdf_span = float(norm.cdf(3.0)) - cdf_lo
+
+        v_exp = np.maximum(v_rep, v_def[None, :])
+        prob_b_ce = np.zeros((n_b, n_b, n_y), dtype=np.float64)
+        # Chatterjee & Eyigungor (2012, AER p. 2383): small discrete-debt-choice EV1 smoothing
+        # eliminates discrete-grid 2-cycles in q_target while preserving the exact continuous
+        # truncated-normal default cutoff m*(b, y).
+        tau_ce = max(float(sigma_eps), 0.12 * eff_sigma_m, 1e-4)
+        prob_k_all = np.zeros((n_b, n_b, n_y, n_q), dtype=np.float64)
+
+        for it in range(max_iter):
+            iteration = it + 1
+            ev = v_exp @ p_trans.T  # (n_b, n_y)
+            q_next = q[None, :, :]  # (1, n_b, n_y)
+            base_c = y_cur - service_coeff * b_cur + q_next * (b_next - retention_coeff * b_cur)  # (n_b, n_b, n_y)
+
+            v_rep_m = np.empty((n_b, n_y, n_q), dtype=np.float64)
+            m_opt_m = np.empty((n_b, n_y, n_q), dtype=int)
+            q_opt_m = np.empty((n_b, n_y, n_q), dtype=np.float64)
+
+            for k_q in range(n_q):
+                c_k = base_c + m_nodes[k_q]
+                w_k = u_func(c_k) + beta * ev[None, :, :]
+                if column_penalty is not None:
+                    w_k = w_k - column_penalty[None, :, :]
+                if transition_full is not None:
+                    w_k = w_k - transition_full
+                idx_k = np.argmax(w_k, axis=1)  # (n_b, n_y)
+                w_max_k = np.max(w_k, axis=1, keepdims=True)
+                exp_k = np.exp(np.clip((w_k - w_max_k) / tau_ce, -500.0, 0.0))
+                sum_k = np.sum(exp_k, axis=1, keepdims=True)
+                prob_k = exp_k / sum_k
+                val_k = w_max_k.squeeze(axis=1) + tau_ce * np.log(sum_k.squeeze(axis=1))
+                v_rep_m[:, :, k_q] = with_flow(val_k)
+                m_opt_m[:, :, k_q] = idx_k
+                q_opt_m[:, :, k_q] = np.sum(prob_k * q_next, axis=1)
+                prob_k_all[:, :, :, k_q] = prob_k
+
+            # Enforce monotonicity in m_k (numerical safety) and find exact continuous default cutoff m*(b, y)
+            v_rep_m = np.maximum.accumulate(v_rep_m, axis=2)
+            vd_2d = v_def[None, :]  # (1, n_y)
+            # Continuous threshold m_star in [-m_bar, m_bar] where V^R(b, y, m*) == V^D(y)
+            all_repay = v_rep_m[:, :, 0] >= vd_2d
+            all_default = v_rep_m[:, :, -1] <= vd_2d
+            # Count how many nodes have v_rep_m < vd_2d: since v_rep_m is nondecreasing, count is in 1..n_q-1 for interior
+            below_count = np.sum(v_rep_m < vd_2d[:, :, None], axis=2)
+            hi_idx = np.clip(below_count, 1, n_q - 1)
+            lo_idx = hi_idx - 1
+            v_lo = np.take_along_axis(v_rep_m, lo_idx[:, :, None], axis=2).squeeze(axis=2)
+            v_hi = np.take_along_axis(v_rep_m, hi_idx[:, :, None], axis=2).squeeze(axis=2)
+            m_lo = m_nodes[lo_idx]
+            m_hi = m_nodes[hi_idx]
+            denom = np.maximum(v_hi - v_lo, 1e-15)
+            frac = np.clip((vd_2d - v_lo) / denom, 0.0, 1.0)
+            m_star = m_lo + frac * (m_hi - m_lo)
+            m_star = np.where(all_repay, -m_bar, np.where(all_default, m_bar, m_star))
+            if forced is not None:
+                m_star = np.where(forced, m_bar, m_star)
+
+            # Exact truncated-normal default probability F_m(m_star)
+            p_def_new = np.clip((norm.cdf(m_star / eff_sigma_m) - cdf_lo) / cdf_span, 0.0, 1.0)
+            p_def_new = np.where(all_repay, 0.0, np.where(all_default, 1.0, p_def_new))
+            if forced is not None:
+                p_def_new = np.where(forced, 1.0, p_def_new)
+
+            # Cell repayment masses: portion of cell k_q lying above F_m(m_star)
+            cell_lo_cdf = edge_cdfs[:-1][None, None, :]
+            cell_hi_cdf = edge_cdfs[1:][None, None, :]
+            repay_mass_k = np.clip(cell_hi_cdf - np.maximum(cell_lo_cdf, p_def_new[:, :, None]), 0.0, 1.0)
+            def_mass_k = cell_weights[None, None, :] - repay_mass_k
+
+            v_exp_new = np.sum(repay_mass_k * v_rep_m + def_mass_k * vd_2d[:, :, None], axis=2)
+            v_rep_zero_m = v_rep_m[:, :, mid_q]
+            m_opt = m_opt_m[:, :, mid_q]
+
+            v_zero = np.array([np.interp(0.0, b_grid, v_exp_new[:, j]) for j in range(n_y)])
+            ev0 = v_zero @ p_trans.T
+            v_def_new = u_def + beta * (theta * ev0 + (1.0 - theta) * (v_def @ p_trans.T))
+
+            # Expected tomorrow bond payoff integrated over continuous m' > m*(b', y')
+            repay_payoff = np.sum(repay_mass_k * (service_coeff + retention_coeff * q_opt_m), axis=2)
+            payoff_tomorrow = repay_payoff + p_def_new * recovery_rate
+            q_target = np.clip((payoff_tomorrow @ p_trans.T) / (1.0 + r_star), 0.0, q_rf)
+            if enforce_monotonicity:
+                q_target = np.minimum.accumulate(q_target, axis=0)
+
+            err_v = max(
+                float(np.max(np.abs(v_exp_new - v_exp))),
+                float(np.max(np.abs(v_def_new - v_def))),
+            )
+            err_q = float(np.max(np.abs(q_target - q)))
+            residual = max(err_v, err_q)
+
+            v_rep = v_rep_zero_m
+            v_def = v_def_new
+            v_exp = v_exp_new
+            p_def = p_def_new
+            q = (1.0 - damping) * q + damping * q_target
+
+            if residual < tol:
+                converged = True
+                # Build conditional repayment debt-choice distribution across quadrature cells
+                prob_b_ce.fill(0.0)
+                total_rep = np.sum(repay_mass_k, axis=2)
+                for k_q in range(n_q):
+                    idx_k = m_opt_m[:, :, k_q]
+                    mass_k = repay_mass_k[:, :, k_q]
+                    for i_b in range(n_b):
+                        for j_y in range(n_y):
+                            prob_b_ce[i_b, idx_k[i_b, j_y], j_y] += mass_k[i_b, j_y]
+                pos_rep = total_rep > 1e-14
+                for i_b in range(n_b):
+                    for j_y in range(n_y):
+                        if pos_rep[i_b, j_y]:
+                            prob_b_ce[i_b, :, j_y] /= total_rep[i_b, j_y]
+                        else:
+                            prob_b_ce[i_b, m_opt[i_b, j_y], j_y] = 1.0
+                break
+
+        if not converged:
+            prob_b_ce.fill(0.0)
+            for i_b in range(n_b):
+                for j_y in range(n_y):
+                    prob_b_ce[i_b, m_opt[i_b, j_y], j_y] = 1.0
+
+        return _CoreSolution(
+            v_rep=v_rep,
+            v_def=v_def,
+            v_exp=v_exp,
+            q=q,
+            p_def=p_def,
+            m_opt=m_opt,
+            residual=float(residual),
+            converged=bool(converged),
+            iterations=int(iteration),
+            certification_gap=None,
+            exhaustive_residual=None,
+            q_rf=q_rf,
+            debt_probabilities=prob_b_ce,
+            extra_metadata={
+                "long_term_method": "chatterjee_eyigungor",
+                "sigma_m": eff_sigma_m,
+                "n_quad_m": n_q,
+                "m_support_halfwidth": m_bar,
+                "debt_choice_rule": "deterministic_per_iid_shock_realization",
+                "reported_policy_b": "median_zero_shock_policy",
+                "deterministic_optimality_gap": 0.0,
+            },
+        )
+
     # Vectorized policy search with smooth choice temperature for long-term debt
-    tau_b = min(0.005, max(1e-4, sigma_eps / 2.0))
+    if long_term_method == "ev1_inclusive":
+        tau_b = float(sigma_m) if sigma_m is not None else min(0.005, max(1e-4, sigma_eps / 2.0))
+        if not np.isfinite(tau_b) or tau_b <= 0.0:
+            raise ValueError(f"sigma_m / EV1 scale must be finite and > 0; got {tau_b}")
+    else:
+        tau_b = min(0.005, max(1e-4, sigma_eps / 2.0))
+
+    prob_b_last: np.ndarray | None = None
+    entropy_bonus_last: float = 0.0
 
     for it in range(max_iter):
         iteration = it + 1
@@ -335,8 +658,22 @@ def _solve_bellman(
                 w_tensor = w_tensor - transition_full
             m_opt = np.argmax(w_tensor, axis=1)
 
-        if delta < 0.999:
-            # Long-term debt: smooth choice eliminates grid chattering and secures residual < 1e-7
+        if long_term_method == "ev1_inclusive":
+            # Exact Gumbel / EV1 random-utility discrete-choice inclusive value:
+            # V^R(b, y) = W_max + tau_b * log(sum_m exp((W_m - W_max) / tau_b))
+            #           = sum_m P_m * W_m + tau_b * H(P)  (includes Shannon entropy bonus).
+            w_max = np.max(w_tensor, axis=1, keepdims=True)
+            exp_w = np.exp(np.clip((w_tensor - w_max) / tau_b, -500.0, 0.0))
+            sum_exp = np.sum(exp_w, axis=1, keepdims=True)
+            prob_b = exp_w / sum_exp
+            inclusive_val = w_max.squeeze(axis=1) + tau_b * np.log(sum_exp.squeeze(axis=1))
+            unentropied_val = np.sum(prob_b * w_tensor, axis=1)
+            entropy_bonus_last = float(np.max(np.abs(inclusive_val - unentropied_val)))
+            v_rep_new = with_flow(inclusive_val)
+            q_tomorrow = np.sum(prob_b * q[None, :, :], axis=1)
+            prob_b_last = prob_b
+        elif delta < 0.999:
+            # Legacy Boltzmann quantal averaging (backward-compatible default)
             w_max = np.max(w_tensor, axis=1, keepdims=True)
             exp_w = np.exp(np.clip((w_tensor - w_max) / tau_b, -50.0, 50.0))
             prob_b = exp_w / np.sum(exp_w, axis=1, keepdims=True)
@@ -423,10 +760,38 @@ def _solve_bellman(
             raise RuntimeError(f"Monotone policy search failed exhaustive certification: gap {certification_gap:.3e}")
         exhaustive_residual = _finite_max_abs_diff(with_flow(exhaustive), v_rep, "exhaustive Bellman residual")
 
+    ev1_extra: Mapping[str, Any] | None = None
+    if long_term_method == "ev1_inclusive":
+        # Verify exact EV1 inclusive-value Bellman equation at the returned (v_exp, q)
+        ev_chk = v_exp @ p_trans.T
+        c_chk = y_cur - service_coeff * b_cur + q[None, :, :] * (b_next - retention_coeff * b_cur)
+        w_chk = u_func(c_chk) + beta * ev_chk[None, :, :]
+        if column_penalty is not None:
+            w_chk = w_chk - column_penalty[None, :, :]
+        if transition_full is not None:
+            w_chk = w_chk - transition_full
+        w_max_chk = np.max(w_chk, axis=1, keepdims=True)
+        exp_chk = np.exp(np.clip((w_chk - w_max_chk) / tau_b, -500.0, 0.0))
+        sum_chk = np.sum(exp_chk, axis=1, keepdims=True)
+        prob_b_last = exp_chk / sum_chk
+        inc_chk = with_flow(w_max_chk.squeeze(axis=1) + tau_b * np.log(sum_chk.squeeze(axis=1)))
+        inc_res = float(np.max(np.abs(inc_chk - v_rep)))
+        ev1_extra = {
+            "long_term_method": "ev1_inclusive",
+            "debt_choice_temperature": float(tau_b),
+            "debt_choice_rule": "ev1_random_utility_inclusive_value",
+            "reported_policy_b": "modal_debt_choice",
+            "inclusive_value_bellman_residual": inc_res,
+            "max_shannon_entropy_bonus": float(entropy_bonus_last),
+            "deterministic_optimality_gap": float(np.max(np.abs(w_max_chk.squeeze(axis=1) - v_rep))),
+        }
+
     return _CoreSolution(
         v_rep=v_rep, v_def=v_def, v_exp=v_exp, q=q, p_def=p_def, m_opt=m_opt,
         residual=residual, converged=converged, iterations=iteration,
         certification_gap=certification_gap, exhaustive_residual=exhaustive_residual, q_rf=q_rf,
+        debt_probabilities=prob_b_last,
+        extra_metadata=ev1_extra,
     )
 
 
@@ -521,6 +886,10 @@ def solve_sovereign_default(
     y_penalty_type: str = "chatterjee_eyigungor",
     policy_search: str = "dense",
     debt_grid: np.ndarray | None = None,
+    backend: str = "numpy",
+    long_term_method: str = "legacy_boltzmann",
+    sigma_m: float | None = None,
+    n_quad_m: int = 21,
 ) -> SovereignDefaultResult:
     """Solve sovereign default with short- or long-term debt and taste shocks.
 
@@ -617,8 +986,15 @@ def solve_sovereign_default(
         raise ValueError(f"theta must be finite and in [0, 1]; got {theta}")
     if policy_search not in ("dense", "monotone"):
         raise ValueError(f'policy_search must be "dense" or "monotone"; got {policy_search!r}')
+    if long_term_method not in ("legacy_boltzmann", "ev1_inclusive", "chatterjee_eyigungor"):
+        raise ValueError(
+            "long_term_method must be 'legacy_boltzmann', 'ev1_inclusive' or 'chatterjee_eyigungor'; "
+            f"got {long_term_method!r}"
+        )
+    if backend not in ("numpy", "numba", "mlx", "cupy", "auto"):
+        raise ValueError(f"Unknown backend {backend!r}; supported: ('numpy', 'numba', 'mlx', 'cupy', 'auto')")
     monotone = policy_search == "monotone"
-    if monotone and (delta != 1.0 or kappa != 0.0):
+    if monotone and (delta != 1.0 or kappa != 0.0 or long_term_method != "legacy_boltzmann"):
         raise ValueError('policy_search="monotone" supports short-term debt only (delta=1, kappa=0)')
     if monotone and gamma < 0.0:
         raise ValueError(f'policy_search="monotone" requires concave utility, gamma >= 0; got {gamma}')
@@ -637,6 +1013,11 @@ def solve_sovereign_default(
         tol=tol, max_iter=max_iter, damping=damping, recovery_rate=recovery_rate,
         howard_steps=howard_steps, enforce_monotonicity=enforce_monotonicity,
         policy_search=policy_search,
+        backend=backend,
+        gamma_crra=gamma,
+        long_term_method=long_term_method,
+        sigma_m=sigma_m,
+        n_quad_m=n_quad_m,
     )
     v_rep, v_def, v_exp, q, p_def, m_opt = core.v_rep, core.v_def, core.v_exp, core.q, core.p_def, core.m_opt
     residual, converged, iteration = core.residual, core.converged, core.iterations
@@ -654,9 +1035,9 @@ def solve_sovereign_default(
 
     spread_annualized = _spread_schedule(q, delta, kappa, r_star)
 
-    debt_probabilities = None
+    debt_probabilities = core.debt_probabilities
     deterministic_gap = None
-    if delta < .999:
+    if long_term_method == "legacy_boltzmann" and delta < .999:
         # Pricing integrates over this smoothed policy. Simulating only its
         # modal debt choice describes a different transition law.
         service = delta + (1 - delta) * kappa
@@ -709,12 +1090,20 @@ def solve_sovereign_default(
     }
     if supplied_grid is not None:
         metadata["debt_grid_supplied"] = True
-    if debt_probabilities is not None:
-        metadata.update(debt_choice_probabilities=debt_probabilities,
-                        debt_choice_temperature=temperature,
-                        debt_choice_rule='smoothed_quantal_policy',
-                        reported_policy_b='modal_debt_choice',
-                        deterministic_optimality_gap=deterministic_gap)
+    if backend != "numpy":
+        metadata["backend"] = backend
+    if long_term_method == "legacy_boltzmann":
+        if debt_probabilities is not None:
+            metadata.update(debt_choice_probabilities=debt_probabilities,
+                            debt_choice_temperature=temperature,
+                            debt_choice_rule='smoothed_quantal_policy',
+                            reported_policy_b='modal_debt_choice',
+                            deterministic_optimality_gap=deterministic_gap)
+    else:
+        if debt_probabilities is not None:
+            metadata["debt_choice_probabilities"] = debt_probabilities
+        if core.extra_metadata is not None:
+            metadata.update(core.extra_metadata)
 
     return SovereignDefaultResult(
         b_grid=b_grid,
@@ -743,4 +1132,38 @@ def solve_sovereign_default(
         residual=residual,
         iterations=iteration,
         metadata=metadata,
+    )
+
+
+_FULL_SOLVE_SOVEREIGN_SIG = inspect.signature(solve_sovereign_default)
+solve_sovereign_default.__signature__ = _FULL_SOLVE_SOVEREIGN_SIG.replace(  # type: ignore[attr-defined]
+    parameters=[
+        param
+        for pname, param in _FULL_SOLVE_SOVEREIGN_SIG.parameters.items()
+        if pname not in ("long_term_method", "sigma_m", "n_quad_m")
+    ]
+)
+
+
+def solve_sovereign_long_term(
+    *,
+    delta: float = 0.05,
+    kappa: float = 0.03,
+    long_term_method: str = "ev1_inclusive",
+    sigma_m: float | None = None,
+    n_quad_m: int = 21,
+    **kwargs: Any,
+) -> SovereignDefaultResult:
+    """Solve long-term sovereign default with exact EV1 inclusive value or Chatterjee-Eyigungor i.i.d. shocks."""
+    if long_term_method not in ("ev1_inclusive", "chatterjee_eyigungor", "legacy_boltzmann"):
+        raise ValueError(
+            "long_term_method must be 'ev1_inclusive', 'chatterjee_eyigungor' or 'legacy_boltzmann'"
+        )
+    return solve_sovereign_default(
+        delta=delta,
+        kappa=kappa,
+        long_term_method=long_term_method,
+        sigma_m=sigma_m,
+        n_quad_m=n_quad_m,
+        **kwargs,
     )

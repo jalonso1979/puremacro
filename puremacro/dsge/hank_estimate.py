@@ -20,6 +20,7 @@ Provides two fast, zero-dependency estimation routes for sequence-space models
    LP/SVAR target trajectories with diagonal or full HAC weighting matrices.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
@@ -44,7 +45,7 @@ __all__ = [
 
 
 @dataclass(frozen=True)
-class HANKEstimationResult:
+class HANKEstimationResult(_TabularResultMixin):
     """Result container for sequence-space HANK/DSGE Whittle or IRF-matching estimation."""
 
     params: dict[str, float]

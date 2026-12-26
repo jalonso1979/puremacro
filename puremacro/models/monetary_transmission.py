@@ -16,6 +16,7 @@ References:
     Jacobian to Solve and Estimate Heterogeneous-Agent Models." Econometrica, 89(6), 3115–3148.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -37,7 +38,7 @@ from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 
 @dataclass(frozen=True)
-class MonetaryTransmissionResult:
+class MonetaryTransmissionResult(_TabularResultMixin):
     """Comparative HANK vs RANK Monetary & Macroprudential Transmission Result.
 
     Attributes

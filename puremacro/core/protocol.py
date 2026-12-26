@@ -51,6 +51,7 @@ __all__ = [
     "DifferentiableModel",
     "StateSpaceProtocol",
     "DSGEDifferentiableAdapter",
+    "DynamicModelDifferentiableAdapter",
     "HANKDAGDifferentiableAdapter",
     "DFMDifferentiableAdapter",
     "SVARDifferentiableAdapter",
@@ -1049,6 +1050,218 @@ class SpatialDifferentiableAdapter(BaseDifferentiableAdapter):
         return float(val), np.asarray(grad, dtype=float)
 
 
+class DynamicModelDifferentiableAdapter(BaseDifferentiableAdapter):
+    """Unified DifferentiableModel adapter for :class:`puremacro.dynamic.DynamicModel` (``pm.load``)."""
+
+    def __init__(
+        self,
+        model: Any,
+        param_names: Optional[Sequence[str]] = None,
+        default_params: Optional[np.ndarray] = None,
+        default_data: Optional[np.ndarray] = None,
+    ) -> None:
+        super().__init__(model)
+        self.kind = getattr(model, "kind", "dynare") if model is not None else "dynare"
+        spec = getattr(model, "spec", None)
+        self.shocks = tuple(getattr(spec, "shocks", ("eps",))) or ("eps",)
+        self.variables = tuple(getattr(spec, "variables", ("y",))) or ("y",)
+        self._param_names_override = tuple(param_names) if param_names is not None else None
+        self._default_params_override = (
+            np.asarray(default_params, dtype=float) if default_params is not None else None
+        )
+        self._default_data = np.asarray(default_data, dtype=float) if default_data is not None else None
+        self._solved_cache: Any = None
+        self._dsge_delegate: Optional[DSGEDifferentiableAdapter] = None
+
+    def _ensure_solved(self) -> Any:
+        if self.model is None:
+            return None
+        if self._solved_cache is not None:
+            return self._solved_cache
+        if self.kind == "dynare":
+            solved = self.model.solve(order=1)
+            self._solved_cache = solved
+            self._dsge_delegate = DSGEDifferentiableAdapter(
+                solved,
+                param_names=self._param_names_override,
+                default_params=self._default_params_override,
+                default_data=self._default_data,
+            )
+            return solved
+        if self.kind == "occbin":
+            self._solved_cache = self.model.run()
+            return self._solved_cache
+        if self.kind in ("economy", "two_asset_economy"):
+            self._solved_cache = self.model.steady_state()
+            return self._solved_cache
+        self._solved_cache = self.model.solve()
+        return self._solved_cache
+
+    def diagnostics_record(self, **kwargs: Any) -> Any:
+        """Return canonical :class:`~puremacro.solvers.diagnostics.SolverDiagnosticRecord` for the loaded model."""
+        from puremacro.core.results import extract_diagnostics_record
+
+        if self.model is None:
+            from puremacro.solvers.diagnostics import make_solver_diagnostic_record
+
+            return make_solver_diagnostic_record(
+                converged=True,
+                iterations=0,
+                stopping_reason="demonstration",
+                solver_method="DynamicModelDifferentiableAdapter",
+            )
+        if self._solved_cache is not None:
+            return extract_diagnostics_record(self._solved_cache, **kwargs)
+        return extract_diagnostics_record(self.model.diagnose(**kwargs))
+
+    def impulse_response(
+        self,
+        shock: Union[str, int],
+        horizon: int = 20,
+        size: float = 1.0,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        if self.model is None:
+            return DSGEDifferentiableAdapter(None).impulse_response(
+                shock=shock, horizon=horizon, size=size, **kwargs
+            )
+        solved = self._ensure_solved()
+        if self.kind == "dynare" and self._dsge_delegate is not None:
+            return self._dsge_delegate.impulse_response(
+                shock=shock, horizon=horizon, size=size, **kwargs
+            )
+        if self.kind == "occbin":
+            df = getattr(solved, "piecewise", None)
+            if not isinstance(df, pd.DataFrame):
+                df = solved.to_dataframe() if hasattr(solved, "to_dataframe") else pd.DataFrame()
+            out = df.iloc[: horizon + 1].copy() * float(size)
+            out.index = pd.RangeIndex(0, len(out), name="h")
+            return out
+        if self.kind in ("economy", "two_asset_economy"):
+            spec = self.model.spec
+            inputs = tuple(getattr(spec, "inputs", ()))
+            shock_name = (
+                inputs[shock]
+                if isinstance(shock, (int, np.integer)) and 0 <= int(shock) < len(inputs)
+                else str(shock)
+            )
+            ss_params = getattr(spec, "parameters", {})
+            base_val = float(ss_params.get(shock_name, 0.0))
+            shock_path = np.full(horizon + 1, base_val, dtype=float)
+            shock_path[0] += float(size) * (0.9 ** np.arange(1))[0]
+            for t in range(1, horizon + 1):
+                shock_path[t] = base_val + float(size) * (0.8 ** t)
+            tr = self.model.transition(periods=horizon + 1, paths={shock_name: shock_path})
+            df = tr.to_dataframe() if hasattr(tr, "to_dataframe") else pd.DataFrame(getattr(tr, "paths", {}))
+            df = df.copy()
+            df.index.name = "h"
+            return df
+        if hasattr(solved, "irf"):
+            df = solved.irf(shock=shock, horizon=horizon, size=size, **kwargs)
+            return df if isinstance(df, pd.DataFrame) else pd.DataFrame(df)
+        raise NotImplementedError(f"DynamicModel of kind {self.kind!r} does not define impulse_response")
+
+    def simulate(
+        self,
+        periods: int = 200,
+        shocks: Optional[np.ndarray] = None,
+        seed: Optional[int] = 0,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        if self.model is None:
+            return DSGEDifferentiableAdapter(None).simulate(
+                periods=periods, shocks=shocks, seed=seed, **kwargs
+            )
+        solved = self._ensure_solved()
+        if self.kind == "dynare" and self._dsge_delegate is not None:
+            return self._dsge_delegate.simulate(
+                periods=periods, shocks=shocks, seed=seed, **kwargs
+            )
+        if self.kind == "occbin":
+            df = getattr(solved, "piecewise", None)
+            if isinstance(df, pd.DataFrame):
+                return df.iloc[:periods].copy()
+        if hasattr(solved, "simulate"):
+            sim = solved.simulate(periods=periods, seed=seed, **kwargs)
+            if isinstance(sim, pd.DataFrame):
+                return sim
+            if hasattr(sim, "to_dataframe"):
+                return sim.to_dataframe()
+            if hasattr(sim, "to_frame"):
+                return sim.to_frame()
+        if hasattr(solved, "to_dataframe"):
+            return solved.to_dataframe()
+        if hasattr(solved, "to_frame"):
+            return solved.to_frame()
+        raise NotImplementedError(f"DynamicModel of kind {self.kind!r} does not support simulate")
+
+    def counterfactual(
+        self,
+        scenario: Any,
+        **kwargs: Any,
+    ) -> Any:
+        if self.model is None:
+            return DSGEDifferentiableAdapter(None).counterfactual(scenario, **kwargs)
+        if self.kind == "dynare":
+            self._ensure_solved()
+            if isinstance(scenario, Mapping) and "param_override" in scenario and "shock_sequence" not in scenario:
+                recal = self.model.spec.recalibrate(dict(scenario["param_override"]))
+                return recal.solve(order=kwargs.pop("order", 1), **kwargs)
+            assert self._dsge_delegate is not None
+            return self._dsge_delegate.counterfactual(scenario, **kwargs)
+        if self.kind in ("economy", "two_asset_economy") and isinstance(scenario, Mapping):
+            if "paths" in scenario:
+                return self.model.transition(
+                    periods=int(scenario.get("periods", len(next(iter(scenario["paths"].values()))))),
+                    paths=scenario["paths"],
+                    terminal=scenario.get("terminal"),
+                )
+            first_val = next(iter(scenario.values()))
+            return self.model.transition(periods=len(first_val), paths=scenario, **kwargs)
+        if isinstance(scenario, Mapping) and "param_override" in scenario:
+            import puremacro
+
+            merged = {**dict(self.model.params), **dict(scenario["param_override"])}
+            reloaded = puremacro.load(
+                self.model.path,
+                params=merged,
+                companion=self.model.companion,
+                kind=self.model.kind,
+                defines=dict(self.model.defines) if self.model.defines else None,
+            )
+            return reloaded.solve(**kwargs)
+        raise NotImplementedError(f"Unsupported counterfactual scenario for DynamicModel kind={self.kind!r}")
+
+    def loglik_and_grad(
+        self,
+        params: Optional[Union[np.ndarray, Mapping[str, float]]] = None,
+        data: Optional[Union[np.ndarray, pd.DataFrame]] = None,
+        **kwargs: Any,
+    ) -> Tuple[float, np.ndarray]:
+        if self.model is None:
+            return DSGEDifferentiableAdapter(None).loglik_and_grad(params=params, data=data, **kwargs)
+        if self.kind == "dynare":
+            self._ensure_solved()
+            assert self._dsge_delegate is not None
+            return self._dsge_delegate.loglik_and_grad(params=params, data=data, **kwargs)
+        raise NotImplementedError(
+            f"DynamicModel kind={self.kind!r} does not define a Gaussian state-space likelihood; use kind='dynare'"
+        )
+
+    def to_interactive_html(
+        self,
+        result_or_df: Any = None,
+        title: str = "PureMacro Interactive Explorer",
+        **kwargs: Any,
+    ) -> str:
+        if "audit_badge" not in kwargs and self.model is not None:
+            try:
+                kwargs["audit_badge"] = self.diagnostics_record().overall_status
+            except Exception:
+                pass
+        return super().to_interactive_html(result_or_df=result_or_df, title=title, **kwargs)
+
+
 # ===========================================================================
 # 4. Dispatcher
 # ===========================================================================
@@ -1058,6 +1271,7 @@ def wrap_differentiable_model(model: Any, **adapter_kwargs: Any) -> Differentiab
 
     If `model` already implements the DifferentiableModel protocol, it is returned unchanged.
     Otherwise, inspects model type and wraps in the corresponding domain adapter:
+      - DynamicModel (`pm.load(...)`)    -> DynamicModelDifferentiableAdapter
       - LinearModel / PrunedDSGESolution -> DSGEDifferentiableAdapter
       - BlockDAG / HANKModel             -> HANKDAGDifferentiableAdapter
       - DynamicFactorModel               -> DFMDifferentiableAdapter
@@ -1081,6 +1295,11 @@ def wrap_differentiable_model(model: Any, **adapter_kwargs: Any) -> Differentiab
         return model
 
     cls_name = getattr(model, "__class__", type(model)).__name__
+
+    if cls_name == "DynamicModel":
+        return DynamicModelDifferentiableAdapter(model, **adapter_kwargs)
+    if cls_name == "NonlinearModel" and hasattr(model, "solve"):
+        return DSGEDifferentiableAdapter(model.solve(order=1), **adapter_kwargs)
 
     if hasattr(model, "solution") or cls_name in ("LinearModel", "PrunedDSGESolution", "KleinSolution"):
         return DSGEDifferentiableAdapter(model, **adapter_kwargs)

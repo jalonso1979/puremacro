@@ -48,8 +48,8 @@ Niveles de tolerancia: `EXACT` (rtol 1e-10) · `TIGHT` (1e-6) · `NUMERIC` (1e-2
 
 ## Cobertura
 
-**116 casos en 16 subsistemas — todos pasan.** Por mecanismo: internal 63,
-analytical 31, package 15, scipy 5, published 2.
+**141 casos en 21 subsistemas — todos pasan.** Por mecanismo: internal 73,
+analytical 46, package 15, scipy 5, published 2.
 
 | Subsistema | Casos | Referencia(s) |
 |---|---|---|
@@ -69,6 +69,11 @@ analytical 31, package 15, scipy 5, published 2.
 | `cointegration` | 4 | FM-OLS y DOLS recuperan una β de cointegración plantada; ambos coinciden; DOLS mitiga el sesgo de endogeneidad |
 | `spatial` | 12 | I de Moran / C de Geary con sus momentos de Cliff-Ord vs `esda` (PySAL); HAC de Conley con radio 0 = HC0 y = un doble bucle de Bartlett explícito; HAC espacio-temporal de núcleo plano = Driscoll-Kraay; la log-verosimilitud concentrada SAR/SEM en ρ=0 = la log-verosimilitud gaussiana MCO; SDM = SAR sobre el diseño aumentado y SLX = MCO sobre él; los impactos de LeSage-Pace = un `(I−ρW)⁻¹(Iβ+Wθ)` denso por fuerza bruta; el panel espacial en ρ=0 = EF a dos vías; la corrección de Lee-Yu reescala σ² exactamente por T/(T−1); `spatial_lp` sin desbordamiento = `panel_lp` |
 | `Trade` | 3 | Tabla OCDE ICIO incluida (OCDE ICIO edición 2023, 2019; países del G20 + resto del mundo, secciones CIIU Rev.4; `load_icio_data()`, construida con `tools/build_icio_isic.py`): la agregación conserva el valor agregado y la producción bruta mundiales del archivo nativo; cada columna industrial productiva cuadra con valor agregado positivo; el equilibrio sin aranceles del modelo calibrado es el año base (precios, salarios y rentas unitarios) |
+| `hank` | 5 | Jacobianos Fake-News en espacio de secuencias de 1 y 2 activos con múltiples estados frente a derivadas centradas de transición MIT no lineal y recursión de la Proposición 1 de ABRS; cierre fiscal HANK financiado (`balanced_budget` y `debt_rule`) con vaciado walrasiano de bienes, presupuesto público y bonos; `audit_hank_subspace_determinacy` para reglas de Taylor activas frente a pasivas y detección de deficiencia de rango en la proyección inicial de Schur |
+| `dynare` | 5 | Perturbación en Python puro de orden 3 (`pm.load` y `pm.dynare`, `Dynare3rdDR`) frente a derivadas exactas de Taylor de Brock–Mirman y desplazamiento precautorio nulo; tensores analíticos con adelantos múltiples (`+2`) de $\mathbb{E}_t[x_{t+2}^2 + \gamma x_{t+2}^3]$; log-verosimilitud difusa exacta de Schur–Sylvester frente al oráculo desacoplado de Koopman–Durbin; OccBin `.mod` con múltiples restricciones ($2^K$ regímenes) frente a `solve_multiconstraint_occbin`; pesos analíticos de descuento de Wiener–Kolmogorov en `dsge.pac` |
+| `hjb` | 5 | HJB implícito upwind de Achdou et al. (2022) frente a la forma cerrada CRRA en tiempo continuo de Merton; conservación de masa unitaria de la KFE adjunta, espacio nulo del generador y marginal de ingreso CTMC en malla no uniforme; condición de frontera de restricción de endeudamiento $s(a_{\min}, e_{\text{bajo}}) = 0$; ordenamiento precautorio de tasas en Aiyagari continuo $r^*(\gamma=3) < r^*(\gamma=1.5) < \rho$ y vaciado agregado $C^* = Y^* - \delta K^*$ |
+| `spatial_ge` | 5 | Precios, cuotas comerciales bilaterales y bienestar en forma cerrada de Allen & Arkolakis (2014) en geografía simétrica equidistante; población heterogénea en forma cerrada en el límite de autarquía $L_i^* \propto (\bar{a}_i \bar{A}_i)^{-1/(\alpha+\beta)}$; balance comercial regional walrasiano en coordenadas 2D asimétricas; invariancia base del álgebra de sombreros espacial dinámica de Caliendo–Dvorkin–Parro (2019), bienestar en forma cerrada $\widehat{W} = a^{1/(1-\beta)}$ y vaciado gravitacional por periodo |
+| `climate` | 5 | Identidades de partición lineal por tramos, complementariedad y desplazamiento de umbral en CDD/HDD mensuales y anuales; recuperación de respuestas dinámicas en `climate_annual_lp` con EF a dos vías controlando co-choques correlacionados; proporción de amplificación plantada del quintil superior en `climate_mediation_lp`; recuperación de rezagos distribuidos en `monthly_dl` con EF región-mes y año; conservación de masa de carbono en los 3 reservorios de DICE-2016R en pasos de 5 y 10 años |
 
 Cada caso lleva su cita completa en el código (`ValidationCase.citation`),
 mostrada en la columna `citation` de `scorecard()`. Las referencias clave incluyen

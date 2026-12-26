@@ -1,5 +1,6 @@
 """Frozen-dataclass result objects for puremacro.did estimators."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Optional
@@ -38,7 +39,7 @@ _SDID_SE_ALGORITHMS = {"placebo": "Algorithm 4", "bootstrap": "Algorithm 2",
 
 
 @dataclass(frozen=True)
-class CallawaySantannaResult:
+class CallawaySantannaResult(_TabularResultMixin):
     """Result of :func:`puremacro.did.callaway_santanna`.
 
     Equation numbers are those of Callaway and Sant'Anna (2021), arXiv
@@ -146,7 +147,7 @@ class CallawaySantannaResult:
 
 
 @dataclass(frozen=True)
-class SunAbrahamResult:
+class SunAbrahamResult(_TabularResultMixin):
     """Result of :func:`puremacro.did.sun_abraham`.
 
     Attributes
@@ -245,7 +246,7 @@ class SunAbrahamResult:
 
 
 @dataclass(frozen=True)
-class BorusyakJaravelSpiessResult:
+class BorusyakJaravelSpiessResult(_TabularResultMixin):
     """Result of :func:`puremacro.did.borusyak_jaravel_spiess`.
 
     Attributes
@@ -312,7 +313,7 @@ class BorusyakJaravelSpiessResult:
 
 
 @dataclass(frozen=True)
-class SyntheticDiDResult:
+class SyntheticDiDResult(_TabularResultMixin):
     """Result of :func:`puremacro.did.synthetic_did`.
 
     Attributes
@@ -477,7 +478,7 @@ class SyntheticDiDResult:
 
 
 @dataclass(frozen=True)
-class CdHResult:
+class CdHResult(_TabularResultMixin):
     """Result of :func:`puremacro.did.cdh_did`.
 
     Attributes
@@ -607,7 +608,7 @@ class CdHResult:
 
 
 @dataclass(frozen=True)
-class SDIDMultiResult:
+class SDIDMultiResult(_TabularResultMixin):
     """Result of :func:`puremacro.did.sdid_multi_cohort`.
 
     Attributes

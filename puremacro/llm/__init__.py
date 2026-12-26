@@ -65,6 +65,7 @@ from typing import Any
 from . import cache as _cache
 from . import engines as _engines
 from . import models as _models
+from . import structured as _structured
 from .cache import (
     CacheMiss,
     CacheRow,
@@ -73,6 +74,7 @@ from .cache import (
     cache_key,
     default_cache_path,
     open_cache,
+    pack_completion_cartridge,
 )
 from .engines import (
     BackendUnavailable,
@@ -91,8 +93,15 @@ from .models import (
     canonical,
     check_fits,
     device_budget_gb,
+    is_remote_base_url,
     pick_model,
     resolve_model_id,
+)
+from .structured import (
+    StructuredExtractionError,
+    extract_structured,
+    parse_json_output,
+    validate_json_schema,
 )
 
 __all__ = [
@@ -109,6 +118,7 @@ __all__ = [
     "MODES",
     "ModelSpec",
     "ModelTooLarge",
+    "StructuredExtractionError",
     "available_engines",
     "cache_key",
     "canonical",
@@ -118,13 +128,18 @@ __all__ = [
     "current_mode",
     "default_cache_path",
     "device_budget_gb",
+    "extract_structured",
     "get_engine",
+    "is_remote_base_url",
     "open_cache",
+    "pack_completion_cartridge",
+    "parse_json_output",
     "pick_model",
     "report",
     "resolve_model_id",
     "strip_thinking",
     "validate_engine_name",
+    "validate_json_schema",
 ]
 
 MODES = ("auto", "cache", "off")
@@ -286,7 +301,9 @@ def complete(prompt: str, *, model: str = "default", engine: str = "auto",
                 raise _cache.CacheUnavailable(key, alias, store.reason)
             raise _cache.CacheMiss(key, alias)
     spec = _models.MODELS.get(alias)
-    if spec is not None:            # before any engine, so a model that cannot fit probes nothing
+    if spec is not None and not _models.is_remote_base_url(base_url):
+        # Before any engine, so a local model that cannot fit probes nothing;
+        # remote non-loopback servers host weights on remote hardware.
         _models.check_fits(spec, _models.device_budget_gb())
     eng = _engines.resolve_engine(engine, base_url=base_url, timeout=timeout)
     thinking = spec is not None and spec.thinking

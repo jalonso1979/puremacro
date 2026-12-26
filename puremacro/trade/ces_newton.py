@@ -52,6 +52,7 @@ failed procedure is not a certificate that no equilibrium exists. All CES
 elasticities are stylized inputs, not estimates.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field, replace
 import time
@@ -74,6 +75,7 @@ __all__ = [
     "solve_ces_block_newton",
     "continue_tariff_homotopy",
     "certify_ces_equilibrium",
+    "compute_ces_household_welfare",
 ]
 
 
@@ -742,7 +744,7 @@ def certify_ces_equilibrium(calib, x, *, tau=None, tau_fd=None, tauf=None, tauf_
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class CESBlockNewtonResult:
+class CESBlockNewtonResult(_TabularResultMixin):
     """Certified nested-CES equilibrium with solver diagnostics.
 
     ``equilibrium`` is a :class:`TradeEquilibriumResult` with
@@ -819,6 +821,49 @@ class CESBlockNewtonResult:
         """Newton history as a Typst table (``puremacro.reports.df_to_typst``)."""
         return df_to_typst(self.to_dataframe(), **kwargs)
 
+    def hicksian_welfare(
+        self,
+        calib: TradeCalibrationResult,
+        *,
+        base_result: "CESBlockNewtonResult | TradeEquilibriumResult",
+        target_country: str | int = 0,
+        consumption_categories: tuple[int, ...] = (0,),
+        tol: float = 1e-8,
+    ) -> Any:
+        """Exact consumption Hicksian EV/CV comparing this nested-CES equilibrium against ``base_result``."""
+        from .welfare import compute_hicksian_welfare
+
+        base_eq = base_result.equilibrium if isinstance(base_result, CESBlockNewtonResult) else base_result
+        return compute_hicksian_welfare(
+            calib,
+            self.equilibrium,
+            base_result=base_eq,
+            target_country=target_country,
+            consumption_categories=consumption_categories,
+            tol=tol,
+        )
+
+    def household_welfare(
+        self,
+        preferences: Any,
+        calib: TradeCalibrationResult,
+        *,
+        base_result: "CESBlockNewtonResult | TradeEquilibriumResult",
+        category: int = 0,
+        tol: float = 1e-8,
+        validate: bool = True,
+    ) -> Any:
+        """Exact dual expenditure-function household EV/CV across any ``HouseholdPreferences`` rule."""
+        return compute_ces_household_welfare(
+            preferences,
+            calib,
+            self,
+            base_result=base_result,
+            category=category,
+            tol=tol,
+            validate=validate,
+        )
+
 
 def _equilibrium_result(model: _Model, b: dict[str, Any], *, converged, iterations, tol_abs, max_iter,
                         seconds, certificate, macro_condition, extra_meta) -> TradeEquilibriumResult:
@@ -831,7 +876,7 @@ def _equilibrium_result(model: _Model, b: dict[str, Any], *, converged, iteratio
             "solve_duration_seconds": seconds, "sigma": so, "fiscal_closure": "lump_sum",
             "recycling_params": None, "capacity_margins": None,
             "technology": model.technology.to_dict(), "flat_technology": model.technology.is_flat,
-            "hicksian_welfare_supported": model.technology.is_flat,
+            "hicksian_welfare_supported": True,
             "certificate": dict(certificate), "macro_condition": macro_condition,
             "fiscal_tariffs": flows["fiscal_tariffs"],
             "bilateral_trade": flows["bilateral_trade"], "tariffs_interm": flows["tariffs_interm"],
@@ -1163,3 +1208,33 @@ def continue_tariff_homotopy(calib, tau, tau_fd, *, tauf=None, tauf_fd=None,
                         failed_stages=failures, extra_meta=extra)
     except CESNewtonError as exc:       # defensive: the same state was packaged when it was accepted
         raise abort(f"Tariff homotopy endpoint failed the post-audit: {exc}", exc) from exc
+
+
+def compute_ces_household_welfare(
+    preferences: Any,
+    calib: TradeCalibrationResult,
+    eq_result: CESBlockNewtonResult | TradeEquilibriumResult,
+    *,
+    base_result: CESBlockNewtonResult | TradeEquilibriumResult,
+    category: int = 0,
+    tau_fd: Any | None = None,
+    base_tau_fd: Any | None = None,
+    tol: float = 1e-8,
+    validate: bool = True,
+) -> Any:
+    """Bridge nested-CES :class:`CESBlockNewtonResult` equilibria directly to :func:`compute_household_welfare_from_results`."""
+    from .household import compute_household_welfare_from_results
+
+    eq_state = eq_result.equilibrium if isinstance(eq_result, CESBlockNewtonResult) else eq_result
+    base_state = base_result.equilibrium if isinstance(base_result, CESBlockNewtonResult) else base_result
+    return compute_household_welfare_from_results(
+        preferences,
+        calib,
+        eq_state,
+        base_result=base_state,
+        category=category,
+        tau_fd=tau_fd,
+        base_tau_fd=base_tau_fd,
+        tol=tol,
+        validate=validate,
+    )

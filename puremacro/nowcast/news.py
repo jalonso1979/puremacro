@@ -13,6 +13,7 @@ Decomposes revisions to nowcasts between data vintages:
 The decomposition is mathematically exact: |Δ ŷ - Σ impact| < 10^-10.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence, Union
@@ -25,7 +26,7 @@ from .dfm import DynamicFactorModel, DynamicFactorModelResult, KalmanDFMResult
 
 
 @dataclass(frozen=True)
-class NewsDecompositionResult:
+class NewsDecompositionResult(_TabularResultMixin):
     """Immutable result object from Bańbura & Modugno (2014) news decomposition.
 
     Attributes

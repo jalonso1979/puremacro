@@ -148,6 +148,10 @@ class DistributionalLPResult:
         Quadrature or metric weights `w_b` (ones for shares and deciles).
     metadata : dict[str, Any]
         Additional estimation metadata.
+    covariance_by_horizon : np.ndarray | None
+        Joint HAC covariance across bins, shape (H, B, B), when requested
+        from a time-series distributional LP. Includes any adding-up
+        projection. Cross-horizon covariances are not estimated.
     """
 
     horizons: np.ndarray
@@ -162,6 +166,7 @@ class DistributionalLPResult:
     ci: float = 0.90
     bin_weights: np.ndarray = field(default_factory=lambda: np.array([]))
     metadata: dict[str, Any] = field(default_factory=dict)
+    covariance_by_horizon: np.ndarray | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.bin_weights.size == 0 and len(self.bins) > 0:
@@ -430,6 +435,7 @@ def estimate_distributional_lp(
     distribution_type: str = "shares",
     bin_widths: Sequence[float] | None = None,
     enforce_adding_up: bool = True,
+    retain_covariance: bool = False,
     lags: int | None = None,
     horizon: int | None = None,
     alpha: float | None = None,
@@ -479,6 +485,10 @@ def estimate_distributional_lp(
         Quadrature or width weights for continuous density integration.
     enforce_adding_up : bool, default True
         Whether to enforce the null-space orthogonal adding-up projection.
+    retain_covariance : bool, default False
+        Store the full HAC covariance for each horizon, including cross-bin
+        terms. Time-series only. Standard errors then use the unfloored
+        covariance diagonal, so degenerate estimates remain detectable.
     lags : int | None, optional
         Alias for `n_lags`.
     horizon : int | None, optional
@@ -532,6 +542,10 @@ def estimate_distributional_lp(
 
     is_panel = (unit_col is not None and time_col is not None) or cov_type == "driscoll_kraay"
 
+    if retain_covariance and is_panel:
+        raise ValueError("retain_covariance is available only for time-series HAC estimates.")
+    covariance = np.empty((H, B, B), dtype=float) if retain_covariance else None
+
     if is_panel:
         if unit_col is None or time_col is None:
             if isinstance(df.index, pd.MultiIndex) and df.index.nlevels == 2:
@@ -554,14 +568,14 @@ def estimate_distributional_lp(
         df_work = df_work.sort_index()
 
         grouped = df_work.groupby(level=0)
-        # Create lag columns
+        # A control called x must not overwrite the generated shock lag.
         lag_cols: list[str] = []
         for lag in range(1, n_lags + 1):
             col_x_lag = f"__x_L{lag}__"
             df_work[col_x_lag] = grouped[shock].shift(lag)
             lag_cols.append(col_x_lag)
             for c in ctl_list:
-                col_c_lag = f"__{c}_L{lag}__"
+                col_c_lag = f"__control_{c}_L{lag}__"
                 df_work[col_c_lag] = grouped[c].shift(lag)
                 lag_cols.append(col_c_lag)
 
@@ -639,13 +653,13 @@ def estimate_distributional_lp(
         for lag in range(1, n_lags + 1):
             data[f"__x_L{lag}__"] = data[shock].shift(lag)
             for c in ctl_list:
-                data[f"__{c}_L{lag}__"] = data[c].shift(lag)
+                data[f"__control_{c}_L{lag}__"] = data[c].shift(lag)
 
         reg_base_cols = [shock] + [f"__x_L{lag}__" for lag in range(1, n_lags + 1)]
         for c in ctl_list:
             reg_base_cols.append(c)
             for lag in range(1, n_lags + 1):
-                reg_base_cols.append(f"__{c}_L{lag}__")
+                reg_base_cols.append(f"__control_{c}_L{lag}__")
 
         for i_h, h in enumerate(h_list):
             y_dict = {
@@ -657,11 +671,15 @@ def estimate_distributional_lp(
 
             sub = pd.concat([y_df_h, data[reg_base_cols]], axis=1).dropna()
             if sub.empty:
+                if retain_covariance:
+                    raise ValueError(f"No observations for HAC covariance at horizon {h}.")
                 continue
 
             n_obs = len(sub)
             X_mat = np.column_stack([np.ones(n_obs, dtype=np.float64), sub[reg_base_cols].values])
             Y_mat = sub[y_cols_h].values  # shape (n_obs, B)
+            if retain_covariance and n_obs <= X_mat.shape[1]:
+                raise ValueError(f"No residual degrees of freedom at horizon {h}.")
 
             XtX_inv = inv_xtx(X_mat, name="estimate_distributional_lp")
             # Joint OLS across all bins: B_hat has shape (k, B)
@@ -669,29 +687,10 @@ def estimate_distributional_lp(
             beta_raw = B_hat[1, :]  # focal regressor shock is col 1
             U_mat = Y_mat - X_mat @ B_hat  # (n_obs, B)
 
-            # Newey-West HAC covariance for the shock coefficient across all B bins
-            # Score vector for regressor 1: g_{t, b} = X_{t, 1} * U_{t, b}
-            scores = X_mat[:, 1:2] * U_mat  # (n_obs, B)
-            c1_scalar = float(XtX_inv[1, 1])
-
+            # Joint Bartlett HAC of the focal coefficient. Use the complete
+            # slope influence row, including control and intercept loadings.
             L_bw = h + 1
-            S_hac = scores.T @ scores
-            for ell in range(1, L_bw + 1):
-                if ell >= n_obs:
-                    break
-                w_ell = 1.0 - ell / (L_bw + 1.0)
-                Gamma = scores[ell:].T @ scores[:-ell]
-                S_hac += w_ell * (Gamma + Gamma.T)
-
-            # Variance of beta_hat across bins
-            V_raw = (XtX_inv[1:2, :] @ (X_mat.T @ U_mat))  # structural covariance
-            # Using sandwich: V_beta = c1 * S_hac * c1
-            # But more accurately, for regressor 1, beta_1 = e_1' (X'X)^-1 X' Y
-            # cov(beta_1) = e_1' (X'X)^-1 (sum w_ell X' u_t u_{t-l}' X) (X'X)^-1 e_1
-            # Which equals c1_row @ S_all @ c1_col.
-            # When simplified across equations:
-            e1 = XtX_inv[1, :]  # (k,)
-            S_e1 = np.zeros((B, B), dtype=np.float64)
+            e1 = XtX_inv[1, :]
             # Efficiently compute covariance of e1 @ X' u_b
             z_t = X_mat @ e1  # (n_obs,)
             scores_z = z_t[:, None] * U_mat  # (n_obs, B)
@@ -703,20 +702,20 @@ def estimate_distributional_lp(
                 Gamma_z = scores_z[ell:].T @ scores_z[:-ell]
                 S_e1 += w_ell * (Gamma_z + Gamma_z.T)
 
-            se_raw = np.sqrt(np.maximum(1e-16, np.diag(S_e1)))
-
             if enforce_adding_up and distribution_type in ("shares", "density"):
                 w_norm_sq = float(np.sum(w_vec ** 2))
                 discrepancy = float(np.dot(w_vec, beta_raw))
                 beta_proj = beta_raw - (discrepancy / w_norm_sq) * w_vec
                 M = np.eye(B, dtype=np.float64) - np.outer(w_vec, w_vec) / w_norm_sq
-                V_proj = M @ S_e1 @ M.T
-                se_proj = np.sqrt(np.maximum(1e-16, np.diag(V_proj)))
+                V = M @ S_e1 @ M.T
                 irf_matrix[i_h] = beta_proj
-                se_matrix[i_h] = se_proj
             else:
+                V = S_e1
                 irf_matrix[i_h] = beta_raw
-                se_matrix[i_h] = se_raw
+            if covariance is not None:
+                covariance[i_h] = (V + V.T) / 2
+            floor = 0.0 if retain_covariance else 1e-16
+            se_matrix[i_h] = np.sqrt(np.maximum(floor, np.diag(V)))
 
     ci_lower = irf_matrix - z_crit * se_matrix
     ci_upper = irf_matrix + z_crit * se_matrix
@@ -736,6 +735,7 @@ def estimate_distributional_lp(
         ci=ci,
         bin_weights=w_vec,
         metadata={"n_lags": n_lags, "controls": ctl_list, "shock": shock},
+        covariance_by_horizon=covariance,
     )
 
 

@@ -4,7 +4,7 @@ This document is the design map for `puremacro`. It complements `README.md` (whi
 
 If you are revising the package, read this first. If your change makes anything below stale, update it in the same commit.
 
-The module map describes the source checkout. The forecasting section distinguishes the 6.7.0 interfaces from the extensions in development for 7.0.0. For changes grouped by release, see the [changelog](CHANGELOG.md).
+The module map describes the **7.2.0** source checkout across all domain subpackages, PEP 562 lazy subpackage entry points, and unified diagnostic/result protocols. For changes grouped by release, see the [changelog](CHANGELOG.md).
 
 ---
 
@@ -123,6 +123,11 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   household equations; specifies risk-neutral nominal firm valuation. Its
   deterministic reduction is benchmarked separately; it is not a stationary
   stochastic equilibrium or a general higher-order aggregate-risk solver.
+- `models/hank_moments.py` validates stationary household policies and
+  market accounting before extracting monetary responses and consumption
+  dispersion. `models/hank_adjoint.py` uses the same steady-state checks
+  and a transpose solve of the dense linearized one-asset equilibrium.
+  It rebuilds the household Jacobians at the supplied calibration.
 - `models/hank_equilibrium.py`, `models/_hank_tangent.py`: reusable matrix-free
   Newton-GMRES backend for the same one-asset finite-history equilibrium.
   Analytic EGM and distribution-transport tangents include binding household
@@ -174,6 +179,14 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   It depends on `_linalg`, `reports` and NumPy/SciPy/Pandas, with no model-engine
   dependency: callers supply structural moments. Stability: experimental research
   API with analytical GLS/nonlinear tests, not a general identification certificate.
+- `structural/candidates.py` inverts point tests on a labeled finite list
+  of predictions, retaining failures in the outer set. The HANK experiment
+  under `tools/reference_validation/hank_identification/` connects the model
+  and inference APIs without introducing a model dependency in `structural`.
+- `structural/bounds.py` and `structural/inversion.py` extend the point test
+  in `robust.py` with declared numerical error and variation bounds. Only a
+  fixed covariance is supported for continuous subdivision. Unresolved cells
+  remain in the outer set, even when a calculation or the work budget fails.
 - `structural/lp.py`: canonical LP designs with time-aligned coefficient scores
   and joint Bartlett HAC covariance. Depends on `inference/_ols_helpers`,
   `_linalg`, and the target container. No automatic unit guessing or missing-time
@@ -268,15 +281,28 @@ The tree below is grouped by **intent**, not by alphabet. Estimators and inferen
 
 ```
 puremacro/
-├── __init__.py            ← version plus lazily imported climate and financial panel builders
+├── __init__.py            ← version plus lazily imported load, dynare, climate & financial panel builders
+├── dynamic.py             ← unified file-oriented dynamic model entry points (pm.load, pm.dynare)
+├── _autodiff.py           ← pure-NumPy DualArray & HyperDualArray forward automatic differentiation
+├── _backend.py            ← hardware backend dispatch (numpy, numba, mlx, cupy)
 ├── _linalg.py             ← internal linalg primitives (inv_xtx, safe_cholesky)
+├── _numeric_contracts.py  ← readonly_array, freeze/thaw, real_scalar/vector buffer contracts
+├── _optional.py           ← unified optional-extra dependency registry (MissingOptionalDependencyError)
+├── _optional_stdlib.py    ← lazy placeholders for unvendored Pyodide stdlib modules (sqlite3, ssl)
 ├── numerics.py            ← MLE / numerical-differentiation primitives
 ├── state_space.py         ← Kalman filter / smoother
 ├── mcmc.py                ← MCMC convergence diagnostics
 ├── posterior.py           ← posterior-draw utilities (IRF fans)
 ├── experiment.py          ← top-level dispatcher (lp / panel_lp / var_cholesky)
+├── workbench.py           ← empirical-to-structural workbench, panel preflight, scorecards
+├── macro_monitor.py       ← offline-first macro & LatAm freshness monitor
+├── cli.py                 ← unified command-line interface (puremacro console script)
+├── mcp_server.py          ← stdlib JSON-RPC stdio Model Context Protocol server (puremacro-mcp)
+├── core/                  ← cross-model DifferentiableModel protocol, TabularResultProtocol / _TabularResultMixin,
+│                            EquilibriumSystem linearization, branch continuation
+├── solvers/               ← shared nonlinear solver primitives & 4-state SolverDiagnosticRecord
 │
-│ ── core econometrics ─────────────────────────────────────────────
+│ ── core econometrics & macro-finance ─────────────────────────────
 ├── var/
 │   ├── estimate.py        ← reduced-form OLS VAR
 │   ├── irf.py             ← IRF / FEVD / GFEVD primitives
@@ -349,6 +375,10 @@ puremacro/
 │                            and hands the matrices to klein_solve.
 │                            stacked_newton.py: opt-in matrix-free stacked-time
 │                            Newton-Krylov for perfect-foresight systems.
+│                            stacked_adjoint.py builds a sparse factorization
+│                            for smooth solutions with fixed boundaries.
+│                            _band_variance.py attributes variance by frequency
+│                            and shock using the transfer function in _moments.py.
 │                            inspection.py: read-only syntax collection with
 │                            bounded macro expansion and source provenance;
 │                            it stops before numerical evaluation/compilation.
@@ -361,10 +391,17 @@ puremacro/
 │                            transitions.py: continuation, domains and news.
 │                            global_solution.py / local_accuracy.py: explicit
 │                            policy mappings and common accuracy diagnostics.
-├── connectedness/         ← Diebold-Yilmaz spillover
-├── forecast/              ← Diebold-Mariano, Giacomini-White, density eval
-├── tests/                 ← Bai-Perron breaks + unit-root tests
-│                            (distinct from project-level tests/ directory)
+├── connectedness/         ← Diebold-Yilmaz & Baruník-Křehlík frequency spillover connectedness
+├── forecast/              ← Forecasting and model comparison
+│   ├── vintage.py         ← Matched first, fixed-age and latest evaluations with censoring
+│   ├── ranking.py         ← Paired time-block inference for balanced panels of forecast losses
+│   ├── quantiles.py       ← Pinball and weighted interval scores, coverage and tail diagnostics
+│   └── _crps.py           ← Sorted ensemble kernel shared with nowcast/scoring.py
+├── stat_tests/            ← Canonical Bai-Perron structural breaks + unit-root tests (ADF, KPSS, PP, ZA, DF-GLS, Ng-Perron)
+├── tests/                 ← Deprecated re-export shims for stat_tests.{breaks,unit_root} (retained until v8.0.0)
+├── asset_pricing/         ← Macro-finance: Fama-MacBeth, GRS, HJ bounds, DNS/Svensson yield curves, backtests, allocation, DCF, Brock-Hommes beliefs
+├── portfolio/             ← Macro-regime allocation, mean-variance/CVaR optimization, factor attribution
+├── expectations/          ← Survey expectations, Coibion-Gorodnichenko regressions, sticky/noisy-information NK forecasts
 ├── narrative/             ← fiscal-narrative IV (events, dedup, panel,
 │                            replication); pypdf used lazily by sources/
 ├── text/                 ← text as data: RegexTokenizer, paragraph/sentence
@@ -432,9 +469,26 @@ puremacro/
 │                            falls back to NumPy
 ├── spatial/               ← Quantitative spatial economics & spatial econometrics
 │   ├── allen_arkolakis.py ← Allen-Arkolakis (2014) spatial gravity GE
+│   ├── dynamic_hat.py     ← Dynamic spatial migration hat-algebra
 │   └── weights.py / models.py / hac.py / panel.py / lp.py / diagnostics.py
+├── models/                ← Sequence-Space HANK (1-asset, 2-asset, productive capital), DMP search,
+│                            coupled matrix-free Newton-GMRES equilibrium, reduced order-2 aggregate risk,
+│                            distributional LP-HANK incidence bridge, policy simulators
+├── sovereign/             ← Quantitative sovereign default (Arellano, Chatterjee-Eyigungor long-term debt),
+│                            Mendoza collateral sudden stops, fiscal rules, restructuring, simulation-aware SMM
+├── climate/               ← Climate macroeconomics: Nordhaus DICE IAM, spatial climate IAM & CBAM,
+│                            CDD/HDD degree-day aggregation, climate annual/mediation LPs
+├── structural/            ← Empirical-to-structural minimum-distance bridge (MomentTargets, fit_structural),
+│                            identification-robust confidence sets, bounded numerical-error moment inversion
+├── study/                 ← Reproducible declarative StudySpec workflows, .pmstudy archives, robust payoff matrices, PolicyStudio
+├── validation/            ← Validation runner & frozen goldens, independent research benchmarks, result/path audit_result
+├── datasets/              ← Bundled offline benchmark datasets (puremacro.datasets)
+├── replication/           ← Packaged published empirical & structural replication data/runners (Romer-Romer 2010, SW07)
+├── llm/                   ← Local & cached LLM completion facade (MLX, llama.cpp, Ollama/OpenAI HTTP, SQLite cache)
 │
 │ ── estimators absorbed by Phase 5 ────────────────────────────────
+├── timeseries/            ← PEP 562 lazy time-series & frequency-domain namespace
+│                            (cointegration_modern, cycles, spectral, midas, factor, realized_vol)
 ├── cycles.py              ← Hamilton 2018 trend-cycle filter
 ├── cointegration_modern.py← Phillips-Hansen FM-OLS, Stock-Watson DOLS,
 │                            Phillips-Ouliaris (frozen-dataclass results)
@@ -456,11 +510,8 @@ puremacro/
 │                            builders (DEFAULT_PROXIES, build_backbone, …).
 ├── instruments/           ← Instrument registry / composition / external
 │                            loaders + an SDMX→Instrument adapter.
-├── regress/               ← Contains `lp.py`, an independent pure-numpy LP
-│                            implementation (NOT a thin re-export of lp.panel
-│                            — different signature). 3 callers in
-│                            tools/run_*.py use its "split-then-compare"
-│                            regime pattern. Soft-legacy; its own follow-up.
+├── regress/               ← Cross-sectional & discrete/quantile regression (`ols.py`, `discrete.py`,
+│                            `quantile.py`, plus soft-legacy `lp.py`).
 ├── sa/                    ← Seasonal adjustment: STL (default, pure-numpy
 │                            fallback) + X-13ARIMA-SEATS (requires the
 │                            x13as binary on PATH). Lazy imports.
@@ -491,6 +542,9 @@ puremacro/
 │                            Banco Central de Chile, ALFRED, Bundesbank,
 │                            ECB RTD, ONS, StatCan, OECD STES; offline
 │                            .pmz cartridges and schema canaries.
+├── panels/                ← PEP 562 lazy cross-country, subnational, climate & financial panel namespace
+│                            (bis_neer, klems, long_panel, build_panel, build_subnational_panel,
+│                            climate_panel, financial_panel)
 ├── build_panel.py         ← Orchestrates panel_Q + panel_M from fetch/*.
 │                            Public entry: build_all(countries, fast,
 │                            refresh). Imports arch lazily for GARCH-σ.
@@ -565,8 +619,8 @@ These are the load-bearing imports. If you change one of these arrows, double-ch
 | `_linalg`  ← (everywhere OLS happens) | All `(X'X)^{-1}` and Cholesky factorisations route here. |
 | `inference/_ols_helpers.ols_hac` ← `lp/jorda`, `lp/iv`, `lp/asymmetric` | Single source of truth for the LP-HAC point estimate + Newey-West SE. |
 | `lp/_panel_helpers.panel_lp_horizon_loop` ← `lp/panel`, `lp/panel_dk` | Shared engine; cluster vs. DK SE selected by callback. |
-| `var/estimate` + `var/irf` ← `var/identify/*`, `inference/moving_block`, `connectedness/diebold_yilmaz` | Reduced-form VAR is the spine of every SVAR identification scheme and the spillover-index machinery. |
-| `lp/garch_utils` ← `lp/garch`, `lp/garch_in_mean` | Public helper used by `R1_02_lp_menu` to fit σ_t before calling lp-garch variants. Remains public; rename to `_garch_utils` deferred. |
+| `var/estimate` + `var/irf` ← `var/identify/*`, `inference/moving_block`, `connectedness/*` | Reduced-form VAR is the spine of every SVAR identification scheme and the spillover-index machinery. |
+| `lp/garch_utils` (6.0.0 tombstone) | Replaced by `puremacro.garch` (`fit_garch`); raises `ImportError` naming the migration path until retired in `v8.0.0`. |
 | `var/identify/panel.mean_group_svar` uses `safe_cholesky` + `inference/bootstrap` | No `inference.legacy` dependency; canonical path throughout. |
 | `var/identify/maxshare.identify_maxshare` uses `var/estimate.estimate_var` + `safe_cholesky` | No statsmodels dependency on the bootstrap path; inline residual resampling. |
 | `narrative/types` ← `narrative/{aggregate,dedup,validate,panel,scoring/*,replication/*}` | `NarrativeEvent` / `NarrativeInstrument` are the canonical schema. |
@@ -661,7 +715,12 @@ Dynare fixtures under `tests/fixtures/dynare_issue_177/`.
 | `vfi/deep_macro` | **Stable** | Physics-Informed Neural Networks (PINNs) in pure NumPy for ultra-high-dimensional dynamic models (10+ states) with ergodic sampling. |
 | `vfi/hjb_achdou` | **Stable** | Canonical implicit upwind finite-difference scheme (sparse M-matrix system $(\rho I - A^n) v^{n+1} = u(c^n)$), adjoint continuous-time KFE stationary distribution $g(a, z)$, and continuous Aiyagari GE. Rewritten at 3.4.0 and unit-tested, not replication-tested, so **Stable** rather than **Mature**. Its income process differs from the 3.3.0 explicit solver — see the 3.4.0 CHANGELOG. |
 | `dp` | **Stable** | Declarative dynamic-programming front end: symbolic equations in Dynare syntax compiled to discrete VFI (infinite and finite horizon), EGM (with life cycles, one discrete choice by DC-EGM and EV1 taste shocks), the continuous-time HJB upwind scheme, scalar-price stationary GE and the Krusell-Smith loop. Parity-tested against `vfi.examples` (Aiyagari, Huggett, life cycle, two-asset), `vfi.solve_egm`, `vfi.solve_hjb_achdou` and `vfi.krusell_smith` (the last three are the solvers dp calls, so those parities check the compiler, not the method); closed-form and brute-force tests check each method. `DPSolution.simulate` returns a `dp.Panel` of individual histories (one seeded PCG64 generator, so a seed gives a bit-identical panel), including HJB and Krusell-Smith solutions; two-asset EGM panels remain unsupported. `gini`, `top_share`, `quantile` and `lorenz` are exact on the solved stationary or life-cycle distribution, and `population_shares()` weights life-cycle cohorts by survival. Krusell-Smith has no stationary distribution: use its simulated panels for cross-sectional statistics. |
-| `vfi/model` (`vfi.Model`) | **Deprecated** | The callable-based Dynare-like class. Its constructor issues a `DeprecationWarning`; it is removed in 6.0. Declare the model with `dp` instead (`docs/dp.md`, "Porting from vfi.Model"). |
+| `vfi/model` (`vfi.Model`) | **Deprecated** | The callable-based Dynare-like class. Its constructor issues a `DeprecationWarning`; it will be removed in a future major release (`v8.0.0`). Declare the model with `dp` instead (`docs/dp.md`, "Porting from vfi.Model"). |
+| `stat_tests/{breaks,unit_root}` | **Stable** | Canonical home for Bai–Perron structural breaks and unit-root tests (ADF, KPSS, PP, Zivot–Andrews, DF-GLS, Ng–Perron); `puremacro.tests.{breaks,unit_root}` remain as `DeprecationWarning` shims until `v8.0.0`. |
+| `timeseries/*` (`cointegration_modern`, `cycles`, `spectral`, `midas`, `factor`, `realized_vol`) | **Stable** | PEP 562 lazy domain namespace grouping standalone time-series, cointegration, cycle-filter, spectral, factor, MIDAS, and realized-volatility estimators (`<= 25` cold-import modules). |
+| `panels/*` (`bis_neer`, `klems`, `long_panel`, `build_panel`, `build_subnational_panel`, `climate_panel`, `financial_panel`) | **Stable** | PEP 562 lazy domain namespace grouping BIS NEER, EU-KLEMS, long G9, cross-country, subnational, climate, and financial panel builders (`<= 25` cold-import modules). |
+| `core/*`, `solvers/*`, `structural/*`, `study/*`, `validation/*` | **Stable / Experimental** | Shared `DifferentiableModel` & `TabularResultProtocol`, `SolverDiagnosticRecord`, empirical-to-structural minimum-distance bridge, `.pmstudy` archives, and `audit_result` verification. |
+| `sovereign/*`, `climate/*`, `asset_pricing/*`, `portfolio/*`, `expectations/*`, `datasets/*`, `replication/*`, `llm/*` | **Stable / Experimental** | Domain suites for sovereign default, climate IAM & panel LPs, asset pricing & yield curves, macro portfolio allocation, heterogeneous expectations, bundled datasets/replications, and local LLM scoring. |
 | `causal/dml` | **Stable** | Double / Debiased Machine Learning (Chernozhukov et al. 2018) for partially linear regression: the class `DoubleMLPLR`, the one-call `dml_plr`, and `DMLResult`. $K$-fold cross-fitting with pure-NumPy regularized learners — `LassoCoordinateDescent` (`'lasso'`) and `RidgeGCV` (`'ridge'`) only, plus any object with `fit` / `predict`. No elastic net. |
 | `fetch/registry`, `fetch/micro` | **Experimental** | Registry metadata is hand-audited; microdata providers are offline-tested against synthetic payloads, and live checks (`pytest -m network`: SCF 2022 published median and mean net worth, ENIGH 2022 published mean household income) are opt-in. |
 | `fetch/realtime/{banxico, inegi, bcb, bcch}` | **Best-effort** | Latin America real-time central bank and statistical agency data connectors with offline `.pmz` cartridges and schema canaries. Network-dependent, so the same tier as the rest of `fetch/*` (and outside the 1.0 promise, per `docs/1.0_path.md`). Their vintages are local snapshot dates, not publication dates. |
@@ -730,7 +789,7 @@ Anything else is **dev-only or extra-only** (pytest, statsmodels, linearmodels, 
 - `io = ["pyarrow", "openpyxl"]` — file-format engines (see above); also part of `data` and `dev`.
 - `dev = ["pytest", "statsmodels", "linearmodels", "arch", ...]` — parity tests, plus the `io` engines so the suite runs with them.
 - `narrative = ["pypdf", "beautifulsoup4", "pdfplumber"]` — body-extraction backend for `narrative/sources/_extractors.py`; HTML parsing for connectors (Beige Book, EUR-Lex, EU Parliament, SOTU); PDF text extraction for connectors (ERP, CBO, WARN).
-- `accel = ["numba>=0.59", "mlx>=0.9; sys_platform == 'darwin'"]` (also published as `backend`) and `cuda = ["cupy-cuda12x>=13"]` — **hardware accelerators, never required.** They serve the xp-generic dispatch in `puremacro/_backend.py` (and `mlx` also `puremacro.trade.gpu`, which takes torch from a plain `pip install torch`), which probes them with `importlib.util.find_spec` and imports them on first use. Every estimator has a NumPy path and takes it when the accelerator is absent, so the Pyodide import contract is unchanged. Nothing in the package assumes a GPU exists, and no result depends on one being present.
+- `accel = ["numba>=0.59", "mlx>=0.9; sys_platform == 'darwin'"]` (primary extra; `backend` is kept synchronized as a backward-compatible alias), `torch = ["torch>=2.2"]` (batched PyTorch backend for `puremacro.trade.gpu`), `cuda = ["cupy-cuda12x>=13"]`, and `workstation = ["puremacro[io,data,narrative,accel,notebooks]"]` (convenience researcher meta-extra) — **optional extras, never required.** Hardware accelerators serve the xp-generic dispatch in `puremacro/_backend.py` and `puremacro.trade.gpu`, probing engines with `importlib.util.find_spec` and importing them on first use. Every estimator has a NumPy path and takes it when an accelerator is absent, so the Pyodide import contract is unchanged.
 
 Dev / extra deps **must not** be imported at runtime by code that ships in the wheel without going through a lazy-import guard. The one architecturally-sanctioned exception is `puremacro.narrative.sources.*`, which is the HTTP/scraping side-channel — modules under that path may import `beautifulsoup4` / `pdfplumber` at top level since the Pyodide-compat walker (see "Excluded from the Pyodide sweep" below) explicitly skips them.
 
@@ -793,7 +852,7 @@ All public estimators that return three or more fields (or any non-trivial diagn
    - **Headless / Pyodide / WASM Safety**: Operates seamlessly with the `Agg` backend without relying on windowing systems, desktop displays, or interactive loop hooks.
 7. **Export Parity Quintet**:
    Result objects expose `.to_dataframe() / .to_frame()`, `.to_markdown()`, `.to_latex()`, and `.to_typst()`. All tabular formatters route through `puremacro.reports` (`df_to_markdown`, `df_to_latex`, `df_to_typst`) to guarantee escaping of LaTeX and Typst special characters and numeric stability. This is the standard **new** result objects must meet; it is not a package-wide invariant yet. 3.4.0 added `.to_typst()` to seventeen classes (the eleven `trade/_results` classes, `BVAR_SVForecast`, `ScoreDiagnosticsResult`, `VFISolution`, `HJBSolution`, `AiyagariContinuousHJBResult`, `DMLResult`), and many older result classes still lack one or more of the five — check the class, not the promise. `tests/test_result_parity.py` pins the classes that do claim it.
-8. **No `__post_init__` validation that raises.** The estimator builds a valid result; the dataclass just stores it.
+8. **Immutable Buffer Freezing in `__post_init__`.** Newer result and equilibrium records (`core`, `solvers`, `structural`, `sovereign`, `expectations`, `trade`, `dynamic`) validate finiteness/shapes and detach immutable array views in `__post_init__` via `puremacro._numeric_contracts` (`readonly_array`, `freeze`), preventing accidental post-solve in-place mutation.
 9. **DataFrame carve-out.** Functions returning a single `pandas.DataFrame` with named columns (e.g. every `lp/` estimator) do NOT need to wrap. The DataFrame is already self-documenting.
 
 The public-API freeze test (`tests/test_public_api.py`) snapshots both `__all__` per subpackage and result-class field names per dataclass.
@@ -1169,12 +1228,9 @@ These are tracked, not bugs: they sit in the design map as TODOs rather than sme
 The 0.43.0 + 0.44.0 releases retired the `svar/*`, `lp/lp_*.py`, and
 `inference/legacy/*` shim layers. The remaining low-priority candidates:
 
-- **`regress/lp.py`** — provides a convenient flat-DataFrame panel-LP interface
-  (`y=`, `shock=`, `unit=`, `date=`, `controls=`) with Driscoll-Kraay SEs.
-  Complementary to canonical `lp.panel.panel_lp` which expects multi-indexed DataFrames.
-- **`lp/garch_utils.py`** — public helper used by `R1_02_lp_menu` to
-  fit σ_t before calling lp-garch variants. Could be renamed to
-  `_garch_utils.py` (private) once external notebook callers migrate.
+- **`regress/lp.py`** — soft-deprecated (`FutureWarning`) flat-DataFrame panel-LP interface; canonical panel local projections live in `puremacro.lp` (`panel_lp`, `panel_lp_dk`, `panel_lp_iv`).
+- **`lp/garch_utils.py`** — converted to an `ImportError` tombstone in `6.0.0` pointing callers to `puremacro.garch.fit_garch`; scheduled for file removal in `v8.0.0`.
+- **`puremacro.tests.{breaks,unit_root}`** — promoted to `puremacro.stat_tests.{breaks,unit_root}`; legacy import paths emit `DeprecationWarning` until `v8.0.0`.
 - **`ProxySVARResult` axis** — resolved (standardized to `(H+1, n, n)`
   matching all other SVAR identification result classes).
 
@@ -1190,8 +1246,8 @@ The 0.43.0 + 0.44.0 releases retired the `svar/*`, `lp/lp_*.py`, and
 
 ---
 
-## Out of scope (deliberately)
+## Release, CI & Documentation Infrastructure
 
-- **Build pipeline / CI.** `.github/workflows/ci.yml` runs the default suite across {ubuntu, macos, windows} x Python {3.11, 3.12, 3.13}, the release checks and a strict docs build. `opt-in-tests.yml` runs slow, reference and replication tests weekly, on demand and as a release gate; full notebook execution runs weekly and on demand. Network tests remain opt-in. `release.yml` publishes tagged releases through Trusted Publishing, and `pages.yml` deploys the playground. Run the local release procedure before tagging.
-- **Sphinx docs.** README + per-module / per-function docstrings are the doc surface. Add a section here instead of bolting on a docs site.
-- **Backwards-compatibility shims.** The package is past 1.0 — 1.8.0 as of this writing — so this is no longer "rename freely". Every name in `tests/fixtures/public_api_snapshot.json` is covered by release gate 3, and `docs/1.0_path.md` promises a `DeprecationWarning` naming the replacement one minor release before removal. Private helpers remain free to move. The "promote a private helper" pattern applies even to API tightening. 0.43.0 demonstrated that the shim-and-deprecate pattern works cleanly: `svar/` shims shipped at 0.42.0 were deleted on schedule at 0.43.0 with no behaviour change for callers. Future releases can use the same pattern when the migration surface is large enough to warrant a one-release notice window.
+- **Build pipeline / CI.** `.github/workflows/ci.yml` runs the suite across `{ubuntu, macos, windows}` × Python `{3.11, 3.12, 3.13, 3.14}`, `mypy` (native + `--platform win32`), `tools/release_check.py --no-tests`, `min-dependency-floor`, `installed-examples`, and `mkdocs build --strict`. `opt-in-tests.yml` runs `slow`, `reference`, and `replication` markers weekly, on demand, and as a release gate. `release.yml` runs CI, opt-in tests, `research_guard.py`, wheel footprint/hygiene assertions, `check_installed_examples.py`, and headless Node Pyodide (`Gate 6` + `pyodide_gallery.py`) before publishing via PyPI Trusted Publishing (OIDC), and `pages.yml` deploys the bilingual documentation and JupyterLite playground. Use `tools/release_bump.py` (`--prepare` / `--post-publish`) to keep all version-bearing files and citation banners synchronized.
+- **Bilingual MkDocs documentation.** Full parallel English (`docs/*.md`) and Spanish (`docs/es/*.md`) user guides are navigated via `mkdocs.yml` and guarded bijectively by `tests/test_bilingual_docs.py` and `tests/test_docs_nav.py`.
+- **Backwards-compatibility shims.** Every public symbol and dataclass field in `tests/fixtures/public_api_snapshot.json` is covered by Release Gate 3, and `docs/1.0_path.md` requires a `DeprecationWarning` naming the replacement across at least one minor release cycle before major-version removal (`v8.0.0`).

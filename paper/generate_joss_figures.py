@@ -89,13 +89,13 @@ def generate_graphical_abstract():
     ax.text(7.0, 4.45, "Quantitative Structural Modeling", color=DARK_TEAL, fontsize=12, fontweight="bold", ha="center")
 
     model_features = [
-        "• Declarative dp.Model Domain-Specific Language",
-        "• Sequence-Space HANK Jacobians (ABRS 2021)",
+        "• Native Dynare .mod Execution (pm.dynare)",
+        "• Declarative DP & Economy DSL (pm.load, dp.Model)",
+        "• Multi-State 1- & 2-Asset HANK (ABRS 2021)",
         "• Heterogeneous Agents (EGM, VFI, Upwind HJB)",
-        "• Projection Methods (Smolyak, Chebyshev, FEM)",
-        "• Linear Rational Expectations (Real Schur QZ)",
-        "• Quantitative Spatial & Trade Models",
-        "• Integrated Climate-Economy DSGE (DICE)"
+        "• Perturbation (Order 1–3), OccBin & Diffuse Kalman",
+        "• Quantitative Spatial, Sovereign & Trade GE",
+        "• Integrated Climate-Economy Models (DICE)"
     ]
     for idx, feat in enumerate(model_features):
         ax.text(5.0, 3.95 - idx * 0.48, feat, color=SLATE, fontsize=9.5, va="center")
@@ -111,11 +111,11 @@ def generate_graphical_abstract():
     arch_features = [
         "• Pure-Python wheel with requests for data",
         "• NumPy, SciPy, pandas, Matplotlib core",
-        "• Pyodide runtime for browser examples",
-        "• 116 Scorecard Self-Validation Checks",
-        "• Reference results from SciPy and statsmodels",
-        "• Over 24,000 tests in release 6.7.0",
-        "• 77 Bilingual Notebook Pairs"
+        "• CPython 3.11–3.14 & Pyodide WebAssembly",
+        "• 141 Scorecard Checks in 21 Subsystems",
+        "• Reproducible .pmstudy & MCP Server",
+        "• Over 28,600 tests in release 7.3.0",
+        "• 77 Showcase + 53 Dynamic Tutorial Pairs"
     ]
     for idx, feat in enumerate(arch_features):
         ax.text(9.9, 3.95 - idx * 0.48, feat, color=SLATE, fontsize=9.5, va="center")
@@ -147,14 +147,14 @@ def generate_architecture_schematic():
     ax.text(1.0, 6.35, "Domain Interfaces & Public APIs (puremacro.*)", color=NAVY, fontsize=11, fontweight="bold")
 
     modules = [
-        ("var", "SVARs & Identification"),
-        ("lp", "Local Projections"),
-        ("dp", "Declarative DP DSL"),
-        ("dsge", "Rational Expectations"),
-        ("dsge.hank", "Sequence-Space HANK"),
-        ("trade", "Quantitative Spatial/Trade"),
-        ("fetch.micro", "Microdata & Weights"),
-        ("climate", "Integrated DICE Models"),
+        ("dynare / dsge", "Native .mod & Perturbation"),
+        ("load / dp", "Declarative DP & Economies"),
+        ("models / hank", "Multi-State 1- & 2-Asset HANK"),
+        ("var / lp", "SVARs & Local Projections"),
+        ("trade / spatial", "Quantitative Spatial/Trade GE"),
+        ("fetch.micro", "Survey Microdata & Weights"),
+        ("climate", "DICE & Empirical Climate"),
+        ("study / mcp", ".pmstudy v3 & MCP Server"),
     ]
     for i, (name, desc) in enumerate(modules):
         x = 0.9 + (i % 4) * 2.85
@@ -180,14 +180,14 @@ def generate_architecture_schematic():
     ax.text(1.0, 4.05, "Computational Core & Algorithmic Engines", color=DARK_TEAL, fontsize=11, fontweight="bold")
 
     engines = [
-        ("EGM & VFI Solvers", "Endogenous Grid & Howard Policy"),
-        ("SSJ Fake-News", "Auclert et al. Sequence Jacobians"),
-        ("Real Schur Sylvester", "Generalized Sylvester Solvers"),
-        ("State-Space Engines", "Kalman Filter & Tempered Particle Filter"),
-        ("NUTS & Hamiltonian MCMC", "Analytical Score Gradients"),
-        ("Upwind Continuous Time", "Achdou et al. Sparse HJB"),
-        ("Nonlinear Solvers", "Trust-Region, Powell, Levenberg-M."),
-        ("Microdata Engine", "BRR, Jackknife, Replicate Weights"),
+        ("EGM, DC-EGM & VFI", "Endogenous Grid & Howard Policy"),
+        ("SSJ Fake-News", "Multi-State 1- & 2-Asset Jacobians"),
+        ("Schur-Sylvester & OccBin", "Order 1–3 DR & Piecewise Regimes"),
+        ("Diffuse State-Space", "Koopman–Durbin & Analytic Scores"),
+        ("NUTS & Tempered SMC", "Bayesian DSGE & Moment Inference"),
+        ("Upwind Continuous Time", "Achdou et al. Sparse HJB / KFE"),
+        ("Stacked Newton & AD", "DualArray & Perfect Foresight"),
+        ("Microdata & Vintages", "BRR, Jackknife & Real-Time Replay"),
     ]
     for i, (name, desc) in enumerate(engines):
         x = 0.9 + (i % 4) * 2.85
@@ -214,9 +214,9 @@ def generate_architecture_schematic():
 
     targets = [
         ("Core Stack", "NumPy, SciPy, pandas, Matplotlib", BLUE),
-        ("CPython", "Python 3.11, 3.12, 3.13 (macOS, Linux, Win)", NAVY),
+        ("CPython", "Python 3.11–3.14 (Linux, macOS, Win)", NAVY),
         ("WebAssembly (Pyodide)", "Runs directly in client browser", CRIMSON),
-        ("Validation Gallery", "116 Scorecard self-contained checks", DARK_TEAL),
+        ("Validation Gallery", "141 checks across 21 subsystems", DARK_TEAL),
     ]
     for i, (title, sub, col) in enumerate(targets):
         x = 0.9 + i * 2.85

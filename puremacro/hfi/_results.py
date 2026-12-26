@@ -1,5 +1,6 @@
 """Frozen-dataclass result objects for puremacro.hfi."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -8,7 +9,7 @@ import pandas as pd
 
 
 @dataclass(frozen=True)
-class JKResult:
+class JKResult(_TabularResultMixin):
     """Result of :func:`puremacro.hfi.jk2020.jk_poor_man` and
     :func:`puremacro.hfi.jk2020.jk_median_target`.
 

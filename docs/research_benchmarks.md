@@ -116,11 +116,40 @@ again reproduced the packaged CSV byte for byte. The workbook, the RATS
 databanks, an independent fit with R and a calculation using 80 decimal
 digits agree on the displayed discrepancy.
 
-A possible explanation is double rounding. At five decimals the statistic
-is −3.52500. Rounding that intermediate number to two places with ties
-away from zero gives −3.53. The original console output is unavailable,
-so the cause remains unresolved. We compare the unrounded result directly
-with the printed value.
+In the authors' archive, line 47 of `EXOGERNR.RAT` displays `%CDSTAT`
+without a precision override. [Estima's formatting guide](https://estima.com/webhelp/topics/picturecodes.html)
+describes five decimal places as typical for `DISPLAY`. That would put
+the displayed statistic exactly halfway between the two possible values.
+
+| Calculation | Two-place result |
+|---|---:|
+| Round the full estimate directly | −3.52 |
+| First display −3.52500, then round ties away from zero | −3.53 |
+| First display −3.52500, then round ties to even | −3.52 |
+
+The archive contains no console transcript. Double rounding is a possible
+explanation. Only the full estimate enters the published comparison.
+The application writes `rounding_audit.json` so that all three calculations
+can be inspected together with the reference values and program hash.
+
+#### Check the cumulative coefficient independently
+
+From the source checkout, run
+`python -I -S tools/reference_validation/audit_rr2010_display.py`.
+It uses Python's standard library with 80-digit decimal arithmetic. Add
+`--archive /path/to/DataSet.zip` to verify the original archive, program
+and display instruction without executing RATS. The script prints JSON and
+exits with code 1 for the documented discrepancy.
+
+The check estimates the ten-quarter response as a single coefficient.
+Replace each of tax lags 1 through 10 by its difference from the current
+shock. Leave the intercept and lags 11 and 12 in the regression. The
+current shock now carries the sum of the original coefficients from lag 0
+through lag 10. Project GDP growth and the current shock off the other
+13 columns and regress the two residuals on each other. The standard error
+uses all 218 residual degrees of freedom from the full design. This gives
+a second way to verify the t statistic without accumulating a covariance
+matrix.
 
 The example exits nonzero. The gallery recognizes this specific discrepancy
 only when all eight software checks, both negative controls, the response

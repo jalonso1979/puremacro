@@ -24,6 +24,7 @@ Hansen, B.E. and Seo, B. (2002). Testing for two-regime threshold
     cointegration in vector error-correction models. JoE 110(2).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Optional
@@ -32,7 +33,7 @@ import numpy as np
 
 
 @dataclass
-class TVECMResult:
+class TVECMResult(_TabularResultMixin):
     beta: np.ndarray              # cointegrating vector
     threshold: float
     delay: int

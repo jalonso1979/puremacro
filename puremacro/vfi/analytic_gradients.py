@@ -30,6 +30,7 @@ Computational & Algorithmic Advantages:
   .to_latex(), .to_typst().
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import inspect
 import time
@@ -61,7 +62,7 @@ _GREEK_LETTERS = {
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class AnalyticGradientResult:
+class AnalyticGradientResult(_TabularResultMixin):
     r"""Exact analytic gradients of continuous dynamic programming solutions via IFT.
 
     Attributes

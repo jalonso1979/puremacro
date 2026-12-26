@@ -15,7 +15,8 @@ class Model:
 
     .. deprecated:: 5.1
         Declare the model with :mod:`puremacro.dp` instead (docs/dp.md,
-        "Porting from vfi.Model"); ``vfi.Model`` is removed in 6.0.
+        "Porting from vfi.Model"); ``vfi.Model`` will be removed in a future
+        major release.
 
     Example
     -------
@@ -28,7 +29,8 @@ class Model:
     """
 
     def __init__(self, name: str = "VFI Model"):
-        warnings.warn("vfi.Model is deprecated and will be removed in 6.0; declare the model with "
+        warnings.warn("vfi.Model is deprecated and will be removed in a future major release; "
+                      "declare the model with "
                       "puremacro.dp (see docs/dp.md, 'Porting from vfi.Model')",
                       DeprecationWarning, stacklevel=2)
         self.name = name

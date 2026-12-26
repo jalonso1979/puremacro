@@ -63,6 +63,30 @@ def _exact_centered_vif(Z):
     return np.array([float(A[j][k + j] * C[j][j]) for j in range(k)])
 
 
+def _exact_uncentered_intercept_vif(X):
+    """Exact rational uncentered VIF of constant column 0 in ``X = [c, Z]``.
+
+    Evaluates ``(c' c) * inv(X' X)[0, 0] = 1 / (1 - R^2_uncentered)`` in
+    exact ``Fraction`` arithmetic with zero floating-point rounding.
+    """
+    from fractions import Fraction
+
+    n, k = X.shape
+    cols = [[Fraction(float(v)) for v in X[:, j]] for j in range(k)]
+    G = [[sum(cols[a][i] * cols[b][i] for i in range(n))
+          for b in range(k)] for a in range(k)]
+    A = [row[:] + [Fraction(int(i == j)) for j in range(k)] for i, row in enumerate(G)]
+    for c in range(k):
+        p = next(r for r in range(c, k) if A[r][c] != 0)
+        A[c], A[p] = A[p], A[c]
+        A[c] = [v / A[c][c] for v in A[c]]
+        for r in range(k):
+            if r != c and A[r][c] != 0:
+                f = A[r][c]
+                A[r] = [a - f * b for a, b in zip(A[r], A[c])]
+    return float(A[0][k] * G[0][0])
+
+
 # ---------------------------------------------------------------------------
 # Fixtures shared by the multiple-testing sweep
 # ---------------------------------------------------------------------------
@@ -474,17 +498,26 @@ class TestCollinearity:
     @pytest.mark.parametrize("name", list(COLLINEAR_DESIGNS))
     def test_parity_all_columns(self, name):
         pytest.importorskip("statsmodels")
+        from puremacro.inference.collinearity import _k_constant
 
         X = COLLINEAR_DESIGNS[name]
         want = np.array([_sm_vif(X, i) for i in range(X.shape[1])])
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             got = np.asarray(vif(X), dtype=float)
-        np.testing.assert_allclose(got, want, rtol=0.0, atol=1e-10)
+        if np.ptp(X[:, 0]) == 0.0:
+            np.testing.assert_allclose(got[1:], want[1:], rtol=0.0, atol=1e-10)
+            if _k_constant(X[:, 1:]) == 1:
+                assert got[0] == 0.0 and want[0] in (0.0, 1.0)
+            else:
+                assert got[0] == pytest.approx(_exact_uncentered_intercept_vif(X), rel=1e-12, abs=1e-10)
+        else:
+            np.testing.assert_allclose(got, want, rtol=0.0, atol=1e-10)
 
     @pytest.mark.parametrize("name", list(COLLINEAR_DESIGNS))
     def test_parity_single_index(self, name):
         pytest.importorskip("statsmodels")
+        from puremacro.inference.collinearity import _k_constant
 
         X = COLLINEAR_DESIGNS[name]
         for i in range(X.shape[1]):
@@ -492,7 +525,13 @@ class TestCollinearity:
                 warnings.simplefilter("ignore", UserWarning)
                 got = vif(X, i)
             assert isinstance(got, float)
-            assert got == pytest.approx(_sm_vif(X, i), rel=0.0, abs=1e-10)
+            if i == 0 and np.ptp(X[:, 0]) == 0.0:
+                if _k_constant(X[:, 1:]) == 1:
+                    assert got == 0.0
+                else:
+                    assert got == pytest.approx(_exact_uncentered_intercept_vif(X), rel=1e-12, abs=1e-10)
+            else:
+                assert got == pytest.approx(_sm_vif(X, i), rel=0.0, abs=1e-10)
 
     def test_corpus_call_site_strips_the_constant(self):
         """N15:562 does ``variance_inflation_factor(X_full[:, 1:], i)``.
@@ -636,7 +675,12 @@ class TestCollinearity:
                 continue          # past the documented gate; not this test's job
             want = np.array([_sm_vif(X, i) for i in range(k)])
             bound = 8.0 * np.finfo(float).eps * float(got.max())
-            np.testing.assert_allclose(got, want, rtol=bound, atol=0.0)
+            np.testing.assert_allclose(got[1:], want[1:], rtol=bound, atol=0.0)
+            if got[0] > 0.0:
+                exact_c0 = _exact_uncentered_intercept_vif(X)
+                assert got[0] == pytest.approx(exact_c0, rel=max(bound, 1e-11), abs=0.0)
+            else:
+                assert want[0] in (0.0, 1.0)
             checked += k
             largest = max(largest, float(got.max()))
 

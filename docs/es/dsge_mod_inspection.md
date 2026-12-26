@@ -58,6 +58,36 @@ que `log(-1)` tenga sentido ni que el modelo vaya a resolverse.
 sin evaluar la verosimilitud. Se permiten NaN. Los datos pendientes se reportan
 como entrada requerida; `datafile` no carga archivos de forma implícita.
 
+## Diagnóstico antes de la solución local
+
+Siga el [programa DSGE](dsge_language.md) con `pm.load(path).run()` o
+`read_mod(source).execute_mod_commands()`. Ninguna de las dos vías exige
+una regla de decisión previa. Las opciones de la tabla rigen sólo para
+esa invocación. Estos comandos no aceptan listas de variables.
+
+| Comando | Resultado completo |
+|---|---|
+| `model_info;` | `.model_info` muestra fechas, líneas de origen y bloques del sistema contemporáneo. |
+| `resid;` | `.resid` contiene los residuos con signo en el orden del archivo. `resid(non_zero);` omite ceros exactos sólo en `selected_result`. |
+| `steady(tolf=1e-10);` | `.steady` guarda el equilibrio en la frontera activa. Se acepta `tol` como alternativa a `tolf`. |
+| `check;` | `.check` contiene las raíces del sistema reducido y verifica el conteo y el rango de Blanchard y Kahn. |
+| `model_diagnostics;` | `.model_diagnostics` informa sobre rango estático, ecuaciones, variables y raíces unitarias. |
+
+Antes de `steady;` se usan los niveles activos de `initval` o `endval`,
+con las reglas de herencia del programa. Sin ambos bloques se usa la
+declaración analítica disponible o ceros. `check;` exige un residuo absoluto
+máximo de `1e-8`. PureMacro admite `check(qz_criterium=1.000001);` para
+elegir el umbral. Una raíz unitaria o un cambio del número de raíces
+estables respecto al círculo unitario impide certificar la determinación.
+El programa puede terminar con ese diagnóstico aunque no exista una solución
+única. Revise `.check.is_determinate` y `.model_diagnostics.passed`.
+
+Las invocaciones previas quedan en `ModExecutionError.results` si falla el
+siguiente comando. `puremacro-dynare execute` también guarda esos informes.
+Se permite una estimación final con calibración fija en el subconjunto
+lineal admitido. No se admiten parámetros calculados en `steady_state_model`
+en esa estimación. En los [pares de ecuaciones estáticas y dinámicas](dynare_port.md), `steady` y `resid` evalúan las sustituciones. Use `model_info(incidence,block_static)` para ese sistema y `model_info(incidence,block_dynamic)` para incluir adelantos y rezagos. El [lector de OccBin](occbin_mod.md) verifica su propia sintaxis al cargar el archivo.
+
 ## Acervos al inicio del período
 
 Según la [convención de Dynare](https://www.dynare.org/manual/the-model-file.html),
@@ -125,6 +155,7 @@ muestrales se validan antes del primer comando numérico.
 | `stoch_simul` | `order`, `irf`, `periods`, `ar`, `drop`, `hp_filter`, `pruning`, `nograph` | order 2, irf 40, periods 0, ar 5, drop 100, sin filtro; nograph debe estar activo. |
 | `calib_smoother` | `prefilter`, `first_obs`, `nobs` | Sin prefiltrado; desde observación 1 hasta el final. |
 | `shock_decomposition` | `first_obs`, `nobs` | Muestra solicitada y sistema de estados completo. |
+| [`estimation`](dynare_estimation_workflow.md) | `order=1`, `silent_optimizer` | Una estimación final en niveles o logaritmos. Usa `mode_compute=0`, `5` u `8` para verosimilitud con `cova_compute=0`. Usa `4`, `5` u `8` con distribuciones a priori independientes y `cova_compute=1` para una [moda posterior](dynare_posterior.md). |
 
 Las opciones deben ser literales. Los valores simbólicos se reportan como no
 resueltos. `first_obs` comienza en 1; `nobs` es una cantidad.
@@ -159,8 +190,7 @@ efectivas, selección, huella de calibración/datos, estado y resultados.
 `.stoch_simul`, `.smoother` y `.shock_decomposition` mantienen el último resultado
 completo exitoso de su tipo. `ModExecutionError.results` conserva las entradas
 completadas y la fallida; `ModCompatibilityError.report` contiene el informe
-previo. Los valores predeterminados heredados siguen agregando por categoría:
-`load_mod(...)` y `execute_mod_commands()` no cambian de comportamiento.
+previo. La ejecución heredada agrupa por categoría. Si el archivo contiene comandos de diagnóstico, use la ejecución ordenada.
 
 ## Evidencia y límites
 
@@ -176,5 +206,9 @@ y las referencias de código descritas en la [versión inglesa](../dsge_mod_insp
 explican por qué los valores predeterminados no implican restablecer todas las
 opciones. No se promete paridad general de programas Dynare, compatibilidad con
 el estado global MATLAB `options_`, ni ejecución de scripts/modelos mutables.
-Después de resolver, use `check`, `resid` y `model_diagnostics` para los
-diagnósticos numéricos y del modelo.
+
+## Archivos auxiliares y restricciones
+
+El lector de [funciones escalares](dynare_port.md) analiza el archivo vecino `.m` sin ejecutarlo. Para un archivo CSV o MAT numérico declarado, indique `--data-root curso` o `inspect_mod(path, ordered=True, data=Path("curso"))`. Verifique las huellas del modelo, de las funciones y de los datos. Una ruta fuera de la carpeta autorizada impide la lectura del archivo. El [ejemplo de dividendos](dynare_native.md) explica cómo inspeccionar los anuncios y las revisiones.
+
+En la consola, `puremacro-dynare inspect two_floors.mod --ordered -DDATED=1 --format json` elige el lector de [OccBin](occbin_mod.md) y muestra las restricciones, el horizonte y cada innovación sin resolver el modelo. En Python use `read_occbin_mod` para esta gramática. La inspección nunca activa la ejecución externa.

@@ -12,6 +12,8 @@ def _rank(spec, levels, shocks, add):
     # Differentiate the static system with STEADY_STATE(...) references held
     # fixed, as in perturbation. Equilibrate rows to reduce dependence on units.
     def equations(x):
+        if spec._dag.static_equations is not None:
+            return spec.static_residuals(x, shocks)
         return spec.residuals(x, x, x, shocks, steady_state=levels)
 
     n = len(levels)
@@ -100,6 +102,8 @@ def diagnose_dynare(model, add):
         candidate = spec.steady_state if declared else spec.steady()
         levels = np.array([candidate[name] for name in names], dtype=float)
         residual = np.abs(spec.residuals(levels, levels, levels, shocks, steady_state=levels))
+        if spec._dag.static_equations is not None:
+            residual = np.maximum(residual, np.abs(spec.static_residuals(levels, shocks)))
         if not np.isfinite(levels).all() or not np.isfinite(residual).all():
             raise ValueError("Nonfinite levels or residuals.")
         worst = int(np.argmax(residual))

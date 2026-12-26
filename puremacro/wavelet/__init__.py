@@ -18,6 +18,7 @@ Aguiar-Conraria, L. and Soares, M.J. (2014). The continuous wavelet
     transform: moving beyond uni- and bivariate analysis. JES 28(2).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Sequence
@@ -27,7 +28,7 @@ from .coherence import WaveletCoherenceResult, wavelet_coherence
 
 
 @dataclass(frozen=True)
-class WaveletVarianceResult:
+class WaveletVarianceResult(_TabularResultMixin):
     """Result of :func:`wavelet_variance`.
 
     Attributes

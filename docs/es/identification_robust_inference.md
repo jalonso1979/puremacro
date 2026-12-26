@@ -6,6 +6,8 @@ métodos no invierten un jacobiano del modelo ni presuponen identificación
 fuerte. Complementan la [inferencia estructural local](structural_bridge.md)
 y el [SMM con incertidumbre de simulación](simulation_aware_smm.md).
 
+Para tratar el error de aproximación determinista o un modelo no lineal con una cota justificada de variación, consulta [pruebas de momentos con error numérico](bounded_moments.md).
+
 ## La prueba de hipótesis puntual
 
 Para momentos empíricos \(\hat m\), momentos del modelo \(m(\theta)\) y la

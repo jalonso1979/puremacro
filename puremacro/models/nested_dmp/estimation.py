@@ -8,6 +8,7 @@ amplification gap the model's dropped frictions would close). An exact
 minimum-distance fit: simulate_irf is deterministic, so no panel + LP inner loop.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -169,7 +170,7 @@ def model_regime_irfs(params, *, sigma0: float = 1.0, horizon: int = 8):
 
 
 @dataclass(frozen=True)
-class FitReport:
+class FitReport(_TabularResultMixin):
     """Model-vs-empirical IRF fit: sign-flip match, shape distance, magnitude gap."""
     sign_match: dict          # outcome -> bool (model & data agree in sign at the peak horizon)
     shape_distance: float     # inverse-variance-weighted normalized-shape SSE
@@ -224,7 +225,7 @@ def fit_report(params, targets, *, sigma0: float = 1.0) -> FitReport:
 
 
 @dataclass(frozen=True)
-class EstimationResult:
+class EstimationResult(_TabularResultMixin):
     params: object            # fitted NestedDMPParameters
     shape_distance: float
     report: FitReport

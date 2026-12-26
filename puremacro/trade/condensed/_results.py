@@ -1,5 +1,6 @@
 """Result container of the condensed solver."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,7 +18,7 @@ from .tariffs import TariffWedges
 
 
 @dataclass(frozen=True)
-class CondensedEquilibriumResult:
+class CondensedEquilibriumResult(_TabularResultMixin):
     """Solved equilibrium of the condensed model with its certificate and diagnostics.
 
     Attributes

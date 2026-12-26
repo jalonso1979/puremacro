@@ -99,10 +99,41 @@ reprodujo el CSV del paquete byte por byte. La hoja de cálculo, los bancos
 de RATS, una estimación independiente en R y un cálculo con 80 dígitos
 decimales confirman la discrepancia.
 
-Una posible explicación es el doble redondeo. A cinco decimales el estadístico
-es −3.52500. Redondear después a dos decimales alejando del cero los empates
-da −3.53. Sin la salida original de la consola, la causa sigue abierta.
-La prueba compara el resultado sin redondear con el valor impreso.
+En el archivo de los autores, la línea 47 de `EXOGERNR.RAT` muestra
+`%CDSTAT` sin especificar la precisión. La [guía de Estima](https://estima.com/webhelp/topics/picturecodes.html)
+indica que `DISPLAY` suele mostrar cinco decimales. Con esa precisión,
+el valor quedaría exactamente a la mitad de las dos cifras posibles.
+
+| Cálculo | Resultado a dos decimales |
+|---|---:|
+| Redondear directamente la estimación completa | −3.52 |
+| Mostrar primero −3.52500 y resolver el empate alejándose del cero | −3.53 |
+| Mostrar primero −3.52500 y resolver el empate a favor del dígito par | −3.52 |
+
+El archivo carece de la salida original de la consola. El doble redondeo
+es una explicación posible. Solo la estimación completa interviene en la
+comparación con el artículo. La aplicación guarda en `rounding_audit.json`
+los tres cálculos, los valores de referencia y la huella del programa.
+
+#### Verifique el coeficiente acumulado de forma independiente
+
+Desde el directorio del código fuente, ejecute
+`python -I -S tools/reference_validation/audit_rr2010_display.py`.
+El cálculo utiliza la biblioteca estándar de Python con 80 dígitos de
+precisión decimal. Añada `--archive /ruta/a/DataSet.zip` para verificar el
+archivo original, el programa y la instrucción de impresión sin ejecutar
+RATS. El programa imprime un JSON y devuelve el código 1 por la
+discrepancia documentada.
+
+La prueba estima la respuesta al décimo trimestre como un solo coeficiente.
+A cada uno de los rezagos 1 a 10 del choque tributario réstele el choque
+actual. Conserve la constante y los rezagos 11 y 12. El coeficiente del
+choque actual pasa a ser la suma de los coeficientes originales de los
+rezagos 0 a 10. Proyecte el crecimiento del PIB y el choque actual sobre
+las otras 13 columnas y estime una regresión de los residuos del primero
+sobre los del segundo. Para el error estándar se conservan los 218 grados
+de libertad residuales del modelo completo. Así se verifica el estadístico
+t sin acumular una matriz de covarianzas.
 
 El ejemplo termina con un código distinto de cero. La galería reconoce esta
 discrepancia únicamente si se superan las ocho comprobaciones de software,

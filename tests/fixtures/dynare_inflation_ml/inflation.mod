@@ -1,0 +1,17 @@
+var infl;
+varexo e;
+parameters rho mu;
+rho=.55; mu=.7;
+model(linear);
+    infl=(1-rho)*mu + rho*infl(-1) + e;
+end;
+shocks;
+    var e; stderr .4;
+end;
+varobs infl;
+estimated_params;
+    rho,.55,-.96,.96;
+    mu,.7,-1,3;
+    stderr e,.4,.05,2;
+end;
+estimation(order=1,mode_compute=8,mh_replic=0,cova_compute=0,first_obs=41,nobs=116,presample=4,lik_init=1,nograph);

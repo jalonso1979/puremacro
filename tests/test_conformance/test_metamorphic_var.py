@@ -882,8 +882,9 @@ class TestSignZeroAndNarrativeAcceptance:
             max_trials=3000,
             seed=7,
         )
-        resid = estimate_var(Y, p=p).resid
-        Sigma_u = (resid.T @ resid) / resid.shape[0]
+        vr = estimate_var(Y, p=p)
+        resid = vr.resid
+        Sigma_u = vr.Sigma
 
         assert np.all(ssn.gk_lower <= ssn.ci_lower + 1e-12)
         assert np.all(ssn.ci_lower <= ssn.irf + 1e-12)

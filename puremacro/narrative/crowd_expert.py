@@ -12,6 +12,7 @@ Features:
   front-run or trail official central bank sentiment.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -21,7 +22,7 @@ import pandas as pd
 
 
 @dataclass(frozen=True)
-class CrowdExpertSpreadResult:
+class CrowdExpertSpreadResult(_TabularResultMixin):
     """Results from Crowd vs. Expert sentiment analysis."""
     spread_series: pd.Series
     crowd_series: pd.Series

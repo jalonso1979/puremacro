@@ -6,6 +6,7 @@ The reference is a stationary, weakly dependent regression-row process with
 fixed N and increasing T, not a unit-root or endogenous-shock theorem.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any, Callable, Sequence
@@ -46,7 +47,7 @@ class SpatialLPBootstrap:
 
 
 @dataclass(frozen=True, eq=False)
-class SpatialLPBootstrapResult:
+class SpatialLPBootstrapResult(_TabularResultMixin):
     """Common-sample bootstrap-t bands and a joint spillover max-t reference.
 
     ``table`` has pointwise and simultaneous intervals for all displayed

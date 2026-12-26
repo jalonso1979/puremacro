@@ -5,6 +5,7 @@ Investment protects from the following date. Foreign grants and state-dependent
 one-period debt forgiveness are explicit contracts, with no domestic banking.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import asdict, dataclass
 import hashlib
@@ -98,7 +99,7 @@ class _Report:
 
 
 @dataclass(frozen=True)
-class SovereignAdaptationResult(_Report):
+class SovereignAdaptationResult(_Report, _TabularResultMixin):
     parameters: SovereignAdaptationParameters
     income: np.ndarray
     damage: np.ndarray

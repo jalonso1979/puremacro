@@ -2,6 +2,8 @@
 
 # Pronóstico Macroeconómico Penalizado
 
+Para evaluar pronósticos, véase [Evaluación de pronósticos y revisiones del PIB](forecast_evaluation.md).
+
 `puremacro.forecast.forecast_penalized` responde a una pregunta concreta: a partir de un panel amplio de indicadores macroeconómicos candidatos, ¿cuáles aportan información predictiva genuina a un horizonte de $h$ pasos y cuál es el pronóstico puntual para el período $T+h$?
 
 Es la herramienta adecuada para situaciones en las que el estimador de MCO deja de ser viable — por ejemplo, 200 indicadores mensuales frente a 120 trimestres históricos ($P > T$) — o cuando MCO está matemáticamente definido pero ajusta ruido muestral (*sobreajuste*). Devuelve un vector disperso (*sparse*) de coeficientes y una predicción puntual.

@@ -123,6 +123,7 @@ __all__ = [
     "StructuredBlockTridiagonalPreconditioner",
     "preconditioned_lgmres",
     "solve_stacked_newton_krylov",
+    "simulate_stacked_surprise_shocks",
     "compare_horizons",
     "compare_stacked_horizons",
     "StackedNewtonResult",
@@ -139,8 +140,11 @@ _COMPLEX_STEP = 1e-20
 # Errors a trial residual evaluation may raise inside the line search.
 _TRIAL_ERRORS = (ValueError, FloatingPointError, ZeroDivisionError, OverflowError,
                  RuntimeError, np.linalg.LinAlgError)
-_PRECONDITIONER_NAMES = ("steady_block_tridiagonal", "steady_splu", "time_block_jacobi",
-                         "current_block_tridiagonal", "none")
+_PRECONDITIONER_NAMES = ("steady_block_tridiagonal", "steady_splu", "steady_ilu",
+                         "time_block_jacobi", "current_block_tridiagonal", "current_ilu", "none")
+# Auto-sparsity thresholds for block_format="auto".
+_AUTO_SPARSE_NVARS_THRESHOLD = 64
+_AUTO_SPARSE_DENSITY_CAP = 0.25  # sparsity > 75% (density < 25%)
 # Errors a linear solve (Jacobian products, preconditioner applications) may raise
 # mid-solve; they end the solve with the last state attached. TypeError is not
 # included: it signals a programming error (for instance a complex-unsafe model).
@@ -272,6 +276,8 @@ def _mcp_date_transform(
     yc: np.ndarray,
     f_val: np.ndarray,
     mcp_specs: Sequence[tuple[int, int, float, str, float | None, float | None, str]],
+    *,
+    smoothing: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[str, ...]]:
     """Evaluate Fischer-Burmeister MCP residuals, Clarke row multipliers and active-set tags."""
     f_mcp = f_val.copy()
@@ -280,6 +286,7 @@ def _mcp_date_transform(
     c_f = np.ones(m, dtype=float)
     tags: list[str] = []
     inv_sqrt2_comp = 1.0 - 1.0 / math.sqrt(2.0)
+    mu_sq = 2.0 * float(smoothing) * float(smoothing) if smoothing > 0.0 else 0.0
     for k, (v_idx, e_idx, s_sign, kind, lb_val, ub_val, _) in enumerate(mcp_specs):
         val = float(yc[v_idx])
         fe = float(f_val[e_idx])
@@ -293,7 +300,7 @@ def _mcp_date_transform(
             assert lb_val is not None
             a = val - lb_val
             b = s_sign * fe
-            hyp = math.hypot(a, b)
+            hyp = math.sqrt(a * a + b * b + mu_sq) if mu_sq > 0.0 else math.hypot(a, b)
             f_mcp[e_idx] = a + b - hyp
             da = 1.0 - a / hyp if hyp >= 1e-15 else inv_sqrt2_comp
             db = 1.0 - b / hyp if hyp >= 1e-15 else inv_sqrt2_comp
@@ -304,7 +311,7 @@ def _mcp_date_transform(
             assert ub_val is not None
             a = ub_val - val
             b = -s_sign * fe
-            hyp = math.hypot(a, b)
+            hyp = math.sqrt(a * a + b * b + mu_sq) if mu_sq > 0.0 else math.hypot(a, b)
             f_mcp[e_idx] = a + b - hyp
             da = 1.0 - a / hyp if hyp >= 1e-15 else inv_sqrt2_comp
             db = 1.0 - b / hyp if hyp >= 1e-15 else inv_sqrt2_comp
@@ -315,13 +322,13 @@ def _mcp_date_transform(
             assert lb_val is not None and ub_val is not None
             a_u = ub_val - val
             b_u = -s_sign * fe
-            hyp_u = math.hypot(a_u, b_u)
+            hyp_u = math.sqrt(a_u * a_u + b_u * b_u + mu_sq) if mu_sq > 0.0 else math.hypot(a_u, b_u)
             dau = 1.0 - a_u / hyp_u if hyp_u >= 1e-15 else inv_sqrt2_comp
             dbu = 1.0 - b_u / hyp_u if hyp_u >= 1e-15 else inv_sqrt2_comp
             phi_u = a_u + b_u - hyp_u
             a_l = val - lb_val
             b_l = -phi_u
-            hyp_l = math.hypot(a_l, b_l)
+            hyp_l = math.sqrt(a_l * a_l + b_l * b_l + mu_sq) if mu_sq > 0.0 else math.hypot(a_l, b_l)
             dal = 1.0 - a_l / hyp_l if hyp_l >= 1e-15 else inv_sqrt2_comp
             dbl = 1.0 - b_l / hyp_l if hyp_l >= 1e-15 else inv_sqrt2_comp
             f_mcp[e_idx] = a_l + b_l - hyp_l
@@ -338,6 +345,123 @@ def _mcp_date_transform(
             c_f[k] = 1.0
             tags.append("FREE")
     return f_mcp, c_v, c_f, tuple(tags)
+
+
+def _greedy_column_coloring(ii: np.ndarray, jj: np.ndarray, n: int) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
+    """Distance-1 greedy column coloring of a sparse incidence pattern ``(ii, jj)``."""
+    if len(ii) == 0:
+        return [], [], []
+    row_cols: list[list[int]] = [[] for _ in range(n)]
+    col_entries: list[list[int]] = [[] for _ in range(n)]
+    for k in range(len(ii)):
+        r = int(ii[k])
+        c = int(jj[k])
+        row_cols[r].append(c)
+        col_entries[c].append(k)
+    active_cols = [c for c in range(n) if col_entries[c]]
+    neighbors: dict[int, set[int]] = {c: set() for c in active_cols}
+    for cols_in_row in row_cols:
+        if len(cols_in_row) > 1:
+            for c in cols_in_row:
+                neighbors[c].update(cols_in_row)
+    for c in active_cols:
+        neighbors[c].discard(c)
+    order = sorted(active_cols, key=lambda c: len(neighbors[c]), reverse=True)
+    color_of: dict[int, int] = {}
+    n_colors = 0
+    for c in order:
+        used = {color_of[nb] for nb in neighbors[c] if nb in color_of}
+        col_color = 0
+        while col_color in used:
+            col_color += 1
+        color_of[c] = col_color
+        n_colors = max(n_colors, col_color + 1)
+    groups_cols: list[list[int]] = [[] for _ in range(n_colors)]
+    groups_entry_idx: list[list[int]] = [[] for _ in range(n_colors)]
+    groups_entry_col: list[list[int]] = [[] for _ in range(n_colors)]
+    for c in active_cols:
+        g = color_of[c]
+        groups_cols[g].append(c)
+        for k in col_entries[c]:
+            groups_entry_idx[g].append(k)
+            groups_entry_col[g].append(c)
+    return (
+        [np.asarray(gc, dtype=int) for gc in groups_cols],
+        [np.asarray(ge, dtype=int) for ge in groups_entry_idx],
+        [np.asarray(gco, dtype=int) for gco in groups_entry_col],
+    )
+
+
+def _compile_user_mcp_specs(
+    mcp: bool,
+    mcp_bounds: Mapping[str | int, tuple[float | None, float | None]] | None,
+    mcp_equations: Mapping[str | int, int | tuple[int, float]] | None,
+    variable_names: tuple[str, ...],
+    steady_column_fn: Callable[[int], np.ndarray],
+) -> tuple[tuple[int, int, float, str, float | None, float | None, str], ...]:
+    """Compile user-level ``mcp_bounds`` / ``mcp_equations`` into internal ``mcp_specs``."""
+    if mcp_equations is not None and not mcp_bounds:
+        raise ValueError("mcp_equations requires mcp_bounds")
+    is_mcp = bool(mcp or (mcp_bounds is not None and len(mcp_bounds) > 0))
+    if not is_mcp or not mcp_bounds:
+        return ()
+    if mcp_equations is not None and set(mcp_equations) != set(mcp_bounds):
+        raise ValueError("mcp_equations must map exactly the variables in mcp_bounds")
+    n_vars = len(variable_names)
+    specs: list[tuple[int, int, float, str, float | None, float | None, str]] = []
+    for k, b_tuple in mcp_bounds.items():
+        if isinstance(k, (int, np.integer)) and not isinstance(k, bool):
+            v_idx = int(k)
+        else:
+            k_str = str(k)
+            if k_str in variable_names:
+                v_idx = variable_names.index(k_str)
+            else:
+                raise ValueError(f"MCP variable {k!r} not in variable_names {variable_names}")
+        if not 0 <= v_idx < n_vars:
+            raise ValueError(f"MCP variable index {v_idx} is outside 0..{n_vars - 1}")
+        if not isinstance(b_tuple, Sequence) or len(b_tuple) != 2:
+            raise ValueError("MCP bounds must be (lower, upper) pairs")
+        lb_val = None if b_tuple[0] is None else float(b_tuple[0])
+        ub_val = None if b_tuple[1] is None else float(b_tuple[1])
+        if (
+            (lb_val is not None and not np.isfinite(lb_val))
+            or (ub_val is not None and not np.isfinite(ub_val))
+            or (lb_val is not None and ub_val is not None and lb_val > ub_val)
+        ):
+            raise ValueError("MCP bounds must be finite and ordered")
+        explicit = mcp_equations.get(k) if mcp_equations is not None else None
+        if explicit is not None:
+            if isinstance(explicit, bool):
+                raise ValueError("MCP mapping row cannot be a boolean")
+            if isinstance(explicit, (int, np.integer)):
+                e_idx, s_sign = int(explicit), 1.0
+            else:
+                e_idx, s_sign = int(explicit[0]), float(explicit[1])
+            if not 0 <= e_idx < n_vars or s_sign not in (-1.0, 1.0):
+                raise ValueError("MCP mapping requires a valid row and a sign of +1 or -1")
+        else:
+            col = np.asarray(steady_column_fn(v_idx), dtype=float).ravel()
+            if abs(col[v_idx]) > 1e-5:
+                e_idx = v_idx
+                s_sign = 1.0 if col[e_idx] >= 0.0 else -1.0
+            else:
+                e_idx = int(np.argmax(np.abs(col)))
+                s_sign = 1.0 if col[e_idx] >= 0.0 else -1.0
+        if any(spec[1] == e_idx for spec in specs):
+            raise ValueError("Each MCP condition must map to a distinct equation")
+        if lb_val is not None and ub_val is not None and abs(lb_val - ub_val) < 1e-12:
+            kind = "PINNED"
+        elif lb_val is not None and ub_val is None:
+            kind = "LOWER"
+        elif lb_val is None and ub_val is not None:
+            kind = "UPPER"
+        elif lb_val is not None and ub_val is not None:
+            kind = "TWO_SIDED"
+        else:
+            kind = "NONE"
+        specs.append((v_idx, e_idx, s_sign, kind, lb_val, ub_val, str(k)))
+    return tuple(specs)
 
 
 # ---------------------------------------------------------------------------
@@ -399,14 +523,22 @@ class StackedProblem:
     def __init__(self, equations_fn: Callable, y_init: Any, y_end: Any,
                  exogenous_path: Any = None, *, n_periods: int | None = None,
                  jvp_fn: Callable | None = None, blocks_fn: Callable | None = None,
+                 sparse_blocks_fn: Callable | None = None,
                  jvp_method: str = "central", stacked_jvp_factory: Callable | None = None,
                  variable_names: Sequence[str] | None = None, fd_step: float = 1e-7,
                  steady_exogenous: Any = None, terminal_policy: Callable | None = None,
                  terminal_jacobian: Callable | None = None,
-                 mcp_specs: Sequence[tuple[int, int, float, str, float | None, float | None, str]] | None = None):
+                 mcp: bool = False,
+                 mcp_bounds: Mapping[str | int, tuple[float | None, float | None]] | None = None,
+                 mcp_equations: Mapping[str | int, int | tuple[int, float]] | None = None,
+                 mcp_smoothing: float = 0.0,
+                 mcp_specs: Sequence[tuple[int, int, float, str, float | None, float | None, str]] | None = None,
+                 block_format: str = "auto",
+                 sparsity_pattern: Sequence[tuple[Any, Any]] | None = None):
         if not callable(equations_fn):
             raise TypeError("equations_fn must be callable")
         for name, value in (("jvp_fn", jvp_fn), ("blocks_fn", blocks_fn),
+                            ("sparse_blocks_fn", sparse_blocks_fn),
                             ("stacked_jvp_factory", stacked_jvp_factory),
                             ("terminal_policy", terminal_policy),
                             ("terminal_jacobian", terminal_jacobian)):
@@ -414,6 +546,13 @@ class StackedProblem:
                 raise TypeError(f"{name} must be callable or None")
         if terminal_jacobian is not None and terminal_policy is None:
             raise ValueError("terminal_jacobian requires terminal_policy")
+        if block_format not in ("auto", "sparse", "dense"):
+            raise ValueError(f"unknown block_format {block_format!r}; expected 'auto', 'sparse' or 'dense'")
+        mcp_smoothing_val = float(mcp_smoothing)
+        if not np.isfinite(mcp_smoothing_val) or mcp_smoothing_val < 0.0:
+            raise ValueError("mcp_smoothing must be a finite nonnegative float")
+        if mcp_specs is not None and mcp_bounds is not None:
+            raise ValueError("pass either mcp_bounds or mcp_specs, not both")
         y0 = np.asarray(y_init, dtype=float).ravel()
         yT = np.asarray(y_end, dtype=float).ravel()
         if y0.size == 0:
@@ -463,14 +602,52 @@ class StackedProblem:
         self._equations = equations_fn
         self._jvp_fn = jvp_fn
         self._blocks_fn = blocks_fn
+        self._sparse_blocks_fn = sparse_blocks_fn
         self._factory = stacked_jvp_factory
         self._fd_rule = jvp_method
         self._terminal_policy = terminal_policy
         self._terminal_jacobian = terminal_jacobian
-        self._mcp_specs = tuple(mcp_specs or ())
-        self._mcp_v_indices = np.array([int(s[0]) for s in self._mcp_specs], dtype=int)
-        self._mcp_e_indices = np.array([int(s[1]) for s in self._mcp_specs], dtype=int)
-        self._symbolic = getattr(getattr(blocks_fn, "__self__", None), "_symbolic_jacobian", None)
+        self._block_format = block_format
+        self._mcp_smoothing = mcp_smoothing_val
+        self._symbolic = (
+            getattr(getattr(blocks_fn, "__self__", None), "_symbolic_jacobian", None)
+            or getattr(blocks_fn, "_symbolic_jacobian", None)
+            or getattr(getattr(sparse_blocks_fn, "__self__", None), "_symbolic_jacobian", None)
+            or getattr(getattr(jvp_fn, "__self__", None), "_symbolic_jacobian", None)
+        )
+        self._sparsity_pattern: tuple[tuple[np.ndarray, np.ndarray], ...] | None = None
+        self._pattern_coloring: tuple[tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]], ...] | None = None
+        if sparsity_pattern is not None:
+            if len(sparsity_pattern) != 3:
+                raise ValueError(
+                    "sparsity_pattern must contain 3 (rows, cols) index pairs or (n_vars, n_vars) masks for (A, B, C)"
+                )
+            parsed_pat = []
+            parsed_col = []
+            for entry in sparsity_pattern:
+                entry_any: Any = entry
+                if sp.issparse(entry_any):
+                    coo = entry_any.tocoo()
+                    if coo.shape != (n, n):
+                        raise ValueError(f"sparsity_pattern sparse mask must have shape ({n}, {n}), got {coo.shape}")
+                    ii_arr = np.asarray(coo.row, dtype=int).ravel()
+                    jj_arr = np.asarray(coo.col, dtype=int).ravel()
+                elif isinstance(entry_any, np.ndarray) and entry_any.ndim == 2 and entry_any.shape == (n, n):
+                    ii_nz, jj_nz = np.nonzero(entry_any)
+                    ii_arr = np.asarray(ii_nz, dtype=int).ravel()
+                    jj_arr = np.asarray(jj_nz, dtype=int).ravel()
+                else:
+                    ii_raw, jj_raw = entry_any
+                    ii_arr = np.asarray(ii_raw, dtype=int).ravel()
+                    jj_arr = np.asarray(jj_raw, dtype=int).ravel()
+                if ii_arr.shape != jj_arr.shape:
+                    raise ValueError("sparsity_pattern row and col arrays must have matching lengths")
+                if len(ii_arr) and (ii_arr.min() < 0 or ii_arr.max() >= n or jj_arr.min() < 0 or jj_arr.max() >= n):
+                    raise ValueError(f"sparsity_pattern indices outside 0..{n - 1}")
+                parsed_pat.append((_readonly(ii_arr, dtype=int), _readonly(jj_arr, dtype=int)))
+                parsed_col.append(_greedy_column_coloring(ii_arr, jj_arr, n))
+            self._sparsity_pattern = tuple(parsed_pat)
+            self._pattern_coloring = tuple(parsed_col)
         self._y_init = _readonly(y0)
         self._y_end = _readonly(yT)
         self._exo = _readonly(exo)
@@ -478,6 +655,26 @@ class StackedProblem:
         self._names = names
         self._n_vars = n
         self._T = T
+        if mcp_specs is not None:
+            self._mcp_specs = tuple(mcp_specs)
+        elif mcp or mcp_bounds:
+            def _steady_b_col(col_j: int) -> np.ndarray:
+                h = 1e-6 * max(1.0, abs(float(self._y_end[col_j])))
+                yp_c = self._y_end.copy()
+                ym_c = self._y_end.copy()
+                yp_c[col_j] += h
+                ym_c[col_j] -= h
+                fp = self._evaluate(self._y_end, yp_c, self._y_end, self._steady_eps, 0, float)
+                fm = self._evaluate(self._y_end, ym_c, self._y_end, self._steady_eps, 0, float)
+                return (fp - fm) / (2.0 * h)
+
+            self._mcp_specs = _compile_user_mcp_specs(
+                mcp, mcp_bounds, mcp_equations, names, _steady_b_col
+            )
+        else:
+            self._mcp_specs = ()
+        self._mcp_v_indices = np.array([int(s[0]) for s in self._mcp_specs], dtype=int)
+        self._mcp_e_indices = np.array([int(s[1]) for s in self._mcp_specs], dtype=int)
         self._cache_x: np.ndarray | None = None
         self._cache_f_raw: np.ndarray | None = None
         self._cache_f: np.ndarray | None = None
@@ -485,6 +682,8 @@ class StackedProblem:
         self._cache_mcp_cf: np.ndarray | None = None
         self._cache_active_set: tuple[tuple[str, ...], ...] = ()
         self._steady_blocks: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._steady_sparse_blocks: tuple[sp.csr_matrix, sp.csr_matrix, sp.csr_matrix] | None = None
+        self._effective_block_format: str | None = None
         self.operator_builds: int = 0
         self.jvp_evaluations: int = 0
         self.active_set_invalidations: int = 0
@@ -539,6 +738,71 @@ class StackedProblem:
     def has_terminal_policy(self) -> bool:
         """True when a state-dependent terminal policy replaces the fixed terminal state."""
         return self._terminal_policy is not None
+
+    @property
+    def block_format(self) -> str:
+        """Requested per-date Jacobian block storage mode ('auto', 'sparse' or 'dense')."""
+        return self._block_format
+
+    @property
+    def effective_block_format(self) -> str:
+        """Resolved block storage mode ('sparse' when n_vars >= 64 or steady sparsity > 75%)."""
+        if self._effective_block_format is not None:
+            return self._effective_block_format
+        if self._block_format in ("sparse", "dense"):
+            self._effective_block_format = self._block_format
+            return self._effective_block_format
+        if self._n_vars >= _AUTO_SPARSE_NVARS_THRESHOLD or self._sparse_blocks_fn is not None or self._sparsity_pattern is not None:
+            self._effective_block_format = "sparse"
+            return "sparse"
+        if self._symbolic is not None:
+            nnz_total = sum(len(ii) for ii, _ in self._symbolic.pattern)
+            density = nnz_total / float(3 * max(1, self._n_vars * self._n_vars))
+            self._effective_block_format = "sparse" if density < _AUTO_SPARSE_DENSITY_CAP else "dense"
+            return self._effective_block_format
+        A_sp, B_sp, C_sp = self.steady_sparse_blocks()
+        density = (A_sp.nnz + B_sp.nnz + C_sp.nnz) / float(3 * max(1, self._n_vars * self._n_vars))
+        self._effective_block_format = "sparse" if density < _AUTO_SPARSE_DENSITY_CAP else "dense"
+        return self._effective_block_format
+
+    @property
+    def steady_block_sparsity(self) -> float:
+        """Fraction of zero entries across steady-state (A, B, C) blocks in [0, 1]."""
+        A_sp, B_sp, C_sp = self.steady_sparse_blocks()
+        total = float(3 * max(1, self._n_vars * self._n_vars))
+        return float(max(0.0, 1.0 - (A_sp.nnz + B_sp.nnz + C_sp.nnz) / total))
+
+    def with_mcp(
+        self,
+        *,
+        mcp: bool = True,
+        mcp_bounds: Mapping[str | int, tuple[float | None, float | None]] | None = None,
+        mcp_equations: Mapping[str | int, int | tuple[int, float]] | None = None,
+        mcp_smoothing: float | None = None,
+    ) -> "StackedProblem":
+        """Return a shallow clone of this problem with user MCP bounds attached."""
+        return StackedProblem(
+            self._equations,
+            self._y_init,
+            self._y_end,
+            self._exo,
+            jvp_fn=self._jvp_fn,
+            blocks_fn=self._blocks_fn,
+            sparse_blocks_fn=self._sparse_blocks_fn,
+            jvp_method=self._fd_rule,
+            stacked_jvp_factory=self._factory,
+            variable_names=self._names,
+            fd_step=self._fd_step,
+            steady_exogenous=self._steady_eps,
+            terminal_policy=self._terminal_policy,
+            terminal_jacobian=self._terminal_jacobian,
+            mcp=mcp,
+            mcp_bounds=mcp_bounds,
+            mcp_equations=mcp_equations,
+            mcp_smoothing=self._mcp_smoothing if mcp_smoothing is None else mcp_smoothing,
+            block_format=self._block_format,
+            sparsity_pattern=self._sparsity_pattern,
+        )
 
     @property
     def jvp_method(self) -> str:
@@ -650,7 +914,7 @@ class StackedProblem:
             active_rows: list[tuple[str, ...]] = []
             for t in range(self._T):
                 R_mcp[t], cv_mat[t], cf_mat[t], tags_t = _mcp_date_transform(
-                    Y[t], R_raw[t], self._mcp_specs
+                    Y[t], R_raw[t], self._mcp_specs, smoothing=self._mcp_smoothing
                 )
                 active_rows.append(tags_t)
             F = R_mcp.ravel()
@@ -690,6 +954,102 @@ class StackedProblem:
         Y = self.reshape(np.asarray(Y_flat, dtype=float))
         self._ensure_evaluated(Y)
         return self._cache_active_set
+
+    def audit_mcp_kkt(self, Y_flat: Any) -> dict[str, Any]:
+        """Audit exact physical KKT complementarity conditions independently of Fischer-Burmeister.
+
+        Evaluates the raw economic equations ``f(y_{t+1}, y_t, y_{t-1}, eps_t)`` directly
+        (with ZERO smoothing) and checks:
+        1. Unconstrained equation residuals ``|f_{t, i}|`` for all unconstrained rows ``i``.
+        2. Primal bound feasibility (``y >= lb``, ``y <= ub``, ``y == pinned``).
+        3. Dual multiplier sign feasibility (``s_sign * f >= 0`` at lower bound,
+           ``-s_sign * f >= 0`` at upper bound).
+        4. Exact complementarity slackness via both natural residual ``min(|y - b|, |f|)``
+           and raw slackness product ``|(y - b) * f|``.
+        """
+        Y = self.reshape(np.asarray(Y_flat, dtype=float))
+        R_raw = self._stack(Y, dtype=float).reshape(self._T, self._n_vars)
+        if not np.isfinite(R_raw).all():
+            raise StackedNewtonError("Nonfinite raw economic residual in KKT audit")
+        constrained_rows = set(int(s[1]) for s in self._mcp_specs)
+        unconstrained_rows = [i for i in range(self._n_vars) if i not in constrained_rows]
+        unconstrained_res = (
+            float(np.max(np.abs(R_raw[:, unconstrained_rows]), initial=0.0))
+            if unconstrained_rows
+            else 0.0
+        )
+        primal_violation = 0.0
+        dual_violation = 0.0
+        comp_natural = 0.0
+        comp_product = 0.0
+        min_strict_hypot = float("inf")
+        binding_periods: dict[str, list[int]] = {}
+        for v_idx, e_idx, s_sign, kind, lb_val, ub_val, k_name in self._mcp_specs:
+            bound_dates: list[int] = []
+            for t in range(self._T):
+                val = float(Y[t, v_idx])
+                fe = float(R_raw[t, e_idx])
+                if kind == "PINNED":
+                    assert lb_val is not None
+                    err = abs(val - lb_val)
+                    primal_violation = max(primal_violation, err)
+                    comp_natural = max(comp_natural, err)
+                    comp_product = max(comp_product, err)
+                    bound_dates.append(t + 1)
+                elif kind == "LOWER":
+                    assert lb_val is not None
+                    a = val - lb_val
+                    b = s_sign * fe
+                    primal_violation = max(primal_violation, max(0.0, -a))
+                    dual_violation = max(dual_violation, max(0.0, -b))
+                    comp_natural = max(comp_natural, min(abs(a), abs(b)))
+                    comp_product = max(comp_product, abs(a * fe))
+                    min_strict_hypot = min(min_strict_hypot, math.hypot(a, b))
+                    if val <= lb_val + 1e-6:
+                        bound_dates.append(t + 1)
+                elif kind == "UPPER":
+                    assert ub_val is not None
+                    a = ub_val - val
+                    b = -s_sign * fe
+                    primal_violation = max(primal_violation, max(0.0, -a))
+                    dual_violation = max(dual_violation, max(0.0, -b))
+                    comp_natural = max(comp_natural, min(abs(a), abs(b)))
+                    comp_product = max(comp_product, abs(a * fe))
+                    min_strict_hypot = min(min_strict_hypot, math.hypot(a, b))
+                    if val >= ub_val - 1e-6:
+                        bound_dates.append(t + 1)
+                elif kind == "TWO_SIDED":
+                    assert lb_val is not None and ub_val is not None
+                    a_l = val - lb_val
+                    a_u = ub_val - val
+                    primal_violation = max(primal_violation, max(0.0, -a_l, -a_u))
+                    b_signed = s_sign * fe
+                    # At interior: fe == 0; at lower: b_signed >= 0; at upper: b_signed <= 0
+                    if a_l <= a_u:
+                        dual_violation = max(dual_violation, max(0.0, -b_signed) if a_l <= 1e-6 else 0.0)
+                        comp_natural = max(comp_natural, min(abs(a_l), abs(b_signed)))
+                        min_strict_hypot = min(min_strict_hypot, math.hypot(a_l, max(0.0, b_signed)))
+                    else:
+                        dual_violation = max(dual_violation, max(0.0, b_signed) if a_u <= 1e-6 else 0.0)
+                        comp_natural = max(comp_natural, min(abs(a_u), abs(b_signed)))
+                        min_strict_hypot = min(min_strict_hypot, math.hypot(a_u, max(0.0, -b_signed)))
+                    slack = min(abs(a_l), abs(a_u))
+                    comp_product = max(comp_product, slack * abs(fe))
+                    if val <= lb_val + 1e-6 or val >= ub_val - 1e-6:
+                        bound_dates.append(t + 1)
+            binding_periods[k_name] = bound_dates
+        kkt_residual = max(unconstrained_res, primal_violation, dual_violation, comp_natural)
+        return {
+            "unconstrained_residual": unconstrained_res,
+            "primal_bound_violation": primal_violation,
+            "dual_sign_violation": dual_violation,
+            "natural_complementarity_residual": comp_natural,
+            "complementarity_product": comp_product,
+            "kkt_residual": kkt_residual,
+            "mcp_feasibility": max(primal_violation, dual_violation),
+            "min_strict_complementarity": min_strict_hypot if self._mcp_specs else float("inf"),
+            "binding_periods": binding_periods,
+        }
 
     # -- Jacobian-vector product ------------------------------------------
     def jvp(self, Y_flat: Any) -> Callable[[np.ndarray], np.ndarray]:
@@ -850,11 +1210,14 @@ class StackedProblem:
                 raise ValueError("blocks_fn must return (A, B, C)")
             out = []
             for name, block in zip("ABC", blocks):
-                M = np.asarray(block, dtype=float)
+                M = block.toarray().astype(float, copy=False) if sp.issparse(block) else np.asarray(block, dtype=float)
                 if M.shape != (n, n):
                     raise ValueError(f"blocks_fn block {name} has shape {M.shape}, expected {(n, n)}")
                 out.append(M)
             return out[0], out[1], out[2]
+        if self._sparse_blocks_fn is not None or self._sparsity_pattern is not None:
+            A_sp, B_sp, C_sp = self.sparse_blocks_at(yp, yc, yl, eps)
+            return A_sp.toarray(), B_sp.toarray(), C_sp.toarray()
         args = [yp, yc, yl]
         result = []
         for which in range(3):
@@ -905,13 +1268,267 @@ class StackedProblem:
             B_t = B_t + A_t @ self.terminal_derivative(yc)
         if self._mcp_specs:
             f_val = self._evaluate(yp, yc, yl, eps, t_idx, float)
-            _, cv, cf, _ = _mcp_date_transform(yc, f_val, self._mcp_specs)
+            _, cv, cf, _ = _mcp_date_transform(
+                yc, f_val, self._mcp_specs, smoothing=self._mcp_smoothing
+            )
             for k, (v_idx, e_idx, _, _, _, _, _) in enumerate(self._mcp_specs):
                 A_t[e_idx, :] *= cf[k]
                 B_t[e_idx, :] *= cf[k]
                 B_t[e_idx, v_idx] += cv[k]
                 C_t[e_idx, :] *= cf[k]
         return A_t, B_t, C_t
+
+    def sparse_blocks_at(self, yp: Any, yc: Any, yl: Any, eps: Any) -> tuple[sp.csr_matrix, sp.csr_matrix, sp.csr_matrix]:
+        """Sparse CSR per-date blocks ``(A, B, C)`` without allocating ``(T, n, n)`` arrays."""
+        n = self._n_vars
+        yp_a = np.asarray(yp, dtype=float).ravel()
+        yc_a = np.asarray(yc, dtype=float).ravel()
+        yl_a = np.asarray(yl, dtype=float).ravel()
+        if self._sparse_blocks_fn is not None:
+            blocks = self._sparse_blocks_fn(yp_a, yc_a, yl_a, eps)
+            if len(blocks) != 3:
+                raise ValueError("sparse_blocks_fn must return (A, B, C)")
+            out_sp = []
+            for name, block in zip("ABC", blocks):
+                M = sp.csr_matrix(block, dtype=float)
+                if M.shape != (n, n):
+                    raise ValueError(f"sparse_blocks_fn block {name} has shape {M.shape}, expected {(n, n)}")
+                M.eliminate_zeros()
+                out_sp.append(M)
+            return out_sp[0], out_sp[1], out_sp[2]
+        if self._symbolic is not None and hasattr(self._symbolic, "sparse_blocks"):
+            s_blocks = self._symbolic.sparse_blocks(yp_a, yc_a, yl_a, eps, role="preconditioner")
+            out_sym = []
+            for M in s_blocks:
+                M_csr = sp.csr_matrix(M, dtype=float)
+                M_csr.eliminate_zeros()
+                out_sym.append(M_csr)
+            return out_sym[0], out_sym[1], out_sym[2]
+        if self._blocks_fn is not None:
+            blocks = self._blocks_fn(yp_a, yc_a, yl_a, eps)
+            if len(blocks) != 3:
+                raise ValueError("blocks_fn must return (A, B, C)")
+            out_b = []
+            for name, block in zip("ABC", blocks):
+                if sp.issparse(block):
+                    M_csr = sp.csr_matrix(block, dtype=float)
+                else:
+                    arr = np.asarray(block, dtype=float)
+                    if arr.shape != (n, n):
+                        raise ValueError(f"blocks_fn block {name} has shape {arr.shape}, expected {(n, n)}")
+                    M_csr = sp.csr_matrix(arr, dtype=float)
+                if M_csr.shape != (n, n):
+                    raise ValueError(f"blocks_fn block {name} has shape {M_csr.shape}, expected {(n, n)}")
+                M_csr.eliminate_zeros()
+                out_b.append(M_csr)
+            return out_b[0], out_b[1], out_b[2]
+        if self._sparsity_pattern is not None and self._pattern_coloring is not None:
+            args = [yp_a, yc_a, yl_a]
+            out_col = []
+            for which in range(3):
+                ii, jj = self._sparsity_pattern[which]
+                if len(ii) == 0:
+                    out_col.append(sp.csr_matrix((n, n), dtype=float))
+                    continue
+                g_cols, g_eidx, g_ecol = self._pattern_coloring[which]
+                vals = np.empty(len(ii), dtype=float)
+                base = args[which]
+                for cols_g, eidx_g, ecol_g in zip(g_cols, g_eidx, g_ecol):
+                    if self._fd_rule == "complex":
+                        cargs = [a.astype(complex) for a in args]
+                        pert = cargs[which].copy()
+                        pert[cols_g] += 1j * _COMPLEX_STEP
+                        cargs[which] = pert
+                        try:
+                            eval_out = self._evaluate(cargs[0], cargs[1], cargs[2], eps, 0, complex)
+                        except TypeError as exc:
+                            raise self._complex_type_error(exc) from exc
+                        df = eval_out.imag / _COMPLEX_STEP
+                        vals[eidx_g] = df[ii[eidx_g]]
+                    else:
+                        h_vec = self._fd_step * np.maximum(1.0, np.abs(base[cols_g]))
+                        h_full = np.ones(n, dtype=float)
+                        h_full[cols_g] = h_vec
+                        pu = base.copy()
+                        pd_ = base.copy()
+                        pu[cols_g] += h_vec
+                        pd_[cols_g] -= h_vec
+                        up = list(args)
+                        dn = list(args)
+                        up[which] = pu
+                        dn[which] = pd_
+                        fp = self._evaluate(up[0], up[1], up[2], eps, 0)
+                        fm = self._evaluate(dn[0], dn[1], dn[2], eps, 0)
+                        df_raw = fp - fm
+                        vals[eidx_g] = df_raw[ii[eidx_g]] / (2.0 * h_full[ecol_g])
+                M_csr = sp.csr_matrix((vals, (ii, jj)), shape=(n, n), dtype=float)
+                M_csr.eliminate_zeros()
+                out_col.append(M_csr)
+            return out_col[0], out_col[1], out_col[2]
+        A_d, B_d, C_d = self.blocks_at(yp_a, yc_a, yl_a, eps)
+        out_dense_sp = []
+        for M_d in (A_d, B_d, C_d):
+            M_csr = sp.csr_matrix(M_d, dtype=float)
+            M_csr.eliminate_zeros()
+            out_dense_sp.append(M_csr)
+        return out_dense_sp[0], out_dense_sp[1], out_dense_sp[2]
+
+    def sparse_date_blocks(self, t: int, Y_flat: Any) -> tuple[sp.csr_matrix, sp.csr_matrix, sp.csr_matrix]:
+        """Sparse CSR blocks ``(A_t, B_t, C_t)`` at date ``t`` including terminal & MCP chain rules."""
+        Y = self.reshape(np.asarray(Y_flat, dtype=float))
+        t_idx = int(t)
+        if not 0 <= t_idx < self._T:
+            raise ValueError(f"date index {t} outside 0..{self._T - 1}")
+        yp, yc, yl, eps = self._date_args(Y, t_idx, self._y_init, self._y_end)
+        A_t, B_t, C_t = (m.copy().tocsr() for m in self.sparse_blocks_at(yp, yc, yl, eps))
+        if t_idx == self._T - 1 and self._terminal_policy is not None:
+            D_term = sp.csr_matrix(self.terminal_derivative(yc), dtype=float)
+            B_t = (B_t + A_t @ D_term).tocsr()
+        if self._mcp_specs:
+            f_val = self._evaluate(yp, yc, yl, eps, t_idx, float)
+            _, cv, cf, _ = _mcp_date_transform(
+                yc, f_val, self._mcp_specs, smoothing=self._mcp_smoothing
+            )
+            row_mult = np.ones(self._n_vars, dtype=float)
+            for k, (_, e_idx, _, _, _, _, _) in enumerate(self._mcp_specs):
+                row_mult[e_idx] = cf[k]
+            D_row = sp.diags(row_mult, 0, shape=(self._n_vars, self._n_vars), format="csr")
+            A_t = (D_row @ A_t).tocsr()
+            B_t = (D_row @ B_t).tocsr()
+            C_t = (D_row @ C_t).tocsr()
+            if len(self._mcp_e_indices):
+                B_add = sp.csr_matrix(
+                    (cv, (self._mcp_e_indices, self._mcp_v_indices)),
+                    shape=(self._n_vars, self._n_vars),
+                    dtype=float,
+                )
+                B_t = (B_t + B_add).tocsr()
+        A_t.eliminate_zeros()
+        B_t.eliminate_zeros()
+        C_t.eliminate_zeros()
+        return A_t, B_t, C_t
+
+    def steady_sparse_blocks(self) -> tuple[sp.csr_matrix, sp.csr_matrix, sp.csr_matrix]:
+        """Constant sparse CSR blocks at ``(y_end, y_end, y_end, steady_exogenous)`` (cached)."""
+        if self._steady_sparse_blocks is None:
+            A_sp, B_sp, C_sp = self.sparse_blocks_at(self._y_end, self._y_end, self._y_end, self._steady_eps)
+            for M in (A_sp, B_sp, C_sp):
+                if not np.isfinite(M.data).all():
+                    raise ValueError("steady-state blocks are not finite; check y_end and steady_exogenous")
+            self._steady_sparse_blocks = (A_sp, B_sp, C_sp)
+        return self._steady_sparse_blocks
+
+    def sparse_preconditioner_blocks(
+        self,
+        Y_flat: Any = None,
+        *,
+        active_set: tuple[tuple[str, ...], ...] | None = None,
+        terminal_derivative: np.ndarray | None = None,
+        use_active_rows: bool = True,
+    ) -> tuple[Any, Any, Any]:
+        """Sparse CSR blocks for steady/active-row preconditioning without dense ``(T, n, n)`` expansion."""
+        A_ss, B_ss, C_ss = self.steady_sparse_blocks()
+        if not self._mcp_specs and self._terminal_policy is None:
+            return A_ss, B_ss, C_ss
+        T, n = self._T, self._n_vars
+        A_list: list[sp.csr_matrix] = [A_ss] * T
+        B_list: list[sp.csr_matrix] = [B_ss] * T
+        C_list: list[sp.csr_matrix] = [C_ss] * T
+        if self._terminal_policy is not None:
+            if terminal_derivative is None:
+                y_last = self.reshape(Y_flat)[-1] if Y_flat is not None else self._y_end
+                D_term = self.terminal_derivative(y_last)
+            else:
+                D_term = np.asarray(terminal_derivative, dtype=float)
+            B_list[T - 1] = (B_list[T - 1] + A_list[T - 1] @ sp.csr_matrix(D_term, dtype=float)).tocsr()
+        if self._mcp_specs:
+            if self._mcp_smoothing > 0.0 and use_active_rows:
+                Y_eval = self.reshape(Y_flat) if Y_flat is not None else self.linear_initial_path()
+                self._ensure_evaluated(Y_eval)
+                assert self._cache_mcp_cv is not None and self._cache_mcp_cf is not None
+                cv_s = self._cache_mcp_cv
+                cf_s = self._cache_mcp_cf
+                for t in range(T):
+                    row_mult = np.ones(n, dtype=float)
+                    add_rows_s: list[int] = []
+                    add_cols_s: list[int] = []
+                    add_vals_s: list[float] = []
+                    for k, (v_idx, e_idx, _, _, _, _, _) in enumerate(self._mcp_specs):
+                        row_mult[e_idx] = float(cf_s[t, k])
+                        add_rows_s.append(e_idx)
+                        add_cols_s.append(v_idx)
+                        add_vals_s.append(float(cv_s[t, k]))
+                    D_row_s = sp.diags(row_mult, 0, shape=(n, n), format="csr")
+                    At = (D_row_s @ A_list[t]).tocsr()
+                    Bt = (D_row_s @ B_list[t]).tocsr()
+                    Ct = (D_row_s @ C_list[t]).tocsr()
+                    if add_rows_s:
+                        Bt = (
+                            Bt + sp.csr_matrix((add_vals_s, (add_rows_s, add_cols_s)), shape=(n, n), dtype=float)
+                        ).tocsr()
+                    At.eliminate_zeros()
+                    Bt.eliminate_zeros()
+                    Ct.eliminate_zeros()
+                    A_list[t], B_list[t], C_list[t] = At, Bt, Ct
+                return A_list, B_list, C_list
+            if active_set is None:
+                Y_ref = Y_flat if Y_flat is not None else self.linear_initial_path()
+                active_set = self.active_set(Y_ref)
+            cache_by_tags: dict[tuple[str, ...], tuple[sp.csr_matrix, sp.csr_matrix, sp.csr_matrix]] = {}
+            for t in range(T):
+                tags_t = active_set[t] if t < len(active_set) else ()
+                eff_tags = tuple(
+                    tags_t[k] if (use_active_rows and k < len(tags_t)) else ("PINNED" if s[3] == "PINNED" else "FREE")
+                    for k, s in enumerate(self._mcp_specs)
+                )
+                is_terminal = t == T - 1 and self._terminal_policy is not None
+                if not is_terminal and eff_tags in cache_by_tags:
+                    A_list[t], B_list[t], C_list[t] = cache_by_tags[eff_tags]
+                    continue
+                row_mult = np.ones(n, dtype=float)
+                add_rows: list[int] = []
+                add_cols: list[int] = []
+                add_vals: list[float] = []
+                for k, (v_idx, e_idx, s_sign, kind, _, _, _) in enumerate(self._mcp_specs):
+                    tag = eff_tags[k]
+                    if tag in ("PINNED", "ACTIVE_LOWER"):
+                        row_mult[e_idx] = 0.0
+                        add_rows.append(e_idx)
+                        add_cols.append(v_idx)
+                        add_vals.append(1.0)
+                    elif tag == "ACTIVE_UPPER":
+                        row_mult[e_idx] = 0.0
+                        add_rows.append(e_idx)
+                        add_cols.append(v_idx)
+                        add_vals.append(-1.0)
+                    else:
+                        row_mult[e_idx] = -s_sign if kind == "UPPER" else s_sign
+                D_row = sp.diags(row_mult, 0, shape=(n, n), format="csr")
+                At = (D_row @ A_list[t]).tocsr()
+                Bt = (D_row @ B_list[t]).tocsr()
+                Ct = (D_row @ C_list[t]).tocsr()
+                if add_rows:
+                    Bt = (Bt + sp.csr_matrix((add_vals, (add_rows, add_cols)), shape=(n, n), dtype=float)).tocsr()
+                At.eliminate_zeros()
+                Bt.eliminate_zeros()
+                Ct.eliminate_zeros()
+                A_list[t], B_list[t], C_list[t] = At, Bt, Ct
+                if not is_terminal:
+                    cache_by_tags[eff_tags] = (At, Bt, Ct)
+        return A_list, B_list, C_list
+
+    def sparse_current_blocks(self, Y_flat: Any) -> tuple[list[sp.csr_matrix], list[sp.csr_matrix], list[sp.csr_matrix]]:
+        """Per-date sparse CSR blocks along the trajectory without ``(T, n, n)`` dense storage."""
+        Y = self.reshape(np.asarray(Y_flat, dtype=float))
+        A_list: list[sp.csr_matrix] = []
+        B_list: list[sp.csr_matrix] = []
+        C_list: list[sp.csr_matrix] = []
+        for t in range(self._T):
+            At, Bt, Ct = self.sparse_date_blocks(t, Y)
+            A_list.append(At)
+            B_list.append(Bt)
+            C_list.append(Ct)
+        return A_list, B_list, C_list
 
     def steady_blocks(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Constant blocks at ``(y_end, y_end, y_end, steady_exogenous)`` (cached)."""
@@ -946,6 +1563,20 @@ class StackedProblem:
                 D_term = np.asarray(terminal_derivative, dtype=float)
             B[T - 1] = B[T - 1] + A[T - 1] @ D_term
         if self._mcp_specs:
+            if self._mcp_smoothing > 0.0 and use_active_rows:
+                Y_eval = self.reshape(Y_flat) if Y_flat is not None else self.linear_initial_path()
+                self._ensure_evaluated(Y_eval)
+                assert self._cache_mcp_cv is not None and self._cache_mcp_cf is not None
+                cv_d = self._cache_mcp_cv
+                cf_d = self._cache_mcp_cf
+                for t in range(T):
+                    for k, (v_idx, e_idx, _, _, _, _, _) in enumerate(self._mcp_specs):
+                        cf_tk = float(cf_d[t, k])
+                        A[t, e_idx, :] *= cf_tk
+                        B[t, e_idx, :] *= cf_tk
+                        C[t, e_idx, :] *= cf_tk
+                        B[t, e_idx, v_idx] += float(cv_d[t, k])
+                return A, B, C
             if active_set is None:
                 Y_ref = Y_flat if Y_flat is not None else self.linear_initial_path()
                 active_set = self.active_set(Y_ref)
@@ -971,14 +1602,29 @@ class StackedProblem:
         return A, B, C
 
     def stacked_jacobian(self, Y_flat: Any) -> sp.csc_matrix:
-        """Sparse block-tridiagonal Jacobian assembled from :meth:`date_blocks`.
+        """Sparse block-tridiagonal Jacobian assembled from per-date blocks.
 
-        This is an oracle for tests and the source of the
-        ``"current_block_tridiagonal"`` preconditioner; the solver itself never
-        needs it.
+        Uses sparse per-date CSR blocks directly when ``block_format == 'sparse'``,
+        ``n_vars >= 64``, or sparse block providers are attached, avoiding ``(T, n, n)``
+        dense allocations at scale without evaluating ``steady_blocks`` unnecessarily.
         """
         T, n = self._T, self._n_vars
         Y = self.reshape(np.asarray(Y_flat, dtype=float))
+        use_sparse_jac = (
+            self._block_format == "sparse"
+            or (
+                self._block_format == "auto"
+                and (
+                    self._n_vars >= _AUTO_SPARSE_NVARS_THRESHOLD
+                    or self._symbolic is not None
+                    or self._sparse_blocks_fn is not None
+                    or self._sparsity_pattern is not None
+                )
+            )
+        )
+        if use_sparse_jac:
+            A_list, B_list, C_list = self.sparse_current_blocks(Y)
+            return _assemble_sparse_from_csr(A_list, B_list, C_list, T, n, None)
         A = np.empty((T, n, n))
         B = np.empty((T, n, n))
         C = np.empty((T, n, n))
@@ -1033,6 +1679,147 @@ def _expand_blocks(A: Any, B: Any, C: Any, T: int) -> tuple[np.ndarray, np.ndarr
             raise ValueError("preconditioner blocks must be finite")
         return _readonly(A), _readonly(B), _readonly(C), False
     raise ValueError("blocks must be (n, n) constant matrices or (T, n, n) per-date arrays")
+
+
+def _is_sparse_blocks(B: Any) -> bool:
+    if sp.issparse(B):
+        return True
+    if isinstance(B, (list, tuple)) and len(B) > 0 and sp.issparse(B[0]):
+        return True
+    return False
+
+
+def _normalize_sparse_blocks(
+    A: Any, B: Any, C: Any, T: int
+) -> tuple[tuple[sp.csr_matrix, ...], tuple[sp.csr_matrix, ...], tuple[sp.csr_matrix, ...], int, bool]:
+    """Normalize constant or per-date sparse blocks into read-only CSR tuples."""
+    if sp.issparse(B):
+        B_csr = sp.csr_matrix(B, dtype=float)
+        n = int(B_csr.shape[0])
+        if B_csr.shape != (n, n):
+            raise ValueError(f"B must be square, got shape {B_csr.shape}")
+        A_csr = sp.csr_matrix(A, dtype=float)
+        C_csr = sp.csr_matrix(C, dtype=float)
+        if A_csr.shape != (n, n) or C_csr.shape != (n, n):
+            raise ValueError("A, B and C must share the same (n, n) shape")
+        for M in (A_csr, B_csr, C_csr):
+            if not np.isfinite(M.data).all():
+                raise ValueError("preconditioner blocks must be finite")
+            M.eliminate_zeros()
+        return (A_csr,), (B_csr,), (C_csr,), n, True
+    if isinstance(B, (list, tuple)) and len(B) == T and isinstance(A, (list, tuple)) and isinstance(C, (list, tuple)):
+        if len(A) != T or len(C) != T:
+            raise ValueError(f"per-date sparse A, B, C must each have length T={T}")
+        B_first = sp.csr_matrix(B[0], dtype=float)
+        n = int(B_first.shape[0])
+        if B_first.shape != (n, n):
+            raise ValueError(f"per-date sparse B[0] must be square, got {B_first.shape}")
+        A_out: list[sp.csr_matrix] = []
+        B_out: list[sp.csr_matrix] = []
+        C_out: list[sp.csr_matrix] = []
+        memo: dict[int, sp.csr_matrix] = {}
+        for seq, dst in ((A, A_out), (B, B_out), (C, C_out)):
+            for mat in seq:
+                mid = id(mat)
+                if mid in memo:
+                    dst.append(memo[mid])
+                    continue
+                M_csr = sp.csr_matrix(mat, dtype=float)
+                if M_csr.shape != (n, n):
+                    raise ValueError(f"per-date sparse block has shape {M_csr.shape}, expected {(n, n)}")
+                if not np.isfinite(M_csr.data).all():
+                    raise ValueError("preconditioner blocks must be finite")
+                M_csr.eliminate_zeros()
+                memo[mid] = M_csr
+                dst.append(M_csr)
+        return tuple(A_out), tuple(B_out), tuple(C_out), n, False
+    raise ValueError("sparse blocks must be (n, n) sparse matrices or length-T sequences of (n, n) sparse matrices")
+
+
+def _assemble_sparse_from_csr(
+    A_seq: Sequence[sp.csr_matrix],
+    B_seq: Sequence[sp.csr_matrix],
+    C_seq: Sequence[sp.csr_matrix],
+    T: int,
+    n: int,
+    time_block: int | None,
+    *,
+    constant: bool = False,
+) -> sp.csc_matrix:
+    """Assemble stacked CSC matrix directly from CSR blocks without dense ``(n, n)`` expansion."""
+    N = T * n
+    idx_dtype = np.int32 if N < (1 << 31) else np.int64
+    if constant and len(B_seq) == 1:
+        A0 = A_seq[0].tocoo()
+        B0 = B_seq[0].tocoo()
+        C0 = C_seq[0].tocoo()
+        t_b = np.arange(T, dtype=idx_dtype)[:, None]
+        row_parts = [(t_b * n + B0.row.astype(idx_dtype)[None, :]).ravel()]
+        col_parts = [(t_b * n + B0.col.astype(idx_dtype)[None, :]).ravel()]
+        val_parts = [np.tile(B0.data, T)]
+        if T > 1:
+            if time_block is None:
+                valid_t = np.arange(T - 1, dtype=idx_dtype)
+            else:
+                all_t = np.arange(T - 1, dtype=idx_dtype)
+                valid_t = all_t[(all_t // time_block) == ((all_t + 1) // time_block)]
+            if len(valid_t) > 0:
+                t_a = valid_t[:, None]
+                if A0.nnz:
+                    row_parts.append((t_a * n + A0.row.astype(idx_dtype)[None, :]).ravel())
+                    col_parts.append(((t_a + 1) * n + A0.col.astype(idx_dtype)[None, :]).ravel())
+                    val_parts.append(np.tile(A0.data, len(valid_t)))
+                if C0.nnz:
+                    row_parts.append(((t_a + 1) * n + C0.row.astype(idx_dtype)[None, :]).ravel())
+                    col_parts.append((t_a * n + C0.col.astype(idx_dtype)[None, :]).ravel())
+                    val_parts.append(np.tile(C0.data, len(valid_t)))
+        rows = np.concatenate(row_parts)
+        cols = np.concatenate(col_parts)
+        vals = np.concatenate(val_parts)
+        mat = sp.csc_matrix((vals, (rows, cols)), shape=(N, N), dtype=float)
+        mat.eliminate_zeros()
+        return mat
+
+    coo_memo: dict[int, sp.coo_matrix] = {}
+
+    def _as_coo(m: sp.csr_matrix) -> sp.coo_matrix:
+        mid = id(m)
+        cached = coo_memo.get(mid)
+        if cached is None:
+            cached = m.tocoo()
+            coo_memo[mid] = cached
+        return cached
+
+    row_parts_v: list[np.ndarray] = []
+    col_parts_v: list[np.ndarray] = []
+    val_parts_v: list[np.ndarray] = []
+    for t in range(T):
+        Bt = _as_coo(B_seq[0] if constant else B_seq[t])
+        if Bt.nnz:
+            row_parts_v.append(idx_dtype(t * n) + Bt.row.astype(idx_dtype))
+            col_parts_v.append(idx_dtype(t * n) + Bt.col.astype(idx_dtype))
+            val_parts_v.append(Bt.data)
+        same_next = t + 1 < T and (time_block is None or (t // time_block) == ((t + 1) // time_block))
+        if same_next:
+            At = _as_coo(A_seq[0] if constant else A_seq[t])
+            if At.nnz:
+                row_parts_v.append(idx_dtype(t * n) + At.row.astype(idx_dtype))
+                col_parts_v.append(idx_dtype((t + 1) * n) + At.col.astype(idx_dtype))
+                val_parts_v.append(At.data)
+            Ct1 = _as_coo(C_seq[0] if constant else C_seq[t + 1])
+            if Ct1.nnz:
+                row_parts_v.append(idx_dtype((t + 1) * n) + Ct1.row.astype(idx_dtype))
+                col_parts_v.append(idx_dtype(t * n) + Ct1.col.astype(idx_dtype))
+                val_parts_v.append(Ct1.data)
+    if not val_parts_v:
+        return sp.csc_matrix((N, N), dtype=float)
+    mat = sp.csc_matrix(
+        (np.concatenate(val_parts_v), (np.concatenate(row_parts_v), np.concatenate(col_parts_v))),
+        shape=(N, N),
+        dtype=float,
+    )
+    mat.eliminate_zeros()
+    return mat
 
 
 def _assemble_sparse(A: np.ndarray, B: np.ndarray, C: np.ndarray, T: int, n: int,
@@ -1163,12 +1950,28 @@ class BlockTridiagonalPreconditioner:
     """
 
     def __init__(self, A: Any, B: Any, C: Any, n_periods: int, *, method: str = "thomas",
-                 time_block: int | None = None):
+                 time_block: int | None = None,
+                 ilu_drop_tol: float = 1e-4, ilu_fill_factor: float = 10.0):
         T = _check_positive_int(n_periods, "n_periods")
-        if method not in ("thomas", "splu"):
-            raise ValueError(f"unknown method {method!r}; expected 'thomas' or 'splu'")
-        A3, B3, C3, constant = _expand_blocks(A, B, C, T)
-        n = B3.shape[1]
+        if method not in ("thomas", "splu", "spilu"):
+            raise ValueError(f"unknown method {method!r}; expected 'thomas', 'splu' or 'spilu'")
+        ilu_dt = _check_positive_float(ilu_drop_tol, "ilu_drop_tol")
+        ilu_ff = _check_positive_float(ilu_fill_factor, "ilu_fill_factor")
+        if ilu_ff < 1.0:
+            raise ValueError(f"ilu_fill_factor must be >= 1.0, got {ilu_ff!r}")
+        self._sparse_input = _is_sparse_blocks(B)
+        self._A_sp: tuple[sp.csr_matrix, ...] | None = None
+        self._B_sp: tuple[sp.csr_matrix, ...] | None = None
+        self._C_sp: tuple[sp.csr_matrix, ...] | None = None
+        if self._sparse_input:
+            if method == "thomas":
+                raise ValueError("method='thomas' requires dense blocks; use method='splu' or 'spilu' for sparse blocks")
+            A_sp, B_sp, C_sp, n, constant = _normalize_sparse_blocks(A, B, C, T)
+            self._A_sp, self._B_sp, self._C_sp = A_sp, B_sp, C_sp
+            A3 = B3 = C3 = np.empty((0, 0, 0), dtype=float)
+        else:
+            A3, B3, C3, constant = _expand_blocks(A, B, C, T)
+            n = int(B3.shape[1])
         if time_block is not None:
             H = _check_positive_int(time_block, "time_block")
             if H > T:
@@ -1179,22 +1982,39 @@ class BlockTridiagonalPreconditioner:
         self._method = method
         self._constant = constant
         self._A, self._B, self._C = A3, B3, C3
+        self._ilu_drop_tol = ilu_dt
+        self._ilu_fill_factor = ilu_ff
         self.shape = (T * n, T * n)
         self._factors: list[tuple[int, int, Any]] = []   # (start, length, factor)
         self._main_batched: tuple[Any, int] | None = None
-        self._splu = None
+        self._splu: Any = None
         self._lu_bytes = 0
         if method == "thomas":
             self._build_thomas()
-        else:
+        elif method == "splu":
+            mat_csc = self.to_sparse()
             try:
-                self._splu = spla.splu(self.to_sparse())
+                self._splu = spla.splu(mat_csc)
             except RuntimeError as exc:
                 raise ValueError(f"SuperLU factorization of the stacked matrix is singular: {exc}") from exc
+            del mat_csc
             self._lu_bytes = int((self._splu.L.nnz + self._splu.U.nnz) * 12)
             probe = self._splu.solve(np.ones(T * n))
             if not np.isfinite(probe).all():
                 raise ValueError("SuperLU factorization of the stacked matrix is singular (nonfinite solve)")
+        else:
+            mat_csc = self.to_sparse()
+            try:
+                self._splu = spla.spilu(
+                    mat_csc, drop_tol=self._ilu_drop_tol, fill_factor=self._ilu_fill_factor
+                )
+            except RuntimeError as exc:
+                raise ValueError(f"Sparse ILU factorization of the stacked matrix failed: {exc}") from exc
+            del mat_csc
+            self._lu_bytes = int((self._splu.L.nnz + self._splu.U.nnz) * 12)
+            probe = self._splu.solve(np.ones(T * n))
+            if not np.isfinite(probe).all():
+                raise ValueError("Sparse ILU factorization produced a nonfinite solve")
 
     def _build_thomas(self) -> None:
         T, H = self._T, self._H
@@ -1312,8 +2132,13 @@ class BlockTridiagonalPreconditioner:
 
     def to_sparse(self) -> sp.csc_matrix:
         """The (block-masked) stacked matrix this operator inverts."""
-        return _assemble_sparse(self._A, self._B, self._C, self._T, self._n,
-                                None if self._H == self._T else self._H)
+        tb = None if self._H == self._T else self._H
+        if self._sparse_input:
+            assert self._A_sp is not None and self._B_sp is not None and self._C_sp is not None
+            return _assemble_sparse_from_csr(
+                self._A_sp, self._B_sp, self._C_sp, self._T, self._n, tb, constant=self._constant
+            )
+        return _assemble_sparse(self._A, self._B, self._C, self._T, self._n, tb)
 
     # -- application ------------------------------------------------------
     def _thomas_solve(self, R: np.ndarray) -> np.ndarray:
@@ -1338,7 +2163,7 @@ class BlockTridiagonalPreconditioner:
         R = np.asarray(r, dtype=float)
         if R.size != self.shape[0]:
             raise ValueError(f"right-hand side has {R.size} entries, expected {self.shape[0]}")
-        if self._method == "splu":
+        if self._method in ("splu", "spilu"):
             assert self._splu is not None
             out = self._splu.solve(R.ravel())
         else:
@@ -1730,7 +2555,39 @@ class StackedNewtonResult:
             path=self.path.copy(), converged=bool(self.converged), iterations=int(self.iterations),
             residual_norm=float(self.residual_norm), terminal_error=float(self.terminal_error),
             variable_names=tuple(self.variable_names),
-            initial_residual_norm=float(self.initial_residual_norm))
+            initial_residual_norm=float(self.initial_residual_norm),
+            linear_solver="krylov",
+            solver_diagnostics=dict(self.metadata))
+
+    def to_mcp_result(self):
+        """Convert an MCP stacked Newton-Krylov outcome to :class:`puremacro.dsge.MCPResult`."""
+        from puremacro.dsge.perfect_foresight import MCPResult
+
+        kkt = dict(self.metadata.get("kkt_audit") or {})
+        binding = {str(k): list(v) for k, v in (self.metadata.get("binding_periods") or kkt.get("binding_periods") or {}).items()}
+        comp_prod = float(self.metadata.get("complementarity_residual", kkt.get("complementarity_product", 0.0)))
+        mcp_feas = float(self.metadata.get("physical_mcp_feasibility", kkt.get("mcp_feasibility", 0.0)))
+        residuals_arr = np.asarray(
+            self.metadata.get("residual_matrix", np.zeros((self.n_periods, self.n_vars))),
+            dtype=float,
+        )
+        return MCPResult(
+            path=self.path.copy(),
+            converged=bool(self.converged),
+            iterations=int(self.iterations),
+            residuals=residuals_arr,
+            binding_periods=binding,
+            residual_norm=float(self.residual_norm),
+            terminal_error=float(self.terminal_error),
+            complementarity_residual=comp_prod,
+            variable_names=tuple(self.variable_names),
+            initial_residual_norm=float(self.initial_residual_norm),
+            physical_mcp_feasibility=mcp_feas,
+            physical_complementarity_residual=comp_prod,
+            physical_residual_norm=float(kkt.get("kkt_residual", self.residual_norm)),
+            linear_solver="krylov",
+            solver_diagnostics=dict(self.metadata),
+        )
 
     def plot(self, variables: Sequence[str] | None = None, *, ax=None, title: str | None = None,
              xlabel: str = "Period (t)", ylabel: str = "Level", **kwargs: Any):
@@ -1812,9 +2669,18 @@ class HorizonComparison:
 # ---------------------------------------------------------------------------
 # Newton-Krylov harness
 # ---------------------------------------------------------------------------
-def _build_block_preconditioner(A: Any, B: Any, C: Any, T: int, method: str, time_block: int | None
-                                ) -> tuple[BlockTridiagonalPreconditioner, bool]:
-    """Build a block preconditioner; on a singular block-Thomas pivot fall back to SuperLU.
+def _build_block_preconditioner(
+    A: Any,
+    B: Any,
+    C: Any,
+    T: int,
+    method: str,
+    time_block: int | None,
+    *,
+    ilu_drop_tol: float = 1e-4,
+    ilu_fill_factor: float = 10.0,
+) -> tuple[BlockTridiagonalPreconditioner, bool]:
+    """Build a block preconditioner; on a singular block-Thomas pivot or ILU failure fall back to SuperLU.
 
     Returns ``(operator, fell_back)``. Raises :class:`StackedNewtonError` when the
     stacked matrix itself cannot be factored (both methods fail).
@@ -1824,13 +2690,58 @@ def _build_block_preconditioner(A: Any, B: Any, C: Any, T: int, method: str, tim
             return BlockTridiagonalPreconditioner(A, B, C, T, method="thomas", time_block=time_block), False
         except _SingularPivotError:
             pass
+    elif method == "spilu":
+        try:
+            return (
+                BlockTridiagonalPreconditioner(
+                    A, B, C, T, method="spilu", time_block=time_block,
+                    ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
+                ),
+                False,
+            )
+        except ValueError:
+            pass
     try:
-        return BlockTridiagonalPreconditioner(A, B, C, T, method="splu", time_block=time_block), method == "thomas"
+        return BlockTridiagonalPreconditioner(A, B, C, T, method="splu", time_block=time_block), method in ("thomas", "spilu")
     except ValueError as exc:
         raise StackedNewtonError(
             f"the block-tridiagonal preconditioner cannot be built: {exc}; the (block-masked) stacked "
             "matrix is singular at the expansion point, so supply a structured preconditioner or "
             "preconditioner=None") from exc
+
+
+def _use_sparse_preconditioner_path(problem: StackedProblem, preconditioner: str) -> bool:
+    """Select sparse CSR/CSC preconditioner assembly to eliminate O(T n^2) dense memory."""
+    if preconditioner in ("steady_ilu", "current_ilu"):
+        return True
+    if problem.block_format == "sparse":
+        return True
+    if problem.block_format == "dense":
+        return False
+    # block_format == "auto": keep dense block-Thomas below n_vars=64 for exact legacy names,
+    # and switch automatically to sparse CSC assembly/factorization at n_vars >= 64.
+    if preconditioner == "steady_splu":
+        return problem.effective_block_format == "sparse"
+    return problem.n_vars >= _AUTO_SPARSE_NVARS_THRESHOLD and problem.effective_block_format == "sparse"
+
+
+def _sparse_triplet_equal(
+    blocks_a: tuple[Sequence[sp.csr_matrix], Sequence[sp.csr_matrix], Sequence[sp.csr_matrix]],
+    blocks_b: tuple[Sequence[sp.csr_matrix], Sequence[sp.csr_matrix], Sequence[sp.csr_matrix]],
+) -> bool:
+    for seq_a, seq_b in zip(blocks_a, blocks_b):
+        if len(seq_a) != len(seq_b):
+            return False
+        for ma, mb in zip(seq_a, seq_b):
+            if ma.shape != mb.shape or ma.nnz != mb.nnz:
+                return False
+            if not (
+                np.array_equal(ma.indptr, mb.indptr)
+                and np.array_equal(ma.indices, mb.indices)
+                and np.array_equal(ma.data, mb.data)
+            ):
+                return False
+    return True
 
 
 def _resolve_preconditioner(
@@ -1839,6 +2750,9 @@ def _resolve_preconditioner(
     time_block: int | None,
     initial_x: np.ndarray | None = None,
     prec_state: dict[str, int] | None = None,
+    *,
+    ilu_drop_tol: float = 1e-4,
+    ilu_fill_factor: float = 10.0,
 ) -> tuple[str, Callable[[np.ndarray], spla.LinearOperator | None]]:
     """Return ``(name, factory)`` with ``factory(x) -> LinearOperator | None``.
 
@@ -1855,7 +2769,48 @@ def _resolve_preconditioner(
             raise ValueError(f"unknown preconditioner {preconditioner!r}; expected one of "
                              f"{_PRECONDITIONER_NAMES}, a LinearOperator, a preconditioner object "
                              "or a factory callable")
-        if preconditioner == "current_block_tridiagonal":
+        use_sparse_path = _use_sparse_preconditioner_path(problem, preconditioner)
+        if preconditioner in ("current_block_tridiagonal", "current_ilu"):
+            curr_method = (
+                "spilu"
+                if preconditioner == "current_ilu"
+                else ("splu" if use_sparse_path else "thomas")
+            )
+            if use_sparse_path:
+                cached_sp_blocks: tuple[list[sp.csr_matrix], list[sp.csr_matrix], list[sp.csr_matrix]] | None = None
+                cached_sp_active: tuple[tuple[str, ...], ...] | None = None
+                cached_sp_operator: spla.LinearOperator | None = None
+
+                def factory_current_sparse(x):
+                    nonlocal cached_sp_blocks, cached_sp_active, cached_sp_operator
+                    curr_active = problem.active_set(x) if problem.has_mcp else ()
+                    A_s, B_s, C_s = problem.sparse_current_blocks(x)
+                    sp_blocks = (A_s, B_s, C_s)
+                    if (
+                        cached_sp_blocks is not None
+                        and curr_active == cached_sp_active
+                        and _sparse_triplet_equal(sp_blocks, cached_sp_blocks)
+                    ):
+                        prec_state["reuses"] += 1
+                        return cached_sp_operator
+                    if cached_sp_operator is not None:
+                        prec_state["invalidations"] += 1
+                    pre, _ = _build_block_preconditioner(
+                        A_s, B_s, C_s, T, curr_method, time_block,
+                        ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
+                    )
+                    prec_state["builds"] += 1
+                    cached_sp_blocks = (
+                        [m.copy() for m in A_s],
+                        [m.copy() for m in B_s],
+                        [m.copy() for m in C_s],
+                    )
+                    cached_sp_active = curr_active
+                    cached_sp_operator = pre.as_linear_operator()
+                    return cached_sp_operator
+
+                return preconditioner, factory_current_sparse
+
             cached_blocks: tuple[np.ndarray, ...] | None = None
             cached_active: tuple[tuple[str, ...], ...] | None = None
             cached_operator: spla.LinearOperator | None = None
@@ -1865,9 +2820,6 @@ def _resolve_preconditioner(
                 curr_active = problem.active_set(x) if problem.has_mcp else ()
                 A, B, C = problem.current_blocks(x)
                 blocks = (A, B, C)
-                # Reuse only identical numerical systems, never model identity or
-                # approximate equality. Copies prevent mutable block callbacks
-                # from changing the cache key underneath a factorization.
                 if (
                     cached_blocks is not None
                     and curr_active == cached_active
@@ -1880,24 +2832,39 @@ def _resolve_preconditioner(
                     return cached_operator
                 if cached_operator is not None:
                     prec_state["invalidations"] += 1
-                pre, _ = _build_block_preconditioner(A, B, C, T, "thomas", time_block)
+                pre, _ = _build_block_preconditioner(
+                    A, B, C, T, curr_method, time_block,
+                    ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
+                )
                 prec_state["builds"] += 1
                 cached_blocks = tuple(a.copy() for a in blocks)
                 cached_active = curr_active
                 cached_operator = pre.as_linear_operator()
                 return cached_operator
-            return "current_block_tridiagonal", factory_current
+            return preconditioner, factory_current
         if not problem.has_mcp and not problem.has_terminal_policy:
-            A, B, C = problem.steady_blocks()
-            if preconditioner == "steady_block_tridiagonal":
-                pre, fell_back = _build_block_preconditioner(A, B, C, T, "thomas", time_block)
-            elif preconditioner == "steady_splu":
-                pre, fell_back = _build_block_preconditioner(A, B, C, T, "splu", time_block)
-            else:  # time_block_jacobi
-                pre, fell_back = _build_block_preconditioner(A, B, C, T, "thomas",
-                                                             1 if time_block is None else time_block)
+            if use_sparse_path:
+                A_sp0, B_sp0, C_sp0 = problem.steady_sparse_blocks()
+                steady_method = "spilu" if preconditioner == "steady_ilu" else "splu"
+                eff_tb_sp = (1 if time_block is None else time_block) if preconditioner == "time_block_jacobi" else time_block
+                pre, fell_back = _build_block_preconditioner(
+                    A_sp0, B_sp0, C_sp0, T, steady_method, eff_tb_sp,
+                    ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
+                )
+                fallback_tag = ", ilu_fallback]" if (fell_back and steady_method == "spilu") else ", thomas_pivot_fallback]"
+            else:
+                A, B, C = problem.steady_blocks()
+                if preconditioner == "steady_block_tridiagonal":
+                    pre, fell_back = _build_block_preconditioner(A, B, C, T, "thomas", time_block)
+                elif preconditioner == "steady_splu":
+                    pre, fell_back = _build_block_preconditioner(A, B, C, T, "splu", time_block)
+                else:  # time_block_jacobi
+                    pre, fell_back = _build_block_preconditioner(
+                        A, B, C, T, "thomas", 1 if time_block is None else time_block
+                    )
+                fallback_tag = ", thomas_pivot_fallback]"
             prec_state["builds"] += 1
-            name = pre.name[:-1] + ", thomas_pivot_fallback]" if fell_back else pre.name
+            name = pre.name[:-1] + fallback_tag if fell_back else pre.name
             op = pre.as_linear_operator()
             first_steady = [True]
 
@@ -1909,8 +2876,14 @@ def _resolve_preconditioner(
                 return op
             return name, factory_steady
 
-        method = "splu" if preconditioner == "steady_splu" else "thomas"
+        if preconditioner == "steady_ilu":
+            method = "spilu"
+        elif preconditioner == "steady_splu" or use_sparse_path:
+            method = "splu"
+        else:
+            method = "thomas"
         eff_tb = (1 if time_block is None else time_block) if preconditioner == "time_block_jacobi" else time_block
+        block_getter = problem.sparse_preconditioner_blocks if use_sparse_path else problem.preconditioner_blocks
 
         def _build_for_state(x_vec: np.ndarray):
             act = problem.active_set(x_vec) if problem.has_mcp else ()
@@ -1920,24 +2893,31 @@ def _resolve_preconditioner(
             else:
                 D_term = None
                 term_bytes = b""
-            A_m, B_m, C_m = problem.preconditioner_blocks(
+            A_m, B_m, C_m = block_getter(
                 x_vec, active_set=act, terminal_derivative=D_term, use_active_rows=True
             )
             try:
-                pre_obj, fb = _build_block_preconditioner(A_m, B_m, C_m, T, method, eff_tb)
+                pre_obj, fb = _build_block_preconditioner(
+                    A_m, B_m, C_m, T, method, eff_tb,
+                    ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
+                )
             except StackedNewtonError:
                 if not problem.has_mcp:
                     raise
-                A_f, B_f, C_f = problem.preconditioner_blocks(
+                A_f, B_f, C_f = block_getter(
                     x_vec, active_set=act, terminal_derivative=D_term, use_active_rows=False
                 )
-                pre_obj, fb = _build_block_preconditioner(A_f, B_f, C_f, T, method, eff_tb)
+                pre_obj, fb = _build_block_preconditioner(
+                    A_f, B_f, C_f, T, method, eff_tb,
+                    ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
+                )
             return (act, term_bytes), pre_obj, fb
 
         x0 = initial_x if initial_x is not None else problem.linear_initial_path().ravel()
         cached_key, pre0, fell_back0 = _build_for_state(x0)
         prec_state["builds"] += 1
-        name = pre0.name[:-1] + ", thomas_pivot_fallback]" if fell_back0 else pre0.name
+        fb_suffix = ", ilu_fallback]" if (fell_back0 and method == "spilu") else ", thomas_pivot_fallback]"
+        name = pre0.name[:-1] + fb_suffix if fell_back0 else pre0.name
         cached_op: spla.LinearOperator | None = pre0.as_linear_operator()
         first_call = [initial_x is not None]
 
@@ -1950,12 +2930,16 @@ def _resolve_preconditioner(
             else:
                 D_term = None
                 curr_term_bytes = b""
+            smooth_mcp = bool(problem.has_mcp and problem._mcp_smoothing > 0.0)
             curr_key = (curr_act, curr_term_bytes)
-            if curr_key == cached_key and cached_op is not None:
+            if not smooth_mcp and curr_key == cached_key and cached_op is not None:
                 if first_call[0]:
                     first_call[0] = False
                 else:
                     prec_state["reuses"] += 1
+                return cached_op
+            if smooth_mcp and first_call[0] and cached_op is not None:
+                first_call[0] = False
                 return cached_op
             first_call[0] = False
             prec_state["invalidations"] += 1
@@ -2009,6 +2993,13 @@ def solve_stacked_newton_krylov(
     jacobian_scale: float | None = None,
     direct_below: int = 0,
     time_block: int | None = None,
+    ilu_drop_tol: float = 1e-4,
+    ilu_fill_factor: float = 10.0,
+    mcp: bool = False,
+    mcp_bounds: Mapping[str | int, tuple[float | None, float | None]] | None = None,
+    mcp_equations: Mapping[str | int, int | tuple[int, float]] | None = None,
+    surprise: bool = False,
+    surprise_horizon: int | None = None,
     progress: Callable | None = None,
     checkpoint: Callable | None = None,
 ) -> StackedNewtonResult:
@@ -2108,7 +3099,39 @@ def solve_stacked_newton_krylov(
     """
     if not isinstance(problem, StackedProblem):
         raise TypeError("problem must be a StackedProblem")
+    if mcp or mcp_bounds is not None or mcp_equations is not None:
+        if problem.has_mcp:
+            raise ValueError("problem already has MCP constraints; do not pass mcp_bounds twice")
+        problem = problem.with_mcp(mcp=mcp, mcp_bounds=mcp_bounds, mcp_equations=mcp_equations)
+    if surprise:
+        return simulate_stacked_surprise_shocks(
+            problem,
+            horizon=surprise_horizon if surprise_horizon is not None else problem.n_periods,
+            preconditioner=preconditioner,
+            tol=tol,
+            max_iter=max_iter,
+            forcing=forcing,
+            krylov_method=krylov_method,
+            inner_m=inner_m,
+            outer_k=outer_k,
+            krylov_maxiter=krylov_maxiter,
+            side=side,
+            max_log_move=max_log_move,
+            dampening=dampening,
+            line_search=line_search,
+            max_backtracks=max_backtracks,
+            step_tol=step_tol,
+            jacobian_scale=jacobian_scale,
+            direct_below=direct_below,
+            time_block=time_block,
+            ilu_drop_tol=ilu_drop_tol,
+            ilu_fill_factor=ilu_fill_factor,
+        )
     tol = _check_positive_float(tol, "tol")
+    ilu_drop_tol = _check_positive_float(ilu_drop_tol, "ilu_drop_tol")
+    ilu_fill_factor = _check_positive_float(ilu_fill_factor, "ilu_fill_factor")
+    if ilu_fill_factor < 1.0:
+        raise ValueError("ilu_fill_factor must be >= 1.0")
     dampening = _check_positive_float(dampening, "dampening")
     if dampening > 1.0:
         raise ValueError("dampening must lie in (0, 1]")
@@ -2153,8 +3176,14 @@ def solve_stacked_newton_krylov(
             raise ValueError("Y0 must be finite")
     tic = time.perf_counter()
     if jacobian_scale is None:
-        A, B, C = problem.steady_blocks()
-        jac_scale = max(1.0, _norm_inf(A), _norm_inf(B), _norm_inf(C))
+        if problem.has_mcp or problem.has_terminal_policy:
+            jac_scale = 1.0
+        elif problem.effective_block_format == "sparse":
+            A_sp, B_sp, C_sp = problem.steady_sparse_blocks()
+            jac_scale = max(1.0, _norm_inf(A_sp.data), _norm_inf(B_sp.data), _norm_inf(C_sp.data))
+        else:
+            A, B, C = problem.steady_blocks()
+            jac_scale = max(1.0, _norm_inf(A), _norm_inf(B), _norm_inf(C))
     else:
         jac_scale = _check_positive_float(jacobian_scale, "jacobian_scale")
     try:
@@ -2173,8 +3202,49 @@ def solve_stacked_newton_krylov(
     prev_active_set: tuple[tuple[str, ...], ...] | None = None
 
     def build_result(x_now: np.ndarray, f_now: np.ndarray, converged: bool, steps: int,
-                     converged_by: str) -> StackedNewtonResult:
-        Y = _readonly(x_now.reshape(T, n))
+                     converged_by: str, kkt_info: dict[str, Any] | None = None) -> StackedNewtonResult:
+        Y_mut = np.array(x_now.reshape(T, n), dtype=float, copy=True)
+        f_eff = f_now
+        if converged and problem.has_mcp:
+            snap_tol = max(tol, 1e-6)
+            snapped = False
+            for v_idx, _, _, kind, lb_val, ub_val, _ in problem._mcp_specs:
+                for t_idx in range(T):
+                    val = float(Y_mut[t_idx, v_idx])
+                    if kind == "PINNED" and lb_val is not None and abs(val - lb_val) <= snap_tol:
+                        if val != lb_val:
+                            Y_mut[t_idx, v_idx] = lb_val
+                            snapped = True
+                    elif kind == "LOWER" and lb_val is not None and lb_val - snap_tol <= val < lb_val:
+                        Y_mut[t_idx, v_idx] = lb_val
+                        snapped = True
+                    elif kind == "UPPER" and ub_val is not None and ub_val < val <= ub_val + snap_tol:
+                        Y_mut[t_idx, v_idx] = ub_val
+                        snapped = True
+                    elif kind == "TWO_SIDED" and lb_val is not None and ub_val is not None:
+                        if lb_val - snap_tol <= val < lb_val:
+                            Y_mut[t_idx, v_idx] = lb_val
+                            snapped = True
+                        elif ub_val < val <= ub_val + snap_tol:
+                            Y_mut[t_idx, v_idx] = ub_val
+                            snapped = True
+            if snapped:
+                try:
+                    f_snap = problem.residual(Y_mut.ravel())
+                    kkt_snap = problem.audit_mcp_kkt(Y_mut.ravel())
+                    if _norm_inf(f_snap) <= tol * jac_scale and kkt_snap["kkt_residual"] <= tol * jac_scale:
+                        f_eff = f_snap
+                        kkt_info = kkt_snap
+                    else:
+                        Y_mut = np.array(x_now.reshape(T, n), dtype=float, copy=True)
+                except StackedNewtonError:
+                    Y_mut = np.array(x_now.reshape(T, n), dtype=float, copy=True)
+        if problem.has_mcp and kkt_info is None:
+            try:
+                kkt_info = problem.audit_mcp_kkt(Y_mut.ravel())
+            except StackedNewtonError:
+                kkt_info = None
+        Y = _readonly(Y_mut)
         path = pd.DataFrame(Y, index=pd.RangeIndex(1, T + 1, name="t"),
                             columns=list(problem.variable_names), copy=False)
         pf_obj = prec_factory_ref[0]
@@ -2193,6 +3263,15 @@ def solve_stacked_newton_krylov(
             int(getattr(pf_obj, "invalidations", 0) or 0),
             int(getattr(preconditioner, "invalidations", 0) or 0),
         )
+        resolved_block_fmt = (
+            problem._effective_block_format
+            if problem._effective_block_format is not None
+            else (
+                problem.block_format
+                if problem.block_format in ("sparse", "dense")
+                else ("sparse" if problem.n_vars >= _AUTO_SPARSE_NVARS_THRESHOLD else "dense")
+            )
+        )
         meta: dict[str, Any] = {
             "tol": tol, "tolerance_scale": jac_scale, "step_tol": step_tol,
             "forcing": (eta_min, eta_max), "krylov_method": krylov_method, "inner_m": inner_m,
@@ -2201,6 +3280,7 @@ def solve_stacked_newton_krylov(
             "dampening": dampening,
             "max_backtracks": max_backtracks, "direct_below": direct_below,
             "jvp_method": problem.jvp_method, "n_periods": T, "n_vars": n,
+            "block_format": resolved_block_fmt,
             "y_init": _readonly(problem.y_init), "y_end": _readonly(problem.y_end),
             "exogenous_path": _readonly(problem.exogenous_path),
             "seconds": time.perf_counter() - tic,
@@ -2220,19 +3300,30 @@ def solve_stacked_newton_krylov(
             "preconditioner_reuses": prec_reuses,
             "preconditioner_invalidations": prec_invals,
         }
+        if problem.has_mcp:
+            meta["mcp_specs"] = tuple(problem._mcp_specs)
+            meta["residual_matrix"] = _readonly(f_eff.reshape(T, n))
+            if kkt_info is not None:
+                meta["kkt_audit"] = dict(kkt_info)
+                meta["binding_periods"] = dict(kkt_info["binding_periods"])
+                meta["complementarity_residual"] = float(kkt_info["complementarity_product"])
+                meta["natural_complementarity_residual"] = float(kkt_info["natural_complementarity_residual"])
+                meta["physical_mcp_feasibility"] = float(kkt_info["mcp_feasibility"])
+                meta["physical_kkt_residual"] = float(kkt_info["kkt_residual"])
         if problem.has_terminal_policy:
             meta["terminal_policy_input"] = _readonly(Y[-1])
             meta["terminal_policy_output"] = _readonly(problem.terminal_value(Y[-1]))
         return StackedNewtonResult(
             path=path, converged=bool(converged), iterations=int(steps),
-            residual_norm=_norm_inf(f_now), initial_residual_norm=float(initial_res),
+            residual_norm=_norm_inf(f_eff), initial_residual_norm=float(initial_res),
             terminal_error=float(_norm_inf(Y[-1] - problem.y_end)),
             linear_history=tuple(_FrozenRecord(h) for h in history), preconditioner=prec_name,
             variable_names=tuple(problem.variable_names), metadata=meta)
 
     try:
         prec_name, prec_factory = _resolve_preconditioner(
-            problem, preconditioner, time_block, initial_x=x, prec_state=prec_state
+            problem, preconditioner, time_block, initial_x=x, prec_state=prec_state,
+            ilu_drop_tol=ilu_drop_tol, ilu_fill_factor=ilu_fill_factor,
         )
         prec_factory_ref[0] = prec_factory
     except StackedNewtonError as exc:
@@ -2262,9 +3353,15 @@ def solve_stacked_newton_krylov(
     step_norm = float("nan")
     y_scale = max(1.0, _norm_inf(x))
     for it in range(max_iter + 1):
+        kkt_blocked: dict[str, Any] | None = None
         res = _norm_inf(f)
         y_scale = max(1.0, _norm_inf(x))
         small_res = res <= tol * jac_scale
+        if small_res and problem.has_mcp:
+            kkt_check_early = problem.audit_mcp_kkt(x)
+            if kkt_check_early["kkt_residual"] > tol * jac_scale:
+                kkt_blocked = kkt_check_early
+                small_res = False
         if small_res and step_tol is None:
             converged, converged_by = True, "residual"
             break
@@ -2337,6 +3434,24 @@ def solve_stacked_newton_krylov(
                 f"Nonfinite Newton direction at residual {res:.3g}; Krylov status {info}.",
                 build_result(x, f, False, steps, "nonfinite_direction"))
         step_norm = _norm_inf(d)
+        if kkt_blocked is not None and step_norm <= (
+            step_tol if step_tol is not None else max(tol, 1e-10)
+        ) * y_scale:
+            record.update(
+                {
+                    "step": 0.0,
+                    "backtracks": 0,
+                    "residual": res,
+                    "kkt_residual": float(kkt_blocked["kkt_residual"]),
+                }
+            )
+            history.append(record)
+            raise StackedNewtonError(
+                f"Smoothed/Fischer-Burmeister residual {res:.3e} met tolerance "
+                f"{tol * jac_scale:.3e}, but exact physical KKT complementarity audit failed "
+                f"(kkt_residual={kkt_blocked['kkt_residual']:.3e}).",
+                build_result(x, f, False, steps, "kkt_audit_failure", kkt_info=kkt_blocked),
+            )
         if small_res and step_tol is not None and step_norm <= step_tol * y_scale:
             record.update({"step": 0.0, "backtracks": 0, "residual": res, "convergence_check": True})
             history.append(record)
@@ -2371,6 +3486,13 @@ def solve_stacked_newton_krylov(
         if not accepted:
             record.update({"step": step, "backtracks": backtracks, "line_search_failed": True})
             history.append(record)
+            if kkt_blocked is not None:
+                raise StackedNewtonError(
+                    f"Smoothed/Fischer-Burmeister residual {res:.3e} met tolerance "
+                    f"{tol * jac_scale:.3e}, but exact physical KKT complementarity audit failed "
+                    f"(kkt_residual={kkt_blocked['kkt_residual']:.3e}).",
+                    build_result(x, f, False, steps, "kkt_audit_failure", kkt_info=kkt_blocked),
+                )
             if small_res and step_tol is not None:
                 raise StackedNewtonError(
                     _step_test_message(res, tol * jac_scale, step_norm, step_tol * y_scale,
@@ -2391,6 +3513,18 @@ def solve_stacked_newton_krylov(
             checkpoint(x.copy(), dict(record))
 
     if not converged:
+        if problem.has_mcp and _norm_inf(f) <= tol * jac_scale:
+            kkt_fail = problem.audit_mcp_kkt(x)
+            if kkt_fail["kkt_residual"] > tol * jac_scale:
+                raise StackedNewtonError(
+                    f"Smoothed/Fischer-Burmeister residual {_norm_inf(f):.3e} met tolerance "
+                    f"{tol * jac_scale:.3e}, but exact physical KKT complementarity audit failed "
+                    f"(kkt_residual={kkt_fail['kkt_residual']:.3e}, "
+                    f"primal={kkt_fail['primal_bound_violation']:.3e}, "
+                    f"dual={kkt_fail['dual_sign_violation']:.3e}, "
+                    f"complementarity={kkt_fail['natural_complementarity_residual']:.3e}).",
+                    build_result(x, f, False, steps, "kkt_audit_failure", kkt_info=kkt_fail),
+                )
         if small_res and step_tol is not None:
             raise StackedNewtonError(
                 _step_test_message(_norm_inf(f), tol * jac_scale, step_norm, step_tol * y_scale,
@@ -2400,7 +3534,198 @@ def solve_stacked_newton_krylov(
             f"Newton iteration limit: residual {_norm_inf(f):.6g}, tolerance {tol:.3g} "
             f"(scaled by {jac_scale:.3g}) after {steps} accepted steps.",
             build_result(x, f, False, steps, "iteration_limit"))
-    return build_result(x, f, True, steps, converged_by)
+    kkt_final: dict[str, Any] | None = None
+    if problem.has_mcp:
+        kkt_final = problem.audit_mcp_kkt(x)
+        if kkt_final["kkt_residual"] > tol * jac_scale:
+            raise StackedNewtonError(
+                f"Exact physical KKT complementarity audit failed at termination "
+                f"(FB residual {_norm_inf(f):.3e}, exact KKT residual {kkt_final['kkt_residual']:.3e} > "
+                f"{tol * jac_scale:.3e}).",
+                build_result(x, f, False, steps, "kkt_audit_failure", kkt_info=kkt_final),
+            )
+    return build_result(x, f, True, steps, converged_by, kkt_info=kkt_final)
+
+
+def simulate_stacked_surprise_shocks(
+    problem_or_equations: StackedProblem | Callable,
+    surprise_shocks: Any = None,
+    *,
+    horizon: int = 100,
+    y_init: Any = None,
+    y_end: Any = None,
+    baseline_shocks: Any = None,
+    variable_names: Sequence[str] | None = None,
+    mcp: bool = False,
+    mcp_bounds: Mapping[str | int, tuple[float | None, float | None]] | None = None,
+    mcp_equations: Mapping[str | int, int | tuple[int, float]] | None = None,
+    block_format: str = "auto",
+    **solver_kwargs: Any,
+) -> StackedNewtonResult:
+    """Solve a rolling sequence of unanticipated surprise shocks (MIT shocks) via stacked Newton-Krylov."""
+    H = _check_positive_int(horizon, "horizon")
+    if isinstance(problem_or_equations, StackedProblem):
+        base_prob = problem_or_equations
+        if mcp or mcp_bounds is not None or mcp_equations is not None:
+            base_prob = base_prob.with_mcp(mcp=mcp, mcp_bounds=mcp_bounds, mcp_equations=mcp_equations)
+        eq_fn = base_prob._equations
+        y0_init = np.array(base_prob.y_init if y_init is None else y_init, dtype=float).ravel()
+        yT_end = np.array(base_prob.y_end if y_end is None else y_end, dtype=float).ravel()
+        v_names = base_prob.variable_names if variable_names is None else tuple(str(v) for v in variable_names)
+        raw_surprise = base_prob.exogenous_path if surprise_shocks is None else surprise_shocks
+        jvp_fn = base_prob._jvp_fn
+        blocks_fn = base_prob._blocks_fn
+        sparse_blocks_fn = base_prob._sparse_blocks_fn
+        jvp_method = base_prob._fd_rule
+        fd_step = base_prob._fd_step
+        terminal_policy = base_prob._terminal_policy
+        terminal_jacobian = base_prob._terminal_jacobian
+        mcp_specs = base_prob._mcp_specs
+        mcp_smoothing = base_prob._mcp_smoothing
+        eff_block_fmt = base_prob.block_format if block_format == "auto" else block_format
+        sparsity_pattern = base_prob._sparsity_pattern
+    else:
+        if not callable(problem_or_equations):
+            raise TypeError("problem_or_equations must be a StackedProblem or callable equations_fn")
+        if surprise_shocks is None or y_init is None or y_end is None:
+            raise ValueError("surprise_shocks, y_init and y_end are required when passing equations_fn")
+        eq_fn = problem_or_equations
+        y0_init = np.asarray(y_init, dtype=float).ravel()
+        yT_end = np.asarray(y_end, dtype=float).ravel()
+        v_names = (
+            tuple(str(v) for v in variable_names)
+            if variable_names is not None
+            else tuple(f"y_{i}" for i in range(y0_init.size))
+        )
+        raw_surprise = surprise_shocks
+        jvp_fn = None
+        blocks_fn = None
+        sparse_blocks_fn = None
+        jvp_method = "central"
+        fd_step = 1e-7
+        terminal_policy = None
+        terminal_jacobian = None
+        mcp_specs = ()
+        mcp_smoothing = 0.0
+        eff_block_fmt = block_format
+        sparsity_pattern = None
+
+    s_arr = np.asarray(raw_surprise, dtype=float)
+    exo_is_1d = s_arr.ndim == 1
+    s_2d = s_arr.reshape(-1, 1) if exo_is_1d else s_arr
+    T_surprise, n_shocks = s_2d.shape
+    if baseline_shocks is not None:
+        b_arr = np.asarray(baseline_shocks, dtype=float)
+        if b_arr.ndim == 1 and n_shocks == 1:
+            b_arr = b_arr.reshape(-1, 1)
+        if b_arr.shape[0] < H:
+            pad = np.repeat(b_arr[-1:, :], H - b_arr.shape[0], axis=0)
+            base_exo_2d = np.vstack([b_arr, pad])
+        else:
+            base_exo_2d = b_arr[:H].copy()
+    else:
+        base_exo_2d = np.zeros((H, n_shocks), dtype=float)
+
+    n_vars = y0_init.size
+    current_state = y0_init.copy()
+    realized_path = np.zeros((T_surprise, n_vars), dtype=float)
+    total_iters = 0
+    max_res = 0.0
+    initial_res_max = 0.0
+    max_comp_prod = 0.0
+    max_mcp_feas = 0.0
+    max_kkt_res = 0.0
+    all_binding: dict[str, list[int]] = {}
+    rolling_history: list[Mapping[str, Any]] = []
+    rolling_meta: list[dict[str, Any]] = []
+    last_prec = "none"
+    t0 = time.perf_counter()
+
+    for t in range(T_surprise):
+        exo_t_2d = base_exo_2d.copy()
+        exo_t_2d[0, :] = s_2d[t, :]
+        exo_t = exo_t_2d.ravel() if exo_is_1d else exo_t_2d
+        prob_t = StackedProblem(
+            eq_fn,
+            current_state,
+            yT_end,
+            exo_t,
+            n_periods=H,
+            jvp_fn=jvp_fn,
+            blocks_fn=blocks_fn,
+            sparse_blocks_fn=sparse_blocks_fn,
+            jvp_method=jvp_method,
+            variable_names=v_names,
+            fd_step=fd_step,
+            terminal_policy=terminal_policy,
+            terminal_jacobian=terminal_jacobian,
+            mcp=mcp if not mcp_specs else False,
+            mcp_bounds=mcp_bounds if not mcp_specs else None,
+            mcp_equations=mcp_equations if not mcp_specs else None,
+            mcp_smoothing=mcp_smoothing,
+            mcp_specs=mcp_specs if mcp_specs else None,
+            block_format=eff_block_fmt,
+            sparsity_pattern=sparsity_pattern,
+        )
+        res_t = solve_stacked_newton_krylov(prob_t, **solver_kwargs)
+        current_state = res_t.path.iloc[0].to_numpy(dtype=float, copy=True)
+        realized_path[t, :] = current_state
+        total_iters += res_t.iterations
+        max_res = max(max_res, res_t.residual_norm)
+        initial_res_max = max(initial_res_max, res_t.initial_residual_norm)
+        last_prec = res_t.preconditioner
+        rolling_history.extend(res_t.linear_history)
+        rolling_meta.append(dict(res_t.metadata))
+        if prob_t.has_mcp:
+            bp = res_t.metadata.get("binding_periods") or {}
+            for k_name, periods_list in bp.items():
+                all_binding.setdefault(k_name, [])
+                if 1 in periods_list:
+                    all_binding[k_name].append(t + 1)
+            max_comp_prod = max(max_comp_prod, float(res_t.metadata.get("complementarity_residual", 0.0)))
+            max_mcp_feas = max(max_mcp_feas, float(res_t.metadata.get("physical_mcp_feasibility", 0.0)))
+            max_kkt_res = max(max_kkt_res, float(res_t.metadata.get("physical_kkt_residual", 0.0)))
+
+    Y_out = _readonly(realized_path)
+    path_df = pd.DataFrame(Y_out, index=pd.RangeIndex(1, T_surprise + 1, name="t"), columns=list(v_names), copy=False)
+    has_any_mcp = bool(mcp or mcp_bounds or mcp_specs)
+    meta_out: dict[str, Any] = {
+        "mode": "surprise",
+        "horizon": H,
+        "n_periods": T_surprise,
+        "n_vars": n_vars,
+        "y_init": _readonly(y0_init),
+        "y_end": _readonly(yT_end),
+        "exogenous_path": _readonly(s_arr),
+        "has_mcp": has_any_mcp,
+        "has_terminal_policy": terminal_policy is not None,
+        "seconds": time.perf_counter() - t0,
+        "rolling_solves": tuple(rolling_meta),
+        "converged_by": "surprise_sequence",
+    }
+    if has_any_mcp:
+        meta_out["binding_periods"] = all_binding
+        meta_out["complementarity_residual"] = max_comp_prod
+        meta_out["physical_mcp_feasibility"] = max_mcp_feas
+        meta_out["physical_kkt_residual"] = max_kkt_res
+        meta_out["kkt_audit"] = {
+            "kkt_residual": max_kkt_res,
+            "mcp_feasibility": max_mcp_feas,
+            "complementarity_product": max_comp_prod,
+            "binding_periods": all_binding,
+        }
+    return StackedNewtonResult(
+        path=path_df,
+        converged=True,
+        iterations=int(total_iters),
+        residual_norm=float(max_res),
+        initial_residual_norm=float(initial_res_max),
+        terminal_error=float(_norm_inf(Y_out[-1] - yT_end)),
+        linear_history=tuple(rolling_history),
+        preconditioner=last_prec,
+        variable_names=tuple(v_names),
+        metadata=meta_out,
+    )
 
 
 # ---------------------------------------------------------------------------

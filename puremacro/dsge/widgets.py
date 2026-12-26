@@ -4,6 +4,7 @@ Strictly operates under the 4-package Pyodide core (numpy, scipy, pandas, matplo
 with zero external UI dependencies (no ipywidgets, no NodeJS, no GUI server requirements).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 import time
@@ -147,7 +148,7 @@ def _fast_resolve(
 
 
 @dataclass
-class InteractiveIRFResult:
+class InteractiveIRFResult(_TabularResultMixin):
     """Result object for interactive impulse response exploration with Matplotlib widgets.
 
     Supports tuple unpacking: ``fig, sliders = model.interactive_irf(...)``

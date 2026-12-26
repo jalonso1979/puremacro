@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT/"tests/fixtures/hank_capital_equilibrium"
 
@@ -111,7 +113,7 @@ def test_capital_sources_artifacts_threading_and_scope_are_bound():
             "global aggregate-risk accuracy", "household-grid accuracy certificate"} <= set(r["exclusions"])
     for name, expected in r["source_sha256"].items():
         path = ROOT/r.get("source_snapshots", {}).get(name, name)
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, name
+        assert hashlib.sha256(hank_source(path, expected).read_bytes()).hexdigest() == expected, name
     for name, expected in r["artifact_sha256"].items():
         assert hashlib.sha256((DATA/name).read_bytes()).hexdigest() == expected, name
     assert {p.name for p in DATA.iterdir() if p.is_file()} == set(r["artifact_sha256"]) | {"record.json"}

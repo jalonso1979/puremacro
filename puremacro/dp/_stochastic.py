@@ -6,6 +6,7 @@ and the current row of the exogenous Markov matrix. Only the selected policy
 ever needs an explicit joint transition matrix.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -107,7 +108,7 @@ def bernoulli_kernel(compiled, prices: dict | None = None) -> BernoulliKernel:
 
 
 @dataclass(frozen=True)
-class BernoulliSolution:
+class BernoulliSolution(_TabularResultMixin):
     """Conditional success probabilities under the chosen action, not a successor index."""
     V: np.ndarray
     policy_d: np.ndarray

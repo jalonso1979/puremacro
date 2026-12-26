@@ -18,6 +18,9 @@ from .simulation import (
     moment_error_covariance,
     simulate_moments,
 )
+from .bounds import BoundedMomentTestResult, bound_moment_test
+from .candidates import MomentCandidateResult, test_moment_candidates
+from .inversion import BoundedMomentSet, invert_bounded_moments
 from .robust import (
     MomentConfidenceSet,
     MomentTestGridResult,
@@ -32,6 +35,8 @@ from .robust import (
 __all__ = [
     "AGSSensitivityResult",
     "MomentTargets",
+    "MomentCandidateResult",
+    "test_moment_candidates",
     "StructuralFitResult",
     "ags_sensitivity",
     "fit_structural",
@@ -44,6 +49,10 @@ __all__ = [
     "fit_simulated_moments",
     "moment_error_covariance",
     "simulate_moments",
+    "BoundedMomentTestResult",
+    "BoundedMomentSet",
+    "bound_moment_test",
+    "invert_bounded_moments",
     "MomentConfidenceSet",
     "MomentTestGridResult",
     "MomentTestResult",

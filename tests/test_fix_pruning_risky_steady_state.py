@@ -13,6 +13,7 @@ puremacro.
 """
 from __future__ import annotations
 
+from importlib.resources import files
 import inspect
 import json
 from pathlib import Path
@@ -25,7 +26,8 @@ from puremacro.dsge import PrunedDSGESolution, load_mod
 from puremacro.dsge.pruning import Order3PrunedSolution
 
 FIXTURES = Path(__file__).parent / "fixtures"
-RBC_TEXT = (FIXTURES / "dynare_live" / "rbc.mod").read_text(encoding="utf-8")
+DYNARE_LIVE = Path(str(files("puremacro.dsge") / "_references" / "dynare_live"))
+RBC_TEXT = (DYNARE_LIVE / "rbc.mod").read_text(encoding="utf-8")
 PARTS = ["risk", "state_curvature", "shock_curvature"]
 
 
@@ -128,7 +130,7 @@ def test_brock_mirman_has_no_risk_term_but_a_positive_mean(order):
 
 
 def _dynare7(order: int) -> dict[str, np.ndarray]:
-    with np.load(FIXTURES / "dynare_live" / f"rbc_order{order}.npz") as ref:
+    with np.load(DYNARE_LIVE / f"rbc_order{order}.npz") as ref:
         return {k: ref[k] for k in ref.files}
 
 

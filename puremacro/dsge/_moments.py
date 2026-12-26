@@ -36,11 +36,12 @@ and than :func:`first_order_moments` above.
 from __future__ import annotations
 
 import warnings
-from typing import Sequence
+from typing import Iterator, Sequence
 
 import numpy as np
 import pandas as pd
 import scipy.linalg
+import scipy.special
 
 __all__ = [
     "first_order_moments",
@@ -91,6 +92,51 @@ def first_order_moments(
     return sigma_x, gamma_0, gammas
 
 
+def _spectral_transfer(
+    G: np.ndarray,
+    N: np.ndarray,
+    M_x: np.ndarray,
+    M_u: np.ndarray,
+    roots: np.ndarray,
+    a: float,
+    b: float,
+    n_quad: int,
+) -> Iterator[tuple[float, float, np.ndarray, np.ndarray]]:
+    """Yield frequency, one-sided weight, state and reported transfer functions.
+
+    A root r exp(iθ) near the unit circle produces a peak of width about
+    1-r at θ. A single Gauss rule can miss it entirely, even with hundreds
+    of nodes. Resolve the peak AND its tails on geometrically wider panels,
+    including when its centre lies just outside the requested interval.
+    """
+    cuts = {a, b}
+    for root in roots:
+        radius = abs(root)
+        if radius < 0.75:
+            continue
+        centre = abs(np.angle(root))
+        if a < centre < b:
+            cuts.add(centre)
+        # For an excluded unit root the nearest band endpoint sets
+        # the scale, even if the band extends very close to the pole.
+        width = max(1 - radius, a - centre, centre - b)
+        while 0 < width < np.pi:
+            for point in (centre - width, centre + width):
+                if a < point < b:
+                    cuts.add(point)
+            width *= 4
+    if (len(cuts) - 1) * int(n_quad) > 65536:
+        raise ValueError("spectral integration exceeds the 65536-node limit")
+    nodes, weights = scipy.special.roots_legendre(n_quad)
+    identity = np.eye(G.shape[0])
+    edges = sorted(cuts)
+    for left, right in zip(edges, edges[1:]):
+        scale = (right - left) / 2
+        for omega, weight in zip(left + scale * (nodes + 1), scale * weights / np.pi):
+            X = np.linalg.solve(np.exp(1j * omega) * identity - G, N) if G.size else N
+            yield omega, weight, X, M_x @ X + M_u
+
+
 def spectral_moments(
     G: np.ndarray,
     N: np.ndarray,
@@ -104,11 +150,11 @@ def spectral_moments(
     bandpass: tuple[float, float] | None = None,
     n_quad: int = 128,
 ) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
-    """Evaluate theoretical filtered or unfiltered moments via Gauss-Legendre quadrature.
+    """Evaluate theoretical moments by spectral integration or a Lyapunov solve.
 
     Integrates the power spectral density matrix:
         S_y(omega) = (1 / 2*pi) H_y(omega) Sigma_u H_y(omega)^H
-    over [0, pi] for HP/unfiltered, or [omega_L, omega_H] for Baxter-King bandpass:
+    over [0, pi] for HP, or [omega_L, omega_H] for an ideal bandpass:
         Gamma_k = 2 * int |H(omega)|^2 Re[S_y(omega) e^{i omega k}] d omega
 
     Parameters
@@ -126,13 +172,13 @@ def spectral_moments(
     lags : int, default 5
         Number of autocovariance lags to compute.
     filter_type : {"hp", "bandpass"} or None, optional
-        Filter specification. If None, computes unfiltered moments.
+        Without a filter or bandpass bounds, compute unfiltered moments.
     hp_lambda : float, default 1600.0
         Smoothing parameter lambda for HP filter.
     bandpass : tuple of (float, float), optional
-        Periodicity bounds (low, high) for Baxter-King bandpass filter.
+        Period bounds (low, high) for an ideal bandpass filter.
     n_quad : int, default 128
-        Number of Gauss-Legendre quadrature nodes.
+        Gauss-Legendre nodes per panel. Unfiltered moments use Lyapunov.
 
     Returns
     -------
@@ -149,96 +195,67 @@ def spectral_moments(
     M_u = np.asarray(M_u, dtype=float)
     sigma_u = np.asarray(sigma_u, dtype=float)
     lags = int(lags)
-    n_quad = int(n_quad)
-
     n_x = G.shape[0]
     n_v = M_x.shape[0]
+    roots = scipy.linalg.eigvals(G) if n_x else np.empty(0)
+    radii = np.abs(roots)
+    if (isinstance(n_quad, (bool, np.bool_))
+            or not isinstance(n_quad, (int, np.integer))
+            or not 1 <= n_quad <= 4096):
+        raise ValueError("n_quad must be an integer between 1 and 4096")
+    if filter_type not in (None, "hp", "bandpass"):
+        raise ValueError("filter_type must be None, 'hp' or 'bandpass'")
+    if filter_type == "hp" and bandpass is not None:
+        raise ValueError("choose either hp or bandpass")
+    if filter_type == "bandpass" and bandpass is None:
+        raise ValueError("bandpass parameter required for bandpass filter")
 
-    if n_x > 0:
-        g_eigs = np.abs(scipy.linalg.eigvals(G))
-        if filter_type is None and bandpass is None:
-            if np.any(g_eigs >= 1.0 - 1e-7):
-                bad = g_eigs[g_eigs >= 1.0 - 1e-7]
-                raise ValueError(
-                    f"State transition matrix G has non-stationary eigenvalues (|λ| >= 1.0: {bad}); "
-                    "unconditional stationary moments do not exist."
-                )
-        else:
-            if np.any(g_eigs > 1.0 + 1e-7):
-                bad = g_eigs[g_eigs > 1.0 + 1e-7]
-                raise ValueError(
-                    f"State transition matrix G has explosive eigenvalues (|λ| > 1.0: {bad}); "
-                    "filtered moments do not exist."
-                )
+    a, b = 0.0, np.pi
+    if bandpass is not None:
+        low, high = map(float, bandpass)
+        if not 0 < low < high or high <= 2:
+            raise ValueError(f"bandpass requires 0 < low < high and high > 2, got {bandpass}")
+        a, b = 2 * np.pi / high, 2 * np.pi / max(low, 2)
+    if filter_type != "hp" and a == 0 and b == np.pi:
+        if np.any(radii >= 1.0 - 1e-7):
+            raise ValueError(
+                "State transition matrix G has non-stationary eigenvalues; "
+                "unconditional stationary moments do not exist."
+            )
+        return first_order_moments(G, N, M_x, M_u, sigma_u, lags)
 
-    # Determine integration domain [a, b]
-    if filter_type == "bandpass" or (filter_type is None and bandpass is not None):
-        filter_type = "bandpass"
-        if bandpass is None:
-            raise ValueError("bandpass parameter required for bandpass filter")
-        low, high = float(bandpass[0]), float(bandpass[1])
-        if low <= 0 or high <= low:
-            raise ValueError(f"bandpass requires 0 < low < high, got low={low}, high={high}")
-        omega_L = max(2.0 * np.pi / high, 0.0)
-        omega_H = min(2.0 * np.pi / low, np.pi)
-        a, b = omega_L, omega_H
-    else:
-        a, b = 0.0, np.pi
+    if np.any(radii > 1 + 1e-12):
+        raise ValueError("State transition matrix G has explosive eigenvalues; "
+                         "filtered moments do not exist.")
+    if filter_type == "hp" and (not np.isfinite(hp_lambda) or hp_lambda <= 0):
+        raise ValueError(f"hp_lambda must be positive and finite, got {hp_lambda}")
+    # A two-sided HP cycle removes a simple unit root at frequency zero.
+    # Other poles on the integration arc have no finite spectral integral.
+    for root in roots[radii >= 1 - 1e-12]:
+        angle = abs(np.angle(root))
+        if a <= angle <= b and not (filter_type == "hp" and angle == 0):
+            raise ValueError("the integration interval includes a unit root")
 
-    # Gauss-Legendre quadrature nodes and weights mapped to [a, b]
-    x_nodes, w_weights = np.polynomial.legendre.leggauss(n_quad)
-    omega = 0.5 * (b - a) * x_nodes + 0.5 * (b + a)
-    weights = 0.5 * (b - a) * w_weights
-
-    # Squared gain transfer function |H(omega)|^2
-    if filter_type == "hp":
-        if hp_lambda <= 0:
-            raise ValueError(f"hp_lambda must be positive, got {hp_lambda}")
-        cos_w = np.cos(omega)
-        term = 4.0 * float(hp_lambda) * ((1.0 - cos_w) ** 2)
-        # term / (1 + term) is the HP cycle filter's transfer function H(omega), which is real;
-        # the spectrum of the filtered series is |H|^2 times the input spectrum, so square it.
-        gain2 = (term / (1.0 + term)) ** 2
-    elif filter_type == "bandpass":
-        gain2 = np.ones_like(omega)
-    else:
-        gain2 = np.ones_like(omega)
-
-    S_tilde = np.zeros((n_quad, n_v, n_v), dtype=complex)
-    Sx_tilde = np.zeros((n_quad, n_x, n_x), dtype=complex)
-
-    if n_x == 0:
-        S_const = (1.0 / (2.0 * np.pi)) * (M_u @ sigma_u @ M_u.T)
-        for j in range(n_quad):
-            S_tilde[j] = (2.0 * weights[j] * gain2[j]) * S_const
-        sigma_x = np.zeros((0, 0))
-    else:
-        Inx = np.eye(n_x)
-        for j in range(n_quad):
-            wj = omega[j]
-            # Resolvent (e^{i omega_j} I - G) X_j = N
-            Zj = np.exp(1j * wj) * Inx - G
-            X_j = np.linalg.solve(Zj, N)
-            H_j = M_x @ X_j + M_u
-            S_j = (1.0 / (2.0 * np.pi)) * (H_j @ sigma_u @ H_j.conj().T)
-            S_tilde[j] = (2.0 * weights[j] * gain2[j]) * S_j
-            Sx_j = (1.0 / (2.0 * np.pi)) * (X_j @ sigma_u @ X_j.conj().T)
-            Sx_tilde[j] = (2.0 * weights[j] * gain2[j]) * Sx_j
-
-        sigma_x = np.sum(Sx_tilde.real, axis=0)
-        sigma_x = 0.5 * (sigma_x + sigma_x.T)
-        diag_x = np.diag(sigma_x)
-        if np.any(diag_x < 0):
-            np.fill_diagonal(sigma_x, np.maximum(diag_x, 0.0))
-        if sigma_x.size > 0:
-            wx, vx = np.linalg.eigh(sigma_x)
-            if np.any(wx < 0):
-                sigma_x = (vx * np.maximum(wx, 0.0)) @ vx.T
-                sigma_x = 0.5 * (sigma_x + sigma_x.T)
-
+    # Accumulate one frequency at a time. Storage is independent of the
+    # number of quadrature panels, even for many highly persistent roots.
+    sigma_x = np.zeros((n_x, n_x))
+    Gamma = np.zeros((lags + 1, n_v, n_v))
     k_vals = np.arange(lags + 1)
-    E = np.exp(1j * np.outer(omega, k_vals))  # shape (n_quad, lags + 1)
-    Gamma = np.einsum("jvu, jk -> kvu", S_tilde, E).real
+    for w, weight, X, H in _spectral_transfer(G, N, M_x, M_u, roots, a, b, n_quad):
+        if filter_type == "hp":
+            # Squared gain of the two-sided HP cycle, stable at w near zero.
+            term = 16 * hp_lambda * np.sin(w / 2) ** 4
+            weight *= (term / (1 + term)) ** 2
+        sigma_x += weight * (X @ sigma_u @ X.conj().T).real
+        spectrum = weight * (H @ sigma_u @ H.conj().T)
+        phase = np.exp(1j * w * k_vals)
+        Gamma += (phase[:, None, None] * spectrum).real
+
+    sigma_x = 0.5 * (sigma_x + sigma_x.T)
+    if sigma_x.size:
+        wx, vx = np.linalg.eigh(sigma_x)
+        if np.any(wx < 0):
+            sigma_x = (vx * np.maximum(wx, 0.0)) @ vx.T
 
     gamma_0 = 0.5 * (Gamma[0] + Gamma[0].T)
     diag_g0 = np.diag(gamma_0)
@@ -498,6 +515,23 @@ def _ordered_impulses(cov: np.ndarray) -> np.ndarray:
     return impulses
 
 
+def _unconditional_contributions(
+    A: np.ndarray,
+    B: np.ndarray,
+    C: np.ndarray,
+    D: np.ndarray,
+    var_u: np.ndarray,
+) -> np.ndarray:
+    """Per-variable, per-shock variance from the discrete Lyapunov equation."""
+    contributions = D**2 * var_u
+    if A.size:
+        for j, variance in enumerate(var_u):
+            b_j = B[:, [j]]
+            sig_s = scipy.linalg.solve_discrete_lyapunov(A, variance * (b_j @ b_j.T))
+            contributions[:, j] += np.diag(C @ sig_s @ C.T)
+    return contributions
+
+
 def conditional_fevd(
     A: np.ndarray,
     B: np.ndarray,
@@ -589,18 +623,10 @@ def conditional_fevd(
     # Pass 1: forecast-error variance contributions at every requested horizon.
     contributions: list[np.ndarray] = []
     for label in labels:
-        v_shocks = np.zeros((n_v, n_u))
         if label == "Infinity":
-            for j in range(n_u):
-                b_j = B[:, [j]]
-                d_j = D[:, [j]]
-                var_j = var_u[j]
-                if A.shape[0] > 0:
-                    sig_s = scipy.linalg.solve_discrete_lyapunov(A, var_j * (b_j @ b_j.T))
-                    v_shocks[:, j] = var_j * d_j[:, 0] ** 2 + np.diag(C @ sig_s @ C.T)
-                else:
-                    v_shocks[:, j] = var_j * d_j[:, 0] ** 2
+            v_shocks = _unconditional_contributions(A, B, C, D, var_u)
         else:
+            v_shocks = np.zeros((n_v, n_u))
             for k in range(int(label)):
                 v_shocks += (psi[k] ** 2) * var_u
         contributions.append(v_shocks)

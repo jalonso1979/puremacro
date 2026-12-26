@@ -43,9 +43,23 @@
       "cache_write",
       "default_cache_dir"
     ],
+    "puremacro._lazy_init": [
+      "bind_lazy_exports"
+    ],
     "puremacro._linalg": [
       "inv_xtx",
       "safe_cholesky"
+    ],
+    "puremacro._optional": [
+      "INSTALL_HINT",
+      "MissingEngineError",
+      "MissingOptionalDependencyError",
+      "OPTIONAL_EXTRAS",
+      "has_engine",
+      "has_extra",
+      "install_hint_for_extra",
+      "require_engines",
+      "require_extra"
     ],
     "puremacro._optional_stdlib": [
       "sqlite3",
@@ -208,6 +222,19 @@
       "fetch_bis_neer",
       "fetch_bis_neer_panel"
     ],
+    "puremacro.build_subnational_panel": [
+      "EurostatNuts2AccountingReport",
+      "MexicoAccountingReport",
+      "attach_structural_covariates",
+      "build_all",
+      "build_county_quarterly_panel",
+      "build_eurostat_nuts2_panel",
+      "build_mexico_state_panel",
+      "build_state_monthly_panel",
+      "load_mx_state_centroids",
+      "validate_eurostat_nuts2_accounting",
+      "validate_mexico_state_accounting"
+    ],
     "puremacro.cache": [
       "disk_cache",
       "disk_cache_path",
@@ -252,6 +279,10 @@
       "dml_iv",
       "dml_plr"
     ],
+    "puremacro.causal.synthetic_control": [
+      "SyntheticControlResult",
+      "synthetic_control"
+    ],
     "puremacro.cli": [
       "create_parser",
       "main"
@@ -260,6 +291,11 @@
       "DICEResult",
       "SpatialClimateIAM",
       "SpatialClimateIAMResult",
+      "climate_annual_lp",
+      "climate_mediation_lp",
+      "compute_annual_cdd_hdd",
+      "compute_monthly_cdd_hdd",
+      "monthly_dl",
       "simulate_dice_model",
       "solve_spatial_climate_iam"
     ],
@@ -299,7 +335,13 @@
       "phillips_ouliaris"
     ],
     "puremacro.connectedness": [
+      "BKConnectednessResult",
+      "barunik_krehlik",
       "spillover_index"
+    ],
+    "puremacro.connectedness.bk2018": [
+      "BKConnectednessResult",
+      "barunik_krehlik"
     ],
     "puremacro.connectedness.diebold_yilmaz": [
       "spillover_index"
@@ -308,7 +350,9 @@
       "ContinuationAttempt",
       "DFMDifferentiableAdapter",
       "DSGEDifferentiableAdapter",
+      "DiagnosticEnvelope",
       "DifferentiableModel",
+      "DynamicModelDifferentiableAdapter",
       "EquilibriumBranchResult",
       "EquilibriumFold",
       "EquilibriumLinearization",
@@ -318,8 +362,13 @@
       "SVARDifferentiableAdapter",
       "SpatialDifferentiableAdapter",
       "StateSpaceProtocol",
+      "TabularResultProtocol",
       "TradeDifferentiableAdapter",
+      "_TabularResultMixin",
+      "attach_tabular_methods",
       "continue_equilibrium",
+      "dataclass_to_summary_frame",
+      "extract_diagnostics_record",
       "linearize_equilibrium",
       "wrap_differentiable_model"
     ],
@@ -339,12 +388,21 @@
       "DFMDifferentiableAdapter",
       "DSGEDifferentiableAdapter",
       "DifferentiableModel",
+      "DynamicModelDifferentiableAdapter",
       "HANKDAGDifferentiableAdapter",
       "SVARDifferentiableAdapter",
       "SpatialDifferentiableAdapter",
       "StateSpaceProtocol",
       "TradeDifferentiableAdapter",
       "wrap_differentiable_model"
+    ],
+    "puremacro.core.results": [
+      "DiagnosticEnvelope",
+      "TabularResultProtocol",
+      "_TabularResultMixin",
+      "attach_tabular_methods",
+      "dataclass_to_summary_frame",
+      "extract_diagnostics_record"
     ],
     "puremacro.credentials": [
       "MissingCredentialError",
@@ -463,13 +521,17 @@
       "DPSimulation",
       "DPSolution",
       "Economy",
+      "EconomyJacobian",
       "EconomySteadyState",
       "EconomyTransition",
       "EquilibriumSet",
+      "HAEstimate",
       "HAModel",
       "HASteadyState",
       "HATransition",
       "Jump",
+      "LifeCycleModel",
+      "LifeCycleSolution",
       "Markov",
       "Model",
       "ModelSpecError",
@@ -477,18 +539,41 @@
       "OLGSteadyState",
       "OLGTransition",
       "Panel",
+      "PensionBalance",
+      "PensionEconomy",
+      "PensionEquilibrium",
+      "PensionRefinement",
+      "PensionReform",
+      "PensionTransition",
       "PortfolioRefinement",
+      "RiskEconomy",
+      "RiskEquilibrium",
+      "RobustnessStudy",
       "StationaryEquilibrium",
+      "TwoAssetEconomy",
+      "TwoAssetEquilibrium",
+      "TwoAssetJacobian",
+      "TwoAssetTransition",
       "audit_portfolio",
+      "balance_pension",
       "crra",
       "differentiate_mod",
+      "economy_jacobian",
       "enumerate_equilibria",
+      "estimate_ha",
       "estimate_mod",
       "explain_mod",
+      "ha_moments",
       "load_economy",
       "load_ha",
+      "load_lifecycle",
       "load_mod",
       "load_olg",
+      "load_pension_ge",
+      "load_risk_ha",
+      "load_two_asset_economy",
+      "pension_accounts",
+      "pension_transition",
       "refine_decision",
       "refine_portfolio",
       "solve_economy",
@@ -513,8 +598,28 @@
       "load_ha",
       "solve_ha"
     ],
+    "puremacro.dp.ha_estimation": [
+      "HAEstimate",
+      "estimate_ha",
+      "ha_moments"
+    ],
+    "puremacro.dp.ha_risk": [
+      "RiskEconomy",
+      "RiskEquilibrium"
+    ],
+    "puremacro.dp.lifecycle": [
+      "LifeCycleModel",
+      "LifeCycleSolution",
+      "load_lifecycle"
+    ],
+    "puremacro.dp.lifecycle_fiscal": [
+      "PensionBalance",
+      "balance_pension",
+      "pension_accounts"
+    ],
     "puremacro.dp.model": [
-      "Model"
+      "Model",
+      "VectorEquilibriumResult"
     ],
     "puremacro.dp.modfile": [
       "explain_mod",
@@ -527,6 +632,20 @@
       "OLGTransition",
       "load_olg",
       "solve_olg"
+    ],
+    "puremacro.dp.pension_ge": [
+      "PensionEconomy",
+      "PensionEquilibrium",
+      "PensionReform",
+      "load_pension_ge",
+      "resolve_ev1_homotopy_schedule"
+    ],
+    "puremacro.dp.pension_refinement": [
+      "PensionRefinement"
+    ],
+    "puremacro.dp.pension_transition": [
+      "PensionTransition",
+      "pension_transition"
     ],
     "puremacro.dp.processes": [
       "AR1",
@@ -542,6 +661,7 @@
     ],
     "puremacro.dsge": [
       "AdaptiveGridResult",
+      "BandVarianceResult",
       "BayesianEstimationResult",
       "BayesianIRFResult",
       "BetaPrior",
@@ -561,11 +681,14 @@
       "DiagnosticFinding",
       "DiscretionaryPolicyResult",
       "Dynare2ndDR",
+      "Dynare3rdDR",
       "DynareCommandInvocation",
       "DynareCommandResults",
       "DynareDR",
       "DynareFeatureError",
       "DynareMacroError",
+      "DynareReplayResult",
+      "DynareRun",
       "EigenvalueTable",
       "EquilibriumPolicy",
       "EquilibriumProblem",
@@ -604,6 +727,7 @@
       "ModelDiagnosticsResult",
       "ModelError",
       "ModelParityResult",
+      "ModelStructure",
       "NUTSResult",
       "NewsDecompositionResult",
       "NewsIRFResult",
@@ -613,7 +737,16 @@
       "NormalPrior",
       "OSRResult",
       "OccBinConstraint",
+      "OccBinMod",
+      "OccBinModResult",
       "OccBinResult",
+      "OrderedForecastResult",
+      "OrderedLikelihoodResult",
+      "OrderedPosteriorResult",
+      "PACFit",
+      "PACSolution",
+      "PACTargetComponent",
+      "PACTargetInfo",
       "ParityDashboardResult",
       "ParticleFilterResult",
       "PerfectForesightResult",
@@ -625,12 +758,14 @@
       "Prior",
       "PriorPosteriorComparisonResult",
       "PriorPredictiveResult",
+      "ProjectionResult",
       "PrunedDSGESolution",
       "PrunedSimulationResult",
       "RiskySteadyStateResult",
       "SSJDAGResult",
       "SSJOSRResult",
       "SSJPolicyResult",
+      "SW07Benchmark",
       "SW07MarginalLikelihoodResult",
       "SW07PosteriorResult",
       "Scope",
@@ -641,6 +776,7 @@
       "SimpleBlock",
       "SmootherResult",
       "SolvedBlock",
+      "StackedLinearization",
       "StackedNewtonError",
       "StackedNewtonResult",
       "StackedProblem",
@@ -657,7 +793,9 @@
       "WeibullPrior",
       "allow_structural_singularity",
       "audit_policy",
+      "band_variance_decomposition",
       "bayesian_irf",
+      "benchmark_sw07",
       "build",
       "build_canonical_hank_dag",
       "build_dynare",
@@ -681,6 +819,8 @@
       "estimate_dsge_var",
       "estimate_hank_irf_matching",
       "estimate_hank_whittle",
+      "estimate_pac_iterative_ols",
+      "estimate_pac_nls",
       "estimate_sw07",
       "evaluate_perturbation",
       "extended_path",
@@ -693,9 +833,12 @@
       "harmonic_mean_mdd",
       "identification",
       "inspect_mod",
+      "inspect_occbin",
+      "inspect_pac",
       "interactive_irf",
       "klein_solve",
       "laplace_mdd",
+      "linearize_stacked",
       "load_dynare_dr",
       "load_dynare_mod",
       "load_dynare_moments",
@@ -713,6 +856,7 @@
       "mode_check",
       "model_comparison",
       "model_diagnostics",
+      "model_structure",
       "multinomial_resample",
       "news",
       "news_irf",
@@ -721,6 +865,7 @@
       "one_sided_hp_filter",
       "optimal_policy",
       "osr",
+      "pac",
       "parity",
       "parse_estimated_params",
       "parse_estimated_params_bounds",
@@ -733,16 +878,23 @@
       "prior_posterior_comparison",
       "prior_predictive",
       "priors",
+      "read_commitment",
       "read_mod",
+      "read_occbin_mod",
+      "read_pac",
       "read_recursive_mod",
       "refine_time_iteration",
+      "replay_dynare",
       "resid",
       "residual_resample",
       "risky_steady_state",
+      "run_dynare",
+      "run_pac",
       "run_parity_suite",
       "score_irf_against_targets",
       "shock_groups_decomposition",
       "simulate_local_global",
+      "simulate_stacked_surprise_shocks",
       "smooth_model",
       "smoother",
       "solution_accuracy",
@@ -761,6 +913,7 @@
       "solve_occbin",
       "solve_perfect_foresight",
       "solve_precautionary_obc",
+      "solve_projection",
       "solve_pruned_occbin",
       "solve_recursive_mod",
       "solve_risky_steady_state",
@@ -775,17 +928,35 @@
       "steady",
       "stratified_resample",
       "sw07_laplace_mdd",
+      "sw07_likelihood_program",
       "sw07_log_posterior",
       "systematic_resample",
       "verify_dynare_parity",
       "widgets"
     ],
+    "puremacro.dsge._band_variance": [
+      "BandVarianceResult",
+      "band_variance_decomposition"
+    ],
     "puremacro.dsge._estimated_params": [
       "EstimatedParamSpec",
       "EstimatedParams",
+      "_has_use_calibration",
+      "_merge_estimated_params_overrides",
       "parse_estimated_params",
       "parse_estimated_params_bounds",
       "parse_estimated_params_init"
+    ],
+    "puremacro.dsge._kernels_accel": [
+      "kalman_filter_stationary_kernel",
+      "kalman_loglik_stationary_kernel",
+      "kalman_score_stationary_kernel",
+      "pf_step_order2_parallel_kernel",
+      "pf_step_order3_parallel_kernel",
+      "pf_weight_update_kernel",
+      "rwmh_proposals_and_accept_kernel",
+      "solve_adaptive_phi_kernel",
+      "systematic_resample_kernel"
     ],
     "puremacro.dsge._macro": [
       "DynareMacroError",
@@ -799,6 +970,27 @@
       "first_order_moments",
       "one_sided_hp_filter",
       "spectral_moments"
+    ],
+    "puremacro.dsge._native_dynare": [
+      "DynareRun",
+      "run_dynare"
+    ],
+    "puremacro.dsge._ordered_datafile": [
+      "DataSchemaError",
+      "_datafile_name",
+      "_read_estimation_data",
+      "_resolve_datafile"
+    ],
+    "puremacro.dsge._pac": [
+      "PACFit",
+      "PACSolution",
+      "PACTargetComponent",
+      "PACTargetInfo",
+      "estimate_pac_iterative_ols",
+      "estimate_pac_nls",
+      "inspect_pac",
+      "read_pac",
+      "run_pac"
     ],
     "puremacro.dsge._qz": [
       "DEFAULT_QZ_CRITERIUM",
@@ -903,6 +1095,17 @@
       "solve_perfect_foresight",
       "write_latex_dynamic_model"
     ],
+    "puremacro.dsge.dynare_results": [
+      "DynareFEVD",
+      "DynareIRF",
+      "export_reference_bundle",
+      "load_dynare_dr",
+      "load_dynare_moments",
+      "load_fevd",
+      "load_irfs",
+      "load_reference_bundle",
+      "load_reference_payload"
+    ],
     "puremacro.dsge.estimate": [
       "PiecewiseKalmanResult",
       "estimate_dsge",
@@ -1006,6 +1209,17 @@
       "NonlinearOccBinResult",
       "solve_nonlinear_occbin"
     ],
+    "puremacro.dsge.pac": [
+      "PACFit",
+      "PACSolution",
+      "PACTargetComponent",
+      "PACTargetInfo",
+      "estimate_pac_iterative_ols",
+      "estimate_pac_nls",
+      "inspect_pac",
+      "read_pac",
+      "run_pac"
+    ],
     "puremacro.dsge.particle_filter": [
       "ParticleFilterResult",
       "StochasticVolatilitySpec",
@@ -1092,6 +1306,10 @@
       "ssj_ramsey",
       "ssj_welfare_decomposition"
     ],
+    "puremacro.dsge.stacked_adjoint": [
+      "StackedLinearization",
+      "linearize_stacked"
+    ],
     "puremacro.dsge.stacked_newton": [
       "BlockTridiagonalPreconditioner",
       "HorizonComparison",
@@ -1102,7 +1320,12 @@
       "compare_horizons",
       "compare_stacked_horizons",
       "preconditioned_lgmres",
+      "simulate_stacked_surprise_shocks",
       "solve_stacked_newton_krylov"
+    ],
+    "puremacro.dsge.structure": [
+      "ModelStructure",
+      "model_structure"
     ],
     "puremacro.dsge.sw07_data": [
       "SW07_DATASETS",
@@ -1240,6 +1463,8 @@
       "bis_get",
       "bis_meta",
       "bis_panel",
+      "build_eurostat_nuts2_panel",
+      "build_mexico_state_panel",
       "chain_volume",
       "commodity_prices_monthly",
       "compute_sovereign_spreads",
@@ -1287,6 +1512,7 @@
       "imf_nea_panel",
       "imf_pcps",
       "imf_weo",
+      "load_mx_state_centroids",
       "long_panel_residual",
       "oecd_lfs_panel",
       "oecd_sdmx_instrument",
@@ -1731,6 +1957,17 @@
       "parse_alfred_vintage_dates_html",
       "parse_alfredgraph_csv"
     ],
+    "puremacro.fetch.realtime.banrep": [
+      "BANREP_SEMANTICS",
+      "BANREP_SUAMECA_URL",
+      "check_banrep_canary",
+      "export_banrep_cartridge",
+      "fetch_banrep_panel",
+      "fetch_banrep_vintages",
+      "load_banrep_cartridge",
+      "parse_banrep_json",
+      "validate_banrep_payload"
+    ],
     "puremacro.fetch.realtime.banxico": [
       "BANXICO_SERIES_URL",
       "BANXICO_SIE_BASE",
@@ -1741,11 +1978,36 @@
       "fetch_banxico_vintages",
       "parse_banxico_json"
     ],
+    "puremacro.fetch.realtime.banxico_expectations": [
+      "BANXICO_EXPECTATIONS_SEMANTICS",
+      "BANXICO_EXPECTATIONS_URL",
+      "check_banxico_expectations_canary",
+      "export_banxico_expectations_cartridge",
+      "fetch_banxico_expectations_panel",
+      "fetch_banxico_expectations_vintages",
+      "load_banxico_expectations_cartridge",
+      "parse_banxico_expectations_json",
+      "validate_banxico_expectations_payload"
+    ],
     "puremacro.fetch.realtime.bcb": [
       "BCB_SGS_URL",
       "fetch_bcb_panel",
       "fetch_bcb_vintages",
       "parse_bcb_json"
+    ],
+    "puremacro.fetch.realtime.bcb_focus": [
+      "BCB_FOCUS_ENDPOINTS",
+      "BCB_FOCUS_ODATA_BASE",
+      "BCB_FOCUS_SEMANTICS",
+      "check_bcb_focus_canary",
+      "export_bcb_focus_cartridge",
+      "fetch_bcb_focus_panel",
+      "fetch_bcb_focus_vintages",
+      "load_bcb_focus_cartridge",
+      "parse_bcb_focus_json",
+      "parse_focus_reference_date",
+      "parse_focus_series_spec",
+      "validate_bcb_focus_payload"
     ],
     "puremacro.fetch.realtime.bcch": [
       "BCCH_SIETE_ENDPOINT",
@@ -1753,6 +2015,29 @@
       "fetch_bcch_panel",
       "fetch_bcch_vintages",
       "parse_bcch_json"
+    ],
+    "puremacro.fetch.realtime.bcra": [
+      "BCRA_MONETARIAS_URL",
+      "BCRA_SEMANTICS",
+      "check_bcra_canary",
+      "export_bcra_cartridge",
+      "fetch_bcra_panel",
+      "fetch_bcra_vintages",
+      "load_bcra_cartridge",
+      "parse_bcra_json",
+      "validate_bcra_payload"
+    ],
+    "puremacro.fetch.realtime.bcrp": [
+      "BCRP_API_URL",
+      "BCRP_SEMANTICS",
+      "check_bcrp_canary",
+      "export_bcrp_cartridge",
+      "fetch_bcrp_panel",
+      "fetch_bcrp_vintages",
+      "load_bcrp_cartridge",
+      "parse_bcrp_json",
+      "parse_bcrp_period",
+      "validate_bcrp_payload"
     ],
     "puremacro.fetch.realtime.bundesbank": [
       "BBK_RTD_KEYS",
@@ -1778,9 +2063,14 @@
     ],
     "puremacro.fetch.realtime.catalog": [
       "ALFRED_KNOWN_GAPS",
+      "BANREP_SERIES",
+      "BANXICO_EXPECTATIONS_SERIES",
       "BANXICO_SERIES",
+      "BCB_FOCUS_SERIES",
       "BCB_SERIES",
       "BCCH_SERIES",
+      "BCRA_SERIES",
+      "BCRP_SERIES",
       "CANONICAL_VARIABLES",
       "INEGI_SERIES",
       "SeriesSpec",
@@ -1872,6 +2162,50 @@
       "iter_county_urate_q",
       "iter_national_industry_emp_q"
     ],
+    "puremacro.fetch.subnational": [
+      "EUROSTAT_SDMX_URL",
+      "EurostatNuts2AccountingReport",
+      "INEGI_BIE_STATE_URL",
+      "MX_STATE_CODES",
+      "MexicoAccountingReport",
+      "build_eurostat_nuts2_panel",
+      "build_mexico_state_panel",
+      "fetch_eurostat_nuts2_flow",
+      "fetch_mexico_itaee_bie",
+      "is_nuts2_code",
+      "load_mx_state_centroids",
+      "normalize_mx_state_code",
+      "parse_enoe_state_labor",
+      "parse_eurostat_nuts2_sdmx_csv",
+      "parse_imss_formal_employment",
+      "parse_inegi_itaee_json",
+      "parse_inegi_regional_cpi_json",
+      "validate_eurostat_nuts2_accounting",
+      "validate_mexico_state_accounting"
+    ],
+    "puremacro.fetch.subnational.eurostat_nuts2": [
+      "EUROSTAT_SDMX_URL",
+      "EurostatNuts2AccountingReport",
+      "build_eurostat_nuts2_panel",
+      "fetch_eurostat_nuts2_flow",
+      "is_nuts2_code",
+      "parse_eurostat_nuts2_sdmx_csv",
+      "validate_eurostat_nuts2_accounting"
+    ],
+    "puremacro.fetch.subnational.mexico_inegi": [
+      "INEGI_BIE_STATE_URL",
+      "MX_STATE_CODES",
+      "MexicoAccountingReport",
+      "build_mexico_state_panel",
+      "fetch_mexico_itaee_bie",
+      "load_mx_state_centroids",
+      "normalize_mx_state_code",
+      "parse_enoe_state_labor",
+      "parse_imss_formal_employment",
+      "parse_inegi_itaee_json",
+      "parse_inegi_regional_cpi_json",
+      "validate_mexico_state_accounting"
+    ],
     "puremacro.fetch.vacancies_eurostat": [
       "fetch_eurostat_vacancies"
     ],
@@ -1900,19 +2234,28 @@
       "build_financial_panel"
     ],
     "puremacro.forecast": [
+      "ForecastRankingResult",
+      "PITUniformityResult",
       "PenalizedForecastResult",
+      "QuantileScoreResult",
+      "VintageBacktestResult",
+      "backtest_vintages",
       "berkowitz_test",
       "combine_forecasts",
       "crps_ensemble",
       "crps_gaussian",
       "diebold_mariano",
       "forecast_penalized",
+      "forecast_rankings",
       "giacomini_white",
+      "interval_score",
       "klic_amisano_giacomini",
       "losses_from_forecasts",
       "model_confidence_set",
+      "pinball_loss",
       "pit",
-      "pit_uniformity_test"
+      "pit_uniformity_test",
+      "score_quantiles"
     ],
     "puremacro.forecast.compare": [
       "diebold_mariano",
@@ -1934,6 +2277,20 @@
     "puremacro.forecast.penalized": [
       "PenalizedForecastResult",
       "forecast_penalized"
+    ],
+    "puremacro.forecast.quantiles": [
+      "QuantileScoreResult",
+      "interval_score",
+      "pinball_loss",
+      "score_quantiles"
+    ],
+    "puremacro.forecast.ranking": [
+      "ForecastRankingResult",
+      "forecast_rankings"
+    ],
+    "puremacro.forecast.vintage": [
+      "VintageBacktestResult",
+      "backtest_vintages"
     ],
     "puremacro.gar": [
       "SkewTFit",
@@ -1978,7 +2335,9 @@
       "gk2015_surprise",
       "jk_median_target",
       "jk_poor_man",
-      "ns2018_first_pc"
+      "ns2018_first_pc",
+      "quarterly_surprises",
+      "usmpd_events"
     ],
     "puremacro.inference": [
       "ARTestResult",
@@ -2226,6 +2585,7 @@
       "MODES",
       "ModelSpec",
       "ModelTooLarge",
+      "StructuredExtractionError",
       "available_engines",
       "cache_key",
       "canonical",
@@ -2235,13 +2595,18 @@
       "current_mode",
       "default_cache_path",
       "device_budget_gb",
+      "extract_structured",
       "get_engine",
+      "is_remote_base_url",
       "open_cache",
+      "pack_completion_cartridge",
+      "parse_json_output",
       "pick_model",
       "report",
       "resolve_model_id",
       "strip_thinking",
-      "validate_engine_name"
+      "validate_engine_name",
+      "validate_json_schema"
     ],
     "puremacro.llm.cache": [
       "CACHE_FORMAT",
@@ -2252,6 +2617,7 @@
       "cache_key",
       "default_cache_path",
       "open_cache",
+      "pack_completion_cartridge",
       "prompt_sha256"
     ],
     "puremacro.llm.engines": [
@@ -2276,8 +2642,15 @@
       "canonical",
       "check_fits",
       "device_budget_gb",
+      "is_remote_base_url",
       "pick_model",
       "resolve_model_id"
+    ],
+    "puremacro.llm.structured": [
+      "StructuredExtractionError",
+      "extract_structured",
+      "parse_json_output",
+      "validate_json_schema"
     ],
     "puremacro.longrun": [
       "CheckpointError",
@@ -2302,6 +2675,7 @@
       "OptimalPolicyPerturbationResult",
       "PolicyCounterfactualResult",
       "SmoothLPResult",
+      "StateDepPanelLPResult",
       "barnichon_mesters_opp",
       "bayesian_lp",
       "bridge_hank_distributional_irf",
@@ -2324,9 +2698,13 @@
       "lp_state_dep_iv",
       "mckay_wolf_counterfactual",
       "mean_group_panel_lp",
+      "mop_critical_values",
       "panel_lp",
       "panel_lp_dk",
       "panel_lp_iv",
+      "panel_lp_state_dep",
+      "panel_lp_state_dep_iv",
+      "patnaik_effective_df",
       "smooth_lp"
     ],
     "puremacro.lp._common": [
@@ -2368,9 +2746,11 @@
       "lp_garch_state"
     ],
     "puremacro.lp.iv": [
+      "compute_mop_diagnostics",
       "compute_mop_effective_f",
       "lp_iv",
-      "mop_critical_values"
+      "mop_critical_values",
+      "patnaik_effective_df"
     ],
     "puremacro.lp.iv_helpers": [
       "gertler_karadi_surprise",
@@ -2402,6 +2782,11 @@
     ],
     "puremacro.lp.panel_iv": [
       "panel_lp_iv"
+    ],
+    "puremacro.lp.panel_state_dep": [
+      "StateDepPanelLPResult",
+      "panel_lp_state_dep",
+      "panel_lp_state_dep_iv"
     ],
     "puremacro.lp.quantile": [
       "lp_quantile"
@@ -2438,11 +2823,19 @@
     ],
     "puremacro.mcp_server": [
       "MCP_PROTOCOL_VERSION",
+      "PUREMACRO_MCP_PROMPTS",
+      "PUREMACRO_MCP_RESOURCES",
       "PUREMACRO_MCP_TOOLS",
+      "UnknownPromptError",
+      "UnknownResourceError",
       "UnknownToolError",
       "call_tool",
+      "get_prompt",
+      "list_prompts",
+      "list_resources",
       "list_tools",
       "main",
+      "read_resource",
       "serve_stdio"
     ],
     "puremacro.midas": [
@@ -2459,6 +2852,7 @@
       "DMPState",
       "FakeNewsResult",
       "FiscalTransferResult",
+      "HANKConsumptionGradientResult",
       "HANKContinuationAccuracyError",
       "HANKDistributionBasis",
       "HANKEquilibriumWorkspace",
@@ -2485,6 +2879,7 @@
       "TradePolicySimulator",
       "TwoAssetHANKSteadyState",
       "TwoAssetSequenceSpaceHANKResult",
+      "audit_hank_subspace_determinacy",
       "audit_information_nk",
       "calibrate_capital_hank",
       "calibrate_one_asset_hank",
@@ -2494,6 +2889,8 @@
       "dmp_irf",
       "dmp_steady_state",
       "fake_news_algorithm",
+      "hank_consumption_gradient",
+      "hank_consumption_moments",
       "monetary_scenario_tree",
       "simulate_hank_nonlinear",
       "simulate_targeted_transfer",
@@ -2510,6 +2907,25 @@
       "solve_nonlinear_transition",
       "solve_one_asset_hank",
       "solve_two_asset_hank_sequence_space"
+    ],
+    "puremacro.models._hank_kernels_accel": [
+      "egm_1d_step_kernel",
+      "egm_2d_step_kernel",
+      "lottery_1d_forward_kernel",
+      "lottery_1d_transpose_kernel",
+      "lottery_2d_forward_kernel",
+      "lottery_2d_transpose_kernel"
+    ],
+    "puremacro.models._hank_schur": [
+      "_solve_schur_policy",
+      "audit_hank_subspace_determinacy"
+    ],
+    "puremacro.models.business_targets": [
+      "business_targets"
+    ],
+    "puremacro.models.hank_adjoint": [
+      "HANKConsumptionGradientResult",
+      "hank_consumption_gradient"
     ],
     "puremacro.models.hank_capital": [
       "CapitalHANKSteadyState",
@@ -2534,6 +2950,9 @@
       "FiscalHANKResult",
       "compare_fiscal_closures",
       "solve_hank_fiscal"
+    ],
+    "puremacro.models.hank_moments": [
+      "hank_consumption_moments"
     ],
     "puremacro.models.hank_nonlinear_continuation": [
       "HANKContinuationAccuracyError",
@@ -2573,17 +2992,33 @@
       "NonlinearHANKResult",
       "SequenceSpaceHANKResult",
       "TwoAssetSequenceSpaceHANKResult",
+      "build_hank_income_process",
       "dp_nonlinear_transition",
       "dp_sequence_jacobian",
       "fake_news_algorithm",
       "simulate_targeted_transfer",
       "solve_hank_sequence_space",
       "solve_nonlinear_transition",
-      "solve_two_asset_hank_sequence_space"
+      "solve_two_asset_hank_sequence_space",
+      "wealth_distribution_moments"
     ],
     "puremacro.models.hank_two_asset_equilibrium": [
       "TwoAssetHANKSteadyState",
       "calibrate_two_asset_equilibrium"
+    ],
+    "puremacro.models.household_liquidity": [
+      "liquidity_overlap",
+      "liquidity_profile"
+    ],
+    "puremacro.models.household_panel": [
+      "card_panel",
+      "card_transitions"
+    ],
+    "puremacro.models.incidence": [
+      "ConsumptionShares",
+      "IncidenceComparison",
+      "compare_hank_incidence",
+      "household_consumption_shares"
     ],
     "puremacro.models.information_nk": [
       "InformationNKParameters",
@@ -2715,6 +3150,17 @@
       "regime_transition",
       "sigma_process",
       "solve_recursive"
+    ],
+    "puremacro.models.observed_consumption": [
+      "ConsumptionProjection",
+      "consumption_history",
+      "consumption_projection",
+      "event_consumption_projection",
+      "hank_profile",
+      "scf_profile"
+    ],
+    "puremacro.models.wealth_targets": [
+      "wealth_targets"
     ],
     "puremacro.narrative": [
       "BLUESKY_KNOWN_HANDLES",
@@ -3214,7 +3660,9 @@
       "NewsDecompositionResult",
       "NowcastResult",
       "PITUniformityResult",
+      "RealtimeNowcastBacktestResult",
       "RealtimeNowcastResult",
+      "backtest_realtime_nowcast",
       "banbura_modugno_news",
       "bates_granger",
       "brier_score",
@@ -3232,6 +3680,10 @@
       "pit_uniformity_test",
       "rank_weight",
       "realtime_nowcast"
+    ],
+    "puremacro.nowcast.backtest": [
+      "RealtimeNowcastBacktestResult",
+      "backtest_realtime_nowcast"
     ],
     "puremacro.nowcast.combine": [
       "bates_granger",
@@ -3278,13 +3730,47 @@
       "crps_ensemble",
       "crps_gaussian",
       "log_score_gaussian",
-      "pit_histogram"
+      "model_confidence_set",
+      "pit_histogram",
+      "pit_uniformity_test"
     ],
     "puremacro.numerics": [
       "mle_fit",
       "numerical_gradient",
       "numerical_hessian",
       "sandwich_vcov"
+    ],
+    "puremacro.panels": [
+      "attach_structural_covariates",
+      "bis_neer",
+      "build_all",
+      "build_all_subnational",
+      "build_climate_panel",
+      "build_county_quarterly_panel",
+      "build_coverage_report",
+      "build_financial_panel",
+      "build_g9_long_panel",
+      "build_panel",
+      "build_sample_recipes",
+      "build_state_monthly_panel",
+      "build_subnational_panel",
+      "build_variable_coverage",
+      "climate_panel",
+      "compute_garch_sigma",
+      "fetch_bis_neer",
+      "fetch_bis_neer_panel",
+      "financial_panel",
+      "klems",
+      "load_country",
+      "load_klems_country",
+      "load_klems_legacy",
+      "load_klems_panel",
+      "load_oecd_stan_ls",
+      "load_pwt10",
+      "long_panel",
+      "merge_frames",
+      "sa_audit",
+      "splice_audit"
     ],
     "puremacro.plot": [
       "plot_event_study",
@@ -3517,6 +4003,7 @@
       "show_colab_offload_dialog"
     ],
     "puremacro.runtime.store": [
+      "FORMAT_VERSION",
       "SCHEMA_VERSION",
       "StoreError",
       "describe",
@@ -3561,6 +4048,14 @@
       "is_rate_outcome",
       "peak_irf",
       "to_1sd_pct"
+    ],
+    "puremacro.shock_atlas": [
+      "SHOCK_REGISTRY",
+      "ShockSpec",
+      "categorise",
+      "load_all_shocks",
+      "load_shock_from_cartridge",
+      "pack_shock_cartridge"
     ],
     "puremacro.sigma": [
       "shapley_factors",
@@ -3611,6 +4106,7 @@
       "audit_sovereign_banking",
       "calibrate_fiscal_sovereign_smm",
       "compare_fiscal_rules_dsa",
+      "compute_pigouvian_debt_tax",
       "decompose_spread_term_structure",
       "ergodic_moments",
       "estimate_fiscal_reaction_function",
@@ -3622,6 +4118,7 @@
       "solve_sovereign_adaptation",
       "solve_sovereign_banking",
       "solve_sovereign_default",
+      "solve_sovereign_long_term",
       "solve_sudden_stop",
       "sovereign_bank_accounts",
       "value_of_market_access"
@@ -3632,6 +4129,14 @@
       "draw_uniforms",
       "ergodic_moments",
       "simulate_paths"
+    ],
+    "puremacro.sovereign._kernels_accel": [
+      "arellano_long_term_bellman_kernel",
+      "arellano_short_term_bellman_kernel",
+      "mendoza_vfi_kernel",
+      "monotone_maximize_kernel",
+      "solve_arellano_xp",
+      "solve_mendoza_xp"
     ],
     "puremacro.sovereign._monotone": [
       "exhaustive_maximize",
@@ -3654,7 +4159,8 @@
       "solve_sovereign_adaptation"
     ],
     "puremacro.sovereign.arellano": [
-      "solve_sovereign_default"
+      "solve_sovereign_default",
+      "solve_sovereign_long_term"
     ],
     "puremacro.sovereign.banking": [
       "SovereignBankingEquilibrium",
@@ -3682,6 +4188,7 @@
       "value_of_market_access"
     ],
     "puremacro.sovereign.mendoza": [
+      "compute_pigouvian_debt_tax",
       "solve_sudden_stop"
     ],
     "puremacro.sovereign.restructuring": [
@@ -3795,6 +4302,34 @@
       "welch_cross",
       "welch_psd"
     ],
+    "puremacro.stat_tests": [
+      "BaiPerronResult",
+      "UnitRootTestResult",
+      "adf_test",
+      "bai_perron",
+      "bai_perron_regression",
+      "breaks",
+      "dfgls_test",
+      "kpss_test",
+      "ng_perron_test",
+      "pp_test",
+      "unit_root",
+      "zivot_andrews_test"
+    ],
+    "puremacro.stat_tests.breaks": [
+      "BaiPerronResult",
+      "bai_perron",
+      "bai_perron_regression"
+    ],
+    "puremacro.stat_tests.unit_root": [
+      "UnitRootTestResult",
+      "adf_test",
+      "dfgls_test",
+      "kpss_test",
+      "ng_perron_test",
+      "pp_test",
+      "zivot_andrews_test"
+    ],
     "puremacro.state_space": [
       "StateSpaceModel",
       "kalman_filter",
@@ -3803,6 +4338,9 @@
     ],
     "puremacro.structural": [
       "AGSSensitivityResult",
+      "BoundedMomentSet",
+      "BoundedMomentTestResult",
+      "MomentCandidateResult",
       "MomentConfidenceSet",
       "MomentReplication",
       "MomentTargets",
@@ -3815,15 +4353,22 @@
       "SimulationPlan",
       "StructuralFitResult",
       "ags_sensitivity",
+      "bound_moment_test",
       "evaluate_moment_grid",
       "fit_simulated_moments",
       "fit_structural",
+      "invert_bounded_moments",
       "invert_quadratic_moments",
       "lp_moment_targets",
       "moment_error_covariance",
       "moment_restriction_test",
       "simulate_moments",
-      "simulated_moment_test"
+      "simulated_moment_test",
+      "test_moment_candidates"
+    ],
+    "puremacro.structural.bounds": [
+      "BoundedMomentTestResult",
+      "bound_moment_test"
     ],
     "puremacro.structural.bridge": [
       "AGSSensitivityResult",
@@ -3832,7 +4377,16 @@
       "ags_sensitivity",
       "fit_structural"
     ],
+    "puremacro.structural.candidates": [
+      "MomentCandidateResult",
+      "test_moment_candidates"
+    ],
+    "puremacro.structural.inversion": [
+      "BoundedMomentSet",
+      "invert_bounded_moments"
+    ],
     "puremacro.structural.lp": [
+      "helmert_basis",
       "lp_moment_targets"
     ],
     "puremacro.structural.robust": [
@@ -3857,26 +4411,44 @@
     ],
     "puremacro.study": [
       "CounterfactualGrid",
+      "FORMAT_VERSION",
       "PolicyStudioCell",
       "PolicyStudioResult",
       "RobustPolicyComparison",
+      "STUDY_METHODS",
       "ScenarioResult",
       "ScenarioSpec",
       "StudyComparison",
+      "StudyMethodContract",
       "StudyResult",
       "StudySpec",
       "VariableSpec",
       "compare_policy_payoffs",
       "compare_studies",
       "load_study",
+      "method_contract",
       "record_scenario",
       "run_policy_studio",
       "run_study",
-      "save_study"
+      "save_study",
+      "spec_from_dict",
+      "spec_from_json",
+      "spec_to_dict",
+      "spec_to_json"
     ],
     "puremacro.study.robust": [
       "RobustPolicyComparison",
       "compare_policy_payoffs"
+    ],
+    "puremacro.study.spec_io": [
+      "STUDY_METHODS",
+      "StudyMethodContract",
+      "method_contract",
+      "spec_from_dict",
+      "spec_from_json",
+      "spec_to_dict",
+      "spec_to_json",
+      "validate_method_options"
     ],
     "puremacro.study.studio": [
       "CounterfactualGrid",
@@ -3922,6 +4494,30 @@
       "coverage_heatmap",
       "load_recipe"
     ],
+    "puremacro.tests": [
+      "BaiPerronResult",
+      "UnitRootTestResult",
+      "adf_test",
+      "bai_perron",
+      "bai_perron_regression",
+      "dfgls_test",
+      "kpss_test",
+      "ng_perron_test",
+      "pp_test",
+      "zivot_andrews_test"
+    ],
+    "puremacro.tests.breaks": [
+      "bai_perron",
+      "bai_perron_regression"
+    ],
+    "puremacro.tests.unit_root": [
+      "adf_test",
+      "dfgls_test",
+      "kpss_test",
+      "ng_perron_test",
+      "pp_test",
+      "zivot_andrews_test"
+    ],
     "puremacro.text": [
       "DocumentTermMatrix",
       "RegexTokenizer",
@@ -3953,6 +4549,44 @@
       "RegexTokenizer",
       "Tokenizer",
       "ngrams"
+    ],
+    "puremacro.timeseries": [
+      "BetaMidasResult",
+      "CycleResult",
+      "DOLSResult",
+      "FMOLSResult",
+      "GarchMidasResult",
+      "PhillipsOuliarisResult",
+      "UMidasResult",
+      "WelchCrossResult",
+      "bai_ng_ic",
+      "baxter_king_filter",
+      "beta_midas",
+      "beveridge_nelson_filter",
+      "bipower_variation",
+      "business_cycle_band_power",
+      "christiano_fitzgerald_filter",
+      "cointegration_modern",
+      "cycles",
+      "daily_rv_panel",
+      "dols",
+      "factor",
+      "fm_ols",
+      "garch_midas",
+      "hamilton_filter",
+      "har_rv",
+      "hp_filter",
+      "midas",
+      "pca_factors",
+      "phillips_ouliaris",
+      "realized_jump",
+      "realized_variance",
+      "realized_vol",
+      "spectral",
+      "static_dfm_fit",
+      "u_midas",
+      "welch_cross",
+      "welch_psd"
     ],
     "puremacro.trade": [
       "BalancedIOTable",
@@ -4160,6 +4794,7 @@
       "CESNewtonError",
       "NestedCESTechnology",
       "certify_ces_equilibrium",
+      "compute_ces_household_welfare",
       "continue_tariff_homotopy",
       "solve_ces_block_newton"
     ],
@@ -4424,6 +5059,7 @@
       "FlexibleTechnologyConfig",
       "FlexibleTradeEquilibriumResult",
       "FlexibleTradeModelConfig",
+      "build_gorman_household_preferences",
       "compute_armington_final_demands",
       "compute_armington_purchaser_prices",
       "compute_atkeson_burstein_markups",
@@ -4433,6 +5069,7 @@
       "compute_condensed_varieties",
       "compute_convergence_diagnostics",
       "compute_dixit_stiglitz_varieties",
+      "compute_flexible_gorman_welfare",
       "compute_inner_ces_cost",
       "compute_intermediate_composite_price",
       "compute_les_marginal_budget_shares",
@@ -4458,6 +5095,7 @@
     "puremacro.trade.geary_khamis": [
       "compute_geary_khamis",
       "compute_geary_khamis_ppp",
+      "geary_khamis",
       "restore_capital_formation",
       "solve_multilateral_ppp"
     ],
@@ -4521,6 +5159,8 @@
       "read_figaro_native",
       "read_oecd_native",
       "regularize_table",
+      "run_mrio_condensed_counterfactual",
+      "to_balanced_io_table",
       "to_calibration_matrix",
       "verify_zip_member"
     ],
@@ -4627,7 +5267,8 @@
     ],
     "puremacro.trade.welfare": [
       "HicksianWelfareResult",
-      "compute_hicksian_welfare"
+      "compute_hicksian_welfare",
+      "compute_stone_geary_gorman_welfare"
     ],
     "puremacro.uncertainty": [
       "BreakResult",
@@ -4715,9 +5356,13 @@
       "GVARIndependentNullResult",
       "GVARResult",
       "LinearPathCondition",
+      "NarrativeRestriction",
       "OptimalPolicyPerturbationResult",
       "PolicyCounterfactualResult",
+      "ProxyARSetResult",
+      "ProxyRestriction",
       "SVARResult",
+      "UnifiedSVARResult",
       "VarEstimateResult",
       "WeakExogeneityResult",
       "barnichon_mesters_opp",
@@ -4740,6 +5385,7 @@
       "minnesota_posterior",
       "peak_distribution",
       "peak_summary",
+      "proxy_svar_ar_set",
       "solve_gvar",
       "star_variables",
       "structural_scenario",
@@ -4747,6 +5393,7 @@
       "svar_non_gaussian",
       "svar_proxy",
       "svar_sign_narrative",
+      "unified_svar",
       "var_forecast"
     ],
     "puremacro.var.bvar": [
@@ -4795,9 +5442,11 @@
       "NonGaussianSVARResult",
       "PanelSVARResult",
       "ProxyARSetResult",
+      "ProxyRestriction",
       "ProxySVARResult",
       "SignRestrictionResult",
       "SignZeroResult",
+      "UnifiedSVARResult",
       "arrw_volume_element",
       "bq",
       "bq_svar",
@@ -4820,7 +5469,8 @@
       "proxy_svar_ar_set",
       "sign_restrictions",
       "sign_zero",
-      "sign_zero_arrw"
+      "sign_zero_arrw",
+      "unified_svar"
     ],
     "puremacro.var.identify.arrw": [
       "ARRWResult",
@@ -4861,6 +5511,11 @@
     ],
     "puremacro.var.identify.sign_zero": [
       "sign_zero"
+    ],
+    "puremacro.var.identify.unified": [
+      "ProxyRestriction",
+      "UnifiedSVARResult",
+      "unified_svar"
     ],
     "puremacro.var.regime": [
       "RegimeGIRFResult",
@@ -4943,10 +5598,14 @@
       "FiniteHorizonProblem",
       "FiniteHorizonSolution",
       "FirmEntryExitEquilibrium",
+      "HJBSequenceJacobianResult",
       "HJBSolution",
+      "HJBTransitionResult",
       "KSEquilibrium",
       "Model",
       "OLGEquilibrium",
+      "OLGMultiPriceEquilibrium",
+      "OLGTransitionResult",
       "PermanentTypesEquilibrium",
       "PermanentTypesSolution",
       "SchumakerSpline",
@@ -4959,6 +5618,7 @@
       "SplineCollocationSolution",
       "TransitionPath",
       "TransitionShock",
+      "TwoAssetHJBSolution",
       "UpperEnvelopeResult",
       "VFIProblem",
       "VFISolution",
@@ -4966,6 +5626,7 @@
       "aggregate",
       "aiyagari_steady_state",
       "build_continuous_transition_matrix",
+      "cohort_welfare_cev",
       "combine_markov_chains",
       "compute_ift_gradients",
       "continuous_mit_shock",
@@ -4982,6 +5643,7 @@
       "firm_value_with_exit",
       "free_entry_price",
       "gmm_objective_and_gradient",
+      "hjb_sequence_jacobian",
       "hopenhayn_equilibrium",
       "huggett_steady_state",
       "joint_transition_matrix",
@@ -4998,7 +5660,9 @@
       "markov_stationary",
       "neoclassical_growth",
       "olg_aggregate",
+      "olg_multi_price_equilibrium",
       "olg_stationary_equilibrium",
+      "olg_transition_path",
       "policy_parameter_jacobian",
       "push_distribution",
       "rouwenhorst",
@@ -5012,10 +5676,13 @@
       "solve_egm",
       "solve_fem",
       "solve_hjb_achdou",
+      "solve_hjb_transition",
       "solve_kfe_achdou",
       "solve_permanent_types",
       "solve_smolyak",
       "solve_spline_collocation",
+      "solve_two_asset_hjb_achdou",
+      "solve_two_asset_kfe_achdou",
       "stationary_age_weights",
       "stationary_distribution",
       "stationary_equilibrium",
@@ -5145,6 +5812,12 @@
       "firm_value_with_exit",
       "free_entry_price"
     ],
+    "puremacro.vfi.hjb_transition": [
+      "HJBSequenceJacobianResult",
+      "HJBTransitionResult",
+      "hjb_sequence_jacobian",
+      "solve_hjb_transition"
+    ],
     "puremacro.vfi.kernels": [
       "bellman_step"
     ],
@@ -5156,8 +5829,13 @@
     ],
     "puremacro.vfi.olg": [
       "OLGEquilibrium",
+      "OLGMultiPriceEquilibrium",
+      "OLGTransitionResult",
+      "cohort_welfare_cev",
       "olg_aggregate",
+      "olg_multi_price_equilibrium",
       "olg_stationary_equilibrium",
+      "olg_transition_path",
       "stationary_age_weights"
     ],
     "puremacro.vfi.permanent_types": [
@@ -5271,6 +5949,15 @@
       "d12",
       "d2",
       "val"
+    ],
+    "puremacro._method_comparison.MethodComparison": [
+      "_summary",
+      "differences",
+      "metadata",
+      "points",
+      "policies",
+      "residuals",
+      "solutions"
     ],
     "puremacro._quality.Check": [
       "code",
@@ -5705,6 +6392,17 @@
       "z_alpha",
       "z_t"
     ],
+    "puremacro.connectedness.bk2018.BKConnectednessResult": [
+      "band_matrix",
+      "directional_from",
+      "directional_to",
+      "fevd_horizon",
+      "freq_bounds",
+      "net",
+      "total_spillover",
+      "var_lags",
+      "var_names"
+    ],
     "puremacro.core.continuation.ContinuationAttempt": [
       "accepted",
       "arclength_residual",
@@ -5789,6 +6487,13 @@
       "state_jacobian",
       "state_names",
       "state_scale"
+    ],
+    "puremacro.core.results.DiagnosticEnvelope": [
+      "audit_report",
+      "quality_report",
+      "record",
+      "source_kind",
+      "subject"
     ],
     "puremacro.credentials.ServiceCredentialSpec": [
       "description",
@@ -6005,6 +6710,7 @@
       "c_by_choice",
       "choice_prob",
       "egm",
+      "homotopy_schedule",
       "income",
       "n_iter",
       "policy_d",
@@ -6018,6 +6724,7 @@
       "c",
       "c_by_choice",
       "choice_prob",
+      "homotopy_schedule",
       "horizon",
       "income",
       "policy_d"
@@ -6039,6 +6746,26 @@
       "r_a",
       "r_b",
       "sup_norm",
+      "w"
+    ],
+    "puremacro.dp._egm_two_asset.TwoAssetLifeCycleSolution": [
+      "V",
+      "V_grid",
+      "Va",
+      "Vb",
+      "aprime",
+      "bprime",
+      "c",
+      "chi",
+      "choice_prob",
+      "converged",
+      "d",
+      "distribution_grid",
+      "endo_shape",
+      "horizon",
+      "policy_d",
+      "r_a",
+      "r_b",
       "w"
     ],
     "puremacro.dp._estimation_sim.DPSimulation": [
@@ -6070,10 +6797,12 @@
     "puremacro.dp.economy.Economy": [
       "P",
       "_aggregates",
+      "_asset_expression",
       "_checks",
       "_equations",
       "_income",
       "_macro",
+      "_net_wage",
       "_targets",
       "assets",
       "efficiency",
@@ -6082,6 +6811,7 @@
       "euler_tol",
       "gamma",
       "inputs",
+      "labor",
       "max_iter",
       "parameters",
       "paths",
@@ -6089,24 +6819,31 @@
       "tail_tol",
       "terminal",
       "tol",
+      "types",
       "unknowns"
     ],
     "puremacro.dp.economy.EconomySteadyState": [
+      "_labor_audit",
       "checks",
       "consumption",
+      "consumption_value",
       "distribution",
+      "hours",
       "iterations",
       "levels",
       "markets",
       "savings",
       "stationarity_error",
+      "type_levels",
       "value"
     ],
     "puremacro.dp.economy.EconomyTransition": [
+      "_labor_audit",
       "cev_percent",
       "checks",
       "consumption",
       "distributions",
+      "hours",
       "initial",
       "iterations",
       "markets",
@@ -6115,7 +6852,25 @@
       "terminal",
       "terminal_asset_gap",
       "terminal_total_variation",
+      "type_welfare",
       "welfare_percent"
+    ],
+    "puremacro.dp.economy_jacobian.EconomyJacobian": [
+      "check_jacobian",
+      "condition_number",
+      "diagnostic_tol",
+      "diagnostics",
+      "direct",
+      "feedback",
+      "intervention_levels",
+      "jacobian",
+      "levels",
+      "market_forcing",
+      "market_jacobian",
+      "residual",
+      "source_sha256",
+      "unknown_jacobian",
+      "verification"
     ],
     "puremacro.dp.equilibria.EquilibriumSet": [
       "actions",
@@ -6209,6 +6964,89 @@
       "terminal_capital_gap",
       "terminal_total_variation"
     ],
+    "puremacro.dp.ha_estimation.HAEstimate": [
+      "_evidence",
+      "active_bounds",
+      "condition_number",
+      "diagnostics",
+      "history",
+      "jacobian",
+      "metadata",
+      "model",
+      "moments",
+      "objective",
+      "params",
+      "rank",
+      "singular_values",
+      "steady_state"
+    ],
+    "puremacro.dp.ha_risk.RiskEconomy": [
+      "betas",
+      "high_prob",
+      "model",
+      "owner_share",
+      "return_sd",
+      "weights"
+    ],
+    "puremacro.dp.ha_risk.RiskEquilibrium": [
+      "economy",
+      "policies",
+      "r"
+    ],
+    "puremacro.dp.lifecycle.LifeCycleModel": [
+      "assets",
+      "beta",
+      "chi",
+      "claim_factors",
+      "efficiency",
+      "eligibility",
+      "first_age",
+      "gamma",
+      "gross_return",
+      "initial",
+      "initial_assets",
+      "mandatory",
+      "nu",
+      "pension",
+      "productivity",
+      "saving",
+      "survival",
+      "tax",
+      "transition",
+      "wage"
+    ],
+    "puremacro.dp.lifecycle.LifeCycleSolution": [
+      "consumption",
+      "distribution",
+      "hours",
+      "model",
+      "policy_index",
+      "policy_weight",
+      "retired",
+      "value"
+    ],
+    "puremacro.dp.lifecycle_fiscal.PensionBalance": [
+      "_trials",
+      "bracket",
+      "household",
+      "instrument",
+      "max_iter",
+      "model",
+      "tol",
+      "value"
+    ],
+    "puremacro.dp.model.VectorEquilibriumResult": [
+      "converged",
+      "distribution",
+      "n_evals",
+      "price",
+      "prices",
+      "problem",
+      "residual",
+      "residuals",
+      "solution",
+      "solver_diagnostics"
+    ],
     "puremacro.dp.olg.OLGModel": [
       "alpha",
       "beta",
@@ -6253,6 +7091,64 @@
       "tail_error",
       "terminal"
     ],
+    "puremacro.dp.pension_ge.PensionEconomy": [
+      "alpha",
+      "depreciation",
+      "model",
+      "tfp",
+      "transition_spec"
+    ],
+    "puremacro.dp.pension_ge.PensionEquilibrium": [
+      "_smooth_plan",
+      "_trials",
+      "capital",
+      "consumption",
+      "economy",
+      "estates",
+      "gross_return",
+      "homotopy_schedule",
+      "household",
+      "labor",
+      "output",
+      "pensions",
+      "ratio",
+      "ratio_bracket",
+      "revenue",
+      "sigma_eps",
+      "tax",
+      "tax_bracket",
+      "tol",
+      "wage"
+    ],
+    "puremacro.dp.pension_ge.PensionReform": [
+      "baseline",
+      "equilibrium",
+      "financed",
+      "fixed"
+    ],
+    "puremacro.dp.pension_refinement.PensionRefinement": [
+      "cohorts",
+      "metadata",
+      "runs"
+    ],
+    "puremacro.dp.pension_transition.PensionTransition": [
+      "by_age",
+      "cohorts",
+      "consumption",
+      "distribution",
+      "homotopy_schedule",
+      "hours",
+      "initial",
+      "path",
+      "plan",
+      "policy_index",
+      "policy_weight",
+      "residual_history",
+      "retired",
+      "sigma_eps",
+      "tail_error",
+      "terminal"
+    ],
     "puremacro.dp.portfolio.PortfolioRefinement": [
       "accepted",
       "audit",
@@ -6274,6 +7170,12 @@
       "P",
       "grid"
     ],
+    "puremacro.dp.robustness.RobustnessStudy": [
+      "assessment",
+      "metadata",
+      "rankings",
+      "runs"
+    ],
     "puremacro.dp.sensitivity.DPSensitivity": [
       "composition",
       "condition_number",
@@ -6283,6 +7185,45 @@
       "policy_gap",
       "residual",
       "within_state"
+    ],
+    "puremacro.dp.two_asset_economy.TwoAssetEconomy": [
+      "_model",
+      "bond_guess",
+      "bonds",
+      "consols",
+      "coupon",
+      "max_evals",
+      "max_iter",
+      "mean_efficiency",
+      "output",
+      "parameters",
+      "policy",
+      "price_guess",
+      "source_sha256",
+      "tol",
+      "xtol"
+    ],
+    "puremacro.dp.two_asset_economy.TwoAssetEquilibrium": [
+      "economy",
+      "history",
+      "household",
+      "levels"
+    ],
+    "puremacro.dp.two_asset_transition.TwoAssetJacobian": [
+      "_feedback",
+      "_matrices",
+      "condition_number",
+      "periods",
+      "steady"
+    ],
+    "puremacro.dp.two_asset_transition.TwoAssetTransition": [
+      "_control",
+      "_paths",
+      "continuation",
+      "diagnostics",
+      "levels",
+      "residual_history",
+      "steady"
     ],
     "puremacro.dsge._ast.BinOp": [
       "left",
@@ -6307,6 +7248,50 @@
       "lead",
       "name"
     ],
+    "puremacro.dsge._band_variance.BandVarianceResult": [
+      "band_share",
+      "band_variance",
+      "bands",
+      "contributions",
+      "shares",
+      "total_variance"
+    ],
+    "puremacro.dsge._binding.ObservationBinding": [
+      "_panel",
+      "_units",
+      "name",
+      "sha256"
+    ],
+    "puremacro.dsge._binding.WindowStudy": [
+      "binding",
+      "calibration",
+      "contributions",
+      "defines",
+      "omissions",
+      "restrictions",
+      "source_hashes",
+      "windows"
+    ],
+    "puremacro.dsge._commitment.CommitmentSolution": [
+      "_all_irfs",
+      "_factor",
+      "discount",
+      "impact",
+      "inspection",
+      "instruments",
+      "irfs",
+      "max_policy_residual",
+      "max_steady_residual",
+      "multipliers",
+      "parameters",
+      "planner_objective",
+      "policy",
+      "requested_periods",
+      "source_hashes",
+      "steady",
+      "steady_value",
+      "zero_multiplier_value"
+    ],
     "puremacro.dsge._deterministic_execution.PerfectForesightSetup": [
       "exogenous_path",
       "initial_path",
@@ -6316,6 +7301,14 @@
       "variable_names",
       "y_end",
       "y_init"
+    ],
+    "puremacro.dsge._dynare_replay.DynareReplayResult": [
+      "case",
+      "checks",
+      "error",
+      "metadata",
+      "moments",
+      "status"
     ],
     "puremacro.dsge._estimated_params.EstimatedParamSpec": [
       "init",
@@ -6348,12 +7341,281 @@
       "dc",
       "dd"
     ],
+    "puremacro.dsge._heterogeneity.HeterogeneityResults": [
+      "check",
+      "commands_executed",
+      "endval",
+      "estimation",
+      "histval",
+      "invocations",
+      "loaded_stationary",
+      "method_of_moments",
+      "model_diagnostics",
+      "model_info",
+      "omissions",
+      "osr",
+      "perfect_foresight",
+      "ramsey",
+      "report",
+      "resid",
+      "shock_decomposition",
+      "simulation",
+      "smoother",
+      "solution",
+      "stationary",
+      "steady",
+      "stoch_simul"
+    ],
+    "puremacro.dsge._heterogeneity.Program": [
+      "aggregate",
+      "assignments",
+      "controls",
+      "dimension",
+      "external_loads",
+      "free_parameters",
+      "host_scripts",
+      "household",
+      "innovations",
+      "levels",
+      "news",
+      "parameters",
+      "shocks",
+      "states",
+      "string_bindings",
+      "structures",
+      "sums",
+      "targets",
+      "terms",
+      "variables"
+    ],
+    "puremacro.dsge._heterogeneity_expr.Equation": [
+      "bound",
+      "expr",
+      "label"
+    ],
+    "puremacro.dsge._heterogeneity_expr.Expression": [
+      "names",
+      "smooth",
+      "value"
+    ],
+    "puremacro.dsge._heterogeneity_solver.HeterogeneitySimulation": [
+      "irfs",
+      "levels",
+      "news"
+    ],
+    "puremacro.dsge._heterogeneity_solver.HeterogeneousSteadyState": [
+      "aggregate",
+      "aggregate_residual",
+      "binding_nodes",
+      "calibrated",
+      "distribution",
+      "distribution_residual",
+      "grids",
+      "household_residual",
+      "minimum_multiplier",
+      "minimum_slack",
+      "outside_grid_mass",
+      "parameters",
+      "policies",
+      "scaled_household_residual",
+      "transition"
+    ],
+    "puremacro.dsge._heterogeneity_solver.SequenceSolution": [
+      "G",
+      "condition_lower_bound",
+      "covariance",
+      "horizon",
+      "horizon_diagnostics",
+      "horizon_stable",
+      "household_jacobians",
+      "linear_residual",
+      "peak_response",
+      "warnings"
+    ],
+    "puremacro.dsge._irf_matching.IRFMatchingResult": [
+      "active_bounds",
+      "chain_diagnostics",
+      "convergence",
+      "estimate_type",
+      "evaluations",
+      "identification",
+      "initial_objective",
+      "initial_parameters",
+      "invariant_convergence",
+      "invariant_draws",
+      "invariant_summary",
+      "jacobian_rank",
+      "log_posterior",
+      "log_prior",
+      "objective",
+      "optimizers",
+      "parameters",
+      "posterior_draws",
+      "posterior_summary",
+      "prior_densities",
+      "source_hashes",
+      "targets"
+    ],
+    "puremacro.dsge._native_dynare.DynareRun": [
+      "defines",
+      "dynare_version",
+      "eigenvalues",
+      "engine",
+      "ghu",
+      "ghx",
+      "irfs",
+      "log",
+      "mean",
+      "model",
+      "outdir",
+      "project_root",
+      "source_hashes",
+      "steady",
+      "summary",
+      "variance",
+      "version"
+    ],
+    "puremacro.dsge._news.ExpectationErrorsResult": [
+      "_audit_context",
+      "converged",
+      "exogenous_plans",
+      "expected_next",
+      "initial_residual_norm",
+      "iterations",
+      "linear_solver",
+      "path",
+      "plans",
+      "residual_norm",
+      "solver_diagnostics",
+      "terminal_error",
+      "terminal_exogenous",
+      "terminal_levels",
+      "variable_names"
+    ],
+    "puremacro.dsge._observed.ObservedStudy": [
+      "contributions",
+      "excluded_states",
+      "forecasts",
+      "innovations",
+      "model_covariance",
+      "sample_covariance",
+      "theory"
+    ],
+    "puremacro.dsge._ordered_estimation.OrderedLikelihoodResult": [
+      "_filter_state",
+      "evaluations",
+      "filtered_variables",
+      "forecast_covariance",
+      "forecast_mean",
+      "forecast_std",
+      "forecast_std_me",
+      "forecasts",
+      "initial_log_likelihood",
+      "log_scores",
+      "metadata",
+      "mode_check",
+      "observations",
+      "optimized",
+      "parameters",
+      "smoothed_measurement_errors",
+      "smoothed_shocks",
+      "smoothed_variables",
+      "step_results",
+      "updated_variables"
+    ],
+    "puremacro.dsge._ordered_estimation.OrderedPosteriorResult": [
+      "_filter_state",
+      "chain_diagnostics",
+      "curvature",
+      "evaluations",
+      "filtered_variables",
+      "forecast_covariance",
+      "forecast_mean",
+      "forecast_std",
+      "forecast_std_me",
+      "forecasts",
+      "initial_log_likelihood",
+      "initial_log_prior",
+      "laplace_log_marginal_likelihood",
+      "local_covariance",
+      "log_prior",
+      "log_scores",
+      "metadata",
+      "mode_check",
+      "observations",
+      "optimized",
+      "parameters",
+      "posterior_draws",
+      "posterior_summary",
+      "smoothed_measurement_errors",
+      "smoothed_shocks",
+      "smoothed_variables",
+      "step_results",
+      "updated_variables"
+    ],
+    "puremacro.dsge._ordered_forecast.OrderedForecastResult": [
+      "forecast_covariance",
+      "forecasts",
+      "log_scores",
+      "metadata",
+      "observations"
+    ],
+    "puremacro.dsge._pac.PACFit": [
+      "bandwidth",
+      "covariance",
+      "estimates",
+      "evaluations",
+      "homoskedastic_standard_errors",
+      "lhs",
+      "method",
+      "residuals",
+      "solution",
+      "ssr",
+      "standard_errors"
+    ],
+    "puremacro.dsge._pac.PACSolution": [
+      "_spec",
+      "companion",
+      "equation",
+      "growth_corrections",
+      "impact",
+      "inspection",
+      "intercept",
+      "name",
+      "parameters",
+      "shock_covariance",
+      "target_info",
+      "transition",
+      "weights"
+    ],
+    "puremacro.dsge._pac_parse.Component": [
+      "auxname",
+      "coefficient",
+      "growth",
+      "kind",
+      "name"
+    ],
+    "puremacro.dsge._pac_parse.PACTargetComponent": [
+      "auxname",
+      "has_growth",
+      "kind",
+      "name",
+      "weight"
+    ],
+    "puremacro.dsge._pac_parse.PACTargetInfo": [
+      "auxname_target_nonstationary",
+      "components",
+      "model_name",
+      "offset",
+      "target"
+    ],
     "puremacro.dsge._parser.ParsedModelDAG": [
       "auxiliary_variables",
       "calib_smoother_options",
       "commands",
       "deflators",
       "det_shocks",
+      "dynamic_indices",
       "endval",
       "endval_values",
       "equation_tags",
@@ -6361,6 +7623,7 @@
       "estimated_params",
       "estimated_params_bounds",
       "estimated_params_init",
+      "estimated_params_init_use_calibration",
       "guess",
       "hetagent_block",
       "histval",
@@ -6370,7 +7633,9 @@
       "local_variables",
       "log_deflators",
       "log_trend_vars",
+      "long_names",
       "markov_switching_config",
+      "model_options",
       "named_shock_groups",
       "optim_weights",
       "options",
@@ -6390,8 +7655,14 @@
       "shocks",
       "shocks_config",
       "source_statements",
+      "static_equations",
+      "static_indices",
+      "static_tags",
+      "steady_program",
       "steady_state",
       "steady_state_model",
+      "steady_state_param_updates",
+      "steady_state_steps",
       "tex_labels",
       "trend_vars",
       "variables",
@@ -6399,9 +7670,16 @@
     ],
     "puremacro.dsge._parser.Token": [
       "col",
+      "end_col",
       "line",
       "type",
       "value"
+    ],
+    "puremacro.dsge._reporting.IRFReport": [
+      "pages",
+      "pdf",
+      "series",
+      "tables"
     ],
     "puremacro.dsge._results.BayesianIRFResult": [
       "bands",
@@ -6503,15 +7781,23 @@
       "status"
     ],
     "puremacro.dsge._results.DynareCommandResults": [
+      "check",
       "commands_executed",
       "endval",
+      "estimation",
       "histval",
       "invocations",
+      "method_of_moments",
+      "model_diagnostics",
+      "model_info",
       "osr",
       "perfect_foresight",
       "ramsey",
+      "report",
+      "resid",
       "shock_decomposition",
       "smoother",
+      "steady",
       "stoch_simul"
     ],
     "puremacro.dsge._results.DynareDR": [
@@ -6769,6 +8055,7 @@
       "varobs"
     ],
     "puremacro.dsge._results.StochSimulResult": [
+      "_irf_display",
       "_sim_corr",
       "dr",
       "irfs",
@@ -6785,6 +8072,21 @@
       "covariance",
       "fevd",
       "moments"
+    ],
+    "puremacro.dsge._steady_file.SteadyFileProgram": [
+      "calibrated_parameters",
+      "check_out_name",
+      "endogenous",
+      "kind",
+      "local_functions",
+      "main",
+      "parameters",
+      "params_out_name",
+      "path",
+      "shocks",
+      "sibling_functions",
+      "symbol_param_deps",
+      "ys_out_name"
     ],
     "puremacro.dsge._sylvester.SylvesterWorkCounts": [
       "back_substitutions",
@@ -6818,6 +8120,18 @@
     "puremacro.dsge._symbolic.SparseDynamicTensor3D": [
       "entries",
       "shape"
+    ],
+    "puremacro.dsge._theoretical.TheoreticalStudy": [
+      "irfs",
+      "moments",
+      "omissions",
+      "order",
+      "requested_order",
+      "requested_periods",
+      "results",
+      "route",
+      "solution",
+      "source_hashes"
     ],
     "puremacro.dsge._utils.ModelInfoResult": [
       "controls",
@@ -6859,12 +8173,16 @@
       "acceptance_rate",
       "chains",
       "diagnostics",
+      "laplace_mdd",
       "log_posterior_mode",
+      "marginal_data_density",
       "mode",
       "mode_se",
       "param_names",
       "posterior_summary",
-      "priors"
+      "priors",
+      "smc_diagnostics",
+      "solver_diagnostics"
     ],
     "puremacro.dsge.build.LinearModel": [
       "A",
@@ -7062,6 +8380,7 @@
       "coverage",
       "data_check",
       "declarations",
+      "defines",
       "entry_point",
       "issues",
       "ordered",
@@ -7192,6 +8511,7 @@
       "_mod_source_text",
       "_ordered_inspection",
       "_parameter_overrides",
+      "_static_sources",
       "endval_values",
       "equation_names",
       "equation_sources",
@@ -7271,6 +8591,53 @@
       "log_likelihood",
       "reference_model",
       "regime_history"
+    ],
+    "puremacro.dsge.occbin_mod.OccBinMod": [
+      "_binding",
+      "_constraint",
+      "_constraints_all",
+      "_has_solver",
+      "_reference",
+      "_regimes_all",
+      "_schedule",
+      "_user_variables",
+      "check_ahead",
+      "constraint_name",
+      "graph_variables",
+      "has_smoother",
+      "horizon",
+      "linear",
+      "max_iter",
+      "parameter_values",
+      "shock",
+      "shock_size",
+      "simul_order",
+      "simul_pruning",
+      "smoother_options",
+      "source_hashes",
+      "varobs"
+    ],
+    "puremacro.dsge.occbin_mod.OccBinModResult": [
+      "_surprises",
+      "binding_periods",
+      "constrained_model",
+      "constrained_models",
+      "constraint",
+      "constraints",
+      "converged",
+      "expected_next",
+      "graph_variables",
+      "iterations",
+      "linear_path",
+      "max_nonlinear_residual",
+      "max_residual",
+      "reference_model",
+      "regimes",
+      "shadow_path",
+      "simul_order",
+      "simul_pruning",
+      "simulated_path",
+      "smoother_result"
     ],
     "puremacro.dsge.occbin_nonlinear.NonlinearOccBinResult": [
       "binding_periods",
@@ -7360,6 +8727,18 @@
       "solver_diagnostics",
       "terminal_error",
       "variable_names"
+    ],
+    "puremacro.dsge.projection.ProjectionResult": [
+      "audit",
+      "callback_evaluations",
+      "control_names",
+      "converged",
+      "history",
+      "iterations",
+      "message",
+      "policy",
+      "require_domain",
+      "state_names"
     ],
     "puremacro.dsge.pruning.Dynare3rdDR": [
       "ghs2",
@@ -7555,7 +8934,8 @@
       "jacobian_fn",
       "name",
       "nonlinear_fn",
-      "outputs"
+      "outputs",
+      "steady_state"
     ],
     "puremacro.dsge.ssj_dag.SSJDAGResult": [
       "H_U_condition",
@@ -7635,6 +9015,47 @@
       "residual_norm",
       "terminal_error",
       "variable_names"
+    ],
+    "puremacro.dsge.structure.EquationIncidence": [
+      "current",
+      "forward",
+      "lagged",
+      "line",
+      "matched",
+      "name",
+      "number",
+      "shocks",
+      "source",
+      "steady"
+    ],
+    "puremacro.dsge.structure.ModelStructure": [
+      "all_dates",
+      "blocks",
+      "equations",
+      "structural_rank",
+      "system",
+      "unmatched_equations",
+      "unmatched_variables",
+      "variables"
+    ],
+    "puremacro.dsge.structure.VariableTiming": [
+      "auxiliary",
+      "block",
+      "current",
+      "equation",
+      "timing",
+      "variable"
+    ],
+    "puremacro.dsge.sw07_benchmark.SW07Benchmark": [
+      "checks",
+      "components",
+      "dataset",
+      "forecast_covariance",
+      "forecasts",
+      "log_scores",
+      "metadata",
+      "observations",
+      "smoothed_shocks"
     ],
     "puremacro.dsge.sw07_marginal.SW07MarginalLikelihoodResult": [
       "converged",
@@ -7899,6 +9320,27 @@
       "redistributable",
       "terms_url"
     ],
+    "puremacro.fetch.subnational.eurostat_nuts2.EurostatNuts2AccountingReport": [
+      "degree_days_nonnegative",
+      "max_lf_identity_gap",
+      "max_national_emp_rel_gap",
+      "max_national_gdp_rel_gap",
+      "max_urate_identity_gap",
+      "n_countries",
+      "n_regions",
+      "passed",
+      "tol"
+    ],
+    "puremacro.fetch.subnational.mexico_inegi.MexicoAccountingReport": [
+      "max_formality_identity_gap",
+      "max_lf_identity_gap",
+      "max_national_emp_rel_gap",
+      "max_national_itaee_rel_gap",
+      "missing_states",
+      "n_states",
+      "passed",
+      "tol"
+    ],
     "puremacro.forecast.penalized.PenalizedForecastResult": [
       "bic_path",
       "coefficients",
@@ -7908,6 +9350,29 @@
       "intercept",
       "optimal_lambda",
       "selected_features"
+    ],
+    "puremacro.forecast.quantiles.QuantileScoreResult": [
+      "calibration",
+      "interval_scores",
+      "pinball",
+      "wis"
+    ],
+    "puremacro.forecast.ranking.ForecastRankingResult": [
+      "alpha",
+      "block_length",
+      "critical_value",
+      "n_boot",
+      "n_countries",
+      "n_degenerate_draws",
+      "n_periods",
+      "pairwise",
+      "ranks",
+      "seed",
+      "studentization"
+    ],
+    "puremacro.forecast.vintage.VintageBacktestResult": [
+      "details",
+      "quantiles"
     ],
     "puremacro.gar.skewt.SkewTFit": [
       "alpha",
@@ -8265,6 +9730,7 @@
       "ci_lower",
       "ci_upper",
       "cov_type",
+      "covariance_by_horizon",
       "distribution_type",
       "horizons",
       "irf_matrix",
@@ -8281,6 +9747,41 @@
       "n_units",
       "pre_window",
       "weights"
+    ],
+    "puremacro.lp.panel_state_dep.StateDepPanelLPResult": [
+      "beta_H",
+      "beta_L",
+      "ci_level",
+      "cond_f_H",
+      "cond_f_L",
+      "cov_type",
+      "diff_HL",
+      "first_stage_f_H",
+      "first_stage_f_L",
+      "gamma",
+      "hi_H",
+      "hi_L",
+      "horizons",
+      "interact",
+      "is_cumulative",
+      "is_iv",
+      "lo_H",
+      "lo_L",
+      "metadata",
+      "n_eff_H",
+      "n_eff_L",
+      "p_diff_HL",
+      "se_H",
+      "se_L",
+      "se_diff_HL",
+      "standardize_by",
+      "state_name",
+      "table",
+      "threshold",
+      "transition",
+      "x_name",
+      "y_name",
+      "z_names"
     ],
     "puremacro.macro_monitor.MacroMonitorConfig": [
       "as_of",
@@ -8422,6 +9923,16 @@
       "u",
       "v",
       "w"
+    ],
+    "puremacro.models.hank_adjoint.HANKConsumptionGradientResult": [
+      "adjoint",
+      "backward_error",
+      "direct",
+      "equilibrium",
+      "gradient",
+      "reciprocal_condition",
+      "residual_norm",
+      "weights"
     ],
     "puremacro.models.hank_capital.CapitalHANKSteadyState": [
       "_household",
@@ -8692,6 +10203,7 @@
     "puremacro.models.hank_sequence_space.SequenceSpaceHANKResult": [
       "asset_grid",
       "beta",
+      "beta_grid",
       "distribution",
       "gamma",
       "government_debt",
@@ -8704,20 +10216,25 @@
       "kappa",
       "mpc_distribution",
       "phi_pi",
+      "pi_s",
       "policy_a",
       "policy_c",
+      "r_spread",
       "r_ss",
+      "s_grid",
       "ss_converged",
       "steady_state_consumption",
       "steady_state_mpc",
       "steady_state_wealth_dist",
       "tax_rate",
       "trans_matrix",
+      "type_weights",
       "w_ss"
     ],
     "puremacro.models.hank_sequence_space.TwoAssetSequenceSpaceHANKResult": [
       "asset_grid",
       "beta",
+      "beta_grid",
       "chi_0",
       "chi_1",
       "converged",
@@ -8741,14 +10258,19 @@
       "liquid_asset_grid",
       "marginal_distribution_a",
       "marginal_distribution_b",
+      "pi_s",
       "policy_a",
       "policy_b",
       "policy_c",
       "policy_d",
+      "r_a_spread",
       "r_a_ss",
+      "r_b_spread",
       "r_b_ss",
+      "s_grid",
       "steady_state",
-      "trans_matrix"
+      "trans_matrix",
+      "type_weights"
     ],
     "puremacro.models.hank_two_asset_equilibrium.TwoAssetHANKSteadyState": [
       "_household",
@@ -8757,6 +10279,23 @@
       "converged",
       "diagnostics",
       "distribution"
+    ],
+    "puremacro.models.incidence.ConsumptionShares": [
+      "counts",
+      "edges",
+      "effective_n",
+      "mass",
+      "shares"
+    ],
+    "puremacro.models.incidence.IncidenceComparison": [
+      "impulse_path",
+      "joint",
+      "lp",
+      "model",
+      "sample",
+      "shock",
+      "shock_unit",
+      "source"
     ],
     "puremacro.models.information_nk.InformationNKParameters": [
       "beta",
@@ -8927,6 +10466,11 @@
       "mean_urate",
       "std_urate",
       "welfare"
+    ],
+    "puremacro.models.observed_consumption.ConsumptionProjection": [
+      "estimates",
+      "metadata",
+      "omit_year"
     ],
     "puremacro.models.one_asset_hank.OneAssetHANKResult": [
       "converged",
@@ -9160,6 +10704,22 @@
       "perturbations",
       "seed",
       "text_iter_factory"
+    ],
+    "puremacro.nowcast.backtest.RealtimeNowcastBacktestResult": [
+      "country",
+      "details",
+      "models",
+      "news_decompositions",
+      "news_details",
+      "news_ledger",
+      "quantile_levels",
+      "quantiles",
+      "scores",
+      "seasonal_adjust",
+      "target_variable",
+      "transforms",
+      "variables",
+      "vintage_semantics"
     ],
     "puremacro.nowcast.dfm.DynamicFactorModelResult": [
       "A",
@@ -9904,12 +11464,15 @@
     "puremacro.spatial.dynamic_hat.DynamicSpatialHatModel": [
       "beta",
       "congestion_alpha",
+      "final_consumption_shares",
       "initial_migration_shares",
       "initial_population",
       "initial_trade_shares",
       "initial_wages",
+      "io_matrix",
       "migration_dispersion",
       "region_names",
+      "sector_names",
       "trade_elasticity"
     ],
     "puremacro.spatial.dynamic_hat.DynamicSpatialHatResult": [
@@ -10127,6 +11690,22 @@
       "gain",
       "phase"
     ],
+    "puremacro.stat_tests.breaks.BaiPerronResult": [
+      "breaks",
+      "max_breaks",
+      "selected_m",
+      "ssrs"
+    ],
+    "puremacro.stat_tests.unit_root.UnitRootTestResult": [
+      "crit_values",
+      "decision",
+      "extra",
+      "lag_used",
+      "p_value",
+      "regression",
+      "stat",
+      "test_name"
+    ],
     "puremacro.state_space.StateSpaceModel": [
       "H",
       "Q",
@@ -10135,6 +11714,18 @@
       "Z",
       "c",
       "d"
+    ],
+    "puremacro.structural.bounds.BoundedMomentTestResult": [
+      "accepted",
+      "kind",
+      "pvalue_lower",
+      "pvalue_upper",
+      "radius",
+      "source",
+      "statistic_lower",
+      "statistic_upper",
+      "status",
+      "test"
     ],
     "puremacro.structural.bridge.AGSSensitivityResult": [
       "dtheta_dm",
@@ -10177,6 +11768,29 @@
       "success",
       "targets",
       "theta"
+    ],
+    "puremacro.structural.candidates.MomentCandidateResult": [
+      "_index",
+      "_values",
+      "targets",
+      "tests"
+    ],
+    "puremacro.structural.inversion.BoundedMomentSet": [
+      "_cells",
+      "alpha",
+      "calibration",
+      "critical_value",
+      "domain",
+      "inner",
+      "kind",
+      "max_evaluations",
+      "n_evaluations",
+      "outer",
+      "parameter_name",
+      "source",
+      "targets",
+      "unresolved",
+      "xtol"
     ],
     "puremacro.structural.robust.MomentConfidenceSet": [
       "alpha",
@@ -10288,13 +11902,16 @@
     "puremacro.study._core.StudySpec": [
       "ci",
       "controls",
+      "entity_col",
       "frequency",
       "horizon",
       "identification",
+      "instruments",
       "lags",
       "method",
       "n_boot",
       "name",
+      "options",
       "ordering",
       "responses",
       "sample_end",
@@ -10302,6 +11919,7 @@
       "seed",
       "shock",
       "shock_size",
+      "time_col",
       "variables"
     ],
     "puremacro.study._core.VariableSpec": [
@@ -10334,6 +11952,22 @@
       "payoffs",
       "regrets",
       "summary"
+    ],
+    "puremacro.study.spec_io.StudyMethodContract": [
+      "allowed_identifications",
+      "allowed_options",
+      "allows_bootstrap",
+      "allows_controls",
+      "allows_ordering",
+      "always_has_intervals",
+      "data_structure",
+      "estimand",
+      "family",
+      "has_se_column",
+      "method",
+      "min_lags",
+      "requires_instruments",
+      "response_convention"
     ],
     "puremacro.study.studio.CounterfactualGrid": [
       "axes",
@@ -11010,6 +12644,7 @@
     "puremacro.trade.flexible.FlexiblePreferenceConfig": [
       "mu_s",
       "sigma_trade",
+      "stone_geary_form",
       "subsistence_ratio",
       "subsistence_shares"
     ],
@@ -11307,6 +12942,7 @@
       "home_shares",
       "labor_cost",
       "labor_supply",
+      "origin_weights",
       "productivity",
       "risk_aversion",
       "sector_weights",
@@ -11968,20 +13604,35 @@
     "puremacro.var.identify.proxy_robust.ProxyARSetResult": [
       "A_list",
       "Gamma",
+      "_moment_blocks",
       "a",
       "ar_lower",
+      "ar_supt_crit",
+      "ar_supt_lower",
+      "ar_supt_set_type",
+      "ar_supt_upper",
       "ar_upper",
       "b",
       "bandwidth",
       "c",
       "dm_lower",
+      "dm_supt_lower",
+      "dm_supt_upper",
       "dm_upper",
       "endpoints",
       "first_stage_F",
       "hac",
       "horizon",
       "intervals",
+      "k_eff",
+      "k_z",
+      "klm_intervals",
+      "klm_lower",
+      "klm_set_type",
+      "klm_upper",
       "level",
+      "mop_cv_10",
+      "mop_cv_20",
       "n_obs",
       "n_proxy_obs",
       "normalize_var",
@@ -11990,9 +13641,63 @@
       "se",
       "set_type",
       "status",
+      "supt_crit",
       "target_var",
       "var_names",
       "vcov"
+    ],
+    "puremacro.var.identify.unified.ProxyRestriction": [
+      "max_orth_corr",
+      "min_corr",
+      "mode",
+      "name",
+      "orth_shocks",
+      "prior_scale",
+      "proxy",
+      "shock",
+      "sign"
+    ],
+    "puremacro.var.identify.unified.UnifiedSVARResult": [
+      "A_list",
+      "B",
+      "Sigma",
+      "acceptance_rate",
+      "accepted_A",
+      "accepted_B0",
+      "accepted_Q",
+      "accepted_Sigma",
+      "accepted_count",
+      "accepted_intercept",
+      "active_restrictions",
+      "bayes_draws",
+      "ci",
+      "ess",
+      "fevd_median",
+      "gk_lower",
+      "gk_upper",
+      "init_y",
+      "intercept",
+      "irf_lower",
+      "irf_median",
+      "irf_quantiles",
+      "irf_upper",
+      "log_weights_narrative",
+      "log_weights_proxy",
+      "log_weights_zero",
+      "n_attempts",
+      "n_rf_draws",
+      "n_unstable_draws",
+      "n_weight_floor",
+      "names",
+      "prior",
+      "proxy_correlations",
+      "residuals",
+      "restriction_fail_counts",
+      "restriction_labels",
+      "status",
+      "volume_elements",
+      "weights",
+      "weights_mode"
     ],
     "puremacro.var.panel.PanelSVARResult": [
       "ci",
@@ -12433,6 +14138,62 @@
       "s_drift",
       "w_rate"
     ],
+    "puremacro.vfi.hjb_achdou.TwoAssetHJBSolution": [
+      "A_generator",
+      "V",
+      "a_grid",
+      "b_grid",
+      "c_policy",
+      "chi_cost",
+      "converged",
+      "d_policy",
+      "e_grid",
+      "elapsed",
+      "g_dist",
+      "gamma_r",
+      "htm_shares",
+      "mass_dist",
+      "mass_residual",
+      "n_iter",
+      "r_a",
+      "r_b",
+      "rho_val",
+      "s_a_drift",
+      "s_b_drift",
+      "solver_diagnostics",
+      "w_rate"
+    ],
+    "puremacro.vfi.hjb_transition.HJBSequenceJacobianResult": [
+      "dt",
+      "expectation_vectors",
+      "fake_news",
+      "horizon",
+      "inputs",
+      "jacobians",
+      "outputs",
+      "solver_diagnostics",
+      "steady_state",
+      "substeps"
+    ],
+    "puremacro.vfi.hjb_transition.HJBTransitionResult": [
+      "V_path",
+      "c_path",
+      "converged",
+      "dt",
+      "elapsed",
+      "g_path",
+      "initial_solution",
+      "iterations",
+      "market_residuals",
+      "mass_residuals",
+      "max_market_residual",
+      "max_mass_residual",
+      "mode",
+      "paths",
+      "solver_diagnostics",
+      "terminal_solution",
+      "time_grid"
+    ],
     "puremacro.vfi.krusell_smith.KSEquilibrium": [
       "K_path",
       "b0",
@@ -12451,6 +14212,35 @@
       "problem",
       "residual",
       "solution"
+    ],
+    "puremacro.vfi.olg.OLGMultiPriceEquilibrium": [
+      "age_weights",
+      "aggregates",
+      "converged",
+      "laffer_multiplicity",
+      "life_cycle_dist",
+      "max_residual",
+      "n_evals",
+      "prices",
+      "problem",
+      "residuals",
+      "solution",
+      "solver_diagnostics"
+    ],
+    "puremacro.vfi.olg.OLGTransitionResult": [
+      "aggregate_paths",
+      "cohort_welfare",
+      "converged",
+      "distributions",
+      "initial_equilibrium",
+      "iterations",
+      "max_residual",
+      "policies",
+      "price_paths",
+      "residual_paths",
+      "solver_diagnostics",
+      "terminal_equilibrium",
+      "terminal_tail_error"
     ],
     "puremacro.vfi.permanent_types.PermanentTypesSolution": [
       "distributions",

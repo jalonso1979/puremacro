@@ -24,8 +24,6 @@ allow-list intentionally **excludes**:
 * ``puremacro.narrative.sources`` — HTTP/scraping side-channel,
   documented as out-of-scope for Pyodide in ``ARCHITECTURE.md``.
 * ``puremacro.narrative.scoring.llm`` — LLM SDK side-channel, same.
-* ``puremacro.tests`` — break tests / unit-root tests, distinct from
-  the project ``tests/`` directory.
 """
 from __future__ import annotations
 
@@ -59,7 +57,6 @@ _SKIP_PREFIXES = (
     "puremacro.teaching",
     "puremacro.narrative.sources",
     "puremacro.narrative.scoring.llm",
-    "puremacro.tests.",  # in-package "tests/" submodule (breaks, unit root)
     # numba backend kernels import numba at module level by design; the numpy
     # oracle modules are the Pyodide path (see vfi/_backend selection).
     "puremacro.vfi.kernels_numba",
@@ -356,7 +353,7 @@ def test_no_module_level_imports_of_pyodide_unvendored_stdlib():
     offenders = []
     for path in root.rglob("*.py"):
         rel = path.relative_to(root).as_posix()
-        if rel.startswith(("examples/", "tests/", "teaching/")) or rel == "_optional_stdlib.py":
+        if rel.startswith(("examples/", "teaching/")) or rel == "_optional_stdlib.py":
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for m in _EAGER_STDLIB_IMPORT.finditer(text):
@@ -391,3 +388,128 @@ def test_optional_stdlib_placeholder_fails_at_use_not_at_import():
     repo_root = Path(__file__).resolve().parents[1]
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(repo_root))
     assert proc.returncode == 0 and proc.stdout.strip().endswith("OK"), proc.stderr[-2000:]
+
+
+# ---------------------------------------------------------------------------
+# Q3: PEP 562 Lazy Subpackage Cold-Import Module Budget Gate (<= 25 modules)
+# ---------------------------------------------------------------------------
+
+_LAZY_SUBPACKAGE_IMPORT_BUDGETS = (
+    ("dsge", "from puremacro.dsge import klein_solve"),
+    ("dp", "from puremacro.dp import DPSolution, AR1"),
+    ("models", "from puremacro.models import dmp_steady_state, solve_one_asset_hank"),
+    ("trade", "from puremacro.trade import calibrate_trade_model"),
+    ("fetch", "from puremacro.fetch import fetch_fred"),
+    ("vfi", "from puremacro.vfi import VFIProblem"),
+    ("lp", "from puremacro.lp import LPResult, SmoothLPResult"),
+    ("var", "from puremacro.var import fit_var"),
+    ("sovereign", "from puremacro.sovereign import solve_sovereign_default, FiscalRule"),
+    ("timeseries", "from puremacro.timeseries import hp_filter, CycleResult"),
+    ("panels", "from puremacro.panels import fetch_bis_neer, build_climate_panel"),
+)
+
+
+@pytest.mark.parametrize("subpkg,import_stmt", _LAZY_SUBPACKAGE_IMPORT_BUDGETS)
+def test_subpackage_import_module_budgets(subpkg: str, import_stmt: str):
+    """Cold subprocess import of each PEP 562 lazy subpackage must load <= 25
+    ``puremacro.*`` modules and never pull ``matplotlib`` into ``sys.modules``."""
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    probe = "\n".join([
+        import_stmt,
+        "import json, sys",
+        "pm_mods = sorted(m for m in sys.modules if m == 'puremacro' or m.startswith('puremacro.'))",
+        "print(json.dumps({'count': len(pm_mods), 'mpl': 'matplotlib' in sys.modules, 'mods': pm_mods}))",
+    ])
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        cwd=str(repo_root),
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"{subpkg} cold import crashed:\n{proc.stderr[-2000:]}"
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert not payload["mpl"], (
+        f"`{import_stmt}` eagerly imported matplotlib into sys.modules!"
+    )
+    assert payload["count"] <= 25, (
+        f"`{import_stmt}` loaded {payload['count']} puremacro.* modules (budget <= 25): "
+        f"{payload['mods']}"
+    )
+    if subpkg == "var":
+        leaked_lp = [m for m in payload["mods"] if m == "puremacro.lp" or m.startswith("puremacro.lp.")]
+        assert not leaked_lp, f"`{import_stmt}` leaked puremacro.lp modules: {leaked_lp}"
+
+
+# ---------------------------------------------------------------------------
+# Q6a: Generalized _optional.py Registry & Extra-Pin Consistency
+# ---------------------------------------------------------------------------
+
+_REQUIRED_OPTIONAL_EXTRAS = (
+    "io",
+    "narrative",
+    "data",
+    "accel",
+    "torch",
+    "cuda",
+    "llm",
+    "embeddings",
+    "local-llm",
+    "workstation",
+)
+
+
+def test_optional_extras_registry_and_pin_consistency(monkeypatch):
+    """Verify `_optional.py` covers all 10 optional extras with uniform
+    `MissingOptionalDependencyError(MissingEngineError)` hints and that shared
+    extra pins in `pyproject.toml` do not drift."""
+    from pathlib import Path
+    import tomllib
+
+    from puremacro import _optional
+
+    assert issubclass(_optional.MissingOptionalDependencyError, _optional.MissingEngineError)
+    assert issubclass(_optional.MissingEngineError, ImportError)
+
+    for extra in _REQUIRED_OPTIONAL_EXTRAS:
+        assert extra in _optional.OPTIONAL_EXTRAS, f"Missing {extra!r} in _optional.OPTIONAL_EXTRAS"
+
+    monkeypatch.setattr(_optional, "_find_spec", lambda name, *a, **k: None)
+    for extra in _REQUIRED_OPTIONAL_EXTRAS:
+        with pytest.raises(_optional.MissingOptionalDependencyError) as exc_info:
+            _optional.require_extra(extra, feature=f"test_{extra}")
+        assert isinstance(exc_info.value, _optional.MissingEngineError)
+        expected_hint = f'pip install "puremacro[{extra}]"'
+        assert expected_hint in str(exc_info.value)
+        assert exc_info.value.install_hint == expected_hint
+
+    # `backend` alias normalizes hint to `puremacro[accel]`
+    with pytest.raises(_optional.MissingOptionalDependencyError) as backend_exc:
+        _optional.require_extra("backend", feature="test_backend")
+    assert 'pip install "puremacro[accel]"' in str(backend_exc.value)
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    with pyproject.open("rb") as fh:
+        opt_deps = tomllib.load(fh)["project"].get("optional-dependencies", {})
+
+    for declared_extra in opt_deps:
+        if declared_extra in ("dev", "playground"):
+            continue
+        assert declared_extra in _optional.OPTIONAL_EXTRAS, (
+            f"pyproject.toml optional extra {declared_extra!r} is missing from puremacro._optional.OPTIONAL_EXTRAS"
+        )
+
+    # Check shared package floor-version pin consistency across extras
+    pins_by_pkg: dict[str, set[str]] = {}
+    for extra_name, specs in opt_deps.items():
+        for spec in specs:
+            pkg = _dep_name(spec)
+            if pkg == "puremacro":
+                continue
+            pins_by_pkg.setdefault(pkg, set()).add(spec.strip())
+    drifted = {pkg: sorted(specs) for pkg, specs in pins_by_pkg.items() if len(specs) > 1}
+    assert not drifted, (
+        f"Conflicting optional-dependency version pins across extras in pyproject.toml: {drifted}"
+    )

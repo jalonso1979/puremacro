@@ -1,0 +1,74 @@
+"""Run a genuine Dynare likelihood fit on the SW07 authors' inflation series.
+
+Run from a checkout with --dynare pointing at the folder containing dynare.m.
+The output directory must be new. Native data, model, results and log remain
+there for independent review. No PureMacro parser, solver or estimator is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from hashlib import sha256
+import io
+import json
+from pathlib import Path
+import subprocess
+
+import numpy as np
+from scipy.io import loadmat, savemat
+
+ROOT = Path(__file__).resolve().parents[2]
+MODEL = ROOT / "tests/fixtures/dynare_inflation_ml/inflation.mod"
+DATA = ROOT / "puremacro/dsge/_sw07_usmodel_data.csv"
+
+
+def export(directory, dynare, octave):
+    if not (dynare / "dynare.m").is_file():
+        raise ValueError("--dynare must be a folder containing dynare.m")
+    source, raw = MODEL.read_bytes(), DATA.read_bytes()
+    rows = csv.DictReader(line for line in io.StringIO(raw.decode()) if not line.startswith("#"))
+    sample = [row for row in rows if "1966Q1" <= row["date"] <= "2004Q4"]
+    dates = [f"{y}Q{q}" for y in range(1966, 2005) for q in range(1, 5)]
+    if [r["date"] for r in sample] != dates or source.count(b"estimation(") != 1:
+        raise ValueError("unexpected input dates or estimation command")
+    directory.mkdir(parents=True, exist_ok=False)
+    values = np.asarray([float(r["infl"]) for r in sample])
+    savemat(directory / "historical.mat", {"infl": values}, oned_as="column")
+    program = source.replace(b"estimation(", b"estimation(datafile=historical,")
+    (directory / "dref.mod").write_bytes(program)
+    path = str(dynare.resolve()).replace("'", "''")
+    commands = (
+        f"addpath('{path}'); dynare dref.mod nolog noclearall; "
+        "assert(options_.mh_replic==0 && options_.mode_compute==8 && options_.lik_init==1); "
+        "assert(options_.first_obs==41 && options_.nobs==116 && options_.presample==4); "
+        "dynare_release=dynare_version; octave_release=version; "
+        "save('versions.mat','dynare_release','octave_release','-v7');"
+    )
+    with (directory / "dynare.log").open("wb") as log:
+        subprocess.run([octave, "-qf", "--no-history", "--eval", commands], cwd=directory,
+                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+    versions = loadmat(directory / "versions.mat", simplify_cells=True)
+    mode = loadmat(directory / "dref/Output/dref_mode.mat", simplify_cells=True)
+    estimates = dict(zip(mode["parameter_names"], mode["xparam1"]))
+    if set(estimates) != {"rho", "mu", "stderr e"}:
+        raise ValueError("unexpected estimated parameter names")
+    report = dict(
+        dynare=versions["dynare_release"], octave=versions["octave_release"],
+        data_sha256=sha256(raw).hexdigest(), model_sha256=sha256(source).hexdigest(),
+        program_sha256=sha256(program).hexdigest(), exporter_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
+        data_first=dates[0], sample_first=dates[40], score_first=dates[44], last=dates[-1],
+        log_likelihood=-float(mode["fval"]), estimates=estimates,
+    )
+    (directory / "reference.json").write_text(
+        json.dumps(report, allow_nan=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--dynare", type=Path, required=True)
+    parser.add_argument("--octave", default="octave-cli")
+    args = parser.parse_args()
+    export(args.directory, args.dynare, args.octave)

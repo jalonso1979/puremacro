@@ -1,0 +1,62 @@
+{
+  "provider": "Federal Reserve Bank of San Francisco, U.S. Monetary Policy Event-Study Database",
+  "page": "https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/",
+  "vintage": "2026-12-18",
+  "paper": "https://www.frbsf.org/wp-content/uploads/wp2025-30.pdf",
+  "urls": [
+    "https://www.frbsf.org/wp-content/uploads/USMPD.xlsx?2026-12-18=",
+    "https://www.frbsf.org/wp-content/uploads/monetary-policy-surprises.zip?2026-12-18="
+  ],
+  "raw_sha256": {
+    "USMPD.xlsx": "5feac163a18b67d403b65007df31ee17d4e99c5d05d823f828908bb74b265bae",
+    "monetary-policy-surprises.zip": "0380660997fc82ac090cf7d694fc9613237ffef5f9156a5155c72330d492489e"
+  },
+  "csv_sha256": "a1d16366fe21d0c7310073d2d0a9de4de58664e2a6384c0c546e28452f9e3f9a",
+  "windows": {
+    "statement": {
+      "count": 281,
+      "first": "1994-02-04",
+      "last": "2026-12-09",
+      "missing_normalization_dates": [
+        "2010-05-09",
+        "2020-03-15",
+        "2026-12-09"
+      ],
+      "missing_equity": 17,
+      "flat_equity": 4
+    },
+    "conference": {
+      "count": 97,
+      "first": "2011-04-27",
+      "last": "2026-12-09",
+      "missing_normalization_dates": [
+        "2020-03-15",
+        "2026-12-09"
+      ],
+      "missing_equity": 0,
+      "flat_equity": 0
+    },
+    "combined": {
+      "count": 281,
+      "first": "1994-02-04",
+      "last": "2026-12-09",
+      "missing_normalization_dates": [
+        "2010-05-09",
+        "2020-03-15",
+        "2026-12-09"
+      ],
+      "missing_equity": 17,
+      "flat_equity": 4
+    },
+    "minutes": {
+      "count": 176,
+      "first": "2005-01-04",
+      "last": "2026-11-18",
+      "missing_normalization_dates": [],
+      "missing_equity": 0,
+      "flat_equity": 1
+    }
+  },
+  "units": "percentage points, scaled by one-year yield changes as in mps.R",
+  "method": "Published mps.csv and mps_minutes.csv, matched to same-window equity signs. Absent yield dates excluded only in slope normalization. Full-vintage factors."
+}

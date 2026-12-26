@@ -18,6 +18,7 @@ convention of Dynare's ``stoch_simul(order=2, pruning)``. Checks:
 from __future__ import annotations
 
 import hashlib
+from importlib.resources import files
 import json
 from pathlib import Path
 
@@ -32,7 +33,7 @@ from puremacro.dsge.parity import verify_dynare_parity
 pytestmark = pytest.mark.filterwarnings("ignore:forecast-error variance is zero")
 
 ROOT = Path(__file__).resolve().parents[1]
-LIVE = ROOT / "tests" / "fixtures" / "dynare_live"
+LIVE = Path(str(files("puremacro.dsge") / "_references" / "dynare_live"))
 DYNARE = json.loads((ROOT / "tests" / "fixtures" / "dynare_order2_pruned_moments.json").read_text(encoding="utf-8"))
 MODELS = sorted(DYNARE["cases"])
 

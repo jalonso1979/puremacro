@@ -94,9 +94,11 @@ def test_named_policy_options_reach_the_accounting(calib_5x4):
                           capacity_country="C01", capacity_sector="S01")
 
 
-def test_accelerated_backends_are_refused(calib_5x4):
-    with pytest.raises(NotImplementedError, match="NumPy"):
-        solve_trade_equilibrium(calib_5x4, backend="mlx")
+def test_accelerated_backends_route_and_unknown_refused(calib_5x4):
+    res_auto = solve_trade_equilibrium(calib_5x4, backend="auto")
+    assert res_auto.converged is True
+    with pytest.raises((ValueError, NotImplementedError)):
+        solve_trade_equilibrium(calib_5x4, backend="cuda_nonexistent")
 
 
 # ---------------------------------------------------------------------------

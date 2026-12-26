@@ -205,4 +205,4 @@ assert sol_yt.mean("a") > 0.0, "Mean assets must be positive"
 # %% [markdown]
 # ## How comprehensive is this?
 #
-# `puremacro.dp` compiles the declaration to the `puremacro.vfi` engines; `sol.raw` holds the engine's result. The same declaration style covers life cycles, discrete choices with taste shocks, the endogenous grid method, continuous time and market-clearing prices (see `docs/dp.md`). `sol.top_share`, `sol.quantile` and `sol.lorenz` give the rest of the exact wealth distribution. This notebook used `puremacro.vfi.Model` before; that class is deprecated and will be removed in 6.0.
+# `puremacro.dp` compiles the declaration to the `puremacro.vfi` engines; `sol.raw` holds the engine's result. The same declaration style covers life cycles, discrete choices with taste shocks, the endogenous grid method, continuous time and market-clearing prices (see `docs/dp.md`). `sol.top_share`, `sol.quantile` and `sol.lorenz` give the rest of the exact wealth distribution. This notebook used `puremacro.vfi.Model` before; that class is deprecated and will be removed in a future major release.

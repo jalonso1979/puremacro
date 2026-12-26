@@ -199,6 +199,7 @@ Conley, T.G. (1999). GMM estimation with cross sectional dependence.
     Journal of Econometrics 92(1), 1-45.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -382,7 +383,7 @@ def _psd_draws(
 # result object
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True, eq=False)
-class SpatialPanelResult:
+class SpatialPanelResult(_TabularResultMixin):
     """Result of :func:`spatial_panel`.
 
     Attributes

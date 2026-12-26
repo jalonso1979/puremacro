@@ -12,6 +12,7 @@ All functions conform strictly to the puremacro Pyodide runtime contract, import
 exclusively from NumPy, SciPy, Pandas, and Python standard libraries.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Literal, Mapping, Sequence, cast
@@ -42,7 +43,7 @@ __all__ = [
 # =============================================================================
 
 @dataclass(frozen=True)
-class EffectiveRateOfProtectionResult:
+class EffectiveRateOfProtectionResult(_TabularResultMixin):
     """Result container for Effective Rate of Protection (ERP) analysis.
 
     Calculates the net economic protection accorded to primary factor value added
@@ -119,7 +120,7 @@ class EffectiveRateOfProtectionResult:
 
 
 @dataclass(frozen=True)
-class WelfareDecompositionResult:
+class WelfareDecompositionResult(_TabularResultMixin):
     """Result container for Harberger Terms-of-Trade and Welfare Decomposition.
 
     Decomposes real GDP / welfare changes into three mutually exclusive,
@@ -199,7 +200,7 @@ class WelfareDecompositionResult:
 
 
 @dataclass(frozen=True)
-class SupplyChainVulnerabilityResult:
+class SupplyChainVulnerabilityResult(_TabularResultMixin):
     """Result container for Antras Upstreamness and Supply Chain Vulnerability.
 
     Quantifies the structural position of industries within the global input-output
@@ -265,7 +266,7 @@ class SupplyChainVulnerabilityResult:
 
 
 @dataclass(frozen=True)
-class TariffRevenueIncidenceResult:
+class TariffRevenueIncidenceResult(_TabularResultMixin):
     """Result container for Tariff Revenue Incidence and Fiscal Recycling Closures.
 
     Quantifies gross tariff revenues, intermediate manufacturing tax burdens,

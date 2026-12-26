@@ -66,6 +66,35 @@ columns, numeric conversion, duplicates and infinities. NaNs are allowed.
 The likelihood and identification are not evaluated. Without data, the report
 names the missing input. A `datafile` option does not implicitly read a file.
 
+## Diagnostics before a local solution
+
+Follow the [DSGE walkthrough](dsge_language.md) with `pm.load(path).run()`
+or `read_mod(source).execute_mod_commands()`. Neither entry point needs a
+prior decision rule. Each option below applies to one invocation. These
+commands accept no variable list.
+
+| Command | Full result |
+|---|---|
+| `model_info;` | `.model_info` gives timing, source lines and current-date equation blocks. |
+| `resid;` | `.resid` gives signed residuals in file order. `resid(non_zero);` omits exact zeros only in `selected_result`. |
+| `steady(tolf=1e-10);` | `.steady` stores the equilibrium at the active boundary. `tol` is also accepted in place of `tolf`. |
+| `check;` | `.check` gives the reduced spectrum and checks the Blanchard–Kahn count and rank conditions. |
+| `model_diagnostics;` | `.model_diagnostics` reports static rank, equation and variable findings, and unit roots. |
+
+Before `steady;` the active `initval` or `endval` supplies levels following
+the program's inheritance rules. Without either block, diagnostics use the
+analytical declaration when available and zeros otherwise. `check;` requires
+a maximum absolute residual at most `1e-8`. PureMacro accepts
+`check(qz_criterium=1.000001);` to change the cutoff. A unit root or a split
+that changes the stable count relative to the unit circle prevents a
+determinacy certificate. A completed command may report indeterminacy.
+Inspect `.check.is_determinate` and `.model_diagnostics.passed`.
+
+If a later solve fails, `ModExecutionError.results` keeps earlier invocations.
+`puremacro-dynare execute` also saves those reports. A final fixed-calibration
+estimation can follow diagnostics within the supported linear subset. That
+estimation excludes parameters assigned by `steady_state_model`. For [paired static and dynamic equations](dynare_port.md), `steady` and `resid` evaluate the replacements. Use `model_info(incidence,block_static)` for that system and `model_info(incidence,block_dynamic)` to include leads and lags. The [OccBin adapter](occbin_mod.md) validates its separate grammar when loading the file.
+
 ## Beginning-of-period stocks
 
 Following [Dynare's timing convention](https://www.dynare.org/manual/the-model-file.html),
@@ -132,6 +161,7 @@ the first numerical command.
 | `stoch_simul` | `order`, `irf`, `periods`, `ar`, `drop`, `hp_filter`, `pruning`, `nograph` | Initial defaults: order 2, irf 40, periods 0, ar 5, drop 100, no filter; `nograph` must be enabled. |
 | `calib_smoother` | `prefilter`, `first_obs`, `nobs` | Default prefilter off, first observation 1, all remaining observations. |
 | `shock_decomposition` | `first_obs`, `nobs` | Uses the supplied sample and full underlying state system. |
+| [`estimation`](dynare_estimation_workflow.md) | `order=1`, `silent_optimizer` | One terminal estimation in levels or logs. Use `mode_compute=0`, `5` or `8` for likelihood with `cova_compute=0`. Use `4`, `5` or `8` with independent priors and `cova_compute=1` for a [posterior mode](dynare_posterior.md). |
 
 Options use literal values in this subset. A symbolic value is unresolved in
 inspection, rather than silently evaluated or substituted. `first_obs` is
@@ -191,5 +221,10 @@ and [runtime](https://git.dynare.org/api/v4/projects/26/repository/blobs/557e89c
 also establish why defaults must not be interpreted as resetting every option.
 This subset does not claim general Dynare command-program parity, global
 MATLAB `options_` compatibility, or support for scripts and mutable model
-programs. Use `check`, `resid`, and `model_diagnostics` after solving for
-numerical/model diagnostics.
+programs.
+
+## Helper files and constraints
+
+The [scalar function reader](dynare_port.md) parses adjacent `.m` text without executing it. For a declared CSV or numeric MAT file, specify `--data-root curso` or `inspect_mod(path, ordered=True, data=Path("curso"))`. Check hashes for the model, helpers and data. Files outside the authorized directory are refused. See [dividend announcements](dynare_native.md) for inspection and solution of dated revisions.
+
+At the command line, `puremacro-dynare inspect two_floors.mod --ordered -DDATED=1 --format json` selects the [OccBin](occbin_mod.md) reader and lists constraints, horizon and individual innovations without solving. In Python, use `read_occbin_mod` for that grammar. Inspection never enables host execution.

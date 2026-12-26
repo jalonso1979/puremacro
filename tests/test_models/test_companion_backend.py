@@ -39,7 +39,7 @@ def test_available_backends_includes_numpy():
 
 
 @pytest.mark.skipif(
-    importlib.util.find_spec("mlx") is None, reason="mlx not installed"
+    not bk.backend_available("mlx"), reason="mlx not available"
 )
 def test_mlx_namespace_and_roundtrip():
     mx = bk.get_array_namespace("mlx")

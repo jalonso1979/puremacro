@@ -110,17 +110,17 @@ There are three migration details to preserve:
   solve. For a deterministic-only task, `read_mod` avoids that extra solve.
 - `read_mod(params=...)` re-evaluates analytical steady-state, initial-value and
   shock-covariance expressions at the merged calibration. Ordered dated-shock
-  expressions are also evaluated at that calibration. Legacy `load_mod` keeps
-  its existing shock-covariance behavior; use its `shock_cov=` argument when
-  changing that covariance explicitly.
+  expressions are also evaluated at that calibration. For files with parameters computed by
+  `steady_state_model`, `load_mod` also refreshes the shock covariance with new
+  inputs. Otherwise it retains the original covariance. An explicit
+  `shock_cov=` matrix takes precedence.
 
-Calibrate every parameter and override only declared names. An override does
-not re-run dependent top-level assignments: if the source contains
-`r=0.04; beta=1/(1+r);`, overriding `r` alone leaves the calibrated `beta`
-unchanged. Override both, or use a parameter-dependent `#` model-local
-expression where an identity should remain symbolic. For another calibration,
-create another specification with `read_mod(source, params=...)`; this also
-keeps the experiment's provenance clear.
+Top-level assignments run when the file is read. If `r=0.04; beta=1/(1+r);`
+appears there, overriding `r` alone leaves `beta` unchanged. To maintain the
+identity, declare `beta` as a parameter and put `beta=1/(1+r);` inside
+`steady_state_model`. Call `spec.recalibrate({"r": .02})` to create a new
+specification. The [DSGE walkthrough](dsge_language.md) shows how levels
+and decision rules respond.
 
 A `Path` or a string without semicolons/newlines denotes a file. Raw source
 containing relative macro includes can use `base_dir=`. Reading retains the

@@ -23,6 +23,7 @@ Giannone, D., Reichlin, L., Small, D. (2008). Nowcasting: the real-time
     informational content of macroeconomic data. JME 55(4), 665-676.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
@@ -112,7 +113,7 @@ class KalmanDFMResult(dict):
 
 
 @dataclass(frozen=True)
-class DynamicFactorModelResult:
+class DynamicFactorModelResult(_TabularResultMixin):
     """Immutable result object from :class:`DynamicFactorModel` estimation.
 
     Parameters

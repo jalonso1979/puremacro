@@ -687,3 +687,127 @@ def test_preflight_report_quintet_and_plot():
     fig2, ax = plt.subplots()
     assert rep.plot(ax=ax) is ax
     plt.close(fig2)
+
+
+# ---------------------------------------------------------------------------
+# 10. Q5: Package-Wide >90% (>=300) Export Parity Quintet & TabularResultProtocol
+# ---------------------------------------------------------------------------
+
+_PARITY_SKIP_PREFIXES = (
+    "puremacro.examples",
+    "puremacro.teaching",
+    "puremacro.narrative.sources",
+    "puremacro.narrative.scoring.llm",
+    "puremacro.vfi.kernels_numba",
+    "puremacro.models.nested_dmp.kernels_numba",
+    "puremacro.lp.garch_utils",
+)
+_RESULT_SUFFIXES = ("Result", "Solution", "Report", "Forecast", "Dossier")
+
+
+def _discover_public_result_dataclasses() -> dict[str, type]:
+    import dataclasses
+    import importlib
+    import pkgutil
+    import puremacro
+
+    discovered: dict[str, type] = {}
+    for _, mname, _ in pkgutil.walk_packages(puremacro.__path__, prefix="puremacro."):
+        if any(mname == p or mname.startswith(p + ".") or mname.startswith(p) for p in _PARITY_SKIP_PREFIXES):
+            continue
+        try:
+            with warnings.catch_warnings():
+                if mname == "puremacro.tests" or mname.startswith("puremacro.tests."):
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                mod = importlib.import_module(mname)
+        except ImportError:
+            continue
+        for aname, attr in vars(mod).items():
+            if aname.startswith("_"):
+                continue
+            if (
+                dataclasses.is_dataclass(attr)
+                and isinstance(attr, type)
+                and attr.__module__ == mname
+                and any(aname.endswith(sfx) for sfx in _RESULT_SUFFIXES)
+            ):
+                discovered[f"{mname}.{aname}"] = attr
+    return discovered
+
+
+def test_package_wide_export_quintet_coverage_exceeds_90_percent():
+    """Q5 gate: >90% (and >=300) of public Result/Solution/Report/Forecast/Dossier
+    dataclasses implement the full Export Parity Quintet and satisfy TabularResultProtocol."""
+    from puremacro.core.results import TabularResultProtocol
+
+    classes = _discover_public_result_dataclasses()
+    total = len(classes)
+    assert total >= 300, f"Expected >= 300 public result dataclasses, found {total}"
+
+    quintet_strict = [
+        qual
+        for qual, cls in classes.items()
+        if all(
+            hasattr(cls, m)
+            for m in ("summary", "to_frame", "to_dataframe", "to_markdown", "to_latex", "to_typst")
+        )
+        and issubclass(cls, TabularResultProtocol)
+    ]
+    coverage = len(quintet_strict) / total
+    assert len(quintet_strict) >= 300, (
+        f"Expected >= 300 result classes with full Export Quintet, got {len(quintet_strict)}/{total}"
+    )
+    assert coverage > 0.90, (
+        f"Export Quintet coverage {coverage:.1%} ({len(quintet_strict)}/{total}) fell below 90%"
+    )
+
+
+def test_elevated_tabular_results_quintet_and_json_dict():
+    """Verify newly elevated result containers across OLS, Cointegration, Stat-Tests,
+    QualityReport, AuditReport, and DiagnosticEnvelope render the full quintet + detached JSON."""
+    import json
+
+    from puremacro._quality import Check, QualityReport
+    from puremacro.cointegration_modern import fm_ols
+    from puremacro.core.results import DiagnosticEnvelope, TabularResultProtocol
+    from puremacro.regress.ols import add_constant, ols
+    from puremacro.stat_tests import adf_test, bai_perron
+    from puremacro.validation import audit_result
+    from puremacro.var import fit_var
+
+    rng = np.random.default_rng(20261225)
+    X = add_constant(rng.standard_normal((60, 2)))
+    y = X @ np.array([1.0, 0.5, -0.3]) + 0.2 * rng.standard_normal(60)
+    ols_res = ols(y, X)
+
+    rw_x = np.cumsum(rng.standard_normal((80, 1)), axis=0)
+    rw_y = 1.5 * rw_x[:, 0] + 0.2 * rng.standard_normal(80)
+    fm_res = fm_ols(rw_y, rw_x)
+
+    bp_res = bai_perron(np.concatenate([np.zeros(40), np.ones(40) * 3.0]), max_breaks=2, return_result=True)
+    ur_res = adf_test(rng.standard_normal(120), return_result=True)
+
+    qr = QualityReport(
+        subject="DemoModel",
+        checks=(Check("euler", "pass", "Euler error within tolerance", value=1e-6, limit=1e-3),),
+        metadata={"family": "dp"},
+    )
+    var_res = fit_var(rng.standard_normal((80, 2)), p=1)
+    ar = audit_result(var_res)
+    env = DiagnosticEnvelope.from_any(qr)
+
+    for obj in (ols_res, fm_res, bp_res, ur_res, qr, ar, env):
+        assert isinstance(obj, TabularResultProtocol), type(obj).__name__
+        df1 = obj.to_frame()
+        df2 = obj.to_dataframe()
+        assert isinstance(df1, pd.DataFrame) and not df1.empty
+        assert isinstance(df2, pd.DataFrame) and not df2.empty
+        assert "|" in obj.to_markdown()
+        assert "\\begin{tabular}" in obj.to_latex()
+        assert "#table(" in obj.to_typst()
+        sm = obj.summary()
+        assert (isinstance(sm, str) and sm.strip()) or (isinstance(sm, pd.DataFrame) and not sm.empty)
+        payload = obj.to_json_dict()
+        assert isinstance(payload, dict)
+        encoded = json.dumps(payload)
+        assert isinstance(encoded, str) and len(encoded) > 2

@@ -133,6 +133,7 @@ Vijverberg, W. (2016). SLX models. (See LeSage & Pace 2009, sec. 2.4, for the
     spatially lagged X specification and Halleck Vega & Elhorst 2015.)
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -1375,7 +1376,7 @@ def _effects_from_params(
 # Result objects
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True, eq=False)
-class SpatialModelResult:
+class SpatialModelResult(_TabularResultMixin):
     """Result of :func:`sar`, :func:`sem`, :func:`sdm` or :func:`slx`.
 
     Attributes
@@ -1830,7 +1831,7 @@ class SpatialModelResult:
 
 
 @dataclass(frozen=True, eq=False)
-class SpatialEffectsResult:
+class SpatialEffectsResult(_TabularResultMixin):
     """Result of :func:`spatial_effects` — the LeSage-Pace impact decomposition.
 
     Attributes
@@ -1996,7 +1997,7 @@ class SpatialEffectsResult:
 
 
 @dataclass(frozen=True, eq=False)
-class SpatialLMResult:
+class SpatialLMResult(_TabularResultMixin):
     """Result of :func:`lm_spatial_tests` — the ABFY (1996) specification battery.
 
     Attributes
@@ -2139,7 +2140,7 @@ class SpatialLMResult:
 
 
 @dataclass(frozen=True, eq=False)
-class SpatialOLSResult:
+class SpatialOLSResult(_TabularResultMixin):
     """Result of :func:`ols_spatial` — OLS plus the full spatial battery.
 
     This is the one result object in the module whose inference is *not*

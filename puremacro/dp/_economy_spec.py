@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from types import MappingProxyType
 
@@ -18,6 +19,7 @@ from .processes import Jump
 _BLOCKS = (
     "inputs",
     "unknowns",
+    "types",
     "household",
     "model",
     "aggregates",
@@ -82,20 +84,57 @@ def _equation(text, scope):
     return evaluate
 
 
-def _household(hh, numbers):
-    if set(hh) != {"state a", "exogenous z", "choose", "income", "c", "maximize"}:
+def _types(block, numbers):
+    """Permanent population weights and discount factors, in declaration order."""
+    if block is None:
+        return {}
+    if not 1 <= len(block) <= 50:
+        raise ModelSpecError("the types block needs between 1 and 50 named households")
+    types = {}
+    for name, text in block.items():
+        pair = numbers._parse(text)
+        if not isinstance(pair, ast.List) or len(pair.elts) != 2:
+            raise ModelSpecError(f"type {name} needs [population share, beta]")
+        with np.errstate(all="raise"):
+            share = _number(numbers.visit(pair.elts[0]), f"{name} share")
+            beta = _number(numbers.visit(pair.elts[1]), f"{name} beta")
+        if not 0 < share <= 1 or not 0 < beta < 1:
+            raise ModelSpecError(f"type {name} needs a positive share and 0 < beta < 1")
+        types[name] = (share, beta)
+    if abs(sum(w for w, _ in types.values()) - 1) > 1e-12:
+        raise ModelSpecError("type shares must sum to one")
+    return types
+
+
+def _household(hh, numbers, types):
+    keys = {"state a", "exogenous z", "choose", "income", "c", "maximize"}
+    endogenous = "net_wage" in hh or "transfer" in hh or "hours" in hh.get("choose", "")
+    if endogenous:
+        keys.update({"net_wage", "transfer"})
+        if set(hh) != keys:
+            raise ModelSpecError("labor choice needs net_wage, transfer, income, c and maximize")
+    if set(hh) != keys:
         raise ModelSpecError("household needs state a, exogenous z, choose, income, c and maximize")
-    if not re.fullmatch(r"a\s*\(\s*\+1\s*\)", hh["choose"]):
-        raise ModelSpecError("expected choose a(+1)")
+    choose = r"a\s*\(\s*\+1\s*\)" + (r"\s*,\s*hours" if endogenous else "")
+    if not re.fullmatch(choose, hh["choose"]):
+        raise ModelSpecError("expected choose a(+1), hours" if endogenous else "expected choose a(+1)")
     _match(hh["c"], "(1+r)*a+income-a(+1)", {})
     slots = {}
-    if re.match(r"log\s*\(", hh["maximize"]):
-        _match(hh["maximize"], "log(c)", slots)
-        gamma = 1.0
-    else:
-        _match(hh["maximize"], "crra(c,_gamma)", slots)
-        gamma = _number(numbers.visit(slots["_gamma"]), "risk aversion")
-    if not 0 < numbers.parameters.get("beta", 0.0) < 1 or gamma <= 0:
+    log = re.match(r"log\s*\(", hh["maximize"])
+    utility = "log(c)" if log else "crra(c,_gamma)"
+    if endogenous:
+        _match(hh["income"], "net_wage*hours+transfer", {})
+        utility += "-_chi*hours^(1+_nu)/(1+_nu)"
+    _match(hh["maximize"], utility, slots)
+    gamma = 1.0 if log else _number(numbers.visit(slots["_gamma"]), "risk aversion")
+    labor = None
+    if endogenous:
+        chi = _number(numbers.visit(slots["_chi"]), "hours disutility")
+        nu = _number(numbers.visit(slots["_nu"]), "inverse Frisch elasticity")
+        if chi <= 0 or nu <= 0:
+            raise ModelSpecError("labor requires positive hours disutility and inverse Frisch elasticity")
+        labor = (chi, nu)
+    if (not types and not 0 < numbers.parameters.get("beta", 0.0) < 1) or gamma <= 0:
         raise ModelSpecError("declare 0 < beta < 1 and positive risk aversion")
     assets = np.asarray(numbers.evaluate(hh["state a"]), dtype=float)
     if assets.ndim != 1 or len(assets) < 3 or np.any(np.diff(assets) <= 0):
@@ -116,11 +155,12 @@ def _household(hh, numbers):
         or connected_components(csr_matrix(P), connection="strong")[0] != 1
     ):
         raise ModelSpecError("require distinct states and an irreducible Markov chain")
-    if len(assets) * len(z) ** 2 > 1_000_000 or len(assets) * len(z) > 50_000:
+    size = max(1, len(types)) * len(assets) * len(z)
+    if size * len(z) > 1_000_000 or size > 50_000:
         raise ModelSpecError("asset and shock grids too large")
     for x in (assets, z, P):
         x.setflags(write=False)
-    return assets, z, P, gamma
+    return assets, z, P, gamma, labor
 
 
 def _build(blocks, numbers, options):
@@ -131,9 +171,12 @@ def _build(blocks, numbers, options):
             raise ModelSpecError(f"missing or empty {required} block")
     params = numbers.parameters
     names = set(_RESERVED)
+    if "net_wage" in blocks["household"]:
+        names.update({"net_wage", "hours", "transfer", "hours_error", "budget_error"})
     for group in (
         params,
         blocks.get("inputs", {}),
+        blocks.get("types", {}),
         blocks["unknowns"],
         blocks["model"],
         blocks["aggregates"],
@@ -153,7 +196,8 @@ def _build(blocks, numbers, options):
     if len(guess) > 20:
         raise ModelSpecError("at most 20 simultaneous unknowns")
     hh = blocks["household"]
-    a, z, P, gamma = _household(hh, numbers)
+    types = _types(blocks.get("types"), numbers)
+    a, z, P, gamma, labor = _household(hh, numbers, types)
     allowed = set(params) | set(inputs) | set(guess)
     macro = {}
     for name, text in blocks["model"].items():
@@ -163,9 +207,15 @@ def _build(blocks, numbers, options):
         else:
             macro[name] = (False, _equation(text, allowed))
         allowed.add(name)
-    income = _equation(hh["income"], allowed | {"z"})
+    individual = allowed | set(types) | {"z"}
+    # With endogenous labor the exogenous endowment is the transfer.
+    # Labor income is added at the household's actual hours in _clear.
+    income = _equation(hh["transfer" if labor else "income"], individual)
+    net_wage = _equation(hh["net_wage"], individual) if labor else None
+    if labor:
+        individual |= {"hours", "net_wage", "transfer"}
     totals = {
-        k: _equation(v, allowed | {"a", "z", "a(+1)", "income", "c"})
+        k: _equation(v, individual | {"a", "a(+1)", "income", "c"})
         for k, v in blocks["aggregates"].items()
     }
     allowed.update(totals)
@@ -208,6 +258,10 @@ def _build(blocks, numbers, options):
         wrap(paths),
         wrap(end),
         "\n".join(k + " = " + v for k, v in blocks["equilibrium"].items()),
+        types=wrap(types),
+        labor=labor,
+        _net_wage=net_wage,
+        _asset_expression=hh["state a"],
         **options,
     )
     if horizon:

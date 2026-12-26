@@ -5,3 +5,13 @@ include tests/fixtures/runtime_store_v1.pmz
 include docs/dsge_nonlinear.md docs/dsge_transitions.md docs/dsge_global.md
 include docs/es/dsge_nonlinear.md docs/es/dsge_transitions.md docs/es/dsge_global.md
 include docs/dsge_workflows.md docs/es/dsge_workflows.md
+
+# Defensive clean-room packaging exclusions.
+prune build
+prune puremacro/examples/output
+prune curso
+prune reviews
+prune playground
+prune benchmarks
+prune research_output
+global-exclude *.png *.pyc .DS_Store __pycache__

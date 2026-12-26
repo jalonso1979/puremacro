@@ -151,7 +151,18 @@ def make_state_space_from_varobs(
         )
 
     names = _resolve_observables(model, varobs)
-    A, B, C, D, ys, variables, shocks, states, sigma_u = _extract_companion_matrices(model)
+    from .build import LinearModel
+
+    if isinstance(model, LinearModel) and model.timing == "dynare" and shock_cov is not None:
+        # Repeated posterior proposals only need arrays. Avoid building and
+        # immediately re-indexing four pandas decision-rule tables per draw.
+        model._require_solution("make_state_space_from_varobs()")
+        A, B, C, D = model._dynare_companion()
+        states, variables, shocks = list(model.states), list(model.variables), list(model.shocks)
+        ys = np.array([model.steady_state[name] for name in variables])
+        sigma_u = shock_cov
+    else:
+        A, B, C, D, ys, variables, shocks, states, sigma_u = _extract_companion_matrices(model)
 
     n_s, n_e, n_obs = len(states), len(shocks), len(names)
     if n_e == 0:

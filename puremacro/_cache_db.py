@@ -108,20 +108,48 @@ _SCHEMA_SEED = [("http_cache", 1), ("alfred_vintages", 1),
                 ("connector_events", 1), ("realtime_vintages", 1)]
 
 
+def resolve_cache_dir(*, prefer_http: bool = False) -> Path:
+    """Resolve the canonical puremacro cache directory.
+
+    Unifies ``$PUREMACRO_CACHE_DIR`` and ``$PUREMACRO_HTTP_CACHE_DIR`` across
+    :mod:`puremacro.cache` and :mod:`puremacro._cache_db`:
+      - When ``prefer_http=True``, checks ``PUREMACRO_HTTP_CACHE_DIR`` first,
+        then ``PUREMACRO_CACHE_DIR``.
+      - When ``prefer_http=False``, checks ``PUREMACRO_CACHE_DIR`` first,
+        then ``PUREMACRO_HTTP_CACHE_DIR``.
+      - If an environment variable points at a ``*.db`` file, returns its
+        parent directory.
+      - Default: ``~/.cache/puremacro``.
+    """
+    keys = (
+        ("PUREMACRO_HTTP_CACHE_DIR", "PUREMACRO_CACHE_DIR")
+        if prefer_http
+        else ("PUREMACRO_CACHE_DIR", "PUREMACRO_HTTP_CACHE_DIR")
+    )
+    for key in keys:
+        env = os.environ.get(key)
+        if env:
+            p = Path(env)
+            return p.parent if p.suffix == ".db" else p
+    return Path.home() / ".cache" / "puremacro"
+
+
 def default_db_path() -> Path:
     """Resolve the canonical cache DB path.
 
-    ``$PUREMACRO_HTTP_CACHE_DIR`` overrides everything:
-      - if it ends with ``.db``, return that path verbatim;
+    Checks ``$PUREMACRO_HTTP_CACHE_DIR`` first and ``$PUREMACRO_CACHE_DIR``
+    second:
+      - if the matched value ends with ``.db``, return that path verbatim;
       - otherwise treat as a directory and return ``<dir>/cache.db``.
     Default: ``~/.cache/puremacro/cache.db``.
     """
-    env = os.environ.get("PUREMACRO_HTTP_CACHE_DIR")
-    if env:
-        p = Path(env)
-        if p.suffix == ".db":
-            return p
-        return p / "cache.db"
+    for key in ("PUREMACRO_HTTP_CACHE_DIR", "PUREMACRO_CACHE_DIR"):
+        env = os.environ.get(key)
+        if env:
+            p = Path(env)
+            if p.suffix == ".db":
+                return p
+            return p / "cache.db"
     return Path.home() / ".cache" / "puremacro" / "cache.db"
 
 

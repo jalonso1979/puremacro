@@ -5,6 +5,7 @@ Pyodide-pure: imports only numpy + stdlib. Reference packages
 references are read from frozen golden JSON instead.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import enum
 import math
@@ -97,7 +98,7 @@ class ValidationCase:
 
 
 @dataclass(frozen=True)
-class CaseResult:
+class CaseResult(_TabularResultMixin):
     id: str
     subsystem: str
     mechanism: str

@@ -1,9 +1,13 @@
 cff-version: 1.2.0
 message: "If you use puremacro in your research or teaching, please cite it as below."
 title: "puremacro: Macroeconometrics and structural modeling in Python"
-version: 7.1.1
-date-released: 2026-12-21
+version: 7.4.0
+date-released: 2026-12-26
 license: MIT
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24791177
+    description: Zenodo concept DOI for all versions of PureMacro
 repository-code: "https://github.com/jalonso1979/puremacro"
 url: "https://jalonso1979.github.io/puremacro/"
 authors:
@@ -14,6 +18,9 @@ authors:
 keywords:
   - "macroeconomics"
   - "econometrics"
+  - "Dynare"
+  - "DSGE"
+  - "dynamic programming"
   - "vector autoregression"
   - "local projections"
   - "HANK"
@@ -25,12 +32,24 @@ keywords:
   - "pyodide"
   - "webassembly"
 abstract: >-
-  puremacro is a self-contained, zero-C-extension macroeconomic computing library
-  built in pure Python and NumPy. It unifies structural models (Sequence-Space HANK,
-  DMP search-and-matching, continuous-time HJB solved with implicit upwind schemes
-  and adjoint Kolmogorov forward equations), high-dimensional econometrics
-  (FAVAR, Minnesota BVAR, Narrative Signs), mixed-frequency nowcasting, penalized
-  forecasting (Elastic Net, Adaptive Lasso), debiased machine learning for causal
-  inference, real-time vintage data from ten statistical agencies and central
-  banks, and climate-macro integration (DICE). Local execution is supported;
-  browser execution through Pyodide is best effort.
+  puremacro is a pure-Python, zero-C-extension macroeconomic computing library
+  built on NumPy, SciPy, pandas, and Matplotlib. It unifies empirical
+  macroeconometrics (structural VARs with sign, narrative, zero, and
+  weak-IV-robust proxy identification; linear, smooth, panel, Bayesian, and
+  distributional local projections; GARCH/GARCH-MIDAS; difference-in-differences,
+  synthetic control, and double/debiased machine learning; mixed-frequency
+  nowcasting, penalized forecasting, real-time data vintages, survey microdata
+  with replicate weights, and narrative text indices), pure-Python Native Dynare
+  DSGE execution without MATLAB or GNU Octave (pm.dynare, pruned higher-order
+  perturbation, multi-constraint OccBin, exact diffuse Kalman and analytical
+  score estimation via RWMH, NUTS, and tempered SMC, and stacked
+  perfect-foresight transitions), heterogeneous-agent (HANK) models (multi-state
+  one- and two-asset sequence-space Jacobians, nonlinear transitions,
+  distributional bridges, and continuous-time implicit upwind HJB with adjoint
+  Kolmogorov forward equations), and declarative dynamic programming (pm.load and
+  puremacro.dp across VFI, policy iteration, EGM, DC-EGM, lifecycle and pension
+  general equilibrium, Chebyshev/FEM projection, sovereign default, quantitative
+  spatial/trade general equilibrium, and DICE climate-macro models), alongside
+  reproducible .pmstudy archives, MCP agentic tools (puremacro-mcp), and a
+  self-contained 21-subsystem validation gallery. Local CPython execution is
+  supported; browser execution through Pyodide/WebAssembly is best effort.

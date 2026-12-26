@@ -2,8 +2,6 @@
 
 # puremacro
 
-**Flujos de trabajo destacados:** [un modelo, varios métodos de solución](docs/es/dsge_workflows.md): programas `.mod` ordenados, transiciones no lineales, comparaciones de políticas locales/globales y ocho mazos MAV (`Slides 1`–`Slides 8`) con scripts reproducibles en Python. Esta versión también incluye [DP en archivos `.mod`](docs/es/dp_modfiles.md), [estudios reproducibles](docs/es/studies.md) y [ecuaciones HANK editables](docs/es/hank_model_closure.md) desarrollados para 5.6.0.
-
 **Macroeconometría y modelos estructurales sobre el núcleo científico de Python.**
 
 Estime efectos de política, compare modelos económicos y exporte resultados
@@ -18,13 +16,32 @@ Requiere Python 3.11 o posterior:
 python -m pip install puremacro
 ```
 
+## Un archivo de Dynare, cinco reglas de política monetaria
+
+[Pruebe las cinco reglas](https://jalonso1979.github.io/puremacro/docs/assets/dynare.html#es) · [Descargue el programa de Python](https://jalonso1979.github.io/puremacro/docs/assets/run_policy.py) · [Cite PureMacro](https://doi.org/10.5281/zenodo.24791177)
+
+¿Puede una respuesta más firme a la inflación llevar a una subida menor de la tasa de interés? Cambie un solo coeficiente y siga el resultado durante ocho trimestres. PureMacro resuelve el archivo `.mod` original en Python, sin MATLAB ni Octave.
+
+```python
+from importlib.resources import files
+import puremacro as pm
+
+model = files("puremacro.dsge") / "_references" / "nk_policy.mod"
+study = pm.dynare(model)
+print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
+```
+
+Para usar su propio archivo, empiece con `pm.dynare.inspect("modelo.mod")`. PureMacro reconoce un subconjunto de los comandos de Dynare. Para la calibración original, las 32 respuestas de este ejemplo coinciden con los resultados guardados de Dynare 7.2 con una diferencia absoluta menor de 10⁻¹².
+
+**También en 7.4.0** puede medir los efectos de una reforma de pensiones por generación, combinar instrumentos externos y restricciones de signo en un VAR estructural y evaluar pronósticos con los datos disponibles en cada fecha.
+
+Si utiliza la biblioteca, indique la versión y cite el [DOI del proyecto](https://doi.org/10.5281/zenodo.24791177). [Descargar BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib).
+
 **Cómo citar PureMacro**
 
-Para 7.1.1 use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/v7.1.1/CITATION.cff) e indique la versión utilizada. Para 6.7.0, la referencia es la siguiente.
+Para 7.4.0 use los [datos de la cita](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) e indique la versión exacta utilizada. Para citar el proyecto en todas sus versiones, use el [DOI conceptual de Zenodo para todas las versiones](https://doi.org/10.5281/zenodo.24791177):
 
-> Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (versión 6.7.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791178>
-
-Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https://doi.org/10.5281/zenodo.24791177).
+> Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (versión 7.4.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
 
 | Comience por su tarea | Primeros pasos |
 |---|---|
@@ -34,9 +51,11 @@ Para citar el proyecto en su conjunto, use el [DOI de todas las versiones](https
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-**Estado comprobado 2026-12-21:** **7.1.1** está publicada en [PyPI](https://pypi.org/project/puremacro/7.1.1/). Instálela con `python -m pip install puremacro==7.1.1`.
+Para comprobar qué versión está publicada, consulte [PyPI](https://pypi.org/project/puremacro/).
 
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](docs/es/research_reliability.md).
+
+**Flujos de trabajo destacados:** [un modelo, varios métodos de solución](docs/es/dsge_workflows.md): programas `.mod` ordenados, transiciones no lineales, comparaciones de políticas locales/globales y ocho mazos MAV (`Slides 1`–`Slides 8`) con scripts reproducibles en Python. Esta versión también incluye [DP en archivos `.mod`](docs/es/dp_modfiles.md), [estudios reproducibles](docs/es/studies.md) y [ecuaciones HANK editables](docs/es/hank_model_closure.md) en 7.3.0.
 
 **Novedades de 7.1.0.** [Compare cuatro métodos](docs/es/methods_lab.md) y [compruebe la precisión](docs/es/model_validation.md) al refinar la malla. Si su archivo de Dynare usa `predetermined_variables`, retire cualquier ajuste manual que compensara el tratamiento anterior de las fechas y [verifique las respuestas](docs/es/dsge_parity_surface.md).
 
@@ -75,6 +94,12 @@ verifica que el wheel publicado contiene los mismos archivos de ejecución. Los 
 los modelos locales en vivo siguen siendo opcionales y no formaron parte de
 esa validación. Siga las instrucciones de la edición; la biblioteca conserva
 el soporte de Python 3.11+.
+
+**Novedades de 7.3.0.** [Inspeccione y ejecute un archivo de Dynare](docs/es/dynare_migration.md) en Python puro con `pm.dynare("modelo.mod")`, sin requerir MATLAB ni GNU Octave. Consulte [los comandos y funciones compatibles](docs/es/dynare_port.md). Aplique [proyección](docs/es/dsge_methods.md) sin alterar las ecuaciones, [estudie la inversión irreversible](docs/es/occbin_mod.md) y [compare métodos](docs/es/method_comparison.md). Para los hogares, [escriba la ecuación de Bellman una vez](docs/es/dp_unified.md) y elija VFI, iteración de políticas o EGM. [Archivos originales de Dynare](docs/es/dynare_examples.md).
+
+También puede compilar funciones escalares auxiliares, identificar las fechas en que se activan [múltiples restricciones de OccBin](docs/es/occbin_mod.md) y [estimar con verosimilitud difusa y varias cadenas](docs/es/dynare_posterior.md) a partir del CSV declarado.
+
+Los [veintiún ejercicios de investigación](docs/es/dynamic_models.md) (D a X) forman parte de 7.3.0. De D a I se estudian refinamiento numérico, tipos de paciencia, descomposiciones históricas de Smets–Wouters, sorpresas monetarias, oferta laboral y jacobianos de equilibrio. De J a M se estudian dos activos, verosimilitud, liquidez y noticias monetarias. De N a Q se añaden transiciones HANK, ciclo de vida, estimación bayesiana y un panel de hogares. De R a T se estudian el [financiamiento de las pensiones](docs/es/pension_budget.md), el [equilibrio general](docs/es/pension_ge.md) y los [pronósticos de un modelo estructural](docs/es/structural_posterior.md). U sigue a [las cohortes durante una reforma](docs/es/pension_transition.md). V [estima una economía de hogares con datos de Estados Unidos](docs/es/ha_estimation.md) y mide los errores en la distribución de la riqueza. W [compara reformas en distintas mallas](docs/es/pension_refinement.md). X [incorpora diferencias de paciencia y riesgo empresarial](docs/es/business_risk.md) y contrasta el modelo con la SCF de 2022.
 
 ## Inicio rápido y ejemplos desarrollados
 
@@ -804,16 +829,16 @@ Si proviene de Stata, MATLAB/Dynare o statsmodels:
 | **DiD sintético** | `sdid y id t d, vce(placebo)` | synthdid paquete R | — | `did.synthetic_did(df, unit="id", time="t", outcome="y", treat_time="g", se_method="placebo")` |
 | **VAR aumentado con factores (FAVAR)** | — | BBE (2005) MATLAB | — | `var.favar(panel_df, policy_series, n_factors=3, horizon=20)` |
 | **Iteración de función de valor** | — | VFIToolkit `ValueFnIter_Case1` | — | `vfi.VFIProblem(a_grid, z_grid, P_z, return_fn, beta).solve()` |
-| **DSGE lineal (QZ / BK)** | — | Dynare `stoch_simul` / Klein `solab` | — | `dsge.klein.klein_solve(A, B, C, n_pre=...)` |
+| **DSGE lineal (QZ / BK)** | — | Dynare `stoch_simul` / Klein `solab` | — | `dsge.klein.klein_solve(A, B, n_pre=..., C=C)` |
 | **DSGE a partir de ecuaciones / .mod** | — | Dynare `.mod` file | — | `dsge.load_mod("rbc.mod")` / `dsge.build_dynare(eqs)` |
 | **DSGE con poda de 2do orden** | — | Dynare `stoch_simul(order=2, pruning)` | — | `dsge.build_dynare(eqs, order=2)` / `m.solve_second_order()` |
 | **Línea de comandos `puremacro-dynare`** | — | `dynare model.mod` en terminal | — | `puremacro-dynare model.mod --order 2 --fevd --plot` |
 | **OccBin (ZLB / lineal por tramos)** | — | Dynare `occbin_solver` / Guerrieri & Iacoviello | — | `dsge.solve_occbin(m_normal, m_zlb, constraint, shocks)` |
 | **Previsión perfecta no lineal** | — | Dynare `simul` (Boucekkine-Juillard) | — | `dsge.solve_perfect_foresight(m, shocks=shocks, periods=100)` |
-| **DSGE Bayesiano (MCMC)** | — | Dynare `estimation(...)` (Metropolis-Hastings) | — | `dsge.estimate_dsge_bayesian(m, data, priors, n_draws=10000)` |
+| **DSGE Bayesiano (MCMC)** | — | Dynare `estimation(...)` (Metropolis-Hastings) | — | `dsge.estimate_dsge_bayesian(loglik, priors, n_draws=10000)` |
 | **Fake News en espacio de secuencias** | — | SSJ (Auclert et al. 2021) Python/Julia | — | `models.fake_news_algorithm(T=40)` / `models.simulate_targeted_transfer(...)` |
-| **Raíz unitaria GLS (DF-GLS)** | `dfgls y, maxlag(4)` | Código ERS (1996) | `adfuller` | `unit_root.dfgls_test(y, regression="ct")` |
-| **Ajuste estacional** | `x13 y` | Wrapper X-13 | `STL` / `x13` | `sa.stl_sa(y)` / `sa.x11_sa(y)` |
+| **Raíz unitaria GLS (DF-GLS)** | `dfgls y, maxlag(4)` | Código ERS (1996) | `adfuller` | `stat_tests.unit_root.dfgls_test(y, regression="ct")` |
+| **Ajuste estacional** | `x13 y` | Wrapper X-13 | `STL` / `x13` | `sa.x11_arima(y, period=12)` / `sa.deseasonalize_x13(df, "y", by="id")` |
 | **Colocación Continua / FEM** | — | VFIToolkit / Miranda-Fackler | — | `vfi.CollocationProblem(domain, orders=7)` / `vfi.FEMProblem(...)` |
 | **Deep Macro PINNs (10+ estados)** | — | — | — | `vfi.DeepMacroModel.multi_country_growth(...)` / `vfi.solve_deep_macro(...)` |
 | **GE Gravitacional Espacial** | — | Replicación Allen-Arkolakis | — | `spatial.AllenArkolakisModel.from_coordinates(...)` |
@@ -883,6 +908,8 @@ Todos los cuadernos cumplen estrictamente el contrato con Pyodide y la arquitect
 - **`docs/es/nowcast.md`** — Nowcasting del PIB (modelos de factores dinámicos de frecuencias mixtas, bordes irregulares, descomposición de noticias).
 - **`docs/es/climate.md`** — Macroeconomía del clima: simulador hacia adelante del modelo DICE de Nordhaus y contabilidad del coste social del carbono.
 - **`docs/es/forecast.md`** — Pronóstico macroeconómico penalizado: Elastic Net y Lasso Adaptativo mediante descenso por coordenadas.
+- [Evaluación de pronósticos y revisiones del PIB](docs/es/forecast_evaluation.md) — La versión en desarrollo evalúa cuantiles predictivos y compara los datos iniciales y revisados con ediciones históricas.
+- [Incertidumbre en la clasificación de pronósticos](docs/es/forecast_rankings.md) — Compara modelos con las mismas fechas y países mediante intervalos bootstrap por bloques para diferencias pareadas.
 - **`docs/es/reporting.md`** — Exportación para publicaciones (tablas LaTeX, Typst, Markdown, estrellas de significancia).
 - **`docs/es/tablet.md`** — Ejecución en iPad, Juno y WebAssembly, con descarga de cómputo a Google Colab.
 - **`docs/es/local_llm.md`** — Modelos de lenguaje locales (`puremacro.llm`) en iPad, Mac, Windows, Linux y Colab: motores, la escalera de modelos Qwen3, modos y la caché de completados distribuible.
@@ -898,7 +925,7 @@ Todos los cuadernos cumplen estrictamente el contrato con Pyodide y la arquitect
 
 ## Convenciones
 
-- **API pública por subpaquete** curada mediante `__init__.py::__all__`; el paquete de nivel superior `puremacro` reexporta `__version__`, `build_climate_panel` y `build_financial_panel`.
+- **API pública por subpaquete** curada mediante `__init__.py::__all__`; el paquete de nivel superior `puremacro` reexporta `__version__`, `load`, `dynare`, `build_climate_panel` y `build_financial_panel`.
 - **Objetos de resultado como dataclass congelado** para cualquier estimador que devuelva 3 o más campos o diagnósticos no triviales (véase `ARCHITECTURE.md` § Result-object standard). Los DataFrames con columnas nombradas quedan exentos.
 - **Errores de diagnóstico en lugar de resultados silenciosos incorrectos** — `X'X` singular, Σ no definida positiva, violaciones de la condición de Blanchard-Kahn y replicaciones bootstrap mal condicionadas generan excepciones o advertencias que identifican la función invocante y la causa probable.
 
@@ -921,7 +948,7 @@ verificación y la orden que reconstruye el archivo, se distribuye como
 
 ## Estado
 
-El **código fuente 7.1.1** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
+El **código fuente 7.4.0** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
 en 5.2.0, junto con las adiciones y correcciones del
 [historial de cambios](CHANGELOG.md). Instale la
 [distribución disponible en PyPI](https://pypi.org/project/puremacro/). La versión 4.8.1 es la última con los estudios de investigación
@@ -930,7 +957,7 @@ identifican las superficies estables, experimentales y de soporte limitado.
 Los cálculos estructurales tienen [límites de validación](docs/es/STRUCTURAL_VALIDATION_STATUS.md)
 adicionales.
 
-La CI ejecuta la suite predeterminada en tres sistemas operativos y Python 3.11–3.13,
+La CI ejecuta la suite predeterminada en tres sistemas operativos y Python 3.11–3.14,
 el contrato estático de Pyodide, las comprobaciones de API pública y versión, la
 sintaxis de la versión mínima de Python y `mkdocs build --strict`. Pages se
 despliega con los cambios en `main`. La publicación en PyPI por etiqueta espera

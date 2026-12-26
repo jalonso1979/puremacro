@@ -1397,6 +1397,25 @@
       "default": "None"
     }
   ],
+  "puremacro.structural.robust.MomentTestResult.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.structural.robust.MomentTestResult.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.structural.robust.MomentTestResult.to_dataframe": [
     {
       "name": "self",
@@ -1405,6 +1424,13 @@
     }
   ],
   "puremacro.structural.robust.MomentTestResult.to_frame": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.structural.robust.MomentTestResult.to_json_dict": [
     {
       "name": "self",
       "kind": "POSITIONAL_OR_KEYWORD",
@@ -1622,6 +1648,25 @@
       "default": null
     }
   ],
+  "puremacro.structural.robust.MomentTestGridResult.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.structural.robust.MomentTestGridResult.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.structural.robust.MomentTestGridResult.to_dataframe": [
     {
       "name": "self",
@@ -1630,6 +1675,13 @@
     }
   ],
   "puremacro.structural.robust.MomentTestGridResult.to_frame": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.structural.robust.MomentTestGridResult.to_json_dict": [
     {
       "name": "self",
       "kind": "POSITIONAL_OR_KEYWORD",
@@ -2062,6 +2114,18 @@
       "default": null
     }
   ],
+  "puremacro.models.information_nk.InformationNKSolution.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.models.information_nk.InformationNKSolution.evaluate": [
     {
       "name": "self",
@@ -2074,7 +2138,38 @@
       "default": null
     }
   ],
+  "puremacro.models.information_nk.InformationNKSolution.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.models.information_nk.InformationNKSolution.to_dataframe": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "args",
+      "kind": "VAR_POSITIONAL",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.models.information_nk.InformationNKSolution.to_frame": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.models.information_nk.InformationNKSolution.to_json_dict": [
     {
       "name": "self",
       "kind": "POSITIONAL_OR_KEYWORD",
@@ -2552,22 +2647,69 @@
     {
       "name": "productivity",
       "kind": "POSITIONAL_OR_KEYWORD",
-      "default": "<factory>"
+      "default": "None"
     },
     {
       "name": "sector_weights",
       "kind": "POSITIONAL_OR_KEYWORD",
-      "default": "<factory>"
+      "default": "None"
     },
     {
       "name": "home_shares",
       "kind": "POSITIONAL_OR_KEYWORD",
-      "default": "<factory>"
+      "default": "None"
     },
     {
       "name": "labor_supply",
       "kind": "POSITIONAL_OR_KEYWORD",
-      "default": "<factory>"
+      "default": "None"
+    },
+    {
+      "name": "origin_weights",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": "None"
+    }
+  ],
+  "puremacro.trade.reallocation.ReallocationEconomy.from_trade_calibration": [
+    {
+      "name": "calib",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "beta",
+      "kind": "KEYWORD_ONLY",
+      "default": "0.96"
+    },
+    {
+      "name": "delta",
+      "kind": "KEYWORD_ONLY",
+      "default": "0.08"
+    },
+    {
+      "name": "risk_aversion",
+      "kind": "KEYWORD_ONLY",
+      "default": "2.0"
+    },
+    {
+      "name": "trade_elasticity",
+      "kind": "KEYWORD_ONLY",
+      "default": "4.0"
+    },
+    {
+      "name": "capital_cost",
+      "kind": "KEYWORD_ONLY",
+      "default": "4.0"
+    },
+    {
+      "name": "labor_cost",
+      "kind": "KEYWORD_ONLY",
+      "default": "5.0"
+    },
+    {
+      "name": "sourcing_cost",
+      "kind": "KEYWORD_ONLY",
+      "default": "0.1"
     }
   ],
   "puremacro.trade.reallocation.ReallocationSteadyState": [
@@ -2662,6 +2804,18 @@
       "default": null
     }
   ],
+  "puremacro.trade.reallocation.ReallocationTransitionResult.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.trade.reallocation.ReallocationTransitionResult.sector_frame": [
     {
       "name": "self",
@@ -2669,7 +2823,38 @@
       "default": null
     }
   ],
+  "puremacro.trade.reallocation.ReallocationTransitionResult.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.trade.reallocation.ReallocationTransitionResult.to_dataframe": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "args",
+      "kind": "VAR_POSITIONAL",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.trade.reallocation.ReallocationTransitionResult.to_frame": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.trade.reallocation.ReallocationTransitionResult.to_json_dict": [
     {
       "name": "self",
       "kind": "POSITIONAL_OR_KEYWORD",
@@ -2714,7 +2899,50 @@
       "default": null
     }
   ],
+  "puremacro.trade.reallocation.ReallocationHorizonResult.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.trade.reallocation.ReallocationHorizonResult.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.trade.reallocation.ReallocationHorizonResult.to_dataframe": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "args",
+      "kind": "VAR_POSITIONAL",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.trade.reallocation.ReallocationHorizonResult.to_frame": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.trade.reallocation.ReallocationHorizonResult.to_json_dict": [
     {
       "name": "self",
       "kind": "POSITIONAL_OR_KEYWORD",
@@ -3109,6 +3337,18 @@
       "default": null
     }
   ],
+  "puremacro.sovereign.banking.SovereignBankingResult.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.sovereign.banking.SovereignBankingResult.equilibria_frame": [
     {
       "name": "self",
@@ -3116,7 +3356,38 @@
       "default": null
     }
   ],
+  "puremacro.sovereign.banking.SovereignBankingResult.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.sovereign.banking.SovereignBankingResult.to_dataframe": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "args",
+      "kind": "VAR_POSITIONAL",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.sovereign.banking.SovereignBankingResult.to_frame": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.sovereign.banking.SovereignBankingResult.to_json_dict": [
     {
       "name": "self",
       "kind": "POSITIONAL_OR_KEYWORD",
@@ -3354,6 +3625,18 @@
       "default": null
     }
   ],
+  "puremacro.sovereign.adaptation.SovereignAdaptationResult.diagnostics_record": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.sovereign.adaptation.SovereignAdaptationResult.distribution": [
     {
       "name": "self",
@@ -3393,6 +3676,30 @@
       "default": "0"
     }
   ],
+  "puremacro.sovereign.adaptation.SovereignAdaptationResult.summary": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.sovereign.adaptation.SovereignAdaptationResult.to_dataframe": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "args",
+      "kind": "VAR_POSITIONAL",
+      "default": null
+    },
+    {
+      "name": "kwargs",
+      "kind": "VAR_KEYWORD",
+      "default": null
+    }
+  ],
   "puremacro.sovereign.adaptation.SovereignAdaptationResult.to_frame": [
     {
       "name": "self",
@@ -3408,6 +3715,13 @@
       "name": "excluded",
       "kind": "KEYWORD_ONLY",
       "default": "False"
+    }
+  ],
+  "puremacro.sovereign.adaptation.SovereignAdaptationResult.to_json_dict": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
     }
   ],
   "puremacro.sovereign.adaptation.SovereignAdaptationResult.to_latex": [

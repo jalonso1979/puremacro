@@ -15,6 +15,7 @@ Roodman, D. (2009). How to do xtabond2: an introduction to difference and
     system GMM in Stata. Stata Journal 9(1), 86-136.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -22,7 +23,7 @@ import numpy as np
 
 
 @dataclass(frozen=True)
-class GMMResult:
+class GMMResult(_TabularResultMixin):
     """Result of :func:`puremacro.dynpanel.ab_gmm` and
     :func:`puremacro.dynpanel.bb_gmm`.
 

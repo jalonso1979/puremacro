@@ -517,7 +517,11 @@ def _create_residual_evaluator(
     call_mode = 0  # 5: dynare, 4: build, 2: (x, p), 1: (x)
 
     try:
-        res = equations(x_v, x_v, x_v, e_v, p_v)
+        # This artificial all-ones point only identifies the signature.
+        # Economic domains can exclude it (for instance leisure 1 - n).
+        # Leave every actual residual evaluation under the caller's policy.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            res = equations(x_v, x_v, x_v, e_v, p_v)
         if hasattr(res, "__len__"):
             call_mode = 5
     except TypeError:
@@ -1134,6 +1138,7 @@ def steady(
     the steady state (``steady_state=`` in ``build`` or a
     ``steady_state_model`` block).
     """
+    equations = getattr(equations, "_static_equations", equations)
     valid_algos = ("block", "hybr", "lm", "df-sane")
     if solve_algo not in valid_algos:
         raise ValueError(

@@ -21,6 +21,7 @@ Gneiting, T. and Raftery, A. E. (2007). "Strictly proper scoring rules,
     prediction, and estimation." JASA 102(477), 359-378.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
@@ -40,7 +41,7 @@ from .scoring import (
 
 
 @dataclass(frozen=True)
-class PITUniformityResult:
+class PITUniformityResult(_TabularResultMixin):
     """Immutable result object from Probability Integral Transform (PIT) evaluation.
 
     Attributes
@@ -381,7 +382,7 @@ def pit_uniformity_test(
 
 
 @dataclass(frozen=True)
-class FanChartResult:
+class FanChartResult(_TabularResultMixin):
     """Immutable result object from central bank fan chart projection.
 
     Attributes

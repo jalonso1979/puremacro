@@ -84,6 +84,7 @@ substitution elasticity reaches one; the outcome is closure dependent. See
 ``docs/trade_stability.md``.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass, field
@@ -131,7 +132,7 @@ class StabilityError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class StabilityResult:
+class StabilityResult(_TabularResultMixin):
     """Local stability of a relative-factor-price tatonnement at one equilibrium.
 
     ``eigenvalues`` are those of ``relative_matrix`` sorted by decreasing real

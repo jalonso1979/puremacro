@@ -74,6 +74,7 @@ Stoye, J. (2009). More on Confidence Intervals for Partially Identified
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -121,7 +122,7 @@ def _fmt_h(h: Any) -> str:
 
 
 @dataclass(frozen=True)
-class HonestDiDResult:
+class HonestDiDResult(_TabularResultMixin):
     """Result of :func:`honest_did` and :func:`honest_did_sensitivity`.
 
     Attributes

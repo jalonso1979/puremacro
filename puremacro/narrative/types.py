@@ -1,5 +1,6 @@
 """Core data structures: NarrativeEvent and NarrativeInstrument."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -491,7 +492,7 @@ class EventPanelScore:
 
 
 @dataclass
-class SignalQualityReport:
+class SignalQualityReport(_TabularResultMixin):
     """Signal-quality companion to RiskIndex.
 
     Existing index constructors optionally fill sparsity/coverage. The explicit

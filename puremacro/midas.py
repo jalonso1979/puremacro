@@ -27,6 +27,7 @@ Foroni, C., Marcellino, M. and Schumacher, C. (2015). Unrestricted
     lag polynomials. JRSS-A 178(1), 57-82.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -79,7 +80,7 @@ def _frame_exports(cls):  # type: ignore[no-untyped-def]
 
 @_frame_exports
 @dataclass(frozen=True)
-class UMidasResult:
+class UMidasResult(_TabularResultMixin):
     """Result of :func:`u_midas` (unrestricted MIDAS).
 
     Attributes
@@ -136,7 +137,7 @@ class UMidasResult:
 
 @_frame_exports
 @dataclass(frozen=True)
-class BetaMidasResult:
+class BetaMidasResult(_TabularResultMixin):
     """Result of :func:`beta_midas` (Beta-polynomial MIDAS).
 
     Attributes
@@ -372,7 +373,7 @@ def beta_midas(
 
 @_frame_exports
 @dataclass(frozen=True)
-class GarchMidasResult:
+class GarchMidasResult(_TabularResultMixin):
     """Result of :func:`garch_midas` (Engle, Ghysels & Sohn 2013).
 
     Attributes

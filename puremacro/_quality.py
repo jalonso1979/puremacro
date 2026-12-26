@@ -7,7 +7,11 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from puremacro.solvers.diagnostics import SolverDiagnosticRecord
 
 
 @dataclass(frozen=True)
@@ -52,6 +56,61 @@ class QualityReport:
             where = "" if c.location is None else " at " + c.location
             lines.append(f"[{c.status}] {c.code}{measure}{where} — {c.detail}")
         return "\n".join(lines)
+
+    def summary(self) -> str:
+        """Return human-readable validation report string."""
+        return str(self)
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """Return one row per check as a pandas DataFrame (lazy pandas import)."""
+        import pandas as pd
+
+        rows = [
+            {
+                "code": c.code,
+                "status": c.status,
+                "value": c.value,
+                "limit": c.limit,
+                "location": c.location,
+                "detail": c.detail,
+            }
+            for c in self.checks
+        ]
+        if not rows:
+            rows = [{"code": "none", "status": "unavailable", "value": None, "limit": None, "location": None, "detail": "No checks recorded"}]
+        return pd.DataFrame(rows, columns=["code", "status", "value", "limit", "location", "detail"])
+
+    def to_frame(self) -> pd.DataFrame:
+        """Alias of ``to_dataframe()``."""
+        return self.to_dataframe()
+
+    def to_markdown(self, *, index: bool | None = None, digits: int | None = None) -> str:
+        """Render checks table as Markdown."""
+        from puremacro.reports import _df_to_markdown
+
+        return _df_to_markdown(self.to_dataframe(), index=index, digits=digits)
+
+    def to_latex(self, *, index: bool | None = None, digits: int | None = None) -> str:
+        """Render checks table as LaTeX tabular."""
+        from puremacro.reports import _df_to_latex
+
+        return _df_to_latex(self.to_dataframe(), index=index, digits=digits)
+
+    def to_typst(self, *, index: bool | None = None, digits: int | None = None) -> str:
+        """Render checks table as Typst table."""
+        from puremacro.reports import _df_to_typst
+
+        return _df_to_typst(self.to_dataframe(), index=index, digits=digits)
+
+    def to_json_dict(self) -> dict[str, Any]:
+        """Return a detached JSON-compatible dictionary."""
+        return self.to_dict()
+
+    def diagnostics_record(self, **kwargs: Any) -> SolverDiagnosticRecord:
+        """Convert this quality report into a canonical :class:`~puremacro.solvers.diagnostics.SolverDiagnosticRecord`."""
+        from puremacro.solvers.diagnostics import SolverDiagnosticRecord
+
+        return SolverDiagnosticRecord.from_quality_report(self)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a detached JSON-compatible record."""
@@ -99,11 +158,13 @@ def _report(subject, checks, metadata):
 
 def _inputs(model):
     spec = model.spec
-    if model.kind == "dynare":
+    if model.kind in ("dynare", "occbin"):
         params = spec.parameter_values
     elif model.kind == "dp":
         params = spec._params
-    elif model.kind == "economy":
+    elif model.kind in ("pension_ge", "risk_ha"):
+        params = asdict(spec)
+    elif model.kind in ("economy", "two_asset_economy"):
         params = spec.parameters
     else:
         params = {k: v for k, v in vars(spec).items() if not k.startswith("_")}
@@ -112,6 +173,7 @@ def _inputs(model):
         source_hashes=model.source_hashes,
         calibration=params,
         overrides=model.params,
+        **({'defines': dict(model.defines)} if getattr(model, 'defines', None) else {}),
     )
 
 
@@ -238,3 +300,9 @@ class SolutionQuality:
     def export(self, path: str | Path, **kwargs: Any) -> Path:
         """Save a validation report and its solve-time metadata to a new JSON file."""
         return self.validate(**kwargs).export(path)
+
+    def diagnostics_record(self, **kwargs: Any) -> SolverDiagnosticRecord:
+        """Validate this solved model and return its canonical :class:`~puremacro.solvers.diagnostics.SolverDiagnosticRecord`."""
+        from puremacro.solvers.diagnostics import SolverDiagnosticRecord
+
+        return SolverDiagnosticRecord.from_quality_report(self.validate(**kwargs))

@@ -37,6 +37,7 @@ Dynare's numbers. A perturbed copy of the reference must fail.
 """
 from __future__ import annotations
 
+from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +55,7 @@ from puremacro.vfi.collocation import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-LIVE = ROOT / "tests" / "fixtures" / "dynare_live"
+LIVE = Path(str(files("puremacro.dsge") / "_references" / "dynare_live"))
 RBC_MOD = LIVE / "rbc.mod"
 
 

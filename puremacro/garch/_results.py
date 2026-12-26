@@ -7,6 +7,7 @@ result objects: ``summary()`` (plain text), ``to_frame()`` (a tidy
 ``plot()`` (a matplotlib ``Figure``).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -39,7 +40,7 @@ def _fmt(v: Any, digits: int) -> Any:
 
 
 @dataclass(frozen=True)
-class GARCH11Result:
+class GARCH11Result(_TabularResultMixin):
     """Result of :func:`puremacro.garch.fit.garch11_fit`.
 
     Attributes
@@ -126,7 +127,7 @@ class GARCH11Result:
 
 
 @dataclass(frozen=True)
-class DCCResult:
+class DCCResult(_TabularResultMixin):
     """Result of :func:`puremacro.garch.dcc.dcc_fit`.
 
     Attributes

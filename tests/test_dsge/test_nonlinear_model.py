@@ -4,13 +4,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from puremacro.dsge import ModelError, NonlinearModel, read_mod, load_mod, solve_perfect_foresight
+from puremacro.dsge import BlanchardKahnError, ModelError, NonlinearModel, read_mod, load_mod, solve_perfect_foresight
 
 
 @pytest.mark.pyodide_smoke
 def test_read_mod_does_not_require_a_local_policy_or_a_steady_state():
     source = "var x; model; x=2*x(+1); end; initval; x=17; end;"
-    with pytest.raises(ModelError, match="predetermined"):
+    # A forward-only equation is legal. Here its root is 1/2, so the
+    # local policy is indeterminate even though the boundary problem works.
+    with pytest.raises(BlanchardKahnError, match="indeterminacy"):
         load_mod(source)
     model = read_mod(source)
     assert model.steady_state is None

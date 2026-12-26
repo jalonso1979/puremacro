@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "profile": "smoke",
+  "max_memory_growth_ratio": 1.15,
+  "description": "Hardware-independent deterministic CI regression gates (Q8): peak tracemalloc KiB (<= +15% ceiling), solver iteration/matvec counts, numerical accuracy tolerances, and PEP 562 cold-import module ceilings (<= 25).",
+  "workloads": {
+    "pf_krylov_T16": {
+      "family": "pf",
+      "dimensions": {
+        "horizon": 16,
+        "variables": 3
+      },
+      "baseline_peak_traced_kib": 76.36,
+      "max_peak_traced_kib": 87.81,
+      "work_metric": "jvp_evaluations",
+      "baseline_work_count": 26,
+      "max_work_count": 26,
+      "accuracy_metric": "manufactured_solution_and_equation_max_abs",
+      "accuracy_tolerance": 1e-08
+    },
+    "dsge_rbc_order2": {
+      "family": "dsge",
+      "dimensions": {
+        "variables": 4,
+        "states": 2,
+        "order": 2
+      },
+      "baseline_peak_traced_kib": 1349.14,
+      "max_peak_traced_kib": 1551.51,
+      "work_metric": "perturbation_variables",
+      "baseline_work_count": 4,
+      "max_work_count": 4,
+      "accuracy_metric": "lyapunov_first_order_covariance_and_pruned_moments",
+      "accuracy_tolerance": 1e-10
+    },
+    "hank_T12": {
+      "family": "hank",
+      "dimensions": {
+        "horizon": 12,
+        "asset_nodes": 30
+      },
+      "baseline_peak_traced_kib": 122.36,
+      "max_peak_traced_kib": 140.71,
+      "work_metric": "sequence_horizon",
+      "baseline_work_count": 12,
+      "max_work_count": 12,
+      "accuracy_metric": "linear_GE_equations_and_distribution_mass",
+      "accuracy_tolerance": 1e-08
+    },
+    "hank_2asset_T8": {
+      "family": "hank2",
+      "dimensions": {
+        "horizon": 8,
+        "illiquid_nodes": 10,
+        "liquid_nodes": 10
+      },
+      "baseline_peak_traced_kib": 976.05,
+      "max_peak_traced_kib": 1122.46,
+      "work_metric": "portfolio_grid_states",
+      "baseline_work_count": 200,
+      "max_work_count": 200,
+      "accuracy_metric": "two_asset_distribution_mass_and_finite_GE_irfs",
+      "accuracy_tolerance": 1e-10
+    },
+    "var_bootstrap_B16": {
+      "family": "var",
+      "dimensions": {
+        "draws": 16,
+        "observations": 160,
+        "variables": 2
+      },
+      "baseline_peak_traced_kib": 148.88,
+      "max_peak_traced_kib": 171.21,
+      "work_metric": "bootstrap_draws",
+      "baseline_work_count": 16,
+      "max_work_count": 16,
+      "accuracy_metric": "first_seeded_draw_vs_scalar_recursion",
+      "accuracy_tolerance": 1e-10
+    },
+    "sovereign_monotone_nb25": {
+      "family": "sovereign",
+      "dimensions": {
+        "debt_nodes": 25,
+        "income_states": 7
+      },
+      "baseline_peak_traced_kib": 178.32,
+      "max_peak_traced_kib": 205.07,
+      "work_metric": "bellman_iterations",
+      "baseline_work_count": 106,
+      "max_work_count": 106,
+      "accuracy_metric": "bellman_contraction_residual_and_bond_price_bounds",
+      "accuracy_tolerance": 1e-07
+    },
+    "trade_ces_newton_3x2": {
+      "family": "trade",
+      "dimensions": {
+        "countries": 3,
+        "sectors": 2,
+        "cells": 6
+      },
+      "baseline_peak_traced_kib": 69.67,
+      "max_peak_traced_kib": 80.12,
+      "work_metric": "newton_iterations",
+      "baseline_work_count": 3,
+      "max_work_count": 3,
+      "accuracy_metric": "nested_ces_block_newton_residual_and_flow_certificate",
+      "accuracy_tolerance": 1e-10
+    },
+    "mrio_S8": {
+      "family": "mrio",
+      "dimensions": {
+        "countries": 3,
+        "sectors": 8,
+        "cells": 24
+      },
+      "baseline_peak_traced_kib": 32.0,
+      "max_peak_traced_kib": 36.8,
+      "work_metric": "aggregated_csr_nnz",
+      "baseline_work_count": 34,
+      "max_work_count": 34,
+      "accuracy_metric": "aggregation_vs_dense_sum_and_accounting",
+      "accuracy_tolerance": 1e-10
+    },
+    "hjb_achdou_Na60": {
+      "family": "hjb",
+      "dimensions": {
+        "asset_nodes": 60,
+        "income_states": 2
+      },
+      "baseline_peak_traced_kib": 174.17,
+      "max_peak_traced_kib": 200.3,
+      "work_metric": "ge_bisection_iterations",
+      "baseline_work_count": 6,
+      "max_work_count": 6,
+      "accuracy_metric": "continuous_aiyagari_capital_clearing_and_kfe_density_mass",
+      "accuracy_tolerance": 0.00015
+    },
+    "cold_import_budgets": {
+      "family": "cold_import",
+      "dimensions": {
+        "subpackages_audited": 6,
+        "module_ceiling": 25
+      },
+      "baseline_peak_traced_kib": 96.68,
+      "max_peak_traced_kib": 111.18,
+      "work_metric": "max_puremacro_modules_loaded",
+      "baseline_work_count": 13,
+      "max_work_count": 25,
+      "accuracy_metric": "cold_import_module_ceiling_le_25_and_no_matplotlib",
+      "accuracy_tolerance": 0.0,
+      "cold_import_module_ceiling": 25,
+      "baseline_cold_imports": {
+        "dsge": 5,
+        "dp": 13,
+        "var": 4,
+        "lp": 6,
+        "timeseries": 8,
+        "panels": 6
+      }
+    }
+  }
+}

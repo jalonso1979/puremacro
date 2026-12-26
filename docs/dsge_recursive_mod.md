@@ -105,6 +105,7 @@ in `problem.metadata`.
 | `use "growth.mod";` | Load a local file relative to the companion, or to `base_dir=` for a supplied directory. Inline text defaults to the working directory. |
 | `observe k(-1), a;` | Use the previous stock and current observed process value as the state, in this order. Use the model’s normalized end-of-period stock timing. |
 | `choose k;` | Choose current saving. List multiple controls in policy order. Tomorrow’s inherited capital equals today’s saving. |
+| `equation resources = "goods market";` | Use a companion alias for a Dynare equation with a long name. A quoted name must match exactly. For an untagged equation, use `equation_1` directly or give the first row an alias with `equation resources = 1;`. |
 | `identities production, resources;` | Each named equation must determine exactly one new current variable by addition or subtraction, as in `c+k=y`. The compiler evaluates the original identity after reconstruction. |
 | `expect Euler;` | List one equation per control. Integrate the entire left-minus-right residual over future innovations, including the future policy. |
 | `innovation productivity, gaussian(e);` | Advance the current observation with tomorrow’s draw of `e` and today’s endogenous values. For example, `a=rho*a(-1)+e` implies \(a_{t+1}=\rho a_t+e_{t+1}\). |
@@ -121,11 +122,15 @@ and the expected equation remains an equality everywhere.
 
 ## Scope and evidence
 
-- Use unique equation name tags with simple identifiers. Assign every source
-  equation once. Model-local aliases are resolved by the existing parser.
+- Assign each dynamic equation once. A companion can use a name tag, a
+  generated name or a unique alias. Indices start at one after macro
+  expansion and exclude `[static]` rows. Check the indices after reordering
+  equations. The parser expands model-local variables in the Dynare source.
   The companion accepts semicolon-terminated declarations, `//` and `%` line
-  comments, and an optional terminal `solve(method=time_iteration);`.
-  Solver settings are Python keyword arguments. `read_recursive_mod` never solves.
+  comments, and an optional final `solve(method=time_iteration);`.
+  Choose [perturbation, time iteration or projection](dsge_methods.md)
+  and set numerical options in the companion or in Python.
+  `read_recursive_mod` only compiles the problem.
 - The supported subset has stationary equations with at most one lead and
   lag, no auxiliary variables and no explicit `EXPECTATION` or
   `STEADY_STATE` operators. Every lag used in an identity or expected equation

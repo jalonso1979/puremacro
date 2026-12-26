@@ -40,7 +40,8 @@ def _replace_children(node: Node, children: tuple[Node, ...]) -> Node:
     return node
 
 
-def _switches(node: Node) -> Iterator[Call | BinOp]:
+def _switches(node: Node, point: Mapping[tuple[str, int] | str, float] | None = None,
+              params: Mapping[str, float] | None = None) -> Iterator[Call | BinOp]:
     if isinstance(node, BinOp) and node.op in _RELATIONS:
         yield node
     if isinstance(node, Call):
@@ -48,8 +49,20 @@ def _switches(node: Node) -> Iterator[Call | BinOp]:
             return  # a fixed reference for dynamic differentiation
         if node.func.lower() in ("abs", "sign", "min", "max"):
             yield node
+        if (point is not None and params is not None and node.func == "_select_max"
+                and isinstance(node.args[0], BinOp) and node.args[0].op in _RELATIONS):
+            # A nested condition can be undefined outside its enclosing
+            # branch, e.g. log(x) when an earlier test selected x <= 0.
+            guard = node.args[0]
+            surface = _surface(guard)
+            if not _has_dynamic_input(surface) or surface.eval(point, params) != 0:
+                yield from _switches(guard, point, params)
+                selected = node.args[2] if guard.eval(point, params) else node.args[3]
+                yield from _switches(selected, point, params)
+                return
+            # At a dynamic tie, both branch extensions must be certified.
     for child in _children(node):
-        yield from _switches(child)
+        yield from _switches(child, point, params)
 
 
 def _surface(call: Call | BinOp) -> Node:
@@ -148,7 +161,6 @@ def refine_switching_steady(compiled: CompiledDerivatives, steady: np.ndarray,
     if not np.any(values):
         return steady
     dag = compiled.model_dag
-    surfaces = {_surface(call): i for i, (_, calls) in pieces.items() for call in calls}
     parameters = {**compiled.parameter_defaults, **params}
     for _ in range(8):
         jac = compiled.eval_first_order(steady, steady, steady, params=parameters)
@@ -157,7 +169,14 @@ def refine_switching_steady(compiled: CompiledDerivatives, steady: np.ndarray,
         next_steady = steady + step
         current = _steady_point(dag, steady)
         trial = _steady_point(dag, next_steady)
+        surfaces = {_surface(c): i for i, (eq, calls) in pieces.items()
+                    for c in _switches(eq, current, parameters) if c in calls}
+        at_trial = {_surface(c) for eq, calls in pieces.values()
+                    for c in _switches(eq, trial, parameters) if c in calls}
         for surface, eq_index in surfaces.items():
+            if surface not in at_trial:
+                # A change of enclosing branch is tested by its own guard.
+                continue
             a, b = surface.eval(current, parameters), surface.eval(trial, parameters)
             if a != b and abs(a) <= 2 * abs(b - a):
                 break
@@ -194,12 +213,16 @@ def validate_expansion(
 
     point = _steady_point(dag, steady)
     for i, (eq, calls) in pieces.items():
-        surfaces = dict.fromkeys(_surface(call) for call in calls)
-        args = tuple(arg for arg in surfaces if arg.eval(point, params) == 0)
-        if not args:
-            continue
         name = dag.equation_tags.get(i, {}).get("name")
         label = f"equation {i + 1}" + (f" ({name})" if name else "")
+        try:
+            surfaces = dict.fromkeys(_surface(c) for c in _switches(eq, point, params) if c in calls)
+            args = tuple(arg for arg in surfaces if arg.eval(point, params) == 0)
+        except (ArithmeticError, ValueError) as error:
+            raise ModelError(f"Cannot certify order {order} perturbation of {label}. "
+                             f"Evaluating a switching surface failed: {error}") from error
+        if not args:
+            continue
         location = ", ".join(arg.to_latex() for arg in args)
         if len(args) > 6:
             raise ModelError(f"Cannot certify order {order} perturbation of {label}: "

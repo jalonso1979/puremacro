@@ -1151,25 +1151,48 @@ def test_robust_sandwich_tie_convention_on_exact_zero_residuals():
     assert int(np.sum(np.abs(e) < 1e-12)) == 13
 
     ref = sm.QuantReg(y, X).fit(q=q)
-    np.testing.assert_array_equal(e, np.asarray(ref.resid, float))
-    np.testing.assert_allclose(got.bse, ref.bse, atol=0.0, rtol=1e-12)
+    ref_e = np.asarray(ref.resid, float)
+    # statsmodels 0.14.x and 0.15+ agree on point estimates, check-loss, and
+    # residuals to within IRLS tolerance, while scipy.linalg.pinv vs
+    # np.linalg.pinv can leave ~1e-15 floating-point dust of either sign on
+    # tied-at-zero integer rows depending on OS/BLAS.
+    np.testing.assert_allclose(got.params, ref.params, atol=PARAM_ATOL, rtol=0)
+    assert abs(_check_loss(got.params, y, X, q) - _check_loss(ref.params, y, X, q)) < 1e-10
+    np.testing.assert_allclose(e, ref_e, atol=PARAM_ATOL, rtol=0)
 
-    # Rebuild the sandwich both ways from the fit's own pieces. This shares
-    # no code with the module beyond the reported sparsity, so it is a check
-    # on the convention rather than a restatement of it.
-    fhat0 = 1.0 / got.sparsity
+    # Rebuild the Powell sandwich analytically from each fit's own pieces to
+    # verify both puremacro and statsmodels enforce strict `e > 0` (not `e >= 0`).
     xtxi = np.linalg.pinv(X.T @ X)
 
-    def _bse(mask):
+    def _bse(mask, sparsity):
+        fhat0 = 1.0 / sparsity
         d = np.where(mask, (q / fhat0) ** 2, ((1 - q) / fhat0) ** 2)
         return np.sqrt(np.diag(xtxi @ (X.T * d) @ X @ xtxi))
 
-    strict, inclusive = _bse(e > 0), _bse(e >= 0)
+    strict, inclusive = _bse(e > 0, got.sparsity), _bse(e >= 0, got.sparsity)
     np.testing.assert_allclose(got.bse, strict, atol=0.0, rtol=1e-12)
+    ref_strict = _bse(ref_e > 0, ref.sparsity)
+    np.testing.assert_allclose(ref.bse, ref_strict, atol=0.0, rtol=1e-12)
     if np.max(np.abs(strict - inclusive)) > 1e-9:
-        # Where the exact zeros carry weight the conventions differ by 80%
-        # (measured 0.0737, ratio 1.796 with all 13 on zero).
         assert np.max(np.abs(got.bse - inclusive)) > 1e-3
+
+    # Deterministic power-of-two integer slope fixture where exact 0.0 residuals
+    # occur at non-zero X on every IEEE-754 platform, killing `e >= 0` mutants.
+    x_exact = np.array([1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0] * 6)
+    offsets = np.array([-3.0, -2.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0] * 6)
+    y_exact = 2.0 * x_exact + offsets
+    X_exact = x_exact.reshape(-1, 1)
+    got_exact = quantreg(y_exact, X_exact, q=0.75)
+    e_exact = np.asarray(got_exact.resid, float)
+    xtxi_exact = np.linalg.pinv(X_exact.T @ X_exact)
+    fhat0_exact = 1.0 / got_exact.sparsity
+    d_strict = np.where(e_exact > 0, (0.75 / fhat0_exact) ** 2, (0.25 / fhat0_exact) ** 2)
+    d_incl = np.where(e_exact >= 0, (0.75 / fhat0_exact) ** 2, (0.25 / fhat0_exact) ** 2)
+    bse_strict = np.sqrt(np.diag(xtxi_exact @ (X_exact.T * d_strict) @ X_exact @ xtxi_exact))
+    bse_incl = np.sqrt(np.diag(xtxi_exact @ (X_exact.T * d_incl) @ X_exact @ xtxi_exact))
+    np.testing.assert_allclose(got_exact.bse, bse_strict, atol=0.0, rtol=1e-12)
+    if np.any((e_exact == 0.0) & (x_exact != 0.0)):
+        assert np.max(np.abs(got_exact.bse - bse_incl)) > 1e-3
 
 
 def test_df_resid_uses_rank_and_the_two_spellings_cannot_diverge():

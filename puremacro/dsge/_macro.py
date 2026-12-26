@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import itertools
 from contextvars import ContextVar
-from dataclasses import dataclass, field
 import math
 from pathlib import Path
 import re
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 
 class DynareMacroError(Exception):
@@ -54,65 +53,25 @@ class DynareMacroError(Exception):
         return self.column
 
 
-@dataclass
-class _MacroTrace:
-    """Inspection-only bounded expansion and original-source provenance."""
+class _Trace(Protocol):
+    """Optional inspection hooks. Standalone preprocessing needs only the stdlib."""
     root: str
-    limit: int = 100_000
-    max_bytes: int = 2_000_000
-    steps: int = 0
-    offset: int = 0
-    sources: dict[str, str] = field(default_factory=dict)
-    spans: list[dict[str, Any]] = field(default_factory=list)
+    max_bytes: int
 
-    def charge(self, amount: int = 1) -> None:
-        self.steps += max(amount, 1)
-        if self.steps > self.limit:
-            raise DynareMacroError("Inspection macro expansion resource limit exceeded")
-
-    def source(self, name: str, text: str) -> None:
-        existing_size = sum(len(value.encode("utf-8")) for key, value in self.sources.items() if key != name)
-        if existing_size + len(text.encode("utf-8")) > self.max_bytes:
-            raise DynareMacroError("Inspection cumulative source size limit exceeded")
-        self.sources[name] = text
-
-    def emit(self, original: str, expanded: str, line: int, stack: list[Path]) -> None:
-        self.charge()
-        if self.offset + len(expanded) > self.max_bytes:
-            raise DynareMacroError("Inspection expanded source size limit exceeded")
-        self.spans.append(dict(start=self.offset, end=self.offset + len(expanded),
-            source=str(stack[-1]) if stack else self.root, line=line,
-            exact_columns=original == expanded,
-            include_chain=[self.root] + [str(p) for p in stack],
-            expansion_instance=len(self.spans)))
-        self.offset += len(expanded)
+    def charge(self, amount: int = 1) -> None: ...
+    def source(self, name: str, text: str) -> None: ...
+    def emit(self, original: str, expanded: str, line: int, stack: list[Path]) -> None: ...
 
 
-_TRACE: ContextVar[_MacroTrace | None] = ContextVar("puremacro_macro_trace", default=None)
+_DECODE_INCLUDE: ContextVar[Callable[[bytes], str]] = ContextVar(
+    "puremacro_include_decoder", default=bytes.decode)
+_TRACE: ContextVar[_Trace | None] = ContextVar("puremacro_macro_trace", default=None)
 
 
 def _inspection_charge(amount: int = 1) -> None:
     trace = _TRACE.get()
     if trace is not None:
         trace.charge(amount)
-
-
-def _preprocess_with_provenance(text: str, *, source: str, base_dir: Path,
-                                limit: int = 100_000) -> tuple[str, _MacroTrace]:
-    trace = _MacroTrace(source, limit=limit)
-    trace.source(source, text)
-    token = _TRACE.set(trace)
-    try:
-        # The trace retains original bytes (decoded losslessly as UTF-8),
-        # while tokenization uses the universal-newline form of file input.
-        expanded = preprocess_macro(text.replace("\r\n", "\n").replace("\r", "\n"), base_dir=base_dir)
-        return expanded, trace
-    except Exception as exc:
-        # Preserve already read source hashes and include provenance on failure.
-        setattr(exc, "macro_trace", trace)
-        raise
-    finally:
-        _TRACE.reset(token)
 
 
 class Scope:
@@ -1268,13 +1227,13 @@ class IncludeStmt(Stmt):
         trace = _TRACE.get()
         if trace is not None and resolved_path.stat().st_size > trace.max_bytes:
             raise DynareMacroError("Inspection include size limit exceeded", self.line, self.col)
-        sub_text = resolved_path.read_bytes().decode("utf-8")
+        sub_text = _DECODE_INCLUDE.get()(resolved_path.read_bytes())
         if trace is not None:
             trace.charge()
             trace.source(str(resolved_path), sub_text)
         # Match read_text's existing universal-newline parsing semantics,
         # after recording the exact source that was read for inspection.
-        sub_text = sub_text.replace("\r\n", "\n").replace("\r", "\n")
+        sub_text = sub_text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
         sub_preprocessed = _preprocess_macro_internal(
             text=sub_text,
             base_dir=resolved_path.parent,
@@ -1965,6 +1924,7 @@ def preprocess_macro(
     text: str,
     base_dir: Path | str | None = None,
     include_paths: Sequence[Path | str] | None = None,
+    *, defines: Mapping[str, int | float | bool] | None = None,
 ) -> str:
     """Preprocess Dynare macro directives and expression interpolations in `.mod` text.
 
@@ -1977,6 +1937,9 @@ def preprocess_macro(
         Defaults to Path.cwd() if not provided.
     include_paths : Sequence[Path | str] | None, optional
         Additional search directories for @#include resolution.
+    defines : mapping, optional
+        Initial numeric or boolean macros, analogous to Dynare -DNAME=value.
+        A defined zero is still present for @#ifdef. Omit it to undefine.
 
     Returns
     -------
@@ -1992,6 +1955,13 @@ def preprocess_macro(
     inc_paths = [Path(p).resolve() for p in include_paths] if include_paths is not None else []
 
     root_scope = Scope()
+    for key, val in (defines or {}).items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_]\w*", key, re.ASCII):
+            raise DynareMacroError(f"Invalid macro name {key!r}")
+        if (type(val) not in (int, float, bool) or (type(val) is int and val.bit_length() > 1023)
+                or not math.isfinite(val)):
+            raise DynareMacroError(f"Macro {key} requires a finite number or boolean")
+        root_scope.set_local(key, val)
     return _preprocess_macro_internal(
         text=text,
         base_dir=b_dir,

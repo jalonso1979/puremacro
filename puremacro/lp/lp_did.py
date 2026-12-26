@@ -48,6 +48,7 @@ Callaway, B. and Sant'Anna, P.H.C. (2021). Difference-in-differences
     with multiple time periods. Journal of Econometrics 225(2), 200-230.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
@@ -66,7 +67,7 @@ _EST_COLS = ["h", "beta", "se", "t", "lo", "hi",
 
 
 @dataclass(frozen=True)
-class LPDiDResult:
+class LPDiDResult(_TabularResultMixin):
     """Result of :func:`puremacro.lp.lp_did`.
 
     Attributes

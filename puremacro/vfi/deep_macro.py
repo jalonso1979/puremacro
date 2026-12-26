@@ -34,6 +34,7 @@ References
   iteration." Journal of Business & Economic Statistics, 8(1), 27-29.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 import time
@@ -588,7 +589,7 @@ class DeepMacroModel:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class DeepMacroSolution:
+class DeepMacroSolution(_TabularResultMixin):
     """Trained Physics-Informed Neural Network solution for high-dimensional macro model.
 
     Attributes

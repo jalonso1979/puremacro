@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import puremacro as pm
 from puremacro.dsge import load_mod
 
 
@@ -62,7 +63,7 @@ def test_perfectly_correlated_shocks_preserve_inactive_variable():
 @pytest.mark.parametrize("filename", ["a4_home_prod_ces", "b1_home_prod_ces"])
 def test_course_market_innovation_moves_both_productivities(filename):
     src = Path(__file__).resolve().parents[2] / "curso/modelos" / (filename + ".mod")
-    r = load_mod(src.read_text(encoding="utf-8"), order=1).stoch_simul(irf=4)
+    r = pm.load(src).run().stoch_simul
     assert r.irfs["a_m_e_m"].iloc[0] == pytest.approx(.007)
     assert r.irfs["a_h_e_m"].iloc[0] == pytest.approx(.007 * .66)
     assert r.irfs["a_h_e_h"].iloc[0] == pytest.approx(.007 * np.sqrt(1-.66**2))

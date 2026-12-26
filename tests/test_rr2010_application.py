@@ -2,6 +2,9 @@
 from dataclasses import replace
 import hashlib
 import json
+from pathlib import Path
+import subprocess
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -26,6 +29,19 @@ def test_original_data_application_exports_complete_covariance_and_evidence(tmp_
     assert manifest["comparison_status"]["rr2010_baseline_software"]
     assert manifest["nobs"] == 232 and manifest["df_resid"] == 218
     assert manifest["published_targets"]["absolute_rounding_tolerance"] == .005
+
+    assert "rounding_audit.json" in manifest["artifact_sha256"]
+    audit = json.loads((tmp_path / "rounding_audit.json").read_text(encoding="utf-8"))
+    assert audit["program_sha256"] == result.metadata["program_sha256"]
+    assert audit["computed_t"] == result.t_statistics[10]
+    assert audit["direct_two_places"] == "-3.52"
+    assert audit["possible_five_place_display"] == "-3.52500"
+    assert audit["then_ties_to_even"] == "-3.52"
+    assert audit["then_ties_away_from_zero"] == "-3.53"
+    assert audit["historical_console_verified"] is False
+    assert audit["display_used_for_acceptance"] is False
+    np.testing.assert_allclose(audit["tolerance_excess"],
+                               published.metrics["t_h10"]["max_tolerance_excess"], atol=1e-15)
     for name, digest in manifest["artifact_sha256"].items():
         assert hashlib.sha256((tmp_path / name).read_bytes()).hexdigest() == digest
     coefficients = pd.read_csv(tmp_path / "coefficients.csv")
@@ -65,3 +81,28 @@ def test_publication_rounding_is_not_used_for_software_parity():
     assert not run_research_benchmarks([replace(software, compute=lambda: values)]).passed
     wrong_horizon = dict(published.reference(), trough_horizon=9)
     assert not run_research_benchmarks([replace(published, compute=lambda: wrong_horizon)]).passed
+
+
+def test_direct_cumulative_slope_and_se_using_decimal_partial_regression(tmp_path):
+    # -I -S excludes installed numerical packages and the repo import path.
+    checker = Path(__file__).resolve().parents[1] / "tools/reference_validation/audit_rr2010_display.py"
+    command = [sys.executable, "-I", "-S", "-B", str(checker)]
+    run = subprocess.run(command, cwd=tmp_path, text=True, capture_output=True, timeout=45)
+    assert run.returncode == 1 and not run.stderr
+    audit = json.loads(run.stdout)
+    assert audit["verified_program"] is None
+    assert audit["precision"] == 80 and audit["nobs"] == 232 and audit["df_resid"] == 218
+    assert audit["published_t_passed"] is False
+    assert 3.92e-6 < float(audit["excess"]) < 3.93e-6
+    result = application.estimate_rr2010_baseline()
+    assert audit["csv_sha256"] == result.metadata["csv_sha256"]
+    for key, values in (("response_h10", result.irf), ("se_h10", result.standard_errors),
+                        ("t_h10", result.t_statistics)):
+        np.testing.assert_allclose(float(audit[key]), values[10], rtol=0, atol=1e-12)
+
+    invalid = tmp_path / "DataSet.zip"
+    invalid.write_bytes(b"unverified")
+    rejected = subprocess.run([*command, "--archive", str(invalid)], cwd=tmp_path,
+                              text=True, capture_output=True, timeout=45)
+    assert rejected.returncode != 0 and "checksum mismatch" in rejected.stderr
+    assert not rejected.stdout

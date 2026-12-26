@@ -316,6 +316,7 @@ class HetBlock:
     outputs: tuple[str, ...]
     jacobian_fn: Any
     nonlinear_fn: Callable[[Mapping[str, np.ndarray], Mapping[str, float], int], Mapping[str, np.ndarray]] | None = None
+    steady_state: dict[str, float] | None = None
 
     def __init__(
         self,
@@ -325,12 +326,262 @@ class HetBlock:
         jacobian_fn: Any,
         *,
         nonlinear_fn: Callable[[Mapping[str, np.ndarray], Mapping[str, float], int], Mapping[str, np.ndarray]] | None = None,
+        steady_state: Mapping[str, float] | None = None,
     ) -> None:
         object.__setattr__(self, "name", str(name))
         object.__setattr__(self, "inputs", tuple(str(x) for x in inputs))
         object.__setattr__(self, "outputs", tuple(str(y) for y in outputs))
         object.__setattr__(self, "jacobian_fn", jacobian_fn)
         object.__setattr__(self, "nonlinear_fn", nonlinear_fn)
+        object.__setattr__(self, "steady_state", None if steady_state is None else {str(k): float(v) for k, v in steady_state.items()})
+
+    @classmethod
+    def from_dp_model(
+        cls,
+        dp_model: Any,
+        *,
+        name: str | None = None,
+        inputs: Sequence[str] | None = None,
+        outputs: Sequence[str] | None = None,
+        dx: float = 1e-4,
+    ) -> "HetBlock":
+        """Compile a 1-asset or 2-asset ``puremacro.dp.Model`` (or ``DPSolution``) into a ``HetBlock``.
+
+        Parameters
+        ----------
+        dp_model : puremacro.dp.Model or DPSolution
+            Declarative dynamic-programming household model or pre-solved ``DPSolution``.
+        name : str, optional
+            Block identifier (defaults to ``dp_model.name`` or ``'dp_household'``).
+        inputs : Sequence[str], optional
+            Aggregate price/parameter inputs to perturb. When ``None``, infers
+            declared ``prices()`` or standard household return/income inputs
+            (``r``, ``w`` for 1-asset; ``r_b``, ``r_a``, ``w``/``z`` for 2-asset).
+        outputs : Sequence[str], optional
+            Aggregate outputs to expose. Defaults to all declared ``aggregate(...)``
+            expressions plus consumption and asset policies.
+        dx : float, default 1e-4
+            Central finite-difference perturbation step for Fake-News backward passes.
+        """
+        from puremacro.dp._results import DPSolution
+        from puremacro.dp.model import Model as DPModel
+        from puremacro.models.hank_sequence_space import (
+            _TA_INPUT_ALIASES,
+            _dp_transition_from_block,
+            _prepare_dp_household_block,
+            dp_sequence_jacobian,
+        )
+
+        if isinstance(dp_model, DPSolution):
+            m_orig = dp_model._c.model
+            sol_or_model: Any = dp_model
+        elif isinstance(dp_model, DPModel):
+            m_orig = dp_model
+            sol_or_model = dp_model.solve(method="egm")
+        else:
+            raise TypeError(
+                f"dp_model must be a puremacro.dp.Model or DPSolution instance; got {type(dp_model).__name__}"
+            )
+
+        if inputs is None:
+            if len(m_orig._states) == 2:
+                cand_2a = [p for p in ("r_b", "r_a", "w", "z") if p in m_orig._params or p in m_orig._prices]
+                if not cand_2a:
+                    cand_2a = [p for p in m_orig._params if p in _TA_INPUT_ALIASES]
+                if not cand_2a:
+                    raise ValueError("Could not infer 2-asset HetBlock inputs; pass inputs=[...] explicitly")
+                in_list = cand_2a
+            else:
+                if m_orig._prices:
+                    in_list = list(m_orig._prices.keys())
+                else:
+                    local_names = {k for k, _ in m_orig._locals}
+                    in_list = [
+                        p for p in ("r", "w", "z", "tau", "transfer")
+                        if p in m_orig._params or p in local_names
+                    ]
+                if not in_list:
+                    raise ValueError("Could not infer 1-asset HetBlock inputs; pass inputs=[...] explicitly")
+        else:
+            in_list = [str(x) for x in inputs]
+
+        blk = _prepare_dp_household_block(sol_or_model, inputs=in_list, outputs=outputs)
+        in_tuple = tuple(blk["inputs"])
+        out_tuple = tuple(blk["outputs"])
+        blk_name = str(name or getattr(m_orig, "name", None) or "dp_household")
+
+        ss_map: dict[str, float] = {}
+        if blk.get("is_two_asset"):
+            hh = blk["hh_block"]
+            base_in = {"r_b": hh.r_b_ss, "r_a": hh.r_a_ss, "z": hh.w_ss}
+            for x_nm in in_tuple:
+                ss_map[x_nm] = float(base_in[_TA_INPUT_ALIASES[x_nm]])
+            ss_vals = blk["output_eval"](
+                (hh.Va_ss, hh.Vb_ss, hh.c_ss, hh.a_ss, hh.b_ss, hh.d_ss, hh.chi_ss)
+            )
+            for y_nm in out_tuple:
+                ss_map[y_nm] = float(np.sum(hh.D_ss * ss_vals[y_nm]))
+        else:
+            params_ss = blk["params_ss"]
+            for x_nm in in_tuple:
+                ss_map[x_nm] = float(params_ss[f"p_{x_nm}"])
+            _, base_c, base_a = blk["step_fn"](blk["V_a_ss"], params_ss)
+            D_ss = blk["D_ss"]
+            for y_nm in out_tuple:
+                ss_map[y_nm] = float(np.sum(D_ss * blk["out_evals"][y_nm](base_a, base_c, params_ss)))
+
+        jac_cache: dict[int, dict[str, dict[str, np.ndarray]]] = {}
+
+        def _jac_fn(T: int) -> dict[str, dict[str, np.ndarray]]:
+            T_int = int(T)
+            if T_int not in jac_cache:
+                jac_cache[T_int] = dp_sequence_jacobian(
+                    sol_or_model, inputs=in_tuple, outputs=out_tuple, T=T_int, dx=dx
+                )
+            return jac_cache[T_int]
+
+        def _nl_fn(
+            paths: Mapping[str, np.ndarray],
+            steady_state: Mapping[str, float],
+            T: int,
+        ) -> dict[str, np.ndarray]:
+            T_int = int(T)
+            dev_inputs: dict[str, np.ndarray] = {}
+            for x_nm in in_tuple:
+                x_ss = float(steady_state.get(x_nm, ss_map[x_nm]))
+                if x_nm in paths:
+                    dev_inputs[x_nm] = np.asarray(paths[x_nm], dtype=np.float64)[:T_int] - x_ss
+                else:
+                    dev_inputs[x_nm] = np.zeros(T_int, dtype=np.float64)
+            dev_outputs = _dp_transition_from_block(blk, dev_inputs)
+            return {
+                y_nm: float(steady_state.get(y_nm, ss_map[y_nm])) + dev_outputs[y_nm]
+                for y_nm in out_tuple
+            }
+
+        return cls(
+            blk_name,
+            inputs=in_tuple,
+            outputs=out_tuple,
+            jacobian_fn=_jac_fn,
+            nonlinear_fn=_nl_fn,
+            steady_state=ss_map,
+        )
+
+    @classmethod
+    def from_hjb(
+        cls,
+        hjb_steady_state: Any = None,
+        *,
+        name: str = "hjb_household",
+        inputs: Sequence[str] = ("r", "w"),
+        outputs: Sequence[str] = ("C", "A"),
+        dt: float = 1.0,
+        substeps: int = 1,
+        tax_ss: float = 0.0,
+        transfer_ss: float = 0.0,
+        A_z: np.ndarray | None = None,
+        **hjb_kwargs: Any,
+    ) -> "HetBlock":
+        """Compile a continuous-time Achdou HJB steady state into a sparse-resolvent ``HetBlock``.
+
+        Uses :func:`puremacro.vfi.hjb_transition.hjb_sequence_jacobian` for exact
+        sparse-resolvent Fake-News Sequence-Space Jacobians and
+        :func:`puremacro.vfi.hjb_transition.solve_hjb_transition` for nonlinear
+        partial-equilibrium path evaluation inside :class:`BlockDAG`.
+        """
+        from puremacro.vfi.hjb_achdou import AiyagariContinuousHJBResult, HJBSolution, solve_hjb_achdou
+        from puremacro.vfi.hjb_transition import hjb_sequence_jacobian, solve_hjb_transition
+
+        if isinstance(hjb_steady_state, AiyagariContinuousHJBResult):
+            hjb_ss = hjb_steady_state.hjb_solution
+        elif isinstance(hjb_steady_state, HJBSolution):
+            hjb_ss = hjb_steady_state
+        elif hjb_steady_state is None:
+            kw = dict(hjb_kwargs)
+            kw["compute_kfe"] = True
+            hjb_ss = solve_hjb_achdou(A_z=A_z, **kw)
+        else:
+            raise TypeError(
+                f"hjb_steady_state must be HJBSolution, AiyagariContinuousHJBResult, or None; got {type(hjb_steady_state).__name__}"
+            )
+
+        in_tuple = tuple(str(x) for x in inputs)
+        out_tuple = tuple(str(y) for y in outputs)
+        jac_cache: dict[int, dict[str, dict[str, np.ndarray]]] = {}
+
+        # Probe T=2 once to populate steady_state mapping cleanly
+        probe = hjb_sequence_jacobian(
+            hjb_ss,
+            T=2,
+            dt=dt,
+            substeps=substeps,
+            inputs=in_tuple,
+            outputs=out_tuple,
+            tax_ss=tax_ss,
+            transfer_ss=transfer_ss,
+            A_z=A_z,
+        )
+        ss_map = dict(probe.steady_state)
+
+        def _jac_fn(T: int) -> dict[str, dict[str, np.ndarray]]:
+            T_int = int(T)
+            if T_int not in jac_cache:
+                res_j = hjb_sequence_jacobian(
+                    hjb_ss,
+                    T=T_int,
+                    dt=dt,
+                    substeps=substeps,
+                    inputs=in_tuple,
+                    outputs=out_tuple,
+                    tax_ss=tax_ss,
+                    transfer_ss=transfer_ss,
+                    A_z=A_z,
+                )
+                jac_cache[T_int] = dict(res_j.jacobians)
+            return jac_cache[T_int]
+
+        def _nl_fn(
+            paths: Mapping[str, np.ndarray],
+            steady_state: Mapping[str, float],
+            T: int,
+        ) -> dict[str, np.ndarray]:
+            T_int = int(T)
+            exo: dict[str, np.ndarray] = {}
+            for key_in, alias_ss in (("r", hjb_ss.r_rate), ("w", hjb_ss.w_rate), ("tau", tax_ss), ("transfer", transfer_ss)):
+                base_v = float(steady_state.get(key_in, ss_map.get(key_in, alias_ss)))
+                if key_in in paths:
+                    exo[key_in] = np.asarray(paths[key_in], dtype=float)[:T_int]
+                else:
+                    exo[key_in] = np.full(T_int, base_v, dtype=float)
+            if "y" in in_tuple and "y" in paths and "w" not in paths:
+                y_ss_v = float(steady_state.get("y", ss_map.get("C", 1.0)))
+                dy = np.asarray(paths["y"], dtype=float)[:T_int] - y_ss_v
+                exo["w"] = float(hjb_ss.w_rate) * (1.0 + dy / max(y_ss_v, 1e-12))
+
+            tr_res = solve_hjb_transition(
+                hjb_ss,
+                hjb_ss,
+                T=T_int,
+                dt=dt,
+                mode="partial_equilibrium",
+                exogenous_paths=exo,
+                A_z=A_z,
+            )
+            out_dict: dict[str, np.ndarray] = {}
+            for y_nm in out_tuple:
+                col_key = "A" if y_nm in ("A", "B", "K") else y_nm
+                out_dict[y_nm] = tr_res.paths[col_key].to_numpy(dtype=float)
+            return out_dict
+
+        return cls(
+            name,
+            inputs=in_tuple,
+            outputs=out_tuple,
+            jacobian_fn=_jac_fn,
+            nonlinear_fn=_nl_fn,
+            steady_state=ss_map,
+        )
 
     def jacobian(
         self,

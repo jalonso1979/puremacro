@@ -1,42 +1,15 @@
-"""Weak-IV-robust Anderson-Rubin confidence sets for Proxy-SVARs.
+"""Weak-IV-robust Anderson-Rubin & Kleibergen KLM confidence sets for Proxy-SVARs.
 
-Implements the delta-method and Anderson-Rubin (AR) quadratic-inequality
-confidence sets of Montiel Olea, Stock & Watson (2021) for impulse responses
-of a Structural Vector Autoregression identified with an external instrument.
-
-For a target variable ``k = target_var``, normalization variable
-``i0 = normalize_var``, and horizon ``h``, the unit-effect impulse response is
-
-    lambda_{k, h} = (e_k' C_h(A) Gamma) / (e_{i0}' Gamma),
-
-where ``C_h(A)`` are the reduced-form Wold moving-average matrices of the
-``VAR(p)`` and ``Gamma = E[u_t z_t]`` is the covariance of the reduced-form
-innovations ``u_t`` with the external instrument ``z_t``. Inverting the
-joint HAC Anderson-Rubin Wald test for ``H_0: lambda_{k,h} = lambda`` reduces
-to solving a scalar quadratic inequality
-
-    a_h * lambda^2 + b_h * lambda + c_h <= 0,
-
-yielding an exact weak-instrument-robust confidence set classified per horizon
-as ``"bounded"``, ``"union_of_rays"``, ``"real_line"``, or ``"empty"``.
-
-References
-----------
-Montiel Olea, J.L., Stock, J.H. and Watson, M.W. (2021). Inference in
-    structural vector autoregressions identified with an external instrument.
-    Journal of Econometrics 225(1), 74-97.
-Anderson, T.W. and Rubin, H. (1949). Estimation of the parameters of a single
-    equation in a complete system of stochastic equations. Annals of
-    Mathematical Statistics 20(1), 46-63.
-Olea, J.L.M. and Pflueger, C. (2013). A robust test for weak instruments.
-    Journal of Business & Economic Statistics 31(3), 358-369.
-Newey, W.K. and West, K.D. (1987). A simple, positive semi-definite,
-    heteroskedasticity and autocorrelation consistent covariance matrix.
-    Econometrica 55(3), 703-708.
+Implements single- and multi-instrument (``k_z >= 1``) delta-method,
+Anderson-Rubin (AR), and Kleibergen (2002) KLM confidence sets of
+Montiel Olea, Stock & Watson (2021) for impulse responses of a Structural
+Vector Autoregression identified with external instrument(s), together with
+Montiel Olea & Pflueger (2013) Patnaik ``K_eff`` effective degrees-of-freedom
+critical values and simultaneous ``supt`` horizon projection.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from typing import Any, Sequence
 
@@ -45,8 +18,16 @@ import pandas as pd
 from scipy.stats import chi2, norm
 
 from ..._linalg import inv_xtx
+from ...core.results import _TabularResultMixin
 from ...inference.hac import newey_west_se
+from ...inference.supt import supt_band
 from ...inference.weak_iv import _bartlett_lrv
+from ...lp.iv import (
+    _eval_klm_statistic,
+    _invert_ar_statistic_with_intervals,
+    mop_critical_values,
+    patnaik_effective_df,
+)
 from ...regress.ols import _default_maxlags
 from ...reports import _df_to_latex, _df_to_markdown, _df_to_typst
 from ..estimate import estimate_var
@@ -62,7 +43,6 @@ _VALID_HAC_ALIASES: dict[str, str] = {
     "hc0": "ehw",
 }
 
-# Olea-Pflueger (2013) 5% critical value for 10% worst-case bias with 1 instrument.
 _OP_CUTOFF_10PCT = 23.1086
 
 
@@ -101,14 +81,7 @@ def _solve_ar_quadratic(
     b: float,
     c: float,
 ) -> tuple[str, float, float, tuple[float, float], tuple[tuple[float, float], ...]]:
-    """Solve ``a * lambda^2 + b * lambda + c <= 0`` exactly.
-
-    Returns ``(set_type, ar_lower, ar_upper, endpoints, intervals)``.
-    For ``"union_of_rays"``, ``ar_lower == -inf`` and ``ar_upper == +inf``,
-    while ``endpoints == (r_left, r_right)`` records the finite boundary roots
-    of ``(-inf, r_left] U [r_right, +inf)`` and ``intervals`` holds the exact
-    disjoint closed intervals.
-    """
+    """Solve ``a * lambda^2 + b * lambda + c <= 0`` exactly."""
     if a == 0.0:
         if b == 0.0:
             if c <= 0.0:
@@ -137,10 +110,8 @@ def _solve_ar_quadratic(
         if np.isfinite(r1) and np.isfinite(r2):
             r_lo, r_hi = (r1, r2) if r1 <= r2 else (r2, r1)
             return "bounded", r_lo, r_hi, (r_lo, r_hi), ((r_lo, r_hi),)
-        # Extreme near-zero positive leading term that overflowed q / a.
         return _solve_ar_quadratic(0.0, b, c)
 
-    # a < 0.0: downward-opening parabola
     if disc <= 0.0:
         return "real_line", -np.inf, np.inf, (-np.inf, np.inf), ((-np.inf, np.inf),)
     sqrt_d = math.sqrt(disc)
@@ -155,85 +126,59 @@ def _solve_ar_quadratic(
     return "union_of_rays", -np.inf, np.inf, (r_lo, r_hi), ((-np.inf, r_lo), (r_hi, np.inf))
 
 
-@dataclass(frozen=True)
-class ProxyARSetResult:
-    """Weak-IV-robust Anderson-Rubin confidence set result for Proxy-SVAR.
+def _map_lp_kind_to_proxy_type(kind: str) -> str:
+    if kind == "unbounded_rays":
+        return "union_of_rays"
+    if kind == "all_real":
+        return "real_line"
+    return kind
 
-    Implements Montiel Olea, Stock & Watson (2021) confidence sets for unit-effect
-    structural impulse responses ``lambda_{k,h} = e_k' C_h(A) Gamma / e_{i0}' Gamma``
-    alongside plug-in delta-method standard errors and confidence intervals.
 
-    Attributes
-    ----------
-    point : ndarray, shape (horizon + 1,)
-        Plug-in unit-effect impulse response estimates ``lambda_hat_{k,h}``.
-    se : ndarray, shape (horizon + 1,)
-        Delta-method HAC standard errors of ``lambda_hat_{k,h}``.
-    dm_lower : ndarray, shape (horizon + 1,)
-        Lower delta-method normal confidence bound.
-    dm_upper : ndarray, shape (horizon + 1,)
-        Upper delta-method normal confidence bound.
-    ar_lower : ndarray, shape (horizon + 1,)
-        Outer lower bound of the Anderson-Rubin confidence set (finite for
-        ``"bounded"``, ``-inf`` for ``"union_of_rays"`` and ``"real_line"``,
-        ``nan`` for ``"empty"``).
-    ar_upper : ndarray, shape (horizon + 1,)
-        Outer upper bound of the Anderson-Rubin confidence set (finite for
-        ``"bounded"``, ``+inf`` for ``"union_of_rays"`` and ``"real_line"``,
-        ``nan`` for ``"empty"``).
-    endpoints : ndarray, shape (horizon + 1, 2)
-        Ordered quadratic boundary roots ``(r_left, r_right)``. For ``"bounded"``,
-        the set is ``[r_left, r_right]``; for ``"union_of_rays"``, the set is
-        ``(-inf, r_left] U [r_right, +inf)`` (or a single half-line if one
-        endpoint is infinite); for ``"real_line"``, ``(-inf, +inf)``; for
-        ``"empty"``, ``(nan, nan)``.
-    intervals : tuple of tuple of tuple of float
-        Per-horizon exact representation as a tuple of disjoint closed
-        ``(lo, hi)`` intervals.
-    set_type : tuple of str
-        Per-horizon classification, each in
-        ``{"bounded", "union_of_rays", "real_line", "empty"}``.
-    a : ndarray, shape (horizon + 1,)
-        Quadratic coefficient ``a_h`` in ``a_h * lambda^2 + b_h * lambda + c_h <= 0``.
-    b : ndarray, shape (horizon + 1,)
-        Linear coefficient ``b_h`` in ``a_h * lambda^2 + b_h * lambda + c_h <= 0``.
-    c : ndarray, shape (horizon + 1,)
-        Constant coefficient ``c_h`` in ``a_h * lambda^2 + b_h * lambda + c_h <= 0``.
-    first_stage_F : float
-        Olea-Pflueger (2013) HAC effective F-statistic on the ``normalize_var``
-        first-stage residual regression.
-    Gamma : ndarray, shape (n,)
-        Estimated covariance ``E_T[u_t z_t]`` between reduced-form VAR residuals
-        and the demeaned external instrument.
-    A_list : tuple of ndarray
-        Estimated VAR coefficient matrices ``(A_1, ..., A_p)``.
-    vcov : ndarray, shape (n^2 * p + n, n^2 * p + n)
-        Joint HAC covariance matrix of ``(vec(A_hat), Gamma_hat)``.
-    horizon : int
-        Maximum IRF horizon ``H``.
-    p : int
-        VAR lag order.
-    target_var : int
-        Response variable index ``k``.
-    normalize_var : int
-        Normalization variable index ``i0`` in the denominator ``e_{i0}' Gamma``.
-    level : float
-        Confidence level in ``(0, 1)``.
-    hac : str
-        Canonical HAC covariance option (``"newey_west"`` or ``"ehw"``).
-    bandwidth : int
-        Bartlett kernel lag truncation bandwidth used (``0`` for EHW).
-    n_obs : int
-        Effective VAR sample size ``T - p``.
-    n_proxy_obs : int
-        Number of finite instrument observations in the effective sample.
-    var_names : tuple of str
-        Names of the ``n`` VAR variables.
-    status : str
-        Overall set geometry status across horizons: ``"bounded"``,
-        ``"partially_unbounded"``, ``"unbounded"``, ``"empty"``, or
-        ``"contains_empty"``.
+def _sim_sup_chi2_quantile(
+    Q_blocks: list[np.ndarray],
+    V_theta: np.ndarray,
+    level: float,
+    n_mc: int,
+    seed: int,
+) -> float:
+    """Simultaneous ``level`` quantile of ``max_{h in H} ||V_{h}^{-1/2} g_h||_2^2``.
+
+    ``Q_blocks`` contains one ``(d, dim_theta)`` linearized moment Jacobian per
+    active horizon ``h``. Under the joint Gaussian limit of ``theta_hat``, the
+    stacked whitened vector ``zeta`` has covariance ``Omega_zeta`` across all
+    horizons, reducing identically to ``supt^2`` when ``d == 1``.
     """
+    if not Q_blocks:
+        return float(chi2.ppf(level, df=1))
+    d = Q_blocks[0].shape[0]
+    if len(Q_blocks) == 1:
+        return float(chi2.ppf(level, df=d))
+
+    whitened_rows: list[np.ndarray] = []
+    for Q_h in Q_blocks:
+        V_h = 0.5 * (Q_h @ V_theta @ Q_h.T + (Q_h @ V_theta @ Q_h.T).T)
+        vals, vecs = np.linalg.eigh(V_h)
+        pos = np.maximum(vals, 1e-30)
+        inv_sqrt = (vecs * (1.0 / np.sqrt(pos))) @ vecs.T
+        whitened_rows.append(inv_sqrt @ Q_h)
+
+    W_stack = np.vstack(whitened_rows)  # (m * d, dim_theta)
+    Omega = W_stack @ V_theta @ W_stack.T
+    Omega = 0.5 * (Omega + Omega.T)
+    ew, ev = np.linalg.eigh(Omega)
+    factor = ev * np.sqrt(np.clip(ew, 0.0, None))
+    rng = np.random.default_rng(seed)
+    m_active = len(Q_blocks)
+    Z = rng.standard_normal((n_mc, W_stack.shape[0])) @ factor.T
+    Z_blocks = Z.reshape(n_mc, m_active, d)
+    chi2_by_h = np.sum(Z_blocks ** 2, axis=2)
+    sup_vals = np.max(chi2_by_h, axis=1)
+    return float(max(chi2.ppf(level, df=d), float(np.quantile(sup_vals, level))))
+
+
+@dataclass(frozen=True)
+class ProxyARSetResult(_TabularResultMixin):
+    """Weak-IV-robust Anderson-Rubin & Kleibergen KLM confidence set result for Proxy-SVAR."""
 
     point: np.ndarray
     se: np.ndarray
@@ -262,6 +207,24 @@ class ProxyARSetResult:
     n_proxy_obs: int
     var_names: tuple[str, ...]
     status: str
+    k_z: int = 1
+    k_eff: float = 1.0
+    mop_cv_10: float = _OP_CUTOFF_10PCT
+    mop_cv_20: float = 15.0623
+    klm_lower: np.ndarray | None = None
+    klm_upper: np.ndarray | None = None
+    klm_set_type: tuple[str, ...] = ()
+    klm_intervals: tuple[tuple[tuple[float, float], ...], ...] = ()
+    supt_crit: float | None = None
+    ar_supt_crit: float | None = None
+    dm_supt_lower: np.ndarray | None = None
+    dm_supt_upper: np.ndarray | None = None
+    ar_supt_lower: np.ndarray | None = None
+    ar_supt_upper: np.ndarray | None = None
+    ar_supt_set_type: tuple[str, ...] = ()
+    _moment_blocks: tuple[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray], ...] = field(
+        default=(), repr=False
+    )
 
     def __post_init__(self) -> None:
         for attr in (
@@ -279,11 +242,42 @@ class ProxyARSetResult:
             "vcov",
         ):
             object.__setattr__(self, attr, _freeze_array(getattr(self, attr)))
+        for opt_attr in (
+            "klm_lower",
+            "klm_upper",
+            "dm_supt_lower",
+            "dm_supt_upper",
+            "ar_supt_lower",
+            "ar_supt_upper",
+        ):
+            val = getattr(self, opt_attr)
+            if val is not None:
+                object.__setattr__(self, opt_attr, _freeze_array(val))
         object.__setattr__(
             self,
             "A_list",
             tuple(_freeze_array(mat) for mat in self.A_list),
         )
+
+    @property
+    def n_instruments(self) -> int:
+        """Number of excluded external instruments ``k_z``."""
+        return int(self.k_z)
+
+    @property
+    def f_eff(self) -> float:
+        """Montiel Olea-Pflueger effective first-stage F-statistic."""
+        return float(self.first_stage_F)
+
+    @property
+    def chi2_crit(self) -> float:
+        """Pointwise ``chi2(k_z)`` Anderson-Rubin critical value at ``self.level``."""
+        return float(chi2.ppf(self.level, df=self.k_z))
+
+    @property
+    def ar_intervals(self) -> tuple[tuple[tuple[float, float], ...], ...]:
+        """Disjoint accepted Anderson-Rubin intervals per horizon."""
+        return self.intervals
 
     @property
     def is_bounded(self) -> bool:
@@ -311,49 +305,101 @@ class ProxyARSetResult:
         lam = np.asarray(value, dtype=float)
         if np.iscomplexobj(value):
             raise ValueError("value must be real")
-        crit = float(chi2.ppf(self.level, df=1))
-        a_h = float(self.a[h_int])
-        b_h = float(self.b[h_int])
-        c_h = float(self.c[h_int])
-        # Recover numerator m(lam)^2 and denominator var(m(lam)) directly from
-        # quadratic coefficients and point components:
-        #   a = d0^2 - crit*v00, b = -2*(d1*d0 - crit*v10), c = d1^2 - crit*v11.
-        d0 = float(self.Gamma[self.normalize_var])
-        C_list = _compute_ma_matrices(self.A_list, h_int)
-        ckh = C_list[h_int][self.target_var, :]
-        d1 = float(ckh @ self.Gamma)
-        num = (d1 - lam * d0) ** 2
-        quad = a_h * (lam ** 2) + b_h * lam + c_h
-        denom = (num - quad) / crit
-        with np.errstate(divide="ignore", invalid="ignore"):
-            stat = np.where(
-                denom > 0.0,
-                num / denom,
-                np.where(num == 0.0, 0.0, np.inf),
-            )
-        return float(stat) if lam.ndim == 0 else stat
+
+        if self.k_z == 1 and not self._moment_blocks:
+            crit = float(chi2.ppf(self.level, df=1))
+            a_h = float(self.a[h_int])
+            b_h = float(self.b[h_int])
+            c_h = float(self.c[h_int])
+            d0 = float(self.Gamma[self.normalize_var])
+            C_list = _compute_ma_matrices(self.A_list, h_int)
+            ckh = C_list[h_int][self.target_var, :]
+            d1 = float(ckh @ self.Gamma)
+            num = (d1 - lam * d0) ** 2
+            quad = a_h * (lam ** 2) + b_h * lam + c_h
+            denom = (num - quad) / crit
+            with np.errstate(divide="ignore", invalid="ignore"):
+                stat = np.where(
+                    denom > 0.0,
+                    num / denom,
+                    np.where(num == 0.0, 0.0, np.inf),
+                )
+            return float(stat) if lam.ndim == 0 else stat
+
+        d1_v, d0_v, S11, S10, S00 = self._moment_blocks[h_int]
+        flat = np.atleast_1d(lam).ravel()
+        d = d1_v[None, :] - flat[:, None] * d0_v[None, :]
+        Scross = S10 + S10.T
+        V = (
+            S11[None, :, :]
+            - flat[:, None, None] * Scross[None, :, :]
+            + (flat * flat)[:, None, None] * S00[None, :, :]
+        )
+        out = np.empty(flat.shape[0], dtype=float)
+        for i in range(flat.shape[0]):
+            di = d[i]
+            Vi = 0.5 * (V[i] + V[i].T)
+            if np.all(di == 0.0):
+                out[i] = 0.0
+                continue
+            try:
+                sol = np.linalg.solve(Vi, di)
+            except np.linalg.LinAlgError:
+                sol = np.linalg.pinv(Vi) @ di
+            val = float(di @ sol)
+            out[i] = val if val >= 0.0 else 0.0
+        res = out.reshape(lam.shape)
+        return float(res) if lam.ndim == 0 else res
+
+    def klm_stat(self, h: int, value: float | np.ndarray) -> float | np.ndarray:
+        """Evaluate Kleibergen's (2002) ``KLM(lambda)`` ``chi2(1)`` statistic at horizon ``h``."""
+        h_int = _check_int(h, "h", minimum=0)
+        if h_int > self.horizon:
+            raise ValueError(f"h={h_int} out of bounds for horizon={self.horizon}")
+        if np.iscomplexobj(value):
+            raise ValueError("value must be real")
+        if self.k_z == 1 and not self._moment_blocks:
+            return self.ar_stat(h_int, value)
+        lam = np.asarray(value, dtype=float)
+        d1_v, d0_v, S11, S10, S00 = self._moment_blocks[h_int]
+        flat = np.atleast_1d(lam).ravel()
+        vals = _eval_klm_statistic(flat, d1_v, d0_v, S11, S10, S00)
+        res = vals.reshape(lam.shape)
+        return float(res) if lam.ndim == 0 else res
 
     def to_frame(self, digits: int | None = None) -> pd.DataFrame:
-        """Return a tidy DataFrame of point estimates, delta-method CIs, and AR sets."""
-        df = pd.DataFrame(
-            {
-                "h": np.arange(self.horizon + 1, dtype=int),
-                "point": np.array(self.point, copy=True),
-                "se": np.array(self.se, copy=True),
-                "dm_lower": np.array(self.dm_lower, copy=True),
-                "dm_upper": np.array(self.dm_upper, copy=True),
-                "ar_lower": np.array(self.ar_lower, copy=True),
-                "ar_upper": np.array(self.ar_upper, copy=True),
-                "endpoint_lo": np.array(self.endpoints[:, 0], copy=True),
-                "endpoint_hi": np.array(self.endpoints[:, 1], copy=True),
-                "set_type": list(self.set_type),
-                "a": np.array(self.a, copy=True),
-                "b": np.array(self.b, copy=True),
-                "c": np.array(self.c, copy=True),
-            }
-        )
+        """Return a tidy DataFrame of point estimates, delta-method CIs, and AR/KLM/supt sets."""
+        cols: dict[str, Any] = {
+            "h": np.arange(self.horizon + 1, dtype=int),
+            "point": np.array(self.point, copy=True),
+            "se": np.array(self.se, copy=True),
+            "dm_lower": np.array(self.dm_lower, copy=True),
+            "dm_upper": np.array(self.dm_upper, copy=True),
+            "ar_lower": np.array(self.ar_lower, copy=True),
+            "ar_upper": np.array(self.ar_upper, copy=True),
+            "endpoint_lo": np.array(self.endpoints[:, 0], copy=True),
+            "endpoint_hi": np.array(self.endpoints[:, 1], copy=True),
+            "set_type": list(self.set_type),
+            "a": np.array(self.a, copy=True),
+            "b": np.array(self.b, copy=True),
+            "c": np.array(self.c, copy=True),
+        }
+        if self.klm_lower is not None and self.klm_upper is not None:
+            cols["klm_lower"] = np.array(self.klm_lower, copy=True)
+            cols["klm_upper"] = np.array(self.klm_upper, copy=True)
+            cols["klm_set_type"] = list(self.klm_set_type)
+        if self.dm_supt_lower is not None and self.dm_supt_upper is not None:
+            cols["dm_supt_lower"] = np.array(self.dm_supt_lower, copy=True)
+            cols["dm_supt_upper"] = np.array(self.dm_supt_upper, copy=True)
+        if self.ar_supt_lower is not None and self.ar_supt_upper is not None:
+            cols["ar_supt_lower"] = np.array(self.ar_supt_lower, copy=True)
+            cols["ar_supt_upper"] = np.array(self.ar_supt_upper, copy=True)
+            cols["ar_supt_set_type"] = list(self.ar_supt_set_type)
+
+        df = pd.DataFrame(cols)
         if digits is not None:
-            num_cols = [c for c in df.columns if c not in ("h", "set_type")]
+            str_cols = {"h", "set_type", "klm_set_type", "ar_supt_set_type"}
+            num_cols = [c for c in df.columns if c not in str_cols]
             df[num_cols] = df[num_cols].round(digits)
         return df
 
@@ -370,13 +416,13 @@ class ProxyARSetResult:
         return _df_to_typst(self.to_frame(digits=digits), index=False, digits=digits)
 
     def summary(self) -> str:
-        """Return a human-readable summary of the proxy-SVAR AR confidence set."""
+        """Return a human-readable summary of the proxy-SVAR AR/KLM confidence sets."""
         t_name = self.var_names[self.target_var]
         n_name = self.var_names[self.normalize_var]
         f_flag = (
             "STRONG"
-            if self.first_stage_F >= _OP_CUTOFF_10PCT
-            else "WEAK (delta-method CIs unreliable; use AR sets)"
+            if self.first_stage_F >= self.mop_cv_10
+            else "WEAK (delta-method CIs unreliable; use AR / KLM sets)"
         )
         counts = {
             st: sum(1 for x in self.set_type if x == st)
@@ -386,6 +432,7 @@ class ProxyARSetResult:
             "Proxy-SVAR Anderson-Rubin Confidence Set (Montiel Olea, Stock & Watson 2021)",
             f"  target response   : {t_name} (idx={self.target_var})",
             f"  normalized shock  : unit impact on {n_name} (idx={self.normalize_var})",
+            f"  instruments (k_z) : k_z={self.k_z} (Patnaik K_eff={self.k_eff:.2f}, MOP 10% CV={self.mop_cv_10:.2f})",
             f"  VAR(p) / horizon  : p={self.p}, H={self.horizon}, T_eff={self.n_obs} (T_z={self.n_proxy_obs})",
             f"  HAC / bandwidth   : {self.hac} (bandwidth={self.bandwidth})",
             f"  confidence level  : {self.level:.2f}",
@@ -424,13 +471,7 @@ class ProxyARSetResult:
         ylabel: str = "Response",
         ax: Any = None,
     ) -> Any:
-        """Plot point estimates, delta-method CIs, and Anderson-Rubin sets.
-
-        Lazily imports ``matplotlib`` so the module stays lightweight and
-        Pyodide-safe when plotting is unused. Bounded AR horizons are drawn as
-        shaded bands; ``"union_of_rays"`` and ``"real_line"`` horizons are
-        indicated explicitly along the upper/lower axes rather than truncated.
-        """
+        """Plot point estimates, delta-method CIs, and Anderson-Rubin sets."""
         import matplotlib.pyplot as plt
 
         if ax is None:
@@ -448,7 +489,6 @@ class ProxyARSetResult:
 
         bounded_mask = np.array([st == "bounded" for st in self.set_type], dtype=bool)
         if bounded_mask.any():
-            # Shade contiguous bounded spans without bridging across unbounded gaps.
             labeled = False
             idx = 0
             while idx <= self.horizon:
@@ -472,7 +512,6 @@ class ProxyARSetResult:
                 labeled = True
                 idx = end + 1
 
-        # Establish y-limits from finite plotted quantities before drawing rays.
         finite_vals = [self.point[np.isfinite(self.point)]]
         if show_delta_method:
             finite_vals.append(self.dm_lower[np.isfinite(self.dm_lower)])
@@ -528,7 +567,7 @@ class ProxyARSetResult:
 
 def proxy_svar_ar_set(
     Y: np.ndarray | pd.DataFrame,
-    z: Sequence[float] | np.ndarray | pd.Series,
+    z: Sequence[float] | np.ndarray | pd.Series | pd.DataFrame,
     p: int,
     *,
     horizon: int = 20,
@@ -537,59 +576,22 @@ def proxy_svar_ar_set(
     level: float = 0.95,
     hac: str = "newey_west",
     bandwidth: int | None = None,
+    kleibergen_lm: bool = False,
+    simultaneous: bool = False,
+    n_supt_mc: int = 20_000,
+    seed: int = 0,
 ) -> ProxyARSetResult:
-    """Weak-IV-robust Anderson-Rubin confidence sets for Proxy-SVAR IRFs.
+    """Weak-IV-robust Anderson-Rubin & Kleibergen KLM confidence sets for Proxy-SVAR IRFs.
 
-    Implements Montiel Olea, Stock & Watson (2021) inference for the unit-effect
-    impulse response ``lambda_{k,h} = e_k' C_h(A) Gamma / e_{i0}' Gamma`` of
-    variable ``k = target_var`` at horizons ``h = 0, ..., horizon`` with respect
-    to a structural shock normalized to move ``i0 = normalize_var`` by one unit
-    on impact.
-
-    Parameters
-    ----------
-    Y : array-like or pd.DataFrame, shape (T, n)
-        Endogenous VAR time series (must be finite and 2-D).
-    z : array-like or pd.Series, shape (T,) or (T - p,)
-        External instrument / proxy series. May contain ``NaN`` outside the
-        proxy availability window, but must not contain ``+/-inf`` and must have
-        at least 3 finite observations with positive variance in the effective
-        sample.
-    p : int
-        VAR lag order (``>= 1``).
-    horizon : int, default 20
-        Maximum IRF horizon (evaluates ``h = 0, ..., horizon``).
-    target_var : int, default 0
-        Index ``k`` of the target response variable in ``0..n-1``.
-    normalize_var : int, default 0
-        Index ``i0`` of the denominator normalization variable in ``0..n-1``.
-    level : float, default 0.95
-        Nominal confidence level strictly in ``(0, 1)``.
-    hac : {"newey_west", "ehw"}, default "newey_west"
-        HAC covariance estimator for ``(vec A, Gamma)``. ``"newey_west"`` uses
-        Bartlett-kernel Newey-West (accepts aliases ``"nw"``, ``"bartlett"``);
-        ``"ehw"`` uses lag-0 Eicker-Huber-White (aliases ``"white"``, ``"hc0"``).
-    bandwidth : int, optional
-        Bartlett lag truncation bandwidth ``L >= 0``. When ``None``, defaults to
-        ``0`` for ``hac="ehw"`` and ``min(T_z - 1, floor(4 * (T_eff / 100)^(2/9)))``
-        for ``hac="newey_west"``.
-
-    Returns
-    -------
-    ProxyARSetResult
-        Frozen dataclass containing point estimates, delta-method CIs, exact
-        quadratic Anderson-Rubin confidence sets, quadratic coefficients, and
-        first-stage effective F diagnostics.
-
-    Raises
-    ------
-    ValueError
-        If inputs have invalid dimensions, out-of-range indices, invalid
-        ``level`` / ``hac`` / ``bandwidth``, non-finite ``Y``, or degenerate
-        instruments.
+    Supports both a single external proxy (``k_z = 1``, exact closed-form
+    quadratic inversion) and multiple external proxies (``k_z >= 2``, rational
+    degree-``2 k_z`` Anderson-Rubin inversion + Kleibergen 2002 ``chi2(1)`` KLM
+    inversion + Montiel Olea-Pflueger Patnaik ``K_eff`` critical values +
+    simultaneous ``supt`` horizon projection).
     """
     p_int = _check_int(p, "p", minimum=1)
     horizon_int = _check_int(horizon, "horizon", minimum=0)
+    n_mc_int = _check_int(n_supt_mc, "n_supt_mc", minimum=200)
 
     if (
         isinstance(level, (bool, np.bool_))
@@ -640,27 +642,30 @@ def proxy_svar_ar_set(
             f"(require T - p > 1 + n*p = {1 + n * p_int})."
         )
 
-    z_arr = np.asarray(z, dtype=float)
-    if z_arr.ndim == 2 and z_arr.shape[1] == 1:
-        z_arr = z_arr[:, 0]
-    elif z_arr.ndim != 1:
-        raise ValueError(f"z must be 1-D (or (L, 1)); got shape {z_arr.shape}")
+    z_arr = z.to_numpy(dtype=float) if isinstance(z, pd.DataFrame) else np.asarray(z, dtype=float)
+    if z_arr.ndim == 1:
+        Z_raw = z_arr[:, None]
+    elif z_arr.ndim == 2 and z_arr.shape[1] >= 1:
+        Z_raw = z_arr
+    else:
+        raise ValueError(f"z must be 1-D or 2-D (L, k_z) with k_z >= 1; got shape {z_arr.shape}")
+    k_z = int(Z_raw.shape[1])
 
-    if z_arr.shape[0] == T:
-        z_eff = z_arr[p_int:]
-    elif z_arr.shape[0] == T_eff:
-        z_eff = z_arr
+    if Z_raw.shape[0] == T:
+        Z_eff = Z_raw[p_int:]
+    elif Z_raw.shape[0] == T_eff:
+        Z_eff = Z_raw
     else:
         raise ValueError(
-            f"z length ({z_arr.shape[0]}) must equal T ({T}) or T - p ({T_eff})."
+            f"z length ({Z_raw.shape[0]}) must equal T ({T}) or T - p ({T_eff})."
         )
-    if np.isinf(z_eff).any():
+    if np.isinf(Z_eff).any():
         raise ValueError("z contains +/-inf values.")
-    valid_z = np.isfinite(z_eff)
+    valid_z = np.all(np.isfinite(Z_eff), axis=1)
     T_z = int(valid_z.sum())
-    if T_z < 3:
+    if T_z < max(3, k_z + 2):
         raise ValueError(
-            f"z must have at least 3 finite observations in the effective sample; got {T_z}."
+            f"z must have at least {max(3, k_z + 2)} finite observations in the effective sample; got {T_z}."
         )
 
     if bandwidth is None:
@@ -688,69 +693,100 @@ def proxy_svar_ar_set(
     except np.linalg.LinAlgError as exc:
         raise ValueError(f"VAR lag design matrix is singular: {exc}") from exc
 
-    # Influence scores for vec(A_hat) (column-major stacking of A = [A_1, ..., A_p]):
-    #   psi_{A, t} = ((X_c' X_c)^{-1} x_c_t) kron u_hat_t, shape (T_eff, n^2 * p)
     X_proj = X_c @ XtX_inv
     psi_A = np.einsum("ti,tj->tij", X_proj, resid).reshape(T_eff, n * n * p_int)
 
-    # 2. Instrument moments Gamma = E_T[u_t z_t] and regression scores
-    z_sub = z_eff[valid_z]
+    Z_sub = Z_eff[valid_z]
     u_sub = resid[valid_z]
-    zc = z_sub - z_sub.mean()
+    Zc = Z_sub - Z_sub.mean(axis=0, keepdims=True)
     uc = u_sub - u_sub.mean(axis=0, keepdims=True)
-    zz = float(zc @ zc)
-    if not math.isfinite(zz) or zz <= 1e-24:
+
+    col_vars = np.sum(Zc * Zc, axis=0)
+    if not np.all(np.isfinite(col_vars)) or np.any(col_vars <= 1e-24):
         raise ValueError("Instrument z has zero variance on valid observations.")
-    W_fs = np.column_stack([np.ones(T_z, dtype=float), zc])
+    W_fs = np.column_stack([np.ones(T_z, dtype=float), Zc])
     try:
         inv_xtx(W_fs, name="proxy_svar_ar_set (instrument)")
     except np.linalg.LinAlgError as exc:
         raise ValueError(f"Instrument matrix [1, z] is singular: {exc}") from exc
 
-    var_z = zz / T_z
-    Gamma = (uc.T @ zc) / T_z
-    pi_hat = Gamma / var_z
-    v_sub = uc - zc[:, None] * pi_hat[None, :]
+    Sigma_zz = (Zc.T @ Zc) / T_z  # (k_z, k_z)
+    Sigma_zz_inv = inv_xtx(Zc, name="proxy_svar_ar_set (Zc)") * T_z
+    Gamma_mat = (uc.T @ Zc) / T_z  # (n, k_z)
+    Pi_hat = Sigma_zz_inv @ Gamma_mat.T  # (k_z, n)
+    v_sub = uc - Zc @ Pi_hat             # (T_z, n)
 
-    psi_G = np.zeros((T_eff, n), dtype=float)
-    psi_G[valid_z] = (zc[:, None] * v_sub) / T_z
+    # Stack vec(Gamma_mat) in column-major order (k_z blocks of length n):
+    # Gamma_mat[:, l] = E_T[u_t z_{t,l}]
+    psi_G_cols: list[np.ndarray] = []
+    for l_idx in range(k_z):
+        psi_l = np.zeros((T_eff, n), dtype=float)
+        psi_l[valid_z] = (Zc[:, l_idx : l_idx + 1] * v_sub) / T_z
+        psi_G_cols.append(psi_l)
+    psi_G = np.hstack(psi_G_cols)  # (T_eff, n * k_z)
 
     psi_joint = np.hstack([psi_A, psi_G])
     V_theta = _bartlett_lrv(psi_joint, bw)
     V_theta = 0.5 * (V_theta + V_theta.T)
 
-    # First-stage Olea-Pflueger HAC effective F via puremacro.inference.hac
-    se_fs = newey_west_se(W_fs, v_sub[:, norm_int], bw)
-    se_pi_norm = float(se_fs[1])
-    if se_pi_norm > 0.0 and math.isfinite(se_pi_norm):
-        first_stage_F = float((pi_hat[norm_int] / se_pi_norm) ** 2)
-    elif pi_hat[norm_int] != 0.0:
-        first_stage_F = float("inf")
+    # First-stage Olea-Pflueger HAC effective F & Patnaik K_eff on normalize_var
+    if k_z == 1:
+        se_fs = newey_west_se(W_fs, v_sub[:, norm_int], bw)
+        se_pi_norm = float(se_fs[1])
+        pi0 = float(Pi_hat[0, norm_int])
+        if se_pi_norm > 0.0 and math.isfinite(se_pi_norm):
+            first_stage_F = float((pi0 / se_pi_norm) ** 2)
+        elif pi0 != 0.0:
+            first_stage_F = float("inf")
+        else:
+            first_stage_F = 0.0
+        k_eff_val = 1.0
+        cv_10, cv_20 = mop_critical_values(1)
     else:
-        first_stage_F = 0.0
+        scores_fs = Zc * v_sub[:, norm_int : norm_int + 1]
+        Omega_fs = _bartlett_lrv(scores_fs, bw)
+        ZtZ = Zc.T @ Zc
+        ZtZ_inv = Sigma_zz_inv / T_z
+        pi_norm_vec = Pi_hat[:, norm_int]
+        num_f = float(pi_norm_vec @ ZtZ @ pi_norm_vec)
+        ew_z, ev_z = np.linalg.eigh(ZtZ)
+        ZtZ_inv_sqrt = (ev_z * (1.0 / np.sqrt(np.maximum(ew_z, 1e-30)))) @ ev_z.T
+        W_1 = 0.5 * (ZtZ_inv_sqrt @ Omega_fs @ ZtZ_inv_sqrt + (ZtZ_inv_sqrt @ Omega_fs @ ZtZ_inv_sqrt).T)
+        denom_f = float(np.trace(W_1))
+        first_stage_F = float(num_f / denom_f) if denom_f > 0.0 else float("inf")
+        k_eff_val = patnaik_effective_df(W_1, tau=0.10)
+        cv_10, cv_20 = mop_critical_values(k_z, W=W_1, tau=(0.10, 0.20))
 
-    # 3. Precompute MA matrices C_0..C_H and companion vectors F_0*Gamma..F_{H-1}*Gamma
+    # 3. Precompute MA matrices C_0..C_H and companion vectors per instrument column
     C_list = _compute_ma_matrices(A_list, horizon_int)
     n_A = n * n * p_int
+    dim_theta = n_A + n * k_z
+
     if horizon_int > 0:
         comp = np.zeros((n * p_int, n * p_int), dtype=float)
         comp[:n, :] = np.hstack(A_list)
         if p_int > 1:
             comp[n:, :-n] = np.eye(n * (p_int - 1), dtype=float)
-        f_gamma: list[np.ndarray] = [np.zeros(n * p_int, dtype=float)]
-        f_gamma[0][:n] = Gamma
-        for _ in range(1, horizon_int):
-            f_gamma.append(comp @ f_gamma[-1])
+        f_gamma_by_l: list[list[np.ndarray]] = []
+        for l_idx in range(k_z):
+            fg_l = [np.zeros(n * p_int, dtype=float)]
+            fg_l[0][:n] = Gamma_mat[:, l_idx]
+            for _ in range(1, horizon_int):
+                fg_l.append(comp @ fg_l[-1])
+            f_gamma_by_l.append(fg_l)
     else:
-        f_gamma = []
+        f_gamma_by_l = [[] for _ in range(k_z)]
 
-    q0 = np.zeros(n_A + n, dtype=float)
-    q0[n_A + norm_int] = 1.0
-    v00 = max(0.0, float(q0 @ V_theta @ q0))
-    d0 = float(Gamma[norm_int])
+    Q0 = np.zeros((k_z, dim_theta), dtype=float)
+    for l_idx in range(k_z):
+        Q0[l_idx, n_A + l_idx * n + norm_int] = 1.0
+    S00 = 0.5 * (Q0 @ V_theta @ Q0.T + (Q0 @ V_theta @ Q0.T).T)
+    d0_vec = Gamma_mat[norm_int, :].copy()  # (k_z,)
 
-    crit = float(chi2.ppf(level_val, df=1))
+    crit_ar = float(chi2.ppf(level_val, df=k_z))
+    crit_klm = float(chi2.ppf(level_val, df=1))
     z_crit = float(norm.ppf(0.5 + 0.5 * level_val))
+    do_klm = bool(kleibergen_lm)
 
     H_plus = horizon_int + 1
     point = np.empty(H_plus, dtype=float)
@@ -760,30 +796,55 @@ def proxy_svar_ar_set(
     ar_lower = np.empty(H_plus, dtype=float)
     ar_upper = np.empty(H_plus, dtype=float)
     endpoints = np.empty((H_plus, 2), dtype=float)
-    a_arr = np.empty(H_plus, dtype=float)
-    b_arr = np.empty(H_plus, dtype=float)
-    c_arr = np.empty(H_plus, dtype=float)
+    a_arr = np.full(H_plus, np.nan, dtype=float)
+    b_arr = np.full(H_plus, np.nan, dtype=float)
+    c_arr = np.full(H_plus, np.nan, dtype=float)
     set_types: list[str] = []
     intervals_list: list[tuple[tuple[float, float], ...]] = []
 
+    klm_lo_arr = np.empty(H_plus, dtype=float) if do_klm else None
+    klm_hi_arr = np.empty(H_plus, dtype=float) if do_klm else None
+    klm_types: list[str] = []
+    klm_ivs_list: list[tuple[tuple[float, float], ...]] = []
+
+    moment_blocks: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+    dm_grads: list[np.ndarray] = []
+    Q1_list: list[np.ndarray] = []
+
+    # First-stage projection weights w_z = Sigma_zz^{-1} d0_vec (exact 2SLS linear combination)
+    w_z = Sigma_zz_inv @ d0_vec
+    denom_2sls = float(w_z @ d0_vec)
+
     for h in range(H_plus):
         ckh = C_list[h][target_int, :]
-        gkh = np.zeros(n_A, dtype=float)
-        for m in range(h):
-            gkh += np.outer(f_gamma[h - 1 - m], C_list[m][target_int, :]).ravel()
+        Q1 = np.zeros((k_z, dim_theta), dtype=float)
+        for l_idx in range(k_z):
+            gkh_l = np.zeros(n_A, dtype=float)
+            for m in range(h):
+                gkh_l += np.outer(f_gamma_by_l[l_idx][h - 1 - m], C_list[m][target_int, :]).ravel()
+            Q1[l_idx, :n_A] = gkh_l
+            Q1[l_idx, n_A + l_idx * n : n_A + (l_idx + 1) * n] = ckh
 
-        q1 = np.concatenate([gkh, ckh])
-        d1 = float(ckh @ Gamma)
-        v11 = max(0.0, float(q1 @ V_theta @ q1))
-        v10 = float(q1 @ V_theta @ q0)
+        Q1_list.append(Q1)
+        d1_vec = (ckh @ Gamma_mat).ravel()  # (k_z,)
+        S11 = 0.5 * (Q1 @ V_theta @ Q1.T + (Q1 @ V_theta @ Q1.T).T)
+        S10 = Q1 @ V_theta @ Q0.T
+        moment_blocks.append((d1_vec, d0_vec, S11, S10, S00))
 
-        if d0 != 0.0:
+        # Plug-in point estimate & delta-method standard error
+        if denom_2sls > 1e-30:
             if h == 0 and target_int == norm_int:
                 lam_hat = 1.0
                 se_h = 0.0
+                grad = np.zeros(dim_theta, dtype=float)
             else:
-                lam_hat = float(d1 / d0)
-                grad = (q1 - lam_hat * q0) / d0
+                num_2sls = float(w_z @ d1_vec)
+                lam_hat = float(num_2sls / denom_2sls)
+                # Total derivative wrt theta (holding weighting matrix Sigma_zz fixed at sample):
+                # f = (d0' S_zz^{-1} d1) / (d0' S_zz^{-1} d0)
+                # df = [w_z' Q1 + (S_zz^{-1} d1 - 2 lam_hat w_z)' Q0] / denom_2sls
+                d_num_d0 = Sigma_zz_inv @ d1_vec
+                grad = (w_z @ Q1 + (d_num_d0 - 2.0 * lam_hat * w_z) @ Q0) / denom_2sls
                 var_dm = max(0.0, float(grad @ V_theta @ grad))
                 se_h = math.sqrt(var_dm)
             point[h] = lam_hat
@@ -795,34 +856,282 @@ def proxy_svar_ar_set(
             se[h] = np.nan
             dm_lower[h] = np.nan
             dm_upper[h] = np.nan
+            grad = np.zeros(dim_theta, dtype=float)
+        dm_grads.append(grad)
 
-        ivs: tuple[tuple[float, float], ...]
-        ep: tuple[float, float]
-        if h == 0 and target_int == norm_int:
-            a_h = float(d0 * d0 - crit * v00)
-            b_h = float(-2.0 * a_h)
-            c_h = a_h
-            if a_h > 0.0:
-                st, ar_lo, ar_hi = "bounded", 1.0, 1.0
-                ep, ivs = (1.0, 1.0), ((1.0, 1.0),)
+        if k_z == 1:
+            d0_s = float(d0_vec[0])
+            d1_s = float(d1_vec[0])
+            v00 = max(0.0, float(S00[0, 0]))
+            v11 = max(0.0, float(S11[0, 0]))
+            v10 = float(S10[0, 0])
+            ivs: tuple[tuple[float, float], ...]
+            if h == 0 and target_int == norm_int:
+                a_h = float(d0_s * d0_s - crit_ar * v00)
+                b_h = float(-2.0 * a_h)
+                c_h = a_h
+                if a_h > 0.0:
+                    st, ar_lo, ar_hi = "bounded", 1.0, 1.0
+                    ep, ivs = (1.0, 1.0), ((1.0, 1.0),)
+                else:
+                    st, ar_lo, ar_hi = "real_line", -np.inf, np.inf
+                    ep, ivs = (-np.inf, np.inf), ((-np.inf, np.inf),)
             else:
-                st, ar_lo, ar_hi = "real_line", -np.inf, np.inf
-                ep, ivs = (-np.inf, np.inf), ((-np.inf, np.inf),)
+                a_h = float(d0_s * d0_s - crit_ar * v00)
+                b_h = float(-2.0 * (d1_s * d0_s - crit_ar * v10))
+                c_h = float(d1_s * d1_s - crit_ar * v11)
+                st, ar_lo, ar_hi, ep, ivs = _solve_ar_quadratic(a_h, b_h, c_h)
+            a_arr[h] = a_h
+            b_arr[h] = b_h
+            c_arr[h] = c_h
+            ar_lower[h] = ar_lo
+            ar_upper[h] = ar_hi
+            endpoints[h, 0] = ep[0]
+            endpoints[h, 1] = ep[1]
+            set_types.append(st)
+            intervals_list.append(ivs)
+            if do_klm and klm_lo_arr is not None and klm_hi_arr is not None:
+                klm_lo_arr[h] = ar_lo
+                klm_hi_arr[h] = ar_hi
+                klm_types.append(st)
+                klm_ivs_list.append(ivs)
         else:
-            a_h = float(d0 * d0 - crit * v00)
-            b_h = float(-2.0 * (d1 * d0 - crit * v10))
-            c_h = float(d1 * d1 - crit * v11)
-            st, ar_lo, ar_hi, ep, ivs = _solve_ar_quadratic(a_h, b_h, c_h)
+            try:
+                stat_inf_ar = float(d0_vec @ np.linalg.solve(S00, d0_vec))
+            except np.linalg.LinAlgError:
+                stat_inf_ar = float(d0_vec @ np.linalg.pinv(S00) @ d0_vec)
 
-        a_arr[h] = a_h
-        b_arr[h] = b_h
-        c_arr[h] = c_h
-        ar_lower[h] = ar_lo
-        ar_upper[h] = ar_hi
-        endpoints[h, 0] = ep[0]
-        endpoints[h, 1] = ep[1]
-        set_types.append(st)
-        intervals_list.append(ivs)
+            ivs = ()
+            if h == 0 and target_int == norm_int:
+                if stat_inf_ar > crit_ar:
+                    st, ar_lo, ar_hi = "bounded", 1.0, 1.0
+                    ep, ivs = (1.0, 1.0), ((1.0, 1.0),)
+                else:
+                    st, ar_lo, ar_hi = "real_line", -np.inf, np.inf
+                    ep, ivs = (-np.inf, np.inf), ((-np.inf, np.inf),)
+            else:
+                Scross = S10 + S10.T
+
+                def _ar_fn(
+                    b_cand: np.ndarray,
+                    _d1: np.ndarray = d1_vec,
+                    _d0: np.ndarray = d0_vec,
+                    _S11: np.ndarray = S11,
+                    _Sc: np.ndarray = Scross,
+                    _S00: np.ndarray = S00,
+                ) -> np.ndarray:
+                    b_c = np.asarray(b_cand, dtype=float)
+                    scale = np.hypot(1.0, b_c)
+                    u = 1.0 / scale
+                    v = np.where(np.isinf(b_c), np.sign(b_c), b_c / scale)
+                    diff = u[:, None] * _d1[None, :] - v[:, None] * _d0[None, :]
+                    Vm = (
+                        (u * u)[:, None, None] * _S11[None, :, :]
+                        - (u * v)[:, None, None] * _Sc[None, :, :]
+                        + (v * v)[:, None, None] * _S00[None, :, :]
+                    )
+                    try:
+                        sol = np.linalg.solve(Vm, diff[:, :, None])[:, :, 0]
+                    except np.linalg.LinAlgError:
+                        sol = np.stack([np.linalg.pinv(Vi) @ di for Vi, di in zip(Vm, diff)])
+                    return np.maximum(0.0, np.einsum("ij,ij->i", diff, sol))
+
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    iv_ratios = d1_vec / d0_vec
+                lo_i, hi_i, kind_i, ivs = _invert_ar_statistic_with_intervals(
+                    _ar_fn,
+                    crit_ar,
+                    stat_inf_ar,
+                    float(point[h]) if np.isfinite(point[h]) else 0.0,
+                    float(se[h]) if (np.isfinite(se[h]) and se[h] > 0) else 1.0,
+                    extra_seeds=iv_ratios,
+                    max_roots=2 * k_z,
+                )
+                st = _map_lp_kind_to_proxy_type(kind_i)
+                if st == "bounded":
+                    ar_lo, ar_hi = lo_i, hi_i
+                    ep = (lo_i, hi_i)
+                elif st == "union_of_rays":
+                    ar_lo, ar_hi = -np.inf, np.inf
+                    ep = (hi_i, lo_i)
+                elif st == "real_line":
+                    ar_lo, ar_hi = -np.inf, np.inf
+                    ep = (-np.inf, np.inf)
+                else:
+                    ar_lo, ar_hi = np.nan, np.nan
+                    ep = (np.nan, np.nan)
+
+            ar_lower[h] = ar_lo
+            ar_upper[h] = ar_hi
+            endpoints[h, 0] = ep[0]
+            endpoints[h, 1] = ep[1]
+            set_types.append(st)
+            intervals_list.append(ivs)
+
+            if do_klm and klm_lo_arr is not None and klm_hi_arr is not None:
+                if h == 0 and target_int == norm_int:
+                    klm_lo_arr[h] = 1.0 if stat_inf_ar > crit_klm else -np.inf
+                    klm_hi_arr[h] = 1.0 if stat_inf_ar > crit_klm else np.inf
+                    kst = "bounded" if stat_inf_ar > crit_klm else "real_line"
+                    klm_types.append(kst)
+                    klm_ivs_list.append(((1.0, 1.0),) if kst == "bounded" else ((-np.inf, np.inf),))
+                else:
+                    # Projective exact limit KLM(+/-inf)
+                    try:
+                        s00_inv_d0 = np.linalg.solve(S00, d0_vec)
+                    except np.linalg.LinAlgError:
+                        s00_inv_d0 = np.linalg.pinv(S00) @ d0_vec
+                    d1_orth = d1_vec - S10 @ s00_inv_d0
+                    try:
+                        s00_inv_d1o = np.linalg.solve(S00, d1_orth)
+                    except np.linalg.LinAlgError:
+                        s00_inv_d1o = np.linalg.pinv(S00) @ d1_orth
+                    denom_inf = float(d1_orth @ s00_inv_d1o)
+                    if denom_inf > 1e-28:
+                        stat_inf_klm = float(((d1_orth @ s00_inv_d0) ** 2) / denom_inf)
+                    else:
+                        stat_inf_klm = stat_inf_ar
+
+                    def _klm_fn(
+                        b_cand: np.ndarray,
+                        _d1: np.ndarray = d1_vec,
+                        _d0: np.ndarray = d0_vec,
+                        _S11: np.ndarray = S11,
+                        _S10: np.ndarray = S10,
+                        _S00: np.ndarray = S00,
+                    ) -> np.ndarray:
+                        return _eval_klm_statistic(b_cand, _d1, _d0, _S11, _S10, _S00)
+
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        iv_ratios = d1_vec / d0_vec
+                    k_lo, k_hi, k_kind, k_ivs = _invert_ar_statistic_with_intervals(
+                        _klm_fn,
+                        crit_klm,
+                        stat_inf_klm,
+                        float(point[h]) if np.isfinite(point[h]) else 0.0,
+                        float(se[h]) if (np.isfinite(se[h]) and se[h] > 0) else 1.0,
+                        extra_seeds=iv_ratios,
+                        max_roots=4 * k_z,
+                    )
+                    kst = _map_lp_kind_to_proxy_type(k_kind)
+                    if kst == "bounded":
+                        klm_lo_arr[h], klm_hi_arr[h] = k_lo, k_hi
+                    elif kst in ("union_of_rays", "real_line"):
+                        klm_lo_arr[h], klm_hi_arr[h] = -np.inf, np.inf
+                    else:
+                        klm_lo_arr[h], klm_hi_arr[h] = np.nan, np.nan
+                    klm_types.append(kst)
+                    klm_ivs_list.append(k_ivs)
+
+    # 4. Optional simultaneous supt horizon projection
+    supt_c: float | None = None
+    ar_supt_c: float | None = None
+    dm_supt_lo: np.ndarray | None = None
+    dm_supt_hi: np.ndarray | None = None
+    ar_supt_lo: np.ndarray | None = None
+    ar_supt_hi: np.ndarray | None = None
+    ar_supt_types: list[str] = []
+
+    if simultaneous:
+        G_mat = np.vstack(dm_grads)  # (H+1, dim_theta)
+        Sigma_lam = 0.5 * (G_mat @ V_theta @ G_mat.T + (G_mat @ V_theta @ G_mat.T).T)
+        active_dm = np.flatnonzero((np.diag(Sigma_lam) > 1e-24) & np.isfinite(point))
+        dm_supt_lo = point.copy()
+        dm_supt_hi = point.copy()
+        if active_dm.size >= 1:
+            sb = supt_band(
+                point[active_dm],
+                Sigma_lam[np.ix_(active_dm, active_dm)],
+                method="plugin",
+                alpha=1.0 - level_val,
+                n_mc=n_mc_int,
+                rng=seed,
+            )
+            supt_c = float(sb.crit_value)
+            dm_supt_lo[active_dm] = sb.lower
+            dm_supt_hi[active_dm] = sb.upper
+        else:
+            supt_c = z_crit
+
+        # Simultaneous weak-IV-robust AR sup-chi2 critical value across active horizons
+        Q_active: list[np.ndarray] = []
+        for h in range(H_plus):
+            if h == 0 and target_int == norm_int:
+                continue
+            lam_ref = float(point[h]) if np.isfinite(point[h]) else 0.0
+            Q_active.append(Q1_list[h] - lam_ref * Q0)
+        ar_supt_c = _sim_sup_chi2_quantile(Q_active, V_theta, level_val, n_mc_int, seed + 1)
+
+        ar_supt_lo = np.empty(H_plus, dtype=float)
+        ar_supt_hi = np.empty(H_plus, dtype=float)
+        for h in range(H_plus):
+            d1_v, d0_v, S11, S10, S00 = moment_blocks[h]
+            if k_z == 1:
+                d0_s, d1_s = float(d0_v[0]), float(d1_v[0])
+                v00, v11, v10 = max(0.0, float(S00[0, 0])), max(0.0, float(S11[0, 0])), float(S10[0, 0])
+                if h == 0 and target_int == norm_int:
+                    a_s = float(d0_s * d0_s - ar_supt_c * v00)
+                    st_s = "bounded" if a_s > 0.0 else "real_line"
+                    ar_supt_lo[h] = 1.0 if a_s > 0.0 else -np.inf
+                    ar_supt_hi[h] = 1.0 if a_s > 0.0 else np.inf
+                else:
+                    a_s = float(d0_s * d0_s - ar_supt_c * v00)
+                    b_s = float(-2.0 * (d1_s * d0_s - ar_supt_c * v10))
+                    c_s = float(d1_s * d1_s - ar_supt_c * v11)
+                    st_s, ar_supt_lo[h], ar_supt_hi[h], _, _ = _solve_ar_quadratic(a_s, b_s, c_s)
+                ar_supt_types.append(st_s)
+            else:
+                try:
+                    stat_inf_s = float(d0_v @ np.linalg.solve(S00, d0_v))
+                except np.linalg.LinAlgError:
+                    stat_inf_s = float(d0_v @ np.linalg.pinv(S00) @ d0_v)
+                if h == 0 and target_int == norm_int:
+                    st_s = "bounded" if stat_inf_s > ar_supt_c else "real_line"
+                    ar_supt_lo[h] = 1.0 if stat_inf_s > ar_supt_c else -np.inf
+                    ar_supt_hi[h] = 1.0 if stat_inf_s > ar_supt_c else np.inf
+                else:
+                    Scross = S10 + S10.T
+
+                    def _ar_s_fn(
+                        b_cand: np.ndarray,
+                        _d1: np.ndarray = d1_v,
+                        _d0: np.ndarray = d0_v,
+                        _S11: np.ndarray = S11,
+                        _Sc: np.ndarray = Scross,
+                        _S00: np.ndarray = S00,
+                    ) -> np.ndarray:
+                        b_c = np.asarray(b_cand, dtype=float)
+                        diff = _d1[None, :] - b_c[:, None] * _d0[None, :]
+                        Vm = (
+                            _S11[None, :, :]
+                            - b_c[:, None, None] * _Sc[None, :, :]
+                            + (b_c * b_c)[:, None, None] * _S00[None, :, :]
+                        )
+                        try:
+                            sol = np.linalg.solve(Vm, diff[:, :, None])[:, :, 0]
+                        except np.linalg.LinAlgError:
+                            sol = np.stack([np.linalg.pinv(Vi) @ di for Vi, di in zip(Vm, diff)])
+                        return np.maximum(0.0, np.einsum("ij,ij->i", diff, sol))
+
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        iv_ratios = d1_v / d0_v
+                    lo_s, hi_s, kind_s, _ = _invert_ar_statistic_with_intervals(
+                        _ar_s_fn,
+                        ar_supt_c,
+                        stat_inf_s,
+                        float(point[h]) if np.isfinite(point[h]) else 0.0,
+                        float(se[h]) if (np.isfinite(se[h]) and se[h] > 0) else 1.0,
+                        extra_seeds=iv_ratios,
+                        max_roots=2 * k_z,
+                    )
+                    st_s = _map_lp_kind_to_proxy_type(kind_s)
+                    if st_s == "bounded":
+                        ar_supt_lo[h], ar_supt_hi[h] = lo_s, hi_s
+                    elif st_s in ("union_of_rays", "real_line"):
+                        ar_supt_lo[h], ar_supt_hi[h] = -np.inf, np.inf
+                    else:
+                        ar_supt_lo[h], ar_supt_hi[h] = np.nan, np.nan
+                ar_supt_types.append(st_s)
 
     unique_types = set(set_types)
     if unique_types == {"bounded"}:
@@ -835,6 +1144,8 @@ def proxy_svar_ar_set(
         status = "unbounded"
     else:
         status = "partially_unbounded"
+
+    gamma_out = Gamma_mat[:, 0] if k_z == 1 else Gamma_mat
 
     return ProxyARSetResult(
         point=point,
@@ -850,7 +1161,7 @@ def proxy_svar_ar_set(
         b=b_arr,
         c=c_arr,
         first_stage_F=first_stage_F,
-        Gamma=Gamma,
+        Gamma=gamma_out,
         A_list=tuple(A_list),
         vcov=V_theta,
         horizon=horizon_int,
@@ -864,4 +1175,20 @@ def proxy_svar_ar_set(
         n_proxy_obs=T_z,
         var_names=var_names,
         status=status,
+        k_z=k_z,
+        k_eff=float(k_eff_val),
+        mop_cv_10=float(cv_10),
+        mop_cv_20=float(cv_20),
+        klm_lower=klm_lo_arr,
+        klm_upper=klm_hi_arr,
+        klm_set_type=tuple(klm_types),
+        klm_intervals=tuple(klm_ivs_list),
+        supt_crit=supt_c,
+        ar_supt_crit=ar_supt_c,
+        dm_supt_lower=dm_supt_lo,
+        dm_supt_upper=dm_supt_hi,
+        ar_supt_lower=ar_supt_lo,
+        ar_supt_upper=ar_supt_hi,
+        ar_supt_set_type=tuple(ar_supt_types),
+        _moment_blocks=tuple(moment_blocks),
     )

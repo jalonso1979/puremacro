@@ -37,10 +37,35 @@ _SOLVE_OPTIONS = {
     "method", "backend", "tol", "howard", "max_iter", "distribution", "xtol", "max_evals",
     "equilibria", "ties",
 }
-# Recognise the historical jax token so old files can override it before
-# applicability is checked. No VFI implementation selects a JAX backend.
-_ENUMS = {*_METHODS, *_VFI_BACKENDS, "jax", "tauchen", "rouwenhorst", "enumerate", "pure", "mix"}
+_DISCRETIZATIONS = frozenset({"rouwenhorst", "tauchen", "farmer_toda"})
+_BACKENDS = frozenset({"auto", *_VFI_BACKENDS})
+_ENUMS = {*_METHODS, *_BACKENDS, *_DISCRETIZATIONS, "jax", "enumerate", "pure", "mix"}
 _NEXT_STATE = r"([A-Za-z][A-Za-z0-9_]*)\s*\(\s*\+1\s*\)"
+
+
+class _FarmerTodaAR1(AR1):
+    """AR(1) process discretized via Farmer-Toda (2017) maximum-entropy grid."""
+
+    def __init__(self, *args: Any, mean: float = 0.0, **kwargs: Any):
+        self.mean = float(mean)
+        if not np.isfinite(self.mean):
+            raise ValueError("AR1 mean must be finite")
+        super().__init__(*args, **kwargs)
+
+    def discretize(self) -> tuple[np.ndarray, np.ndarray]:
+        if self.method == "farmer_toda":
+            from puremacro.vfi.discretize import farmer_toda
+
+            grid, trans = farmer_toda(
+                n=int(self.n),
+                rho=float(self.rho),
+                sigma=float(self.sigma),
+                m=float(self.m),
+            )
+            return grid + self.mean, trans
+        grid, trans = super().discretize()
+        return grid + self.mean, trans
+_FarmerTodaAR1.__name__ = "AR1"
 
 
 @dataclass(frozen=True)
@@ -256,6 +281,8 @@ class _Numbers:
             return self.checked(value)
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
             value = self.visit(node.operand)
+            if isinstance(value, (str, bool)):
+                raise ModelSpecError("unary arithmetic requires a numeric operand")
             return self.checked(-value if isinstance(node.op, ast.USub) else +value)
         if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
             left, right = self.visit(node.left), self.visit(node.right)
@@ -301,12 +328,18 @@ class _Numbers:
 
     def process(self, text):
         name, args, kw = self.call(text)
-        if name in {"ar1", "tauchen", "rouwenhorst"}:
+        if name in {"ar1", "tauchen", "rouwenhorst", "farmer_toda"}:
+            if "discretization" in kw:
+                if name != "ar1" or "method" in kw:
+                    raise ModelSpecError("specify discretization once via method or discretization")
+                kw["method"] = kw.pop("discretization")
             if name != "ar1":
                 if "method" in kw:
                     raise ModelSpecError(f"{name} already specifies the discretization method")
                 kw["method"] = name
-            obj = AR1(*args, **kw)
+            method_val = kw.get("method", args[3] if len(args) >= 4 else "tauchen")
+            cls = _FarmerTodaAR1 if method_val == "farmer_toda" else AR1
+            obj = cls(*args, **kw)
             if (not np.isfinite(obj.rho) or abs(obj.rho) >= 1 or
                     not np.isfinite(obj.sigma) or obj.sigma <= 0 or
                     not np.isfinite(obj.m) or obj.m <= 0 or _count(obj.n) < 2):
@@ -322,7 +355,7 @@ class _Numbers:
                     not np.all(np.isfinite(matrix)) or len(np.unique(grid)) != len(grid)):
                 raise ModelSpecError("shock values and transition entries must be finite; values must be distinct")
             return obj
-        raise ModelSpecError(f"unsupported shock process {name!r}; use ar1, tauchen, rouwenhorst, markov or jump")
+        raise ModelSpecError(f"unsupported shock process {name!r}; use ar1, tauchen, rouwenhorst, farmer_toda, markov or jump")
 
 
 def _read_source(source: str | Path) -> tuple[str, str, str]:
@@ -373,6 +406,8 @@ def _validate_options(options: Mapping[str, Any]) -> dict[str, Any]:
         raise ModelSpecError("solve option distribution must be true or false")
     if "method" in kw and kw["method"] not in _METHODS:
         raise ModelSpecError(f"solve method must be one of {_METHODS}")
+    if "backend" in kw and kw["backend"] == "auto":
+        kw["backend"] = "numpy"
     return kw
 
 
@@ -391,10 +426,13 @@ def _applicable_options(model: Model, options: Mapping[str, Any]) -> None:
     if "ties" in options:
         raise ModelSpecError("ties requires equilibria=enumerate")
     method = options.get("method", "hjb" if model._drift else "vfi")
-    backend = options.get("backend", "numpy")
+    raw_backend = options.get("backend", "numpy")
+    backend = "numpy" if raw_backend == "auto" else raw_backend
+    if (model._mod_value or model._mod_controls) and method == "hjb":
+        raise ModelSpecError("HJB requires a continuous-time drift and control")
     model._check_grid_solver(method, backend)
-    if backend not in _VFI_BACKENDS:
-        raise ModelSpecError(f"unsupported DP backend {backend!r}; choose from {_VFI_BACKENDS}")
+    if raw_backend not in _BACKENDS:
+        raise ModelSpecError(f"unsupported DP backend {raw_backend!r}; choose from {sorted(_BACKENDS)}")
     if model._horizon is not None and method == "vfi" and backend == "numba":
         raise ModelSpecError("finite-horizon VFI supports numpy, mlx or cupy")
     unused: set[str] = set()
@@ -443,6 +481,9 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
     options: dict[str, Any] = {}
     horizon: dict[str, Any] = {}
     choices: list[str] | None = None
+    value_statement: _Statement | None = None
+    choice_statement: _Statement | None = None
+    definitions: dict[str, _Statement] = {}
     solve_seen = False
     validating = False
     current = _Statement("", 1)
@@ -487,6 +528,12 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                 mode = kind
                 continue
             if mode == "bellman":
+                value_header = re.match(r"value\s+([A-Za-z]\w*)\s*\(", item)
+                if value_header:
+                    once("reward")
+                    name_once(value_header[1])
+                    value_statement = current
+                    continue
                 directive = re.fullmatch(r"(choose|maximize)\s+(.*)", item, flags=re.S)
                 if directive and not directive[2].lstrip().startswith("="):
                     if directive[1] == "maximize":
@@ -494,10 +541,23 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                         m.reward(directive[2])
                     else:
                         once("choose")
-                        choices = [v.strip() for v in directive[2].split(",")]
+                        choice_statement = current
+                        choices = []
+                        for v in directive[2].split(","):
+                            binding = re.fullmatch(r"([A-Za-z]\w*)\s+for\s+" + _NEXT_STATE, v.strip())
+                            if binding:
+                                control, state = binding.groups()
+                                name_once(control)
+                                if state in m._mod_controls:
+                                    raise ModelSpecError(f"duplicate control for {state}(+1)")
+                                m._mod_controls[state] = control
+                                choices.append(f"{state}(+1)")
+                            else:
+                                choices.append(v.strip())
                         if any(not (_IDENT.fullmatch(v) or re.fullmatch(_NEXT_STATE, v))
                                for v in choices):
-                            raise ModelSpecError("choose expects next states or a declared discrete action, separated by commas")
+                            raise ModelSpecError("choose expects next states, control for state(+1), "
+                                                 "or declared actions, separated by commas")
                     continue
             if mode in {"model", "bellman"}:
                 if item.startswith("#"):
@@ -510,6 +570,7 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                     m.reward(expr)
                 else:
                     name_once(key)
+                    definitions[key] = current
                     m.local(item)
                 continue
             if mode == "transitions":
@@ -526,6 +587,7 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                     raise ModelSpecError("a grid transition must have the form state(+1) = expression "
                                          "or state(+1) ~ bernoulli(probability) or categorical([p1,...])")
                 m.transition(law[1], law[2])
+                definitions[law[1]] = current
                 continue
             if mode == "constraints":
                 m.subject_to(item)
@@ -611,7 +673,26 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
             m.horizon(horizon.pop("horizon"), **horizon)
         if not seen_blocks.intersection({"model", "bellman"}):
             raise ModelSpecError("declare model; ... reward = ...; end; or bellman; ... maximize ...; end;")
+        if value_statement is not None:
+            from ._bellman import compile_value
+
+            current = value_statement
+            if "discount_rate" in singletons:
+                raise ModelSpecError("a discrete-time value equation cannot use discount_rate")
+            if "expect" in names or "expect" in declared:
+                raise ModelSpecError("expect is reserved in an explicit value equation")
+            compile_value(m, current.text, explicit_discount="discount" in singletons)
+        if m._mod_controls or value_statement is not None:
+            from ._bellman import compile_controls
+
+            def locate(name):
+                nonlocal current
+                current = definitions.get(name, choice_statement or current)
+
+            compile_controls(m, locate)
         if choices is not None:
+            assert choice_statement is not None
+            current = choice_statement
             discrete = [v for v in choices if _IDENT.fullmatch(v)]
             expected = [m._discrete[0]] if m._discrete else []
             if m._continuous:
@@ -621,6 +702,7 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
                     raise ModelSpecError(f"choose must include exactly the declared actions {expected}")
                 raise ModelSpecError(f"choose must name exactly the declared discrete action(s) {expected}, got {discrete}")
             m.choose(*(v for v in choices if v not in discrete))
+        current = statements[-1]
         if validate_applicability:
             _applicable_options(m, options)
         validating = True
@@ -635,7 +717,9 @@ def _load(source, *, params=None, functions=None, validate_applicability=True) -
         return m, options
     except (ValueError, TypeError, OverflowError, FloatingPointError, KeyError, RecursionError) as exc:
         error_line = current.line
-        if validating:
+        if validating and value_statement is not None and str(exc).startswith("reward:"):
+            error_line = value_statement.line
+        elif validating:
             # Compiler messages name offending symbols. Locate their first
             # occurrence in the original declarations rather than attributing
             # every late validation failure to the final solve statement.
@@ -687,6 +771,10 @@ def explain_mod(source: str | Path, *, params: Mapping[str, Any] | None = None,
             control, lo, hi = model._continuous
             controls.append(f"{control} continuous in [{lo:g}, {hi:g}]")
         lines.append("Choices today: " + (", ".join(controls) or "none"))
+        for state, control in model._mod_controls.items():
+            lines.append(f"Control {control} recovered from the transition for {state}(+1)")
+        if model._mod_value:
+            lines.append("Bellman equation: " + model._mod_value)
         lines.extend(f"Next state {name}(+1) = {rhs}" for name, rhs in model._transitions.items())
         lines.extend(f"Next state {name}(+1) ~ bernoulli({rhs}) after the choice"
                      for name, rhs in model._bernoulli.items())

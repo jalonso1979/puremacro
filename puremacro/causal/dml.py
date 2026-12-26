@@ -21,6 +21,7 @@ Features:
 - Zero non-Pyodide runtime dependencies (numpy, scipy, pandas, matplotlib only).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import copy
 import sys
@@ -650,7 +651,7 @@ def _get_learner(learner: str | Any, **kwargs: Any) -> Any:
 
 
 @dataclass(frozen=True)
-class DMLResult:
+class DMLResult(_TabularResultMixin):
     """Results container for Double Machine Learning Partially Linear Regression (DML-PLR).
 
     Attributes
@@ -933,7 +934,7 @@ class DMLResult:
 
 
 @dataclass(frozen=True)
-class DMLIRMResult:
+class DMLIRMResult(_TabularResultMixin):
     """Results container for Double Machine Learning Interactive Regression Model (DML-IRM).
 
     Attributes
@@ -1368,7 +1369,7 @@ class DMLIRMResult:
 
 
 @dataclass(frozen=True)
-class DMLIVResult:
+class DMLIVResult(_TabularResultMixin):
     """Results container for Double Machine Learning Instrumental Variables (DML-IV).
 
     Attributes

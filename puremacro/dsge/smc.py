@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
@@ -53,6 +54,8 @@ import pandas as pd
 import scipy.linalg
 import scipy.optimize
 import scipy.stats
+
+import puremacro._backend as _bk
 
 from puremacro.dsge.priors import (
     BetaPrior,
@@ -559,6 +562,9 @@ def smc_estimate(
     ridge: float = 1e-6,
     model_name: str = "smc_model",
     data_n_obs: int = 0,
+    backend: str = "numpy",
+    n_jobs: int = 1,
+    batch_log_lik: Callable[[np.ndarray], np.ndarray] | None = None,
 ) -> SMCResult:
     """Estimate posterior distributions and Marginal Data Density via Sequential Monte Carlo.
 
@@ -603,6 +609,10 @@ def smc_estimate(
         raise ValueError(f"n_stages must be >= 1, got {n_stages}")
     if not priors:
         raise ValueError("smc_estimate: priors must be non-empty")
+    if backend not in ("numpy", "numba", "auto"):
+        raise ValueError(f"Unknown backend {backend!r}; expected 'numpy', 'numba', or 'auto'")
+    eff_backend = ("numba" if _bk.backend_available("numba") else "numpy") if backend == "auto" else backend
+    n_workers = max(1, int(n_jobs))
 
     rng = np.random.default_rng(seed)
 
@@ -632,9 +642,31 @@ def smc_estimate(
     ll_particles = np.empty(n_particles, dtype=float)
     lp_particles = np.empty(n_particles, dtype=float)
 
+    def _eval_batch_ll(theta_mat: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
+        out = np.full(len(theta_mat), -np.inf, dtype=float)
+        valid_idx = np.flatnonzero(valid_mask)
+        if valid_idx.size == 0:
+            return out
+        sub = theta_mat[valid_idx]
+        if batch_log_lik is not None:
+            vals = np.asarray(batch_log_lik(sub), dtype=float)
+            out[valid_idx] = np.where(np.isfinite(vals), vals, -np.inf)
+        elif n_workers > 1 and valid_idx.size >= 4:
+            with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                vals_list = list(pool.map(eval_ll, sub))
+            out[valid_idx] = np.asarray(vals_list, dtype=float)
+        else:
+            for k_i, row_i in enumerate(valid_idx):
+                out[row_i] = eval_ll(theta_mat[row_i])
+        return out
+
     for i in range(n_particles):
         lp_particles[i] = eval_lp(particles[i])
-        ll_particles[i] = eval_ll(particles[i]) if np.isfinite(lp_particles[i]) else -np.inf
+    if eff_backend == "numba" or batch_log_lik is not None or n_workers > 1:
+        ll_particles[:] = _eval_batch_ll(particles, np.isfinite(lp_particles))
+    else:
+        for i in range(n_particles):
+            ll_particles[i] = eval_ll(particles[i]) if np.isfinite(lp_particles[i]) else -np.inf
 
     # Weights initialization at stage 0 (phi_0 = 0)
     weights = np.full(n_particles, 1.0 / n_particles, dtype=float)
@@ -663,6 +695,18 @@ def smc_estimate(
         else:
             if stage_idx == n_stages:
                 phi_next = 1.0
+            elif eff_backend == "numba":
+                from puremacro.dsge._kernels_accel import solve_adaptive_phi_kernel
+
+                phi_next = float(
+                    solve_adaptive_phi_kernel(
+                        float(phi_curr),
+                        np.ascontiguousarray(ll_particles, dtype=np.float64),
+                        np.ascontiguousarray(weights, dtype=np.float64),
+                        float(adaptive_ratio),
+                        float(max(1e-4, (1.0 - phi_curr) / (n_stages - stage_idx + 1))),
+                    )
+                )
             else:
                 phi_next = solve_adaptive_phi(
                     phi_curr,
@@ -719,7 +763,15 @@ def smc_estimate(
         resample_threshold = target_ess * n_particles
 
         if ess_n < resample_threshold:
-            indices = systematic_resample(tilde_W, rng)
+            if eff_backend == "numba":
+                from puremacro.dsge._kernels_accel import systematic_resample_kernel
+
+                u_draw = float(rng.uniform(0.0, 1.0 / n_particles))
+                indices = systematic_resample_kernel(
+                    np.ascontiguousarray(tilde_W, dtype=np.float64), u_draw
+                )
+            else:
+                indices = systematic_resample(tilde_W, rng)
             particles = particles[indices].copy()
             ll_particles = ll_particles[indices].copy()
             lp_particles = lp_particles[indices].copy()
@@ -733,32 +785,83 @@ def smc_estimate(
         accept_count = 0
         total_proposals = n_particles * n_steps
 
-        for i in range(n_particles):
-            curr_theta = particles[i].copy()
-            curr_ll = ll_particles[i]
-            curr_lp = lp_particles[i]
-            curr_post = phi_next * curr_ll + curr_lp
+        if eff_backend == "numba" or batch_log_lik is not None or n_workers > 1:
+            from puremacro.dsge._kernels_accel import rwmh_proposals_and_accept_kernel
 
-            for _ in range(n_steps):
-                z = rng.normal(0.0, 1.0, size=n_params)
-                prop_theta = curr_theta + L_prop @ z
-                prop_lp = eval_lp(prop_theta)
+            L_contig = np.ascontiguousarray(L_prop, dtype=np.float64)
+            if batch_log_lik is None and n_workers <= 1:
+                # Preserve exact per-particle PRNG draw sequence of the NumPy oracle
+                for i in range(n_particles):
+                    curr_theta = particles[i].copy()
+                    curr_ll = ll_particles[i]
+                    curr_lp = lp_particles[i]
+                    curr_post = phi_next * curr_ll + curr_lp
 
-                if np.isfinite(prop_lp):
-                    prop_ll = eval_ll(prop_theta)
-                    if np.isfinite(prop_ll):
-                        prop_post = phi_next * prop_ll + prop_lp
-                        log_alpha = prop_post - curr_post
-                        if math.log(max(rng.uniform(0.0, 1.0), 1e-12)) < log_alpha:
-                            curr_theta = prop_theta
-                            curr_ll = prop_ll
-                            curr_lp = prop_lp
-                            curr_post = prop_post
-                            accept_count += 1
+                    for _ in range(n_steps):
+                        z = rng.normal(0.0, 1.0, size=n_params)
+                        prop_theta = curr_theta + L_contig @ z
+                        prop_lp = eval_lp(prop_theta)
+                        if np.isfinite(prop_lp):
+                            prop_ll = eval_ll(prop_theta)
+                            if np.isfinite(prop_ll):
+                                prop_post = phi_next * prop_ll + prop_lp
+                                log_alpha = prop_post - curr_post
+                                if math.log(max(rng.uniform(0.0, 1.0), 1e-12)) < log_alpha:
+                                    curr_theta = prop_theta
+                                    curr_ll = prop_ll
+                                    curr_lp = prop_lp
+                                    curr_post = prop_post
+                                    accept_count += 1
 
-            particles[i] = curr_theta
-            ll_particles[i] = curr_ll
-            lp_particles[i] = curr_lp
+                    particles[i] = curr_theta
+                    ll_particles[i] = curr_ll
+                    lp_particles[i] = curr_lp
+            else:
+                for _ in range(n_steps):
+                    z_step = np.ascontiguousarray(rng.normal(0.0, 1.0, size=(n_particles, n_params)), dtype=np.float64)
+                    prop_mat = particles + z_step @ L_contig.T
+                    prop_lp_vec = np.array([eval_lp(prop_mat[i]) for i in range(n_particles)], dtype=np.float64)
+                    prop_ll_vec = _eval_batch_ll(prop_mat, np.isfinite(prop_lp_vec))
+                    u_step = np.ascontiguousarray(rng.uniform(0.0, 1.0, size=n_particles), dtype=np.float64)
+                    particles, ll_particles, lp_particles, step_acc = rwmh_proposals_and_accept_kernel(
+                        np.ascontiguousarray(particles, dtype=np.float64),
+                        np.ascontiguousarray(ll_particles, dtype=np.float64),
+                        np.ascontiguousarray(lp_particles, dtype=np.float64),
+                        z_step,
+                        u_step,
+                        L_contig,
+                        np.ascontiguousarray(prop_ll_vec, dtype=np.float64),
+                        prop_lp_vec,
+                        float(phi_next),
+                    )
+                    accept_count += int(step_acc)
+        else:
+            for i in range(n_particles):
+                curr_theta = particles[i].copy()
+                curr_ll = ll_particles[i]
+                curr_lp = lp_particles[i]
+                curr_post = phi_next * curr_ll + curr_lp
+
+                for _ in range(n_steps):
+                    z = rng.normal(0.0, 1.0, size=n_params)
+                    prop_theta = curr_theta + L_prop @ z
+                    prop_lp = eval_lp(prop_theta)
+
+                    if np.isfinite(prop_lp):
+                        prop_ll = eval_ll(prop_theta)
+                        if np.isfinite(prop_ll):
+                            prop_post = phi_next * prop_ll + prop_lp
+                            log_alpha = prop_post - curr_post
+                            if math.log(max(rng.uniform(0.0, 1.0), 1e-12)) < log_alpha:
+                                curr_theta = prop_theta
+                                curr_ll = prop_ll
+                                curr_lp = prop_lp
+                                curr_post = prop_post
+                                accept_count += 1
+
+                particles[i] = curr_theta
+                ll_particles[i] = curr_ll
+                lp_particles[i] = curr_lp
 
         hat_alpha = accept_count / float(total_proposals)
         accept_rates.append(hat_alpha)
@@ -896,10 +999,13 @@ class SMCSampler:
         log_lik: Callable[..., float] | None = None,
         ridge: float = 1e-4,
         measurement_error: Mapping[str, float] | None = None,
+        backend: str = "numpy",
         **kwargs: Any,
     ) -> None:
         if n_particles <= 1:
             raise ValueError(f"SMCSampler: n_particles must be > 1, got {n_particles}")
+        if backend not in ("numpy", "numba", "auto"):
+            raise ValueError(f"Unknown backend {backend!r}; expected 'numpy', 'numba', or 'auto'")
 
         self.m = m
         self.data = data
@@ -911,6 +1017,7 @@ class SMCSampler:
         self.seed = seed
         self.ridge = float(ridge)
         self.measurement_error = measurement_error
+        self.backend = backend
         self.kwargs = kwargs
 
         # Resolve priors and log_likelihood callable
@@ -1053,8 +1160,31 @@ class SMCSampler:
                 a0, P0 = _stationary_init(ssm)
                 if P0 is None:
                     P0 = 1e6 * np.eye(ssm.m)
-                kf = kalman_filter(y_arr, ssm, a0=a0, P0=P0)
-                ll = float(kf["loglik"])
+                eff_bk = ("numba" if _bk.backend_available("numba") else "numpy") if self.backend == "auto" else self.backend
+                if eff_bk == "numba":
+                    from puremacro.dsge._kernels_accel import kalman_loglik_stationary_kernel
+
+                    R_m = ssm.R if ssm.R is not None else np.eye(ssm.m)
+                    c_m = ssm.c if ssm.c is not None else np.zeros(ssm.m)
+                    d_m = ssm.d if ssm.d is not None else np.zeros(ssm.Z.shape[0])
+                    RQR_m = np.ascontiguousarray(R_m @ ssm.Q @ R_m.T, dtype=np.float64)
+                    ll = float(
+                        kalman_loglik_stationary_kernel(
+                            np.ascontiguousarray(y_arr, dtype=np.float64),
+                            np.ascontiguousarray(ssm.T, dtype=np.float64),
+                            np.ascontiguousarray(ssm.Z, dtype=np.float64),
+                            np.ascontiguousarray(c_m, dtype=np.float64),
+                            np.ascontiguousarray(d_m, dtype=np.float64),
+                            RQR_m,
+                            np.ascontiguousarray(ssm.H, dtype=np.float64),
+                            np.ascontiguousarray(a0, dtype=np.float64),
+                            np.ascontiguousarray(P0, dtype=np.float64),
+                            0,
+                        )
+                    )
+                else:
+                    kf = kalman_filter(y_arr, ssm, a0=a0, P0=P0)
+                    ll = float(kf["loglik"])
                 return ll if np.isfinite(ll) else -np.inf
             except (ValueError, ArithmeticError, np.linalg.LinAlgError, Exception):
                 return -np.inf
@@ -1073,6 +1203,7 @@ class SMCSampler:
             seed=self.seed,
             ridge=self.ridge,
             data_n_obs=getattr(self, "data_n_obs", 0),
+            backend=self.backend,
             **self.kwargs,
         )
 
@@ -1090,6 +1221,7 @@ def bootstrap_particle_filter(
     measurement_error: Mapping[str, float] | np.ndarray | None = None,
     observation_fn: Callable[[np.ndarray], np.ndarray] | None = None,
     ridge: float = 1e-4,
+    backend: str = "numpy",
 ) -> tuple[float, np.ndarray]:
     """Evaluate log-likelihood of pruned order-2 or order-3 DSGE solutions via bootstrap particle filtering.
 
@@ -1124,6 +1256,9 @@ def bootstrap_particle_filter(
     """
     if n_particles < 1:
         raise ValueError(f"n_particles must be >= 1, got {n_particles}")
+    if backend not in ("numpy", "numba", "auto"):
+        raise ValueError(f"Unknown backend {backend!r}; expected 'numpy', 'numba', or 'auto'")
+    eff_backend = ("numba" if _bk.backend_available("numba") else "numpy") if backend == "auto" else backend
 
     rng = np.random.default_rng(seed)
 
@@ -1248,6 +1383,84 @@ def bootstrap_particle_filter(
     total_loglik = 0.0
 
     const_log_density = -0.5 * (k * math.log(2.0 * math.pi) + log_det_R)
+
+    if eff_backend == "numba" and observation_fn is None and n_x > 0 and n_e > 0:
+        from puremacro.dsge._kernels_accel import (
+            pf_step_order2_parallel_kernel,
+            pf_step_order3_parallel_kernel,
+            pf_weight_update_kernel,
+            systematic_resample_kernel,
+        )
+
+        G_c = np.ascontiguousarray(G, dtype=np.float64)
+        N_c = np.ascontiguousarray(N, dtype=np.float64)
+        F_c = np.ascontiguousarray(F, dtype=np.float64)
+        L_c = np.ascontiguousarray(L, dtype=np.float64)
+        Hxx_c = np.ascontiguousarray(H_xx, dtype=np.float64)
+        Gxx_c = np.ascontiguousarray(G_xx, dtype=np.float64)
+        Hxu_c = np.ascontiguousarray(H_xu, dtype=np.float64)
+        Gxu_c = np.ascontiguousarray(G_xu, dtype=np.float64)
+        Huu_c = np.ascontiguousarray(H_uu, dtype=np.float64)
+        Guu_c = np.ascontiguousarray(G_uu, dtype=np.float64)
+        Hss_c = np.ascontiguousarray(H_ss, dtype=np.float64)
+        Gss_c = np.ascontiguousarray(G_ss, dtype=np.float64)
+        LQ_c = np.ascontiguousarray(L_Q, dtype=np.float64)
+        ss_c = np.ascontiguousarray(ss_vec, dtype=np.float64)
+        obs_c = np.ascontiguousarray(obs_indices, dtype=np.int64)
+        invR_c = np.ascontiguousarray(inv_R, dtype=np.float64)
+        y_c = np.ascontiguousarray(y_mat, dtype=np.float64)
+
+        if is_order3:
+            Hxxx_c = np.ascontiguousarray(H_xxx, dtype=np.float64)
+            Gxxx_c = np.ascontiguousarray(G_xxx, dtype=np.float64)
+            Hxxu_c = np.ascontiguousarray(H_xxu, dtype=np.float64)
+            Gxxu_c = np.ascontiguousarray(G_xxu, dtype=np.float64)
+            Hxuu_c = np.ascontiguousarray(H_xuu, dtype=np.float64)
+            Gxuu_c = np.ascontiguousarray(G_xuu, dtype=np.float64)
+            Huuu_c = np.ascontiguousarray(H_uuu, dtype=np.float64)
+            Guuu_c = np.ascontiguousarray(G_uuu, dtype=np.float64)
+            Hxss_c = np.ascontiguousarray(H_x_ss, dtype=np.float64)
+            Gxss_c = np.ascontiguousarray(G_x_ss, dtype=np.float64)
+            Huss_c = np.ascontiguousarray(H_u_ss, dtype=np.float64)
+            Guss_c = np.ascontiguousarray(G_u_ss, dtype=np.float64)
+
+        for t in range(T):
+            z_shocks = np.ascontiguousarray(rng.normal(0.0, 1.0, size=(n_particles, n_e)), dtype=np.float64)
+            if is_order3:
+                x1_next, x2_next, x3_next, V_particles, log_w = pf_step_order3_parallel_kernel(
+                    x1, x2, x3, z_shocks, LQ_c, G_c, N_c, F_c, L_c,
+                    Hxx_c, Gxx_c, Hxu_c, Gxu_c, Huu_c, Guu_c, Hss_c, Gss_c,
+                    Hxxx_c, Gxxx_c, Hxxu_c, Gxxu_c, Hxuu_c, Gxuu_c, Huuu_c, Guuu_c,
+                    Hxss_c, Gxss_c, Huss_c, Guss_c,
+                    ss_c, obs_c, y_c[t], invR_c, float(const_log_density),
+                )
+            else:
+                x1_next, x2_next, V_particles, log_w = pf_step_order2_parallel_kernel(
+                    x1, x2, z_shocks, LQ_c, G_c, N_c, F_c, L_c,
+                    Hxx_c, Gxx_c, Hxu_c, Gxu_c, Huu_c, Guu_c, Hss_c, Gss_c,
+                    ss_c, obs_c, y_c[t], invR_c, float(const_log_density),
+                )
+                x3_next = x3
+
+            ll_inc, weights, filt_mean, ess_t = pf_weight_update_kernel(log_w, weights, V_particles)
+            total_loglik += float(ll_inc)
+            filtered_trajectory[t] = filt_mean
+
+            if ess_t < 0.5 * n_particles:
+                u_draw = float(rng.uniform(0.0, 1.0 / n_particles))
+                resample_idx = systematic_resample_kernel(weights, u_draw)
+                x1 = np.ascontiguousarray(x1_next[resample_idx])
+                x2 = np.ascontiguousarray(x2_next[resample_idx])
+                if is_order3:
+                    x3 = np.ascontiguousarray(x3_next[resample_idx])
+                weights = np.full(n_particles, 1.0 / n_particles, dtype=np.float64)
+            else:
+                x1 = x1_next
+                x2 = x2_next
+                if is_order3:
+                    x3 = x3_next
+
+        return float(total_loglik), filtered_trajectory
 
     # 5. Filter recursion over t = 0, ..., T-1
     for t in range(T):

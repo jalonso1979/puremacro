@@ -9,6 +9,7 @@ simulation on a FIXED grid, returning log-deviation IRFs under the dove/hawk
 (loose/tight) scenarios.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -31,7 +32,7 @@ from puremacro.models.nested_dmp.equilibrium import (
 
 
 @dataclass(frozen=True)
-class IRFResult:
+class IRFResult(_TabularResultMixin):
     """State-dependent model IRFs (log-deviations from the sigma=0 steady state)."""
     fed_type: str
     horizons: np.ndarray

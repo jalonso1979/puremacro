@@ -36,6 +36,7 @@ Klein, P. (2000). Using the generalized Schur form to solve a multivariate linea
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 import re
@@ -555,7 +556,7 @@ def derive_ramsey_focs(
 
 
 @dataclass
-class RamseyResult:
+class RamseyResult(_TabularResultMixin):
     """A solved linear-quadratic optimal commitment (Ramsey) policy.
 
     The augmented model's law of motion is shared by the Ramsey plan chosen at
@@ -1295,52 +1296,25 @@ def detrend_bgp(
     model_or_text : str, ParsedModelDAG, or LinearModel
         The non-stationary or stationary DSGE model.
     growth_factors : Mapping[str, float], optional
-        Numeric calibration of trend growth factor(s) (e.g. {"gamma": 1.02}).
+        Reserved legacy argument. Set the growth expression in the source.
+        Nonempty mappings are rejected when exporting a trending file.
 
     Returns
     -------
     str, ParsedModelDAG, or LinearModel
-        Stationarized model representation.
+        Stationarized model representation. Bare legacy trend annotations
+        without an explicit growth rule are returned unchanged.
     """
-    if isinstance(model_or_text, LinearModel):
+    if isinstance(model_or_text, (LinearModel, ParsedModelDAG)):
+        # The structured parser already normalizes before computing derivatives.
         return model_or_text
-
-    if isinstance(model_or_text, ParsedModelDAG):
-        dag = model_or_text
-        if not dag.trend_vars and not dag.deflators:
-            return dag
-        # If dag has deflators, return dag with deflators preserved
-        return dag
-
-    text = str(model_or_text)
-    # Check if text contains trend declarations
-    has_trend = (
-        "trend_var" in text
-        or "log_trend_var" in text
-        or "deflator" in text
-        or "log_deflator" in text
-    )
-
-    if not has_trend:
-        # Stationary model: identity transformation
-        return text
-
-    # Parse model text to inspect declarations
-    try:
-        dag = parse_mod_to_dag(text)
-    except Exception:
-        # Fallback text transformation
-        return text
-
-    # If model has trend_var and var(deflator=...), transform into clean stationarized text
-    # In canonical Dynare detrending, trend_var declares the growth factor and
-    # var(deflator=...) assigns it to non-stationary variables.
-    clean_lines = []
-    for line in text.splitlines():
-        # Keep deflator annotations or normalize
-        clean_lines.append(line)
-
-    return "\n".join(clean_lines)
+    source = str(model_or_text)
+    if "trend_var" not in source.lower() and "deflator" not in source.lower():
+        return source
+    from ._trends import stationary_text
+    if growth_factors:
+        raise ValueError("Set growth_factor in the source, or recalibrate its parameter via params")
+    return stationary_text(source)
 
 
 # Alias for detrend_bgp

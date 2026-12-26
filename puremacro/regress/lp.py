@@ -113,12 +113,10 @@ def lp_panel(
     """
     import warnings
     warnings.warn(
-        "puremacro.regress.lp is deprecated; it is kept for backward "
-        "compatibility (retirement deferred, see the module docstring) and "
-        "will be removed in a future major release once a canonical "
-        "equivalent with the same signature ships. Use "
-        "puremacro.lp.panel.panel_lp or puremacro.lp.panel_dk.panel_lp_dk instead.",
-        FutureWarning,
+        "puremacro.regress.lp.lp_panel is deprecated and will be removed in "
+        "v8.0.0. Use puremacro.lp.panel_lp (puremacro.lp.panel.panel_lp) or "
+        "puremacro.lp.panel_lp_dk (puremacro.lp.panel_dk.panel_lp_dk) instead.",
+        DeprecationWarning,
         stacklevel=2,
     )
     if se != "driscoll_kraay":

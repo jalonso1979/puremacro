@@ -226,19 +226,17 @@ def pytest_terminal_summary(terminalreporter):
 
 
 # ---------------------------------------------------------------------------
-# Parallel runs (pytest-xdist, as CI runs the suite)
+# Parallel runs (pytest-xdist, as CI runs the suite) — Q7 LPT duration packing
 # ---------------------------------------------------------------------------
+import json as _conftest_json
 import os
+from pathlib import Path as _ConftestPath
 
-#: The slowest test files, slowest first (local test times of 2026-11-05).
-#: CI runs ``pytest -n auto --dist loadfile --no-loadscope-reorder``: each
-#: file goes whole to one worker, in collection order, so a long file that is
-#: collected late sets the length of the whole run (test_vfi_krusell_smith.py
-#: alone takes about 13 minutes on a laptop). Inside a worker these files are
-#: moved to the front; only the order in which files start changes, and a
-#: serial run is untouched. tests/test_parallel_runs.py fails if one of them
-#: is renamed or removed.
-_HEAVY_FIRST = (
+_CONFTEST_REPO_ROOT = _ConftestPath(__file__).resolve().parent.parent
+_DURATIONS_FIXTURE_PATH = _CONFTEST_REPO_ROOT / "tests" / "fixtures" / "test_file_durations.json"
+
+#: Fallback slowest-first tuple used only if ``test_file_durations.json`` is absent.
+_FALLBACK_HEAVY_FIRST = (
     "tests/test_vfi/test_vfi_krusell_smith.py",
     "tests/test_trade_tier5_adversarial_probing.py",
     "tests/test_docs_code_blocks.py",
@@ -256,16 +254,43 @@ _HEAVY_FIRST = (
     "tests/test_fix_MSAR_ms_var_em.py",
     "tests/test_notebooks/test_m5_trade_tutorials_tier5_stress.py",
 )
+
+
+def _load_lpt_test_durations() -> tuple[dict[str, float], tuple[str, ...]]:
+    """Load recorded per-file durations and sort Longest-Processing-Time-First (LPT)."""
+    if _DURATIONS_FIXTURE_PATH.is_file():
+        try:
+            payload = _conftest_json.loads(_DURATIONS_FIXTURE_PATH.read_text(encoding="utf-8"))
+            raw_files = payload.get("files", {})
+            if isinstance(raw_files, dict) and raw_files:
+                valid = {
+                    str(rel): float(sec)
+                    for rel, sec in raw_files.items()
+                    if (_CONFTEST_REPO_ROOT / str(rel)).is_file()
+                }
+                if valid:
+                    ordered = tuple(
+                        rel for rel, _ in sorted(valid.items(), key=lambda kv: (-kv[1], kv[0]))
+                    )
+                    return valid, ordered
+        except (OSError, ValueError, TypeError):
+            pass
+    fallback = tuple(p for p in _FALLBACK_HEAVY_FIRST if (_CONFTEST_REPO_ROOT / p).is_file())
+    durations = {p: float(len(fallback) - idx) for idx, p in enumerate(fallback)}
+    return durations, fallback
+
+
+_TEST_FILE_DURATIONS, _HEAVY_FIRST = _load_lpt_test_durations()
 _HEAVY_RANK = {path: rank for rank, path in enumerate(_HEAVY_FIRST)}
 
 
 def _heavy_first_rank(nodeid: str) -> int:
-    """Position of the test's file in ``_HEAVY_FIRST``; every other file ties last."""
+    """LPT rank of the test's file in ``_HEAVY_FIRST``; unrecorded files tie last."""
     return _HEAVY_RANK.get(nodeid.split("::", 1)[0], len(_HEAVY_FIRST))
 
 
 def pytest_collection_modifyitems(config, items):
-    """Inside a pytest-xdist worker, start the slowest files first."""
+    """Inside a pytest-xdist worker, start Longest-Processing-Time-First (LPT)."""
     if os.environ.get("PYTEST_XDIST_WORKER"):
         items.sort(key=lambda item: _heavy_first_rank(item.nodeid))
 

@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import re
 import sys
-from typing import Any
+from typing import Any, Literal
 import zipfile
 
 import numpy as np
@@ -18,7 +18,7 @@ import scipy
 from puremacro import __version__
 from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 from puremacro.runtime import capabilities, store
-from ._core import VariableSpec, _encode, _finite, _hash, _integer, _json, _label
+from ._core import VariableSpec, _check_lang, _encode, _finite, _hash, _integer, _json, _label
 
 
 @dataclass(frozen=True)
@@ -111,8 +111,23 @@ class ScenarioResult:
     def to_frame(self) -> pd.DataFrame:
         return self._frame("results")
 
-    def to_markdown(self) -> str:
+    def to_markdown(self, *, lang: Literal["en", "es"] = "en") -> str:
+        resolved_lang = _check_lang(lang)
         meta = self.manifest
+        if resolved_lang == "es":
+            assumptions = pd.DataFrame({
+                "supuesto": list(meta["assumptions"]),
+                "valor": list(meta["assumptions"].values()),
+            })
+            return (
+                f"Escenario: {self.spec.name}\n\n"
+                + df_to_markdown(assumptions, index=False)
+                + "\n\n"
+                + df_to_markdown(self.to_frame(), index=False)
+                + "\n\nDiagnósticos registrados (alcance declarado por el autor):\n\n"
+                + df_to_markdown(self.audits, index=False)
+                + f"\n\n{meta['scope']}\n\nSHA-256 del registro: {meta['record_sha256']}\n"
+            )
         assumptions = pd.DataFrame({"assumption": list(meta["assumptions"]), "value": list(meta["assumptions"].values())})
         return (f"Scenario: {self.spec.name}\n\n" + df_to_markdown(assumptions, index=False)
                 + "\n\n" + df_to_markdown(self.to_frame(), index=False)
@@ -128,11 +143,12 @@ class ScenarioResult:
     def to_json(self) -> str:
         return _json({"manifest": self.manifest, "results": self.to_frame().to_dict("records"), "audits": self.audits.to_dict("records")})
 
-    def write_report(self, directory: str | Path) -> Path:
+    def write_report(self, directory: str | Path, *, lang: Literal["en", "es"] = "en") -> Path:
+        resolved_lang = _check_lang(lang)
         from ._archive import save_study
         archive = save_study(self)
         assert isinstance(archive, bytes)
-        contents = {"report.md": self.to_markdown(), "results.tex": self.to_latex(),
+        contents = {"report.md": self.to_markdown(lang=resolved_lang), "results.tex": self.to_latex(),
                     "results.typ": self.to_typst(), "results.csv": self.to_frame().to_csv(index=False),
                     "audits.csv": self.audits.to_csv(index=False), "manifest.json": self._manifest_json + "\n",
                     "model_source.txt": self._source}

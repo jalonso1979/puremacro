@@ -257,9 +257,31 @@ class TestEffectRecovery:
 # ===========================================================================
 
 class TestReturnContract:
-    def test_six_keys(self):
+    def test_default_returns_synthetic_control_result_with_six_keys(self):
+        from puremacro.synthetic_control import SyntheticControlResult
+
         rng = np.random.default_rng(0)
         res = synthetic_control(rng.normal(size=(10, 4)), treated_idx=0, treat_time=6)
+        assert isinstance(res, SyntheticControlResult)
+        assert set(res.keys()) == {
+            "weights",
+            "y_treated",
+            "y_synthetic",
+            "att_path",
+            "att_post",
+            "treat_time",
+        }
+
+    def test_return_dict_emits_v8_deprecation_warning(self):
+        rng = np.random.default_rng(0)
+        with pytest.deprecated_call(match=r"v8\.0\.0"):
+            res = synthetic_control(
+                rng.normal(size=(10, 4)),
+                treated_idx=0,
+                treat_time=6,
+                return_dict=True,
+            )
+        assert isinstance(res, dict)
         assert set(res) == {
             "weights",
             "y_treated",

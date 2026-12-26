@@ -8,6 +8,7 @@ Enables identifying *nascent macroeconomic narratives* (e.g. 'tariffs', 'bank ru
 news, or central bank communications before appearing in official quarterly statistical releases.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import re
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ import pandas as pd
 
 
 @dataclass(frozen=True)
-class NarrativeBurstResult:
+class NarrativeBurstResult(_TabularResultMixin):
     """Detected narrative bursts for a given period."""
     term: str
     current_freq: float

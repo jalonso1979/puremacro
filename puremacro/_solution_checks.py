@@ -305,6 +305,41 @@ def refinement(s, other, policy, audit):
     )
 
 
+def _labor(s, table, audit):
+    """Recompute labor conditions even when stored diagnostics still pass."""
+    evidence = getattr(s, "_labor_audit", None)
+    hours = np.asarray(s.hours)
+    valid = (
+        evidence is not None
+        and hours.dtype.kind in "iuf"
+        and hours.shape == evidence.shape == s.consumption.shape == s.savings.shape
+        and np.isfinite(hours).all()
+        and np.all((hours > 0) & (hours <= 1))
+    )
+    audit.flag(
+        "hours", valid,
+        "Expected hours in (0, 1] and policies aligned with the solved labor grid",
+    )
+    if valid:
+        with np.errstate(invalid="ignore", over="ignore"):
+            budget, foc = evidence.errors(
+                s.consumption, s.savings, hours, table.get("r", np.nan)
+            )
+    else:
+        budget = foc = np.nan
+    for code, column, residual, limit, detail in (
+        ("hours_foc", "hours_error", foc, 1e-8, "Relative labor condition allowing the unit cap"),
+        ("budget", "budget_error", budget, 1e-9, "Household budget across all asset and efficiency states"),
+    ):
+        # Require both the solve-time report and the current arrays to pass.
+        reported = np.asarray(table.get(column, np.nan), dtype=float)
+        audit.error(
+            code, np.maximum(np.abs(reported), residual), limit,
+            f"{detail} (maximum of reported and recomputed errors)",
+        )
+    audit.metadata["welfare_convention"] = "Scale baseline consumption at baseline hours"
+
+
 def _markets(s, audit):
     from .dp.olg import OLGSteadyState, OLGTransition
 
@@ -332,9 +367,38 @@ def _markets(s, audit):
     else:
         _positive(audit, s.consumption)
         audit.flag("saving", np.isfinite(s.savings).all(), "Finite saving policy")
+        if getattr(s, "_labor_audit", None) is not None or getattr(s, "hours", None) is not None:
+            _labor(s, table, audit)
         mass = s.distributions if path else s.distribution
         _mass(audit, mass, by_date=path)
-        upper = np.max(mass[..., -1, :].sum(axis=-1))
+        upper = mass[..., -1, :].sum(axis=-1)
+        types = getattr(s, "type_welfare" if path else "type_levels", None)
+        if types is not None and not types.empty:
+            upper = upper.sum(axis=-1)
+            weights = types.share.to_numpy()
+            names = list(types.index)
+
+            def type_location(i):
+                date, kind = divmod(i, len(names))
+                label = f"type {names[kind]}"
+                return f"date {date}, {label}" if path else label
+
+            audit.error(
+                "type_mass",
+                mass.sum(axis=(-2, -1)) / weights - 1,
+                1e-10,
+                "Relative deviation from a permanent population share",
+                labels=type_location,
+            )
+            audit.metadata["household_types"] = types.to_dict(orient="index")
+            if path:
+                audit.flag(
+                    "type_welfare",
+                    np.isfinite(types.welfare_percent).all(),
+                    "Finite consumption equivalents by household type",
+                )
+                audit.metadata["welfare_weights"] = "population share times (1-beta)"
+        upper = np.max(upper)
         audit.add(
             "upper_mass",
             "info",
@@ -352,6 +416,9 @@ def _markets(s, audit):
             tail = getattr(s, "tail_error", None)
             if tail is None:
                 tail = [s.terminal_total_variation, s.terminal_asset_gap]
+                if types is not None and not types.empty:
+                    tail.extend(types.terminal_total_variation)
+                    tail.extend(types.terminal_asset_gap)
             audit.error(
                 "tail", tail, opts.get("tail_tol", 0.001), "Terminal discrepancy"
             )
@@ -511,7 +578,20 @@ def collect(s, audit):
     from .dsge.paths import LocalGlobalPaths
     from .dsge.pruning import Order3PrunedSolution, PrunedDSGESolution
 
-    if isinstance(s, DPSolution):
+    from .dp.two_asset_economy import TwoAssetEquilibrium
+
+    from .dp.lifecycle import LifeCycleSolution
+    from .dp.lifecycle_fiscal import PensionBalance
+    from .dp.pension_ge import PensionEquilibrium
+    from .dp.pension_transition import PensionTransition
+    from .dp.ha_estimation import HAEstimate
+    from .dp.ha_risk import RiskEquilibrium
+    from .dp.two_asset_transition import TwoAssetTransition
+
+    if isinstance(s, (TwoAssetEquilibrium, TwoAssetTransition, LifeCycleSolution, PensionBalance,
+                      PensionEquilibrium, PensionTransition, HAEstimate, RiskEquilibrium)):
+        s._collect(audit)
+    elif isinstance(s, DPSolution):
         _household(s, audit)
     elif isinstance(s, EquilibriumSet):
         audit.flag(

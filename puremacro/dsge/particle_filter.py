@@ -17,6 +17,7 @@ Provides Sequential Monte Carlo particle filters for DSGE models:
 Strictly adheres to the Pyodide four-package contract: numpy, scipy, pandas, matplotlib only.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 from dataclasses import dataclass
@@ -111,7 +112,7 @@ class StochasticVolatilitySpec:
 
 
 @dataclass(frozen=True)
-class ParticleFilterResult:
+class ParticleFilterResult(_TabularResultMixin):
     """Standardized presentation result for DSGE particle filtering.
 
     Attributes

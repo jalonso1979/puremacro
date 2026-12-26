@@ -57,10 +57,33 @@ def check(
     """
     A = np.asarray(getattr(model, "A", np.zeros((0, 0))), dtype=float)
     B = np.asarray(getattr(model, "B", np.zeros((0, 0))), dtype=float)
-    n = A.shape[0] if A.ndim == 2 else 0
-    n_forward = max(0, n - len(getattr(model, "states", ())))
+    return _check_pencil(
+        A, B, len(getattr(model, "states", ())), tuple(model.variables),
+        lambda mu: _compute_loadings(model, mu), qz_criterium,
+    )
 
-    if n == 0:
+
+def _check_pencil(
+    A: np.ndarray, B: np.ndarray, n_states: int, variables: tuple[str, ...],
+    mode_loadings: Callable[[complex], dict[str, float]], qz_criterium: float,
+    *, reduced: bool = False, singular_static: bool = False,
+) -> EigenvalueTable:
+    """Evaluate A z(t+1) = B z(t), with predetermined coordinates first.
+
+    A declarative check uses a reduced pencil. Its result also certifies the
+    rank and stationarity conditions independently of any prior policy solve.
+    Legacy LinearModel.check retains its original stacked spectrum and cutoff.
+    """
+    n = A.shape[0] if A.ndim == 2 else 0
+    n_forward = max(0, n - n_states)
+
+    if n == 0 or singular_static:
+        if singular_static:
+            status = "Singular matrix pencil. The static variables are not uniquely determined."
+        elif reduced:
+            status = "Nonsingular static system with no dynamic roots."
+        else:
+            status = "Empty model: 0 equations, 0 variables."
         return EigenvalueTable(
             eigenvalues=np.array([], dtype=complex),
             modulus=np.array([], dtype=float),
@@ -69,11 +92,11 @@ def check(
             is_explosive=np.array([], dtype=bool),
             is_unit_root=np.array([], dtype=bool),
             n_explosive=0,
-            n_forward=0,
-            is_determinate=True,
-            bk_status="Empty model: 0 equations, 0 variables.",
+            n_forward=n_forward,
+            is_determinate=not singular_static,
+            bk_status=status,
             loadings=None,
-            variables=(),
+            variables=variables,
             qz_criterium=qz_criterium,
         )
 
@@ -91,6 +114,11 @@ def check(
     with np.errstate(divide="ignore", invalid="ignore"):
         raw_eigs = np.where(alpha != 0, beta / alpha, np.inf)
 
+    if reduced and not is_pencil_regular:
+        # Coincident zeros do not specify an eigenvalue and a singular
+        # pencil has no unique list of roots to report.
+        raw_eigs = np.array([], dtype=complex)
+
     # Sort eigenvalues by modulus ascending
     mods = np.abs(raw_eigs)
     sort_idx = np.argsort(mods)
@@ -107,7 +135,24 @@ def check(
 
     loadings: dict[int, dict[str, float]] | None = None
 
-    if is_determinate:
+    # Equal root counts alone do not ensure that every initial state can
+    # be represented by the stable invariant subspace. Z is orthogonal, so
+    # measure the smallest singular value relative to one, including for 1x1.
+    failure = ""
+    if reduced and is_pencil_regular:
+        if np.any(np.abs(mods_sorted - 1) <= 1e-10):
+            failure = "Unit root on the stability boundary. A unique stable equilibrium cannot be certified."
+        elif np.any(is_explosive != (mods_sorted > 1)):
+            failure = "The qz_criterium split differs from the unit circle. Stationarity cannot be certified."
+        elif is_determinate and n_states:
+            sv = scipy.linalg.svdvals(Z[:n_states, :n_states])
+            if sv[-1] <= n * np.finfo(float).eps:
+                failure = ("Blanchard-Kahn rank condition failed. The stable subspace "
+                           "does not span all predetermined states.")
+    if failure:
+        is_determinate = False
+        bk_status = failure
+    elif is_determinate:
         bk_status = (
             f"Blanchard-Kahn condition satisfied: {n_explosive} explosive roots "
             f"for {n_forward} forward-looking variables (unique stable equilibrium)."
@@ -123,7 +168,7 @@ def check(
             offending_indices = exp_indices[:k]
             for idx in offending_indices:
                 mu = eigs_sorted[idx]
-                loadings[int(idx)] = _compute_loadings(model, mu)
+                loadings[int(idx)] = mode_loadings(mu)
 
             first_idx = offending_indices[0]
             first_lds = loadings[int(first_idx)]
@@ -143,7 +188,7 @@ def check(
             offending_indices = stable_indices[-k:]
             for idx in offending_indices:
                 mu = eigs_sorted[idx]
-                loadings[int(idx)] = _compute_loadings(model, mu)
+                loadings[int(idx)] = mode_loadings(mu)
 
             first_idx = offending_indices[0]
             first_lds = loadings[int(first_idx)]
@@ -169,7 +214,7 @@ def check(
         is_determinate=is_determinate,
         bk_status=bk_status,
         loadings=loadings,
-        variables=tuple(model.variables),
+        variables=variables,
         qz_criterium=qz_criterium,
     )
 
@@ -255,7 +300,8 @@ def resid(model: LinearModel) -> pd.Series:
         y_v = _Vec(variables, ss_arr, what="variable")
         e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
         par_v = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
-        raw_res = np.asarray(dynare_eqs(y_v, y_v, y_v, e_0, par_v), dtype=float)
+        static = getattr(dynare_eqs, "_static_equations", dynare_eqs)
+        raw_res = np.asarray(static(y_v, y_v, y_v, e_0, par_v), dtype=float)
     elif equations is not None:
         ss_v = _Vec(variables, ss_arr, what="variable")
         e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
@@ -313,7 +359,6 @@ def model_diagnostics(
     ModelDiagnosticsResult
         Frozen dataclass containing diagnostic findings and inspection methods.
     """
-    findings: list[DiagnosticFinding] = []
     variables = tuple(getattr(model, "variables", ()))
     n_vars = len(variables)
 
@@ -338,43 +383,7 @@ def model_diagnostics(
 
     ss_arr = np.asarray(model.steady_state.loc[list(variables)], dtype=float)
 
-    # 1. Steady-state residual check
-    res_series = resid(model)
-    if len(res_series) > 0:
-        nan_mask = np.isnan(res_series.values)
-        if np.any(nan_mask):
-            nan_equations = tuple(res_series.index[nan_mask])
-            worst_eq = nan_equations[0]
-            findings.append(
-                DiagnosticFinding(
-                    category="steady_state",
-                    severity="error",
-                    message=f"The steady state could not be evaluated (residual is NaN in {worst_eq}).",
-                    details={
-                        "max_residual": float("nan"),
-                        "worst_equation": worst_eq,
-                        "nan_equations": nan_equations,
-                    },
-                )
-            )
-        else:
-            max_resid = float(np.max(np.abs(res_series.values)))
-            if max_resid > tol:
-                worst_eq = res_series.index[0]
-                findings.append(
-                    DiagnosticFinding(
-                        category="steady_state",
-                        severity="error",
-                        message=(
-                            f"The steady state does not solve the dynamic equations: "
-                            f"max |f(ss, ss, 0)| = {max_resid:.3e} > tol = {tol:.3e} "
-                            f"(worst equation: {worst_eq})."
-                        ),
-                        details={"max_residual": max_resid, "worst_equation": worst_eq},
-                    )
-                )
-
-    # 2. Static Jacobian Rank Analysis
+    # Evaluate the static Jacobian.
     A_plus = getattr(model, "_A_plus", None)
     A_0 = getattr(model, "_A_0", None)
     A_minus = getattr(model, "_A_minus", None)
@@ -382,7 +391,10 @@ def model_diagnostics(
     equations = getattr(model, "_equations", None)
     par_dict = dict(getattr(model, "_params", None) or {})
 
-    if A_plus is not None and A_0 is not None and A_minus is not None:
+    static = getattr(dynare_eqs, "_static_equations", None)
+    if static is not None:
+        dynare_eqs = static
+    if static is None and A_plus is not None and A_0 is not None and A_minus is not None:
         J_static = A_plus + A_0 + A_minus
     elif dynare_eqs is not None or equations is not None:
         # Evaluate static Jacobian via central differences
@@ -415,6 +427,117 @@ def model_diagnostics(
         equation_names = tuple(eq_tags)
     else:
         equation_names = tuple(f"eq_{i+1}" for i in range(n_eq))
+
+    # Numeric incidence over the requested perturbation points.
+    if dynare_eqs is not None or equations is not None:
+        shocks = list(model.shocks)
+        e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
+        par_v = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
+
+        def _eval_f(y):
+            y_v = _Vec(variables, y, what="variable")
+            if dynare_eqs is not None:
+                return np.asarray(dynare_eqs(y_v, y_v, y_v, e_0, par_v), dtype=float)
+            return np.asarray(equations(y_v, y_v, e_0, par_v), dtype=float)
+
+        points = [ss_arr]
+        rng = np.random.default_rng(seed=42)
+        scale = np.maximum(1.0, np.abs(ss_arr))
+        for _ in range(max(1, n_eval_points - 1)):
+            delta = rng.uniform(-0.05, 0.05, size=n_vars) * scale
+            points.append(ss_arr + delta)
+
+        incidence_union = np.zeros((n_eq, n_vars), dtype=bool)
+        h = 1e-6
+        for pt in points:
+            for j in range(n_vars):
+                yp = pt.copy()
+                ym = pt.copy()
+                yp[j] += h
+                ym[j] -= h
+                diff = np.abs(_eval_f(yp) - _eval_f(ym)) / (2 * h)
+                incidence_union[:, j] |= (diff > 1e-8)
+    else:
+        # Fallback to non-zero pattern of static Jacobian and Klein matrices
+        incidence_union = (np.abs(J_static) > 1e-8)
+        for mat in (A_plus, A_0, A_minus):
+            if mat is not None:
+                m_arr = np.asarray(mat)
+                if m_arr.ndim == 2:
+                    r = min(n_eq, m_arr.shape[0])
+                    c = min(n_vars, m_arr.shape[1])
+                    if r > 0 and c > 0:
+                        incidence_union[:r, :c] |= (np.abs(m_arr[:r, :c]) > 1e-8)
+        if hasattr(model, "A") and model.A is not None:
+            A_mat = np.asarray(model.A)
+            if A_mat.ndim == 2:
+                r_a = min(n_eq, A_mat.shape[0])
+                c_a = min(n_vars, A_mat.shape[1])
+                if r_a > 0 and c_a > 0:
+                    incidence_union[:r_a, :c_a] |= (np.abs(A_mat[:r_a, :c_a]) > 1e-8)
+        if hasattr(model, "B") and model.B is not None:
+            B_mat = np.asarray(model.B)
+            if B_mat.ndim == 2:
+                r_b = min(n_eq, B_mat.shape[0])
+                c_b = min(n_vars, B_mat.shape[1])
+                if r_b > 0 and c_b > 0:
+                    incidence_union[:r_b, :c_b] |= (np.abs(B_mat[:r_b, :c_b]) > 1e-8)
+
+    return _diagnostic_findings(
+        variables=variables, equation_names=equation_names, res_series=resid(model),
+        J_static=J_static, incidence_union=incidence_union, n_eval_points=n_eval_points,
+        p_A=getattr(model, "A", None), p_B=getattr(model, "B", None),
+        n_shocks=len(model.shocks), varobs=getattr(model, "_varobs", None),
+        est_params=getattr(model, "_estimated_params", None),
+        sol_eigs=getattr(model.solution, "eigenvalues", None), tol=tol,
+    )
+
+
+def _diagnostic_findings(
+    *, variables: tuple[str, ...], equation_names: tuple[str, ...], res_series: pd.Series,
+    J_static: np.ndarray, incidence_union: np.ndarray, n_eval_points: int,
+    p_A: np.ndarray | None, p_B: np.ndarray | None, n_shocks: int,
+    varobs: Sequence[str] | None, est_params: Any, sol_eigs: np.ndarray | None,
+    tol: float, singular_static: bool = False,
+) -> ModelDiagnosticsResult:
+    """Shared checks given a solved model or a linearization at a supplied point."""
+    findings: list[DiagnosticFinding] = []
+    n_vars = len(variables)
+    n_eq = J_static.shape[0]
+    # Steady-state residual check
+    if len(res_series) > 0:
+        nan_mask = np.isnan(res_series.values)
+        if np.any(nan_mask):
+            nan_equations = tuple(res_series.index[nan_mask])
+            worst_eq = nan_equations[0]
+            findings.append(
+                DiagnosticFinding(
+                    category="steady_state",
+                    severity="error",
+                    message=f"The steady state could not be evaluated (residual is NaN in {worst_eq}).",
+                    details={
+                        "max_residual": float("nan"),
+                        "worst_equation": worst_eq,
+                        "nan_equations": nan_equations,
+                    },
+                )
+            )
+        else:
+            max_resid = float(np.max(np.abs(res_series.values)))
+            if max_resid > tol:
+                worst_eq = res_series.index[int(np.argmax(np.abs(res_series.values)))]
+                findings.append(
+                    DiagnosticFinding(
+                        category="steady_state",
+                        severity="error",
+                        message=(
+                            f"The steady state does not solve the dynamic equations: "
+                            f"max |residual| = {max_resid:.3e} > tol = {tol:.3e} "
+                            f"(worst equation: {worst_eq})."
+                        ),
+                        details={"max_residual": max_resid, "worst_equation": worst_eq},
+                    )
+                )
 
     collinear_equations: list[str] = []
     collinear_variables: list[str] = []
@@ -488,61 +611,6 @@ def model_diagnostics(
                 f"Combination #{k - static_rank + 1}: {', '.join(var_subset)}"
             )
 
-    # 3. 5-point random perturbation numeric incidence matrix
-    if dynare_eqs is not None or equations is not None:
-        shocks = list(model.shocks)
-        e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
-        par_v = _Vec(list(par_dict.keys()), list(par_dict.values()), what="parameter")
-
-        def _eval_f(y):
-            y_v = _Vec(variables, y, what="variable")
-            if dynare_eqs is not None:
-                return np.asarray(dynare_eqs(y_v, y_v, y_v, e_0, par_v), dtype=float)
-            return np.asarray(equations(y_v, y_v, e_0, par_v), dtype=float)
-
-        points = [ss_arr]
-        rng = np.random.default_rng(seed=42)
-        scale = np.maximum(1.0, np.abs(ss_arr))
-        for _ in range(max(1, n_eval_points - 1)):
-            delta = rng.uniform(-0.05, 0.05, size=n_vars) * scale
-            points.append(ss_arr + delta)
-
-        incidence_union = np.zeros((n_eq, n_vars), dtype=bool)
-        h = 1e-6
-        for pt in points:
-            for j in range(n_vars):
-                yp = pt.copy()
-                ym = pt.copy()
-                yp[j] += h
-                ym[j] -= h
-                diff = np.abs(_eval_f(yp) - _eval_f(ym)) / (2 * h)
-                incidence_union[:, j] |= (diff > 1e-8)
-    else:
-        # Fallback to non-zero pattern of static Jacobian and Klein matrices
-        incidence_union = (np.abs(J_static) > 1e-8)
-        for mat in (A_plus, A_0, A_minus):
-            if mat is not None:
-                m_arr = np.asarray(mat)
-                if m_arr.ndim == 2:
-                    r = min(n_eq, m_arr.shape[0])
-                    c = min(n_vars, m_arr.shape[1])
-                    if r > 0 and c > 0:
-                        incidence_union[:r, :c] |= (np.abs(m_arr[:r, :c]) > 1e-8)
-        if hasattr(model, "A") and model.A is not None:
-            A_mat = np.asarray(model.A)
-            if A_mat.ndim == 2:
-                r_a = min(n_eq, A_mat.shape[0])
-                c_a = min(n_vars, A_mat.shape[1])
-                if r_a > 0 and c_a > 0:
-                    incidence_union[:r_a, :c_a] |= (np.abs(A_mat[:r_a, :c_a]) > 1e-8)
-        if hasattr(model, "B") and model.B is not None:
-            B_mat = np.asarray(model.B)
-            if B_mat.ndim == 2:
-                r_b = min(n_eq, B_mat.shape[0])
-                c_b = min(n_vars, B_mat.shape[1])
-                if r_b > 0 and c_b > 0:
-                    incidence_union[:r_b, :c_b] |= (np.abs(B_mat[:r_b, :c_b]) > 1e-8)
-
     unused_variables = tuple(
         variables[j] for j in range(n_vars) if not np.any(incidence_union[:, j])
     )
@@ -569,11 +637,15 @@ def model_diagnostics(
             )
         )
 
-    # 4. Dynamic pencil regularity
-    is_pencil_regular = True
-    p_A = getattr(model, "A", None)
-    p_B = getattr(model, "B", None)
-    if (
+    # Dynamic pencil regularity
+    is_pencil_regular = not singular_static
+    if singular_static:
+        findings.append(DiagnosticFinding(
+            category="pencil", severity="error",
+            message="Dynamic matrix pencil is singular. Static columns are rank deficient.",
+            details={"n_vars": n_vars},
+        ))
+    elif (
         n_vars > 0
         and p_A is not None
         and p_B is not None
@@ -588,6 +660,10 @@ def model_diagnostics(
                 p_A, p_B, lambda a, b: abs(b) < (1.0 + 1e-6) * abs(a)
             )
             _check_regular(S, T, where="model_diagnostics", tol=tol)
+            if sol_eigs is None:
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    roots = np.where(alpha != 0, beta / alpha, np.inf)
+                sol_eigs = roots[np.argsort(np.abs(roots))]
         except SingularPencilError as exc:
             is_pencil_regular = False
             findings.append(
@@ -613,14 +689,11 @@ def model_diagnostics(
                 )
             )
 
-    # 5. Stochastic singularity
+    # Stochastic singularity
     stochastic_singularity = False
-    varobs = getattr(model, "_varobs", None)
     if varobs is not None:
         n_obs = len(varobs)
-        n_shocks = len(model.shocks)
         n_me = 0
-        est_params = getattr(model, "_estimated_params", None)
         if est_params is not None:
             for p_spec in est_params:
                 if getattr(p_spec, "kind", "") == "stderr_obs":
@@ -641,9 +714,8 @@ def model_diagnostics(
                 )
             )
 
-    # 6. Unit roots
+    # Unit roots
     unit_roots: list[int] = []
-    sol_eigs = getattr(model.solution, "eigenvalues", None)
     if sol_eigs is not None and len(sol_eigs) > 0:
         for idx, eig in enumerate(sol_eigs):
             if np.isfinite(eig) and abs(abs(eig) - 1.0) <= 1e-5:

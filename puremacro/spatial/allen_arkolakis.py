@@ -8,6 +8,7 @@ Reference:
     Spatial Economy." The Quarterly Journal of Economics, 129(3), 1085–1140.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from puremacro.spatial.weights import pairwise_distances
 
 
 @dataclass(frozen=True)
-class AllenArkolakisResult:
+class AllenArkolakisResult(_TabularResultMixin):
     """Equilibrium and counterfactual solution of the Allen-Arkolakis spatial model.
 
     Attributes

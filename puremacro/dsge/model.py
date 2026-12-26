@@ -116,6 +116,26 @@ def _evaluate_covariance(config: Mapping[str, Any], names: Sequence[str],
     return result
 
 
+def _calibration_snapshot(dag: Any, params: Mapping[str, float],
+                          shock_cov: np.ndarray | None = None) -> Any:
+    """Rebuild all parameter-dependent declarations without mutating the source."""
+    merged, levels = dag.evaluate_calibration(params)
+    if not all(np.isfinite(v) for v in merged.values()):
+        raise ModelError("Parameters must have finite calibrated values")
+    initial = dag.evaluate_initval(merged)
+    history = _evaluate_assignments(dag.histval, merged, auxiliary=dag.auxiliary_variables)
+    if history:
+        _propagate_auxiliary_values(history, dict(history), dag.auxiliary_variables, mode="histval")
+    terminal = _evaluate_assignments(dag.endval, merged, auxiliary=dag.auxiliary_variables)
+    if terminal:
+        _propagate_auxiliary_values(terminal, dict(terminal), dag.auxiliary_variables, mode="all")
+    if shock_cov is None:
+        shock_cov = _evaluate_covariance(dag.shocks_config, dag.shocks, merged, dag.shock_cov)
+    return replace(dag, parameter_values=merged, steady_state=levels, guess=initial,
+                   histval_values=history or None, endval_values=terminal or None,
+                   shock_cov=shock_cov)
+
+
 @dataclass
 class NonlinearModel:
     """A calibrated equilibrium specification, without a solved policy rule.
@@ -145,6 +165,7 @@ class NonlinearModel:
     _mod_source_text: str | None = field(default=None, repr=False)
     _mod_base_dir: Path | None = field(default=None, repr=False)
     _ordered_inspection: Any = field(default=None, repr=False)
+    _static_sources: tuple[Any, ...] = field(default=(), repr=False)
     _parameter_overrides: dict[str, float] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -227,6 +248,22 @@ class NonlinearModel:
             raise ModelError(f"Expected {len(self.variables)} residuals, got shape {out.shape}")
         return out
 
+    def static_residuals(self, levels: Any, shocks: Any = None) -> np.ndarray:
+        """Evaluate the equilibrium used by steady and resid in dynamic row order.
+
+        The nth [static] equation replaces the nth [dynamic] equation.
+        Unmarked equations use the same levels at all dates.
+        """
+        if shocks is None:
+            shocks = np.zeros(len(self.shocks))
+        equations = getattr(self.compile_equations(), "_static_equations", None)
+        if equations is None:
+            return self.residuals(levels, levels, levels, shocks, steady_state=levels)
+        y = _Vec(self.variables, _vector(levels, self.variables, "levels"))
+        e = _Vec(self.shocks, _vector(shocks, self.shocks, "shocks"), what="shock")
+        p = _Vec(tuple(self.parameter_values), tuple(self.parameter_values.values()), what="parameter")
+        return np.asarray(equations(y, y, y, e, p))
+
     def steady(self, *, exo_values: Mapping[str, float] | Sequence[float] | None = None,
                guess: Mapping[str, float] | Sequence[float] | None = None,
                tol: float = 1e-10) -> dict[str, float]:
@@ -235,21 +272,69 @@ class NonlinearModel:
         if not np.isfinite(tol) or tol <= 0:
             raise ValueError("tol must be finite and positive")
         initial = guess if guess is not None else self.steady_state or self.guess
+        if self._dag is not None and initial is None:
+            initial = dict.fromkeys(self.variables, 0.0)
         y = find_steady_state(self, exo_values=exo_values, guess=initial, tol=tol)
         if isinstance(exo_values, Mapping):
             e = np.array([exo_values.get(name, 0.0) for name in self.shocks])
         else:
             e = np.zeros(len(self.shocks)) if exo_values is None else np.asarray(exo_values)
-        residual = self.residuals(y, y, y, e)
+        residual = self.static_residuals(y, e)
         if not np.all(np.isfinite(y)) or not np.all(np.isfinite(residual)) or np.max(np.abs(residual)) > tol:
             raise SteadyStateError(f"steady: no verified equilibrium; maximum residual {np.max(np.abs(residual))}")
         return dict(zip(self.variables, map(float, y)))
 
-    def solve(self, *, order: int = 1, **kwargs: Any) -> Any:
-        """Solve a local approximation explicitly using the existing engine."""
+    @property
+    def calibrated_parameters(self) -> tuple[str, ...]:
+        """Names assigned by the steady-state block, in source order."""
+        return getattr(self._dag, "calibrated_parameters", ())
+
+    def recalibrate(self, params: Mapping[str, float]) -> NonlinearModel:
+        """Return a new ``read_mod`` specification without solving or rerunning commands.
+
+        Values supplied here override the current inputs. The steady-state
+        block computes its own outputs, including any parameters assigned in
+        that block. Initial values, boundary conditions and declared shock
+        covariances are evaluated with the updated parameters. Top-level
+        parameter assignments remain fixed.
+        """
+        if self._dag is None:
+            raise ModelError("recalibrate requires a specification from read_mod")
+        overrides = {str(k): float(v) for k, v in params.items()}
+        unknown = set(overrides) - set(self._dag.parameters)
+        if unknown:
+            raise ModelError(f"Unknown parameters: {sorted(unknown)}")
+        self._dag.validate_overrides(overrides)
+        dag = _calibration_snapshot(self._dag, {**self.parameter_values, **overrides})
+        return replace(
+            self, _dag=dag, parameter_values=dict(dag.parameter_values),
+            steady_state=dag.steady_state, guess=dag.guess, shock_cov=dag.shock_cov,
+            histval_values=dag.histval_values, endval_values=dag.endval_values,
+            _parameter_overrides={**self._parameter_overrides, **overrides},
+        )
+
+    def solve(self, *, order: int = 1, params: Mapping[str, float] | None = None, **kwargs: Any) -> Any:
+        """Solve a local approximation, optionally recalibrating the specification first."""
+        if params is not None:
+            return self.recalibrate(params).solve(order=order, **kwargs)
         from .dynare import build_dynare
+        if self._dag is not None and len(self._dag.equations) < len(self.variables):
+            if order != 1 or kwargs:
+                raise ValueError("Ordered Ramsey solves use the declared first-order specification.")
+            from ._ordered_policy import solve_ramsey
+
+            stmt = next(s for s in self._ordered_inspection.statements
+                        if s.category == "command" and s.name == "ramsey_model")
+            plan = solve_ramsey(self._dag, stmt.effective_options)
+            for key in ("_dag", "_mod_source_text", "_mod_base_dir", "_ordered_inspection"):
+                object.__setattr__(plan, key, getattr(self, key))
+            return plan
+        fixed_covariance = kwargs.get("shock_cov") is not None
         kwargs.setdefault("steady_state", self.steady_state)
         kwargs.setdefault("guess", self.guess)
+        if self._dag is not None and kwargs["steady_state"] is None and kwargs["guess"] is None:
+            # As in load_mod and ordered execution, an omitted initval means zero.
+            kwargs["guess"] = dict.fromkeys(self.variables, 0.0)
         kwargs.setdefault("shock_cov", self.shock_cov)
         solved = build_dynare(self.compile_equations(), variables=self.variables,
             shocks=self.shocks, params=self.parameter_values, order=order, **kwargs)
@@ -257,6 +342,10 @@ class NonlinearModel:
             value = getattr(self, name)
             if value is not None:
                 object.__setattr__(solved, name, value)
+        first_order = getattr(solved, "first_order", solved)
+        if self._dag is not None:
+            object.__setattr__(first_order, "_dag", self._dag)
+            object.__setattr__(first_order, "_shock_cov_overridden", fixed_covariance)
         return solved
 
     def solve_perfect_foresight(self, **kwargs: Any) -> Any:
@@ -273,57 +362,96 @@ class NonlinearModel:
         return _execute_ordered(self, data, sigma)
 
 
+def _source_rows(report: Any, dag: Any) -> dict[str, Any]:
+    rows = tuple(s.location for s in report.statements if s.category == "equation")
+    if not dag.dynamic_indices:
+        return {"equation_sources": rows}
+    return {"equation_sources": tuple(rows[i] for i in dag.dynamic_indices),
+            "_static_sources": tuple(rows[i] for i in dag.static_indices)}
+
+
 def read_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = None,
-             base_dir: str | Path | None = None) -> NonlinearModel:
+             base_dir: str | Path | None = None,
+             defines: Mapping[str, int | float | bool] | None = None) -> NonlinearModel:
     """Read and compile a `.mod` specification without solving an equilibrium.
 
-    Parameters override the fixed calibration and re-evaluate analytical
-    steady-state and initial-value declarations. Top-level assignments are not
-    re-run, following ``load_mod``. Source hashes and equation provenance are
+    Parameter overrides re-evaluate analytical steady-state assignments
+    (including parameters), initial values and innovation covariances.
+    Change the inputs to computed parameters. Top-level assignments remain
+    fixed, following ``load_mod``. Source hashes and equation provenance are
     retained. Unsupported command semantics are checked when executing, not
-    treated as a request to run the file while reading it.
+    treated as a request to run the file while reading it. A trailing host
+    study is excluded from the structural parse. Its diagnostics and the
+    complete source are retained, so ordered execution still rejects it.
     """
-    from .dynare import parse_mod
     from .inspection import _read_source, inspect_mod
     _, _, source_dir = _read_source(path_or_text)
     source_dir = Path(base_dir).resolve() if base_dir is not None else source_dir
-    report = inspect_mod(path_or_text, ordered=True, base_dir=source_dir)
+    report = inspect_mod(path_or_text, ordered=True, base_dir=source_dir, defines=defines)
+    return _read_inspected(report, source_dir, params)
+
+
+def _read_inspected(report, source_dir, params) -> NonlinearModel:
+    """Compile a checked program with its original external calibration."""
+    from .dynare import parse_mod
+
     if report.coverage != "complete":
         raise ModelError(report.summary())
     expanded = getattr(report, "_expanded_source")
-    parsed = parse_mod(expanded, base_dir=source_dir)
+    structural = expanded
+    host = next((issue for issue in report.issues if issue.code == "HOST_SCRIPT"), None)
+    if host is not None:
+        # A completed specification can be read before a trailing host study
+        # (e.g. the SW07 prior loop). Never feed that study to parse_mod or
+        # hide later calibration, shocks, declarations or model equations.
+        from ._mod_execution import ModCompatibilityError
+        from .inspection import _line_offsets
+
+        if (host.location is None or host.statement_index is None
+                or not report.declarations.get("equations")
+                or any(s.category not in {"comment", "external/script statement", "command"}
+                       or s.name == "ramsey_model"
+                       for s in report.statements[host.statement_index:])):
+            raise ModCompatibilityError(report)
+        span = host.location
+        stop = _line_offsets(expanded)[span.expanded_line - 1] + span.expanded_column - 1
+        structural = expanded[:stop]
+    parsed = parse_mod(structural, base_dir=source_dir)
     dag = parsed.get("_dag")
     if dag is None:
         raise ModelError("read_mod requires the structured model parser")
-    if len(dag.equations) != len(dag.variables):
+    sidecar = getattr(report, "_steady_file", None)
+    if sidecar:
+        from ._steady_file import attach
+        attach(dag, sidecar)
+    for helper, digest in getattr(dag, "_external_hashes", {}).items():
+        if report.source_hashes.get(helper) != digest:
+            raise ModelError("External function changed during inspection. Reload the model.")
+    # A validated Ramsey program omits the instrument rule. Its missing
+    # equations are supplied by the planner FOCs only at solve time.
+    is_ramsey = any(s.category == "command" and s.name == "ramsey_model" for s in report.statements)
+    if is_ramsey and report.exit_code:
+        from ._mod_execution import ModCompatibilityError
+        raise ModCompatibilityError(report)
+    if len(dag.equations) != len(dag.variables) and not is_ramsey:
         raise ModelError(f"Expected one equation per variable, got {len(dag.equations)} equations and {len(dag.variables)} variables")
     overrides = {str(k): float(v) for k, v in (params or {}).items()}
     unknown = set(overrides) - set(dag.parameters)
     if unknown:
         raise ModelError(f"Unknown parameters: {sorted(unknown)}")
-    merged = {**dag.parameter_values, **overrides}
-    if not all(np.isfinite(v) for v in merged.values()):
-        raise ModelError("Parameters must have finite calibrated values")
-    dag = replace(dag, parameter_values=merged)
-    supplied_ss = dag.evaluate_steady_state(merged)
-    initial = dag.evaluate_initval(merged)
+    dag.validate_overrides(overrides)
+    dag = _calibration_snapshot(dag, overrides)
     names = tuple(dag.equation_tags.get(i, {}).get("name", f"equation_{i + 1}")
                   for i in range(len(dag.equations)))
     timing = {v: tuple(sorted({shift for eq in dag.equations for name, shift in eq.variables() if name == v}))
               for v in dag.variables}
-    hist_eval = _evaluate_assignments(dag.histval, merged, auxiliary=dag.auxiliary_variables)
-    if hist_eval:
-        _propagate_auxiliary_values(hist_eval, dict(hist_eval), dag.auxiliary_variables, mode="histval")
-    end_eval = _evaluate_assignments(dag.endval, merged, auxiliary=dag.auxiliary_variables)
-    if end_eval:
-        _propagate_auxiliary_values(end_eval, dict(end_eval), dag.auxiliary_variables, mode="all")
-    result = NonlinearModel(tuple(dag.variables), tuple(dag.shocks), dict(merged), names,
-        steady_state=supplied_ss, guess=initial, timing=timing,
+    result = NonlinearModel(tuple(dag.variables), tuple(dag.shocks), dict(dag.parameter_values), names,
+        steady_state=dag.steady_state, guess=dag.guess, timing=timing,
         source_hashes=dict(report.source_hashes),
-        equation_sources=tuple(s.location for s in report.statements if s.category == "equation"),
-        histval_values=hist_eval or None,
-        endval_values=end_eval or None,
-        shock_cov=_evaluate_covariance(dag.shocks_config, dag.shocks, merged, dag.shock_cov),
+        **_source_rows(report, dag),
+        histval_values=dag.histval_values,
+        endval_values=dag.endval_values,
+        shock_cov=dag.shock_cov,
         _equations=parsed["equations"], _dag=dag, _compiled=parsed["_compiled"],
         _mod_source_text=expanded, _mod_base_dir=source_dir, _ordered_inspection=report,
         _parameter_overrides=overrides)

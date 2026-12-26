@@ -7,6 +7,7 @@ Provides specialized Spanish dictionaries for:
 - Financial Stability: Vulnerabilities, credit risk, exchange rate stress.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import functools
 import re
@@ -57,7 +58,7 @@ def _compile_term_regex(term: str) -> re.Pattern[str]:
 
 
 @dataclass(frozen=True)
-class SpanishSentimentResult:
+class SpanishSentimentResult(_TabularResultMixin):
     """Detailed score from Spanish macroeconomic text scoring."""
     net_stance: float
     hawkish_count: int

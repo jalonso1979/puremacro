@@ -1,5 +1,6 @@
 """Frozen-dataclass result objects for var.identify estimators."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -177,7 +178,7 @@ class _IRFPlotMixin:
 
 
 @dataclass(frozen=True)
-class ProxySVARResult(_IRFPlotMixin):
+class ProxySVARResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.proxy.proxy_svar`.
 
     Attributes
@@ -226,7 +227,7 @@ class ProxySVARResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class CholeskySVARResult(_IRFPlotMixin):
+class CholeskySVARResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.cholesky.cholesky_svar`.
 
     Attributes
@@ -267,7 +268,7 @@ class CholeskySVARResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class BQSVARResult(_IRFPlotMixin):
+class BQSVARResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.bq.bq_svar`.
 
     Long-run-restriction SVAR (Blanchard-Quah 1989). The response rows
@@ -326,7 +327,7 @@ class BQSVARResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class SignRestrictionResult(_IRFPlotMixin):
+class SignRestrictionResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.sign.sign_restriction_svar`.
 
     Sign-restriction SVAR per Rubio-Ramirez-Waggoner-Zha (2010). The
@@ -376,7 +377,7 @@ class SignRestrictionResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class NarrativeSignResult(_IRFPlotMixin):
+class NarrativeSignResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.narrative_sign.identify_narrative_sign`.
 
     Sign-restriction SVAR sharpened with narrative restrictions per
@@ -723,7 +724,7 @@ NarrativeSignSVARResult = NarrativeSignResult
 
 
 @dataclass(frozen=True)
-class GKRobustBandsResult(_IRFPlotMixin):
+class GKRobustBandsResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.sign_robust.gk_robust_bands`
     and :func:`puremacro.var.identify.sign_robust.gk_robust_bands_from_gibbs`.
 
@@ -768,7 +769,7 @@ class GKRobustBandsResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class NonGaussianSVARResult(_IRFPlotMixin):
+class NonGaussianSVARResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.non_gaussian.non_gaussian_svar`.
 
     LMS (2017) non-Gaussian SVAR via FastICA on reduced-form residuals.
@@ -839,7 +840,7 @@ def _b0_frame(res) -> Any:
 @dataclass(frozen=True)
 
 
-class SignZeroResult:
+class SignZeroResult(_TabularResultMixin):
     """Result of :func:`puremacro.var.identify.sign_zero.sign_zero`.
 
     Arias-Rubio Ramírez-Waggoner (2018) sign + zero restrictions SVAR.
@@ -905,7 +906,7 @@ class SignZeroResult:
 
 
 
-class PanelSVARResult(_IRFPlotMixin):
+class PanelSVARResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.panel.mean_group_svar`.
 
     Canova-Ciccarelli (2013) mean-group panel SVAR. Each country
@@ -966,7 +967,7 @@ class PanelSVARResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class MaxShareResult(_IRFPlotMixin):
+class MaxShareResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.maxshare.identify_maxshare`.
 
     Faust-Uhlig (2003) max-share identification: pick the structural
@@ -1028,7 +1029,7 @@ class MaxShareResult(_IRFPlotMixin):
 
 
 @dataclass(frozen=True)
-class MagMavSVARResult(_IRFPlotMixin):
+class MagMavSVARResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`puremacro.var.identify.magmav.magmav_svar`.
 
     Magnusson-Mavroeidis (2014) SVAR identified by continuous time-varying

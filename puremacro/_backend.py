@@ -17,17 +17,53 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import subprocess
+import sys
 
 import numpy as np
 
 SUPPORTED = ("numpy", "numba", "mlx", "cupy")
 
 
+@functools.lru_cache(maxsize=1)
+def _mlx_available() -> bool:
+    """True iff ``mlx`` is installed and a Metal GPU device is available at runtime."""
+    try:
+        mx_loaded = sys.modules.get("mlx.core")
+        if mx_loaded is not None:
+            metal = getattr(mx_loaded, "metal", None)
+            return bool(metal.is_available()) if metal is not None else True
+        if importlib.util.find_spec("mlx") is None:
+            return False
+        # Probe mlx.core in an isolated child process before importing it into
+        # the host interpreter: on headless/sandboxed macOS sessions without
+        # Metal IOKit access (especially after torch._C has loaded), in-process
+        # `import mlx.core` can trigger a C++ SIGABRT.
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import mlx.core as mx; raise SystemExit(0 if mx.metal.is_available() else 1)",
+            ],
+            capture_output=True,
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            return False
+        import mlx.core as mx
+
+        return bool(mx.metal.is_available())
+    except Exception:
+        return False
+
+
 def backend_available(name: str) -> bool:
     """True if backend ``name`` can be used in this environment."""
     if name == "numpy":
         return True
-    if name in ("numba", "mlx", "cupy"):
+    if name == "mlx":
+        return _mlx_available()
+    if name in ("numba", "cupy"):
         return importlib.util.find_spec(name) is not None
     raise ValueError(f"Unknown backend {name!r}; supported: {SUPPORTED}")
 

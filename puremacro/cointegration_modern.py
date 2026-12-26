@@ -15,6 +15,7 @@ Phillips, P.C.B. and Ouliaris, S. (1990). Asymptotic properties of
     residual based tests for cointegration. Econometrica 58(1).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -26,7 +27,7 @@ from .inference._ols_helpers import ols_hac
 
 
 @dataclass(frozen=True)
-class FMOLSResult:
+class FMOLSResult(_TabularResultMixin):
     """Result of :func:`fm_ols` (Phillips-Hansen Fully-Modified OLS).
 
     Attributes
@@ -73,7 +74,7 @@ class FMOLSResult:
 
 
 @dataclass(frozen=True)
-class DOLSResult:
+class DOLSResult(_TabularResultMixin):
     """Result of :func:`dols` (Stock-Watson DOLS).
 
     Attributes
@@ -115,7 +116,7 @@ class DOLSResult:
 
 
 @dataclass(frozen=True)
-class PhillipsOuliarisResult:
+class PhillipsOuliarisResult(_TabularResultMixin):
     """Result of :func:`phillips_ouliaris` (residual-based cointegration test).
 
     Attributes

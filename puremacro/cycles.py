@@ -7,6 +7,7 @@ Provides:
     - :func:`beveridge_nelson_filter` — Beveridge & Nelson (1981) permanent-transitory decomposition.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any, Tuple
@@ -16,7 +17,7 @@ import pandas as pd
 
 
 @dataclass(frozen=True)
-class CycleResult:
+class CycleResult(_TabularResultMixin):
     """Result of a time-domain trend-cycle decomposition.
 
     Implements tuple unpacking ``cycle, trend = res`` for seamless

@@ -2,18 +2,18 @@
   "schema": 1,
   "scope": "small-grid equations; no published-moment replication",
   "versions": {
-    "python": "3.11.17",
-    "numpy": "2.4.6",
-    "scipy": "1.17.1"
+    "python": "3.13.12",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1"
   },
   "tolerances": {
     "value_price": 1e-07,
     "accounting": 1e-08
   },
   "source_sha256": {
-    "puremacro/sovereign/arellano.py": "990900ef48024c3dbc34e58dc186202056c339e14025749f60ab93b34aa9c8f9",
+    "puremacro/sovereign/arellano.py": "dc8eee93247b298d4c792917879c53d810e92205b4f9dbd11bf17b368c2cd42b",
     "puremacro/sovereign/_results.py": "9060b162f4583b1af4ca2aaca53b618de4acd00ceb616a02078b744841a6b09f",
-    "puremacro/sovereign/mendoza.py": "bddf1d086da1df27a666a09f3ea786b1c030b8a4c18d72b50f4c2c70c17ae94a",
+    "puremacro/sovereign/mendoza.py": "3cdcec9faa1253fb5b252842290aa809374e411f53921b4c439e66aac6bb6ab8",
     "puremacro/sovereign/restructuring.py": "363c22e9f7c1e4a9ac1dd24c09c45afcf9217a8662db0f35c7531e6f6d476a4f",
     "puremacro/sovereign/measurement.py": "3a3588d95722c08b8c4392852d5bc41420d20bde29f12e514d876228b38c90a3",
     "tools/reference_validation/sovereign_extensions.py": "c89532352c9d2eb5c4bac5cb6abe3c1e083371cd1f295cfeae4f946b364ee73e",
@@ -35,14 +35,14 @@
         "max_iter": 10000
       },
       "errors": {
-        "v_repay": 1.745226185789761e-09,
-        "v_default": 1.7452248535221315e-09,
-        "q_bond": 1.8207657603852567e-14,
-        "default_prob": 2.1871393585115584e-14,
+        "v_repay": 1.7452244094329217e-09,
+        "v_default": 1.7452226330760823e-09,
+        "q_bond": 3.708144902248023e-14,
+        "default_prob": 3.8191672047105385e-14,
         "policy_b": 0.0,
-        "choice_probabilities": 9.786615962070755e-14
+        "choice_probabilities": 9.814371537686384e-14
       },
-      "reference_residual": 9.739764550431573e-12,
+      "reference_residual": 9.738876372011873e-12,
       "deterministic_optimality_gap": 0.0052831812394869004,
       "passed": true
     },
@@ -61,15 +61,15 @@
         "max_iter": 10000
       },
       "errors": {
-        "v_repay": 1.7556316400657579e-09,
-        "v_default": 1.7556307518873382e-09,
-        "q_bond": 1.7319479184152442e-14,
-        "default_prob": 2.08305594995295e-14,
+        "v_repay": 1.7556320841549677e-09,
+        "v_default": 1.7556316400657579e-09,
+        "q_bond": 1.7458257062230587e-14,
+        "default_prob": 3.322342401190781e-14,
         "policy_b": 0.0,
-        "choice_probabilities": 1.2867484855405564e-13
+        "choice_probabilities": 1.550426453889031e-13
       },
-      "reference_residual": 9.78683800667568e-12,
-      "deterministic_optimality_gap": 0.004246249742197783,
+      "reference_residual": 9.78594982825598e-12,
+      "deterministic_optimality_gap": 0.004246249742198227,
       "passed": true
     },
     {
@@ -87,14 +87,14 @@
         "max_iter": 10000
       },
       "errors": {
-        "v_repay": 1.7404984120616973e-09,
-        "v_default": 1.740496191615648e-09,
-        "q_bond": 1.7708057242771247e-14,
-        "default_prob": 2.0539125955565396e-14,
+        "v_repay": 1.7404979679724875e-09,
+        "v_default": 1.740496635704858e-09,
+        "q_bond": 6.938893903907228e-15,
+        "default_prob": 8.770761894538737e-15,
         "policy_b": 0.0
       },
       "reference_residual": 9.872103134966892e-12,
-      "deterministic_optimality_gap": 9.407585821463726e-12,
+      "deterministic_optimality_gap": 9.405809464624326e-12,
       "passed": true
     }
   ],
@@ -148,13 +148,13 @@
     {
       "haircut": 0.2,
       "extension": 0.0,
-      "default_probability_error": 1.4016565685892601e-15,
+      "default_probability_error": 9.43689570931383e-16,
       "passed": true
     },
     {
       "haircut": 0.2,
       "extension": 0.5,
-      "default_probability_error": 6.994405055138486e-15,
+      "default_probability_error": 6.536438057480609e-15,
       "passed": true
     }
   ],

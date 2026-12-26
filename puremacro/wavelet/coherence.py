@@ -4,6 +4,7 @@ Computes scale-by-scale correlations of MODWT detail coefficients,
 with optional boundary-safe coefficient truncation.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 import numpy as np
@@ -12,7 +13,7 @@ __all__ = ["WaveletCoherenceResult", "wavelet_coherence"]
 
 
 @dataclass(frozen=True)
-class WaveletCoherenceResult:
+class WaveletCoherenceResult(_TabularResultMixin):
     """Result of :func:`wavelet_coherence`.
 
     Attributes

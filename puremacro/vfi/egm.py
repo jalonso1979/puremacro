@@ -14,6 +14,7 @@ works by passing its marginal utility ``u_prime`` and the inverse
 derives both from a symbolic reward when it compiles a model to EGM.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -21,7 +22,7 @@ import numpy as np
 
 
 @dataclass(frozen=True)
-class EGMSolution:
+class EGMSolution(_TabularResultMixin):
     """Continuous consumption and next-asset policies from EGM (numpy)."""
     c: np.ndarray            # (n_a, n_z) consumption policy
     aprime: np.ndarray       # (n_a, n_z) next-asset policy (values, >= a_grid[0])

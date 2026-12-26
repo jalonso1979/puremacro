@@ -166,6 +166,7 @@ Sims, C.A., Stock, J.H. and Watson, M.W. (1990). Inference in linear time
     series models with some unit roots. Econometrica 58(1), 113-144.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -1439,7 +1440,7 @@ class CountryVARX:
 
 
 @dataclass(frozen=True, eq=False)
-class WeakExogeneityResult:
+class WeakExogeneityResult(_TabularResultMixin):
     """Approximate weak-exogeneity test for the foreign variables.
 
     **What is tested.** For every star variable ``x*_il`` of country ``i`` the
@@ -1613,7 +1614,7 @@ class WeakExogeneityResult:
 
 
 @dataclass(frozen=True, eq=False)
-class GVARGIRFResult:
+class GVARGIRFResult(_TabularResultMixin):
     """Generalised impulse responses of a solved GVAR.
 
     ``GIRF_h = R_h Sigma_eps d / sqrt(d' Sigma_eps d)`` with
@@ -1853,7 +1854,7 @@ class GVARGIRFResult:
 
 
 @dataclass(frozen=True, eq=False)
-class GVARResult:
+class GVARResult(_TabularResultMixin):
     """A fitted and solved Global VAR.
 
     Attributes

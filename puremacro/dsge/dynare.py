@@ -57,7 +57,8 @@ from puremacro.dsge._estimated_params import (
 )
 from puremacro.dsge.klein import KleinSolution, klein_solve
 from puremacro.dsge.pruning import PrunedDSGESolution, Order3PrunedSolution
-from puremacro.dsge._macro import preprocess_macro, DynareMacroError
+from puremacro.dsge._macro import DynareMacroError
+from puremacro.dsge._mod_text import preprocess_macro
 from puremacro.dsge._parser import parse_mod_to_dag, DynareParseError, ParsedModelDAG
 from puremacro.dsge._piecewise import prepare_equation, refine_switching_steady
 from puremacro.dsge._symbolic import compile_derivatives, CompiledDerivatives
@@ -313,6 +314,8 @@ def build_dynare(
     states : Sequence[str], optional
         Predetermined state variables. If None (default), **automatically
         detected** from the Jacobian columns with respect to ``lag``.
+        A first-order system with no lagged inputs uses an empty state
+        vector. Its policy consists solely of contemporaneous shock impacts.
     order : {1, 2, 3}, default 1
         Perturbation order: 1 (linear), 2 (pruned quadratic), 3 (pruned cubic).
     shock_cov : np.ndarray, optional
@@ -443,10 +446,12 @@ def build_dynare(
     n_shocks = len(shocks)
 
     # 1. Steady-state solve / verification
+    static_equations = getattr(equations, "_static_equations", equations)
+
     def ss_res(y_arr: np.ndarray) -> np.ndarray:
         y_v = _Vec(variables, y_arr, what="variable")
         e_0 = _Vec(shocks, np.zeros(n_shocks), what="shock")
-        out = equations(y_v, y_v, y_v, e_0, par_vec)
+        out = static_equations(y_v, y_v, y_v, e_0, par_vec)
         return np.asarray(out, dtype=float)
 
     ss_info: dict | None = None
@@ -466,7 +471,7 @@ def build_dynare(
                 f"equation per variable"
             )
         max_err = float(np.max(np.abs(res_0)))
-        if check_steady_state and max_err > tol:
+        if check_steady_state and (not np.isfinite(res_0).all() or max_err > tol):
             worst_eq = int(np.argmax(np.abs(res_0)))
             raise SteadyStateError(
                 f"the supplied steady state does not solve the model: "
@@ -506,6 +511,17 @@ def build_dynare(
         if polished is not ss_arr and ss_info is not None:
             ss_info["max_residual"] = float(np.max(np.abs(ss_res(polished))))
         ss_arr = polished
+    if static_equations is not equations:
+        # A replacement can select a point on a continuum of equilibria.
+        # Never perturb around a point that violates the actual law of motion.
+        y0 = _Vec(variables, ss_arr, what="variable")
+        e0 = _Vec(shocks, np.zeros(n_shocks), what="shock")
+        dynamic = np.asarray(equations(y0, y0, y0, e0, par_vec), dtype=float)
+        if not np.all(np.isfinite(dynamic)) or np.max(np.abs(dynamic)) > tol:
+            raise SteadyStateError(
+                "The [static] solution violates the dynamic equations at the expansion point "
+                f"(maximum residual {np.max(np.abs(dynamic)):.3g})."
+            )
     ss_series = pd.Series(ss_arr, index=variables, name="steady_state")
 
     # 2. Jacobians at steady state:  A_+ = df/d(lead), A_0 = df/d(curr),
@@ -533,6 +549,10 @@ def build_dynare(
             v for j, v in enumerate(variables)
             if float(np.linalg.norm(A_minus[:, j])) > 1e-10
         )
+        if not states_tuple:
+            # A small but nonzero lag is still a state, even when every
+            # column falls below the usual numerical incidence threshold.
+            states_tuple = tuple(v for j, v in enumerate(variables) if np.any(A_minus[:, j] != 0))
     else:
         states_tuple = tuple(states)
         unknown = [s for s in states_tuple if s not in variables]
@@ -543,11 +563,16 @@ def build_dynare(
 
     controls_tuple = tuple(v for v in variables if v not in states_tuple)
 
-    if len(states_tuple) == 0:
-        raise ModelError(
-            "no predetermined state variables detected: column norm of A_- is zero for all variables. "
-            "Pass explicit states=[...] if this is an atypical model."
-        )
+    if not states_tuple:
+        # No lagged state means a pure jump/static system. The same QZ
+        # pencil then tests for zero stable roots and solves A_0 L = -B_u.
+        if not np.isfinite(qz_criterium) or qz_criterium <= 0:
+            raise ModelError("qz_criterium must be finite and positive")
+        if np.any(A_minus != 0):
+            raise ModelError("An empty state vector cannot omit nonzero lagged inputs")
+        if states is not None and isinstance(compiled, CompiledDerivatives):
+            if np.asarray(compiled.sparsity_pattern["A_minus"]).size:
+                raise ModelError("states=[] cannot omit declared lagged inputs")
 
     # 4. Klein QZ on the stacked system z_t = [s_{t-1}; y_t]
     state_idx = [variables.index(v) for v in states_tuple]
@@ -558,6 +583,11 @@ def build_dynare(
     n_s = len(states_tuple)
     ctrl_idx = [variables.index(v) for v in controls_tuple]
     if tuple(sol_full.eu) == (1, 1):
+        if not states_tuple and np.any(sol_full.eigenvalues <= 1.0):
+            raise ModelError(
+                "qz_criterium cannot classify a root on or inside the unit circle "
+                "as explosive in a model without lagged states"
+            )
         G = F_full[state_idx]
         N = L_full[state_idx]
         F = F_full[ctrl_idx]
@@ -791,6 +821,7 @@ def solve_dynare_2nd_order(
         homotopy_steps=homotopy_steps,
         states=states,
         order=1,
+        shock_cov=shock_cov,
         tol=tol,
         method=method,
         verify_derivatives=verify_derivatives,
@@ -801,6 +832,10 @@ def solve_dynare_2nd_order(
 
     assert isinstance(m, LinearModel), "Order 2 perturbation requires a solved LinearModel"
     assert m.steady_state is not None, "Order 2 perturbation requires steady state series"
+    if not m.states:
+        raise DynareFeatureError(
+            "Models without lagged states support first-order perturbation only. Use order=1."
+        )
 
     vars_list = list(m.variables)
     shocks_list = list(m.shocks)
@@ -1225,6 +1260,7 @@ def solve_dynare_3rd_order(
         homotopy_steps=homotopy_steps,
         states=states,
         order=1,
+        shock_cov=shock_cov,
         tol=tol,
         method=method,
         verify_derivatives=verify_derivatives,
@@ -1235,6 +1271,10 @@ def solve_dynare_3rd_order(
 
     assert isinstance(m, LinearModel), "Order 3 perturbation requires a solved LinearModel"
     assert m.steady_state is not None, "Order 3 perturbation requires steady state series"
+    if not m.states:
+        raise DynareFeatureError(
+            "Models without lagged states support first-order perturbation only. Use order=1."
+        )
 
     vars_list = list(m.variables)
     shocks_list = list(m.shocks)
@@ -2013,9 +2053,10 @@ def _residual_at(model: Any, params: Mapping[str, float], values: Mapping[str, f
         par_vec = _Vec(list(params), [float(p) for p in params.values()], what="parameter")
         y_v = _Vec(variables, y, what="variable")
         with np.errstate(all="ignore"):
+            equations = model._dynare_equations
+            static = getattr(equations, "_static_equations", equations)
             res = np.asarray(
-                model._dynare_equations(y_v, y_v, y_v, _Vec(shocks, np.zeros(len(shocks)), what="shock"),
-                                        par_vec),
+                static(y_v, y_v, y_v, _Vec(shocks, np.zeros(len(shocks)), what="shock"), par_vec),
                 dtype=float,
             )
     except Exception:
@@ -2086,8 +2127,8 @@ def _resolve_dynare_model(
       symbolic in the compiled equations;
     - the steady state is recomputed when the parameters move it
       (:func:`_resolve_steady_state`), instead of carrying the calibration's;
-    - the declared shock covariance (``model._shock_cov``) is kept unless
-      ``shock_cov`` is given;
+    - the declared shock covariance follows steady-state calibration outputs
+      when present. An explicit ``shock_cov`` takes precedence;
     - the predetermined set is :func:`_resolve_states` (plus any variable
       whose lag is live at this vector although no earlier check caught it,
       which then joins the set for later re-solves), never the calibration's
@@ -2109,9 +2150,15 @@ def _resolve_dynare_model(
         )
     merged = dict(getattr(model, "_params", None) or {})
     merged.update({k: float(v) for k, v in dict(params).items()})
+    dag = getattr(model, "_dag", None)
+    fixed_cov = shock_cov is not None or getattr(model, "_shock_cov_overridden", False)
+    cov = getattr(model, "_shock_cov", None) if shock_cov is None else shock_cov
+    if getattr(dag, "calibrated_parameters", ()):
+        from .model import _calibration_snapshot
+        dag = _calibration_snapshot(dag, merged, cov if fixed_cov else None)
+        merged, cov = dag.parameter_values, dag.shock_cov
     st = _resolve_states(model) if states is None else tuple(states)
     ss, exact = _resolve_steady_state(model, merged, previous=previous_ss, tol=tol)
-    cov = getattr(model, "_shock_cov", None) if shock_cov is None else shock_cov
     qz = qz_criterium
     if qz is None:
         qz = getattr(model, "_qz_criterium", None) or 1.0 + 1e-8
@@ -2164,12 +2211,21 @@ def _resolve_dynare_model(
         "_det_shocks",
         "_shock_groups",
         "_named_shock_groups",
+        "_mod_source_text",
+        "_mod_base_dir",
+        "_ordered_inspection",
     ):
         if hasattr(model, attr) and not hasattr(solved, attr):
             try:
                 object.__setattr__(solved, attr, getattr(model, attr))
             except Exception:
                 pass
+    if dag is not None and dag.calibrated_parameters:
+        object.__setattr__(solved, "_dag", dag)
+        object.__setattr__(solved, "_steady_state_model_fn", dag._steady_state_model_fn)
+        object.__setattr__(solved, "_histval", dag.histval_values)
+        object.__setattr__(solved, "_endval", dag.endval_values)
+    object.__setattr__(solved, "_shock_cov_overridden", fixed_cov)
     return solved
 
 
@@ -2234,6 +2290,10 @@ def _resolve_parsed_dag_model(
     shocks = list(dag.shocks)
     merged = {str(k): float(v) for k, v in dict(getattr(dag, "parameter_values", None) or {}).items()}
     merged.update({str(k): float(v) for k, v in dict(params).items()})
+    if getattr(dag, "calibrated_parameters", ()):
+        from .model import _calibration_snapshot
+        dag = _calibration_snapshot(dag, merged, shock_cov)
+        merged = dag.parameter_values
     eq_fn = _dag_equations(dag)
 
     start: dict[str, float] = {}
@@ -2275,6 +2335,7 @@ def _resolve_parsed_dag_model(
         **kw,
     )
     assert isinstance(model, LinearModel)
+    object.__setattr__(model, "_shock_cov_overridden", shock_cov is not None)
     return model
 
 
@@ -2511,7 +2572,12 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
 
     # 1. First attempt AST DAG parsing via puremacro.dsge._parser
     try:
-        dag = parse_mod_to_dag(clean_text, base_dir=base_dir)
+        # Only the tokenizer can distinguish a comment from characters
+        # such as // or % inside a quoted declaration or equation tag.
+        dag = parse_mod_to_dag(mod_text, base_dir=base_dir)
+        if any(r["name"] in {"trend_var", "log_trend_var"} and r["category"] == "declaration"
+               and not r.get("growth_factor") for r in dag.source_statements):
+            raise ValueError("Declare growth_factor or log_growth_factor before solving a trending model")
         if not dag.variables:
             raise ValueError("could not find 'var ...;' declaration in .mod content")
         if not dag.equations:
@@ -2539,12 +2605,18 @@ def parse_mod(mod_text: str, base_dir: Path | str | None = None) -> dict:
     except (ValueError, DynareMacroError, DynareFeatureError):
         raise
     except Exception as exc:
+        if re.search(r"\b(?:log_)?(?:trend_var|deflator)\b", clean_text, re.IGNORECASE):
+            raise ModelError(f"Trend declarations require the structured parser: {exc}") from exc
+        if re.search(r"\bexternal_function\s*\(", clean_text):
+            raise ModelError(f"external_function requires the structured parser: {exc}") from exc
         # The legacy expression parser cannot normalize stock timing. Never
         # return unshifted equations for a file that requests this convention.
         if re.search(r"\bpredetermined_variables\b", clean_text, re.IGNORECASE):
             raise ModelError(
                 f"predetermined_variables requires the structured model parser: {exc}"
             ) from exc
+        if re.search(r"\[[^\]]*\b(?:static|dynamic)\b", clean_text, re.IGNORECASE):
+            raise ModelError(f"Tagged equations require the structured parser: {exc}") from exc
         # Fall back to the legacy regex parser for other files.
 
     # Remove known blocks to isolate top-level declarations and parameters
@@ -3019,8 +3091,10 @@ def load_mod(
         at the merged values. Top-level parameter assignments that depend on
         other parameters (``beta = 1/(1+r);``) are not re-run, as in Dynare,
         so override the dependent parameter explicitly or use a ``#`` local.
-        The ``shocks;`` block keeps the values it had at the file's
-        calibration; pass ``shock_cov=`` to change it.
+        Assign a declared parameter in ``steady_state_model`` to compute it
+        from the new inputs. In that case the ``shocks;`` covariance follows
+        the recalibration. Files without computed parameters retain their
+        original covariance. An explicit ``shock_cov=`` takes precedence.
     steady_state : Mapping[str, float] | Sequence[float], optional
         Optional exact steady state override.
     guess : Mapping[str, float] | Sequence[float], optional
@@ -3116,18 +3190,35 @@ def load_mod(
                 f"no .mod file at {p!s} (resolved from {Path.cwd()!s}); pass a path "
                 "to an existing file or the .mod source text itself"
             )
-        base_dir = p.parent
-        text = p.read_text(encoding="utf-8")
+        base_dir = p.resolve().parent
+        from ._mod_text import decode_mod
+        text = decode_mod(p.read_bytes()).removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     else:
         base_dir = Path.cwd()
         text = text_str
 
+    if looks_like_path and ordered_report is None:
+        # An external steady state is part of the model even in legacy mode.
+        # Validate its syntax and keep the exact inspected snapshot and hashes.
+        from ._steady_file import candidate
+        if candidate(p.resolve()):
+            from .inspection import inspect_mod
+            ordered_report = inspect_mod(p, ordered=True)
+            if ordered_report.coverage != "complete":
+                raise ValueError(ordered_report.summary())
     if ordered_report is not None:
         text = getattr(ordered_report, "_expanded_source")
 
     parsed = parse_mod(text, base_dir=base_dir)
 
     # Merge parameters
+    dag = parsed.get("_dag", getattr(parsed.get("equations"), "_dag", None))
+    sidecar = getattr(ordered_report, "_steady_file", None)
+    if sidecar:
+        from ._steady_file import attach
+        attach(dag, sidecar)
+    if dag is not None:
+        dag.validate_overrides(params)
     merged_params = dict(parsed["params"])
     if params:
         merged_params.update(params)
@@ -3139,7 +3230,13 @@ def load_mod(
     # solver) at the new one.
     file_ss = parsed.get("steady_state")
     file_guess = parsed.get("guess")
-    if params:
+    if sidecar or (params and dag is not None and dag.calibrated_parameters):
+        from .model import _calibration_snapshot
+        dag = _calibration_snapshot(dag, merged_params, shock_cov)
+        merged_params = dag.parameter_values
+        file_ss, file_guess = dag.steady_state, dag.guess
+        parsed.update(histval=dag.histval_values, endval=dag.endval_values, shock_cov=dag.shock_cov)
+    elif params:
         ss_at = parsed.get("_steady_state_at")
         if steady_state is None and file_ss is not None and ss_at is not None:
             file_ss = ss_at(merged_params)
@@ -3151,10 +3248,9 @@ def load_mod(
     # explicit steady_state= override), verify whether the analytic steady state
     # solves the dynamic equations within tol; if not, fall back to using it as
     # the initial guess for the nonlinear root-finding / homotopy solver.
-    dag = parsed.get("_dag", getattr(parsed.get("equations"), "_dag", None))
     compiled = parsed.get("_compiled", getattr(parsed.get("equations"), "_compiled", None))
     is_linear = parsed.get("is_linear", False)
-    ss_fn = parsed.get("_steady_state_model_fn", getattr(dag, "_steady_state_model_fn", None))
+    ss_fn = getattr(dag, "_steady_state_model_fn", parsed.get("_steady_state_model_fn"))
 
     final_ss = steady_state if steady_state is not None else file_ss
     final_guess = guess or file_guess
@@ -3179,7 +3275,8 @@ def load_mod(
             )
             with np.errstate(all="ignore"):
                 res_cand = np.asarray(
-                    parsed["equations"](y_cand, y_cand, y_cand, e_zero, par_vec),
+                    getattr(parsed["equations"], "_static_equations", parsed["equations"])(
+                        y_cand, y_cand, y_cand, e_zero, par_vec),
                     dtype=float,
                 )
             if (
@@ -3228,35 +3325,70 @@ def load_mod(
             steady_state=final_ss if isinstance(final_ss, Mapping) else dag.steady_state,
             shock_cov=eff_shock_cov if eff_shock_cov is not None else dag.shock_cov,
         )
-        ramsey_res = ramsey_model(
-            dag_eff,
-            objective=dag_eff.planner_objective,
-            planner_discount=eff_beta,
-            instruments=eff_inst,
-            strict=strict,
-        )
+        if command_mode == "ordered":
+            from ._ordered_policy import solve_ramsey
+            from .model import _calibration_snapshot
+
+            assert ordered_report is not None
+            if steady_state is not None or guess is not None:
+                raise ValueError("Ordered Ramsey requires zero-centered deviations.")
+            stmt = next(s for s in ordered_report.statements
+                        if s.category == "command" and s.name == "ramsey_model")
+            dag = _calibration_snapshot(dag, merged_params, shock_cov)
+            ramsey_res = solve_ramsey(dag, stmt.effective_options)._ramsey_result
+        else:
+            ramsey_res = ramsey_model(
+                dag_eff,
+                objective=dag_eff.planner_objective,
+                planner_discount=eff_beta,
+                instruments=eff_inst,
+                strict=strict,
+            )
         model: Any = ramsey_res.augmented_model
     else:
-        model = build_dynare(
-            parsed["equations"],
-            variables=parsed["variables"],
-            shocks=parsed["shocks"],
-            params=merged_params,
-            steady_state=final_ss,
-            guess=final_guess,
-            solve_algo=solve_algo,
-            homotopy=homotopy,
-            homotopy_steps=homotopy_steps,
-            states=states,
-            order=eff_order,
-            shock_cov=eff_shock_cov,
-            tol=tol,
-            method=method,
-            verify_derivatives=verify_derivatives,
-            strict=strict,
-            qz_criterium=qz_criterium,
-            allow_singular=allow_singular,
-        )
+        from .steady import StructuralSingularityError, _ALLOW_SINGULAR
+
+        def build_at(reference: Any) -> Any:
+            return build_dynare(
+                parsed["equations"],
+                variables=parsed["variables"],
+                shocks=parsed["shocks"],
+                params=merged_params,
+                steady_state=reference,
+                guess=final_guess,
+                solve_algo=solve_algo,
+                homotopy=homotopy,
+                homotopy_steps=homotopy_steps,
+                states=states,
+                order=eff_order,
+                shock_cov=eff_shock_cov,
+                tol=tol,
+                method=method,
+                verify_derivatives=verify_derivatives,
+                strict=strict,
+                qz_criterium=qz_criterium,
+                allow_singular=allow_singular,
+            )
+
+        try:
+            model = build_at(final_ss)
+        except StructuralSingularityError:
+            # Mirror the ordered reader for nominal deviation systems. Respect
+            # strict caller settings and require a residual-checked reference
+            # with a genuine dynamic unit root before accepting it.
+            if (command_mode != "ordered" or ordered_report is None
+                    or not getattr(dag, "is_linear", False) or final_ss is not None
+                    or allow_singular is False or _ALLOW_SINGULAR.get() is False
+                    or not any(s.category == "command" and s.name == "stoch_simul"
+                               and s.effective_options.get("order") == 1
+                               and s.effective_options.get("periods") == 0
+                               and s.effective_options.get("hp_filter") is None
+                               for s in ordered_report.statements)):
+                raise
+            model = build_at(final_guess)
+            roots = np.abs(np.linalg.eigvals(model.solution.G))
+            if not np.any(abs(roots - 1.) <= 1e-10) or np.any(roots > 1. + 1e-10):
+                raise
 
     # Carry the file's own declarations onto the solved model so
     # ``model.estimate(data)`` needs no second copy of them. LinearModel is a
@@ -3317,6 +3449,10 @@ def load_mod(
         if parsed.get("det_shocks"):
             object.__setattr__(model, "_det_shocks", parsed["det_shocks"])
 
+    first_order = getattr(model, "first_order", model)
+    if getattr(dag, "calibrated_parameters", ()):
+        object.__setattr__(first_order, "_dag", dag)
+    object.__setattr__(first_order, "_shock_cov_overridden", shock_cov is not None)
     object.__setattr__(model, "_mod_source_text", text)
     object.__setattr__(model, "_mod_base_dir", str(base_dir))
     if ordered_report is not None:

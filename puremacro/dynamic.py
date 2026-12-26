@@ -5,7 +5,10 @@ from __future__ import annotations
 from copy import deepcopy
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
+
+if TYPE_CHECKING:
+    from .dsge.inspection import ModInspectionReport
 
 from ._quality import QualityReport, record
 
@@ -16,6 +19,7 @@ def load(
     params: Mapping[str, Any] | None = None,
     companion: str | Path | None = None,
     kind: str = "auto",
+    defines: Mapping[str, int | float | bool] | None = None,
 ) -> DynamicModel:
     """Read a PureMacro DP, HA, OLG or Dynare file without running its commands.
 
@@ -24,9 +28,159 @@ def load(
     The direct submodule readers also accept source strings. This convenience
     interface takes a file path. Reload after editing the source, a Dynare
     include or its companion, or to change the fixed parameter overrides.
-    Supply kind='dynare', 'dp', 'economy', 'olg' or 'ha' to override detection.
+    Use defines={"CASE": 1} for numeric Dynare macro switches (-DCASE=1).
+    Supply kind='dynare', 'occbin', 'dp', 'economy', 'two_asset_economy', 'lifecycle', 'pension_ge', 'olg', 'risk_ha' or 'ha' to override detection.
     """
-    return DynamicModel(path, params=params, companion=companion, kind=kind)
+    return DynamicModel(path, params=params, companion=companion, kind=kind, defines=defines)
+
+
+class _Dynare:
+    """Run supported .mod programs with pm.dynare(path), or check pm.dynare.inspect(path)."""
+
+    @staticmethod
+    def _path(path: str | Path) -> Path:
+        file = Path(path).expanduser()
+        if not file.suffix:
+            file = file.with_suffix(".mod")
+        if file.suffix.lower() != ".mod":
+            raise ValueError("dynare requires a .mod program")
+        return file
+
+    def inspect(self, path: str | Path, *,
+                defines: Mapping[str, int | float | bool] | None = None,
+                data: Any = None) -> ModInspectionReport:
+        """Check the active program without executing commands or fitting data.
+
+        Ordinary files receive syntax and optional schema checks. The dedicated
+        OccBin reader also validates calibration and builds its regime equations.
+        A clear report does not establish determinacy or convergence.
+        """
+        from dataclasses import replace
+        from .dsge.inspection import ModInspectionReport, ModIssue, inspect_mod
+
+        file = self._path(path)
+        report = inspect_mod(file, ordered=True, data=data, defines=defines)
+        kind = _kind(getattr(report, "_expanded_source", ""))
+        if kind == "dynare":
+            return report
+        if kind != "occbin":
+            return replace(report, issues=(ModIssue(
+                "PUREMACRO_EXTENSION", "unsupported", f"This is a {kind} file.",
+                "Use pm.load(path).solve() for PureMacro extensions."), *report.issues))
+        # OccBin has its own grammar. Never present the ordinary parser's
+        # diagnostics for regime tags as genuine errors in an OccBin program.
+        from .dsge.occbin_mod import inspect_occbin
+        occ_report = inspect_occbin(file, path=file, defines=defines, data=data)
+        if occ_report.source_hashes and dict(occ_report.source_hashes) != report.source_hashes:
+            return ModInspectionReport(
+                report.source_hashes, "occbin", True, "incomplete", {}, (),
+                (ModIssue("OCCBIN_INPUT", "unsupported",
+                          "Sources changed or a helper was not consumed by the OccBin reader.",
+                          "Check the constraint names, regime equations, calibration and surprise dates."),),
+                defines=dict(defines or {}),
+            )
+        return occ_report
+
+    def theoretical(
+        self, path: str | Path, *, params: Mapping[str, float] | None = None,
+        defines: Mapping[str, int | float | bool] | None = None,
+        data: Path | None = None,
+        order: int | None = None,
+        refine_steady_state: bool = False,
+    ) -> Any:
+        """Solve the structural model without drawing observations.
+
+        This explicit alternative returns a TheoreticalStudy with the native
+        solution, impulse responses and an omissions list. For ordinary models
+        it takes the order and response horizon from the first stoch_simul
+        (40 dates for irf=0). Use order=1 to linearize explicitly. PAC
+        models return structural VAR weights. A heterogeneous model may need
+        data=Path(directory) to authorize a saved household steady state.
+        """
+        from .dsge._theoretical import theoretical
+        return theoretical(self._path(path), params=params, defines=defines, data=data,
+                           order=order, refine_steady_state=refine_steady_state)
+
+    def bind(self, name: str, data: Any, *, units: Mapping[str, str]) -> Any:
+        """Bind the exact estimation datafile name to an observed PeriodIndex panel.
+
+        Use one unit description per observable. Values must already be in the
+        input units expected by the model. No files are opened by this operation.
+        """
+        from .dsge._binding import bind
+        return bind(name, data, units)
+
+    def observed_windows(
+        self, path: str | Path, *, data: Any,
+        params: Mapping[str, float] | None = None,
+        defines: Mapping[str, int | float | bool] | None = None,
+        system_priors: Mapping[str, tuple[float, float]] | None = None,
+    ) -> Any:
+        """Compare the declared estimation samples at one calibration.
+
+        Use pm.dynare.bind for data. The structural stoch_simul must precede
+        estimation. The stationary filter restarts for each window. Optional
+        system_priors give (mean, std) for normal factors on parameter-only #
+        locals. These are reported separately. No host code or estimation runs.
+        """
+        from .dsge._binding import observed_windows
+        return observed_windows(self._path(path), data, params, defines, system_priors)
+
+    def observed(
+        self, path: str | Path, *, data: Any,
+        params: Mapping[str, float] | None = None,
+        defines: Mapping[str, int | float | bool] | None = None,
+    ) -> Any:
+        """Score observed levels under a calibrated first-order stoch_simul model.
+
+        Pass a dated DataFrame of endogenous variables in model units. Each row
+        contributes to the Gaussian likelihood. No burn-in, synthetic observations,
+        parameter fitting, postprocessing scripts or estimation commands run.
+        """
+        from .dsge._observed import observed
+        study = self.theoretical(path, params=params, defines=defines, order=1)
+        return observed(study, data)
+
+    def __call__(
+        self, path: str | Path, *,
+        params: Mapping[str, float] | None = None,
+        defines: Mapping[str, int | float | bool] | None = None,
+        data: Any = None,
+        sigma: Any = None,
+        refine_steady_state: bool = False,
+    ) -> Any:
+        """Run a supported Dynare program entirely in Python, in source order.
+
+        A missing suffix means .mod. File-based data access requires an explicit
+        directory (data=Path(...)). Return the command invocations and numerical
+        results, or the regime solution for OccBin. Unsupported constructs raise
+        diagnostics. There is no automatic external runner or host script fallback.
+
+        For separate compilation, inspection or policy solves, use load(path).
+        """
+        file = self._path(path)
+        from .dsge.inspection import inspect_mod
+
+        report = inspect_mod(file, ordered=True, defines=defines, data=data)
+        if refine_steady_state and report.entry_point != "heterogeneity":
+            raise ValueError("refine_steady_state requires a heterogeneous model")
+        if report.entry_point == "commitment":
+            from .dsge._commitment import run_commitment
+            return run_commitment(report, data=data, params=params, sigma=sigma)
+        if report.entry_point == "pac":
+            from .dsge._pac import run_pac
+            return run_pac(file, data=data, params=params, defines=defines, sigma=sigma)
+        if report.entry_point == "heterogeneity":
+            from .dsge._heterogeneity import run_heterogeneity
+            return run_heterogeneity(report, data=data, params=params, sigma=sigma,
+                                     refine_steady_state=refine_steady_state)
+        model = load(file, params=params, defines=defines)
+        if model.kind not in {"dynare", "occbin"}:
+            raise ValueError("This file uses a PureMacro extension. Use load(path).solve() instead.")
+        return model.run(data=data, sigma=sigma)
+
+
+dynare = _Dynare()
 
 
 def _kind(text: str) -> str:
@@ -35,13 +189,24 @@ def _kind(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"(?m)(?://|%).*$", "", text)
     commands = [line.strip() for line in text.split(";")]
+    if "occbin_constraints" in commands:
+        return "occbin"
+    if "pension_ge" in commands:
+        return "pension_ge"
+    if "lifecycle" in commands:
+        return "lifecycle"
+    if "two_asset_economy" in commands:
+        return "two_asset_economy"
     if "unknowns" in commands:
         return "economy"
+    if "risk_types" in commands:
+        return "risk_ha"
     if "household" in commands:
         return "ha"
     if "olg" in commands:
         return "olg"
-    if any(re.match(r"(?:state\s+\w+\s*=|bellman\b)", line) for line in commands):
+    if any(re.match(r"state\s+\w+\s*=", line) or re.fullmatch(r"bellman\s*(?:\(.*\))?", line, re.S)
+           for line in commands):
         return "dp"
     return "dynare"
 
@@ -63,7 +228,7 @@ def _audit_grid(problem):
 class DynamicModel:
     """Validated file, its underlying specification and reproducible solve options."""
 
-    def __init__(self, path, *, params, companion, kind):
+    def __init__(self, path, *, params, companion, kind, defines=None):
         from .dp.modfile import _read_source
 
         self.path = Path(path).expanduser().resolve()
@@ -86,17 +251,49 @@ class DynamicModel:
             kind = "dynare"
         if self.path.suffix.lower() != ".mod":
             raise ValueError("expected a .mod model or .pm companion")
-        text, _, digest = _read_source(self.path)
+        try:
+            text, _, digest = _read_source(self.path)
+        except UnicodeDecodeError:
+            from .dsge.inspection import _read_source as read_dynare
+            from .dsge._mod_text import source_hash
+            text, _, _ = read_dynare(self.path)
+            if _kind(text) not in {"dynare", "occbin"}:
+                raise
+            digest = source_hash(text)
         self._sources[self.path] = digest
         self.kind = _kind(text) if kind == "auto" else kind
+        self._defines = dict(defines or {})
+        # A root file may include the whole OccBin program or switch between
+        # normal and constrained models. Dispatch on the active declarations.
+        if (kind == "auto" and self.kind in ("dynare", "occbin") and "@#" in text
+                and ("occbin_constraints" in text or "include" in text)):
+            from .dsge._macro import DynareMacroError
+            from .dsge._mod_text import _preprocess_with_provenance
+
+            try:
+                expanded, _ = _preprocess_with_provenance(
+                    text, source=str(self.path), base_dir=self.path.parent, defines=self._defines)
+            except DynareMacroError as exc:
+                raise ValueError(f"{self.path.name}: {exc}") from exc
+            self.kind = "occbin" if _kind(expanded) == "occbin" else "dynare"
+        if self.kind not in ("dynare", "occbin") and self._defines:
+            raise ValueError("Macro definitions require a Dynare file")
         if self.kind != "dynare" and companion is not None:
             raise ValueError("a recursive companion requires a Dynare model")
-        if self.kind == "dynare":
+        if self.kind == "occbin":
+            from .dsge.occbin_mod import read_occbin_mod
+
+            self.spec = read_occbin_mod(self.path, params=self.params, defines=self.defines)
+            self._calibration = dict(self.spec.parameter_values)
+            if self.spec.source_hashes[str(self.path)] != digest:
+                raise ValueError(f"{self.path.name} changed while loading, reload the model")
+            self._sources.update({Path(p): h for p, h in self.spec.source_hashes.items()})
+        elif self.kind == "dynare":
             from .dsge import read_mod
             from .dsge.inspection import _read_source as read_companion
             from .dsge.recursive_mod import _parse
 
-            self.spec = read_mod(self.path, params=self.params)
+            self.spec = read_mod(self.path, params=self.params, defines=self.defines)
             self._calibration = dict(self.spec.parameter_values)
             # The parser records the exact, unnormalised bytes of every active
             # include, including those introduced by another macro or include.
@@ -118,17 +315,21 @@ class DynamicModel:
                     raise ValueError("companion refers to another source model")
                 self.companion = candidate
                 self._sources[candidate] = sha256(raw.encode("utf8")).hexdigest()
-        elif self.kind in ("dp", "ha", "olg", "economy"):
+        elif self.kind in ("dp", "ha", "risk_ha", "olg", "economy", "two_asset_economy", "lifecycle", "pension_ge"):
             from . import dp
 
             self.spec = {
+                "two_asset_economy": dp.load_two_asset_economy,
+                "lifecycle": dp.load_lifecycle,
+                "pension_ge": dp.load_pension_ge,
                 "economy": dp.load_economy,
                 "dp": dp.load_mod,
                 "ha": dp.load_ha,
+                "risk_ha": dp.load_risk_ha,
                 "olg": dp.load_olg,
             }[self.kind](self.path, params=self.params)
         else:
-            raise ValueError("kind must be auto, dynare, dp, economy, ha or olg")
+            raise ValueError("kind must be auto, dynare, occbin, dp, economy, two_asset_economy, lifecycle, pension_ge, ha, risk_ha or olg")
         if self.kind == "dp":
             self._dp_calibration = deepcopy(self.spec._params)
         self._loaded = (self.path, self.companion, self.kind)
@@ -137,6 +338,11 @@ class DynamicModel:
     def params(self) -> Mapping[str, Any]:
         """Read-only fixed overrides. Reload to change the calibration."""
         return MappingProxyType(deepcopy(self._params))
+
+    @property
+    def defines(self) -> Mapping[str, int | float | bool]:
+        """Initial Dynare macro switches, separate from the economic calibration."""
+        return MappingProxyType(self._defines)
 
     @property
     def source_hashes(self) -> dict[str, str]:
@@ -160,7 +366,7 @@ class DynamicModel:
 
         if (self.path, self.companion, self.kind) != self._loaded:
             raise ValueError("source selection changed since load, reload the model")
-        if self.kind == "dynare" and self.spec.parameter_values != self._calibration:
+        if self.kind in ("dynare", "occbin") and self.spec.parameter_values != self._calibration:
             raise ValueError("Dynare calibration changed since load, reload the model with params")
         if self.kind == "dp":
             import numpy as np
@@ -193,21 +399,114 @@ class DynamicModel:
         report = diagnose(self, method, parameters, moments)
         return report.require() if strict else report
 
-    def solve(self, **options: Any) -> Any:
-        """Solve a household, an economy, or a local Dynare approximation."""
+    def jacobian(self, **options: Any):
+        """Differentiate a coupled equilibrium, holding the file and overrides fixed."""
         self._unchanged()
+        if self.kind == "two_asset_economy":
+            result = self.spec.jacobian(**options)
+            self._unchanged()
+            return result
+        if self.kind != "economy":
+            raise ValueError("jacobian requires a coupled economy")
+        from .dp.economy_jacobian import economy_jacobian
+
+        result = economy_jacobian(self.path, params=self.params, **options)
+        self._unchanged()
+        return result
+
+    def robustness(self, **options: Any):
+        """Study numerical sensitivity of a declared economy transition."""
+        self._unchanged()
+        if self.kind not in ("economy", "pension_ge"):
+            raise ValueError("robustness requires a coupled economy or pension_ge with a transition")
+        result = self.spec.robustness(**options)
+        self._unchanged()
+        result.metadata.update(source_hashes=self.source_hashes, params=dict(self.params))
+        return result
+
+    def structure(self, *, static: bool = False, all_dates: bool = False):
+        """Inspect the dynamic system or its steady-state replacement equations."""
+        self._unchanged()
+        if self.kind != "dynare":
+            raise ValueError("structure requires a Dynare model")
+        from .dsge.structure import model_structure
+
+        return model_structure(self.spec, static=static, all_dates=all_dates)
+
+    def run(self, *, data: Any = None, sigma: Any = None):
+        """Execute a Dynare command program in file order at the loaded calibration.
+
+        Ordinary programs return DynareCommandResults with each invocation.
+        OccBin programs return the piecewise and unconstrained paths.
+        Use solve() for a local solution without executing the program.
+        """
+        self._unchanged()
+        if self.kind == "occbin":
+            if sigma is not None or (data is not None and not getattr(self.spec, "has_smoother", False)):
+                raise ValueError("OccBin uses the surprise declared in the file")
+            path_result = (
+                self.spec.run(data=data)
+                if getattr(self.spec, "has_smoother", False)
+                else self.spec.run()
+            )
+            self._unchanged()
+            return path_result
+        if self.kind != "dynare":
+            raise ValueError("run requires a Dynare command program")
+        result = self.spec.execute_mod_commands(data=data, sigma=sigma, ordered=True)
+        self._unchanged()
+        return result
+
+    def solve(self, **options: Any) -> Any:
+        """Solve a household, an economy or a Dynare specification.
+
+        A bare Dynare solve uses local perturbation. With a recursive companion
+        select projection, time_iteration or perturbation in observation space.
+        method='declared' follows the solve declaration of that companion.
+        """
+        self._unchanged()
+        if self.kind == "occbin":
+            if options:
+                raise ValueError("Use run() and set OccBin options in the .mod file")
+            return self.run()
+        if self.kind == "dynare" and "params" in options:
+            raise ValueError("Use load(path, params=...) to change a file's fixed calibration")
         if self.kind == "dp":
             from .dp import solve_mod
 
-            result = solve_mod(self.path, params=self.params, **options)
+            result: Any = solve_mod(self.path, params=self.params, **options)
+        elif self.kind == "dynare" and options.get("method") in (
+            "projection", "time_iteration", "perturbation", "declared"
+        ):
+            if self.companion is None:
+                if options["method"] != "perturbation":
+                    raise ValueError("This method needs a .pm companion declaring observations and domains")
+                result = self.spec.solve(**{k: v for k, v in options.items() if k != "method"})
+            else:
+                from .dsge.recursive_mod import _solve_recursive_loaded
+
+                result = _solve_recursive_loaded(
+                    self._recursive, self.spec, self._sources[self.companion], **options
+                )
+            self._unchanged()
         else:
             result = self.spec.solve(**options)
         return record(self, result, "solve", **options)
 
+    def balance_pension(self, **options: Any) -> Any:
+        """Balance payroll and gross estates against pension payments at fixed prices."""
+        self._unchanged()
+        if self.kind != "lifecycle":
+            raise ValueError("balance_pension requires a lifecycle model with fixed prices")
+        from .dp import balance_pension
+
+        result = balance_pension(self.spec, **options)
+        return record(self, result, "balance_pension", **options)
+
     def steady_state(self, **options: Any) -> Any:
         """Solve a stationary HA, OLG or named-market economy before its intervention."""
         self._unchanged()
-        if self.kind not in ("ha", "olg", "economy"):
+        if self.kind not in ("ha", "risk_ha", "olg", "economy", "two_asset_economy", "pension_ge"):
             raise ValueError("steady_state needs an HA, OLG or named-market economy")
         return record(self, self.spec.steady_state(**options), "steady_state", **options)
 
@@ -216,7 +515,7 @@ class DynamicModel:
     ) -> Any:
         """Replace a named-market economy's file paths with a new announced intervention."""
         self._unchanged()
-        if self.kind != "economy":
+        if self.kind not in ("economy", "two_asset_economy"):
             raise ValueError("transition overrides require an economy with named inputs and unknowns")
         result = self.spec.transition(periods=periods, paths=paths, terminal=terminal)
         return record(self, result, "transition", periods=periods, paths=paths, terminal=terminal)
@@ -231,7 +530,7 @@ class DynamicModel:
         parameters: Sequence[str] | None = None,
         **options: Any,
     ) -> Any:
-        """Fit a stationary DP to named targets, or to means of named data columns.
+        """Fit HA or stationary DP models to named targets. DP also accepts data columns.
 
         Data columns must match moment names. No sampling covariance is
         assumed. For panels supply the appropriate covariance of the estimates.
@@ -243,6 +542,16 @@ class DynamicModel:
         from .dp import DPSimulation, estimate_mod
 
         self._unchanged()
+        if self.kind in ("ha", "risk_ha"):
+            from .dp.ha_estimation import estimate_ha
+            if data is not None or targets is None or method not in (None, "exact"):
+                raise ValueError("HA estimation requires explicit targets and exact stationary moments")
+            if parameters is not None and tuple(parameters) != tuple(bounds):
+                raise ValueError("parameter names and order must match bounds")
+            if "params" in options or set(bounds).intersection(self.params or {}):
+                raise ValueError("set only fixed parameters when calling load")
+            ha_result = estimate_ha(self.path, targets=targets, bounds=bounds, params=self.params, **options)
+            return record(self, ha_result, "estimate", targets=targets, bounds=bounds, **options)
         if self.kind != "dp":
             raise ValueError("moment estimation requires a stationary Bellman model")
         if (data is None) == (targets is None):
@@ -275,6 +584,15 @@ class DynamicModel:
             raise ValueError(f"requested method does not match {inferred} design")
         result = estimate_mod(self.path, params=self.params, targets=targets, bounds=bounds, **options)
         return record(self, result, "estimate", targets=targets, bounds=bounds, **options)
+
+    def compare_methods(self, *, methods: Sequence[str], **options: Any) -> Any:
+        """Compare numerical methods at a fixed calibration and common evaluation points."""
+        from ._method_comparison import compare_methods
+
+        self._unchanged()
+        result = compare_methods(self, methods=methods, **options)
+        self._unchanged()
+        return result
 
     def compare(
         self,

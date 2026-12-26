@@ -53,10 +53,12 @@ Los datos originales producen una respuesta a horizonte diez de
 **-3.0808127631** y un estadístico t de **-3.5249960750**. La paridad de software
 pasa, y coinciden la respuesta y el horizonte mínimo publicados. El estadístico
 t queda fuera del intervalo de redondeo de -3.53 por **0.000003925**. La lectura
-independiente de los bancos RATS originales corrobora este valor. La causa no
-está resuelta; no se redondean valores intermedios ni amplían tolerancias para
-forzar coincidencia. El caso publicado y la aplicación informan **FAIL**, con
-código de salida distinto de cero. No se afirma coincidencia de todos los objetivos.
+independiente de los bancos RATS originales corrobora este valor. La
+[verificación del redondeo](research_benchmarks.md#por-que-sigue-fallando-el-estadistico-t-publicado)
+muestra cómo el redondeo de una cifra intermedia de cinco decimales podría
+explicar el valor publicado. Falta la salida de consola original. El caso
+publicado y la aplicación mantienen **FAIL** y un código de salida distinto
+de cero porque comparan la estimación completa con la cifra del artículo.
 
 El alcance es esta especificación base con datos originales, no todas las
 pruebas de robustez ni una validación independiente del supuesto de exclusión

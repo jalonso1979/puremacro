@@ -30,11 +30,12 @@ def test_deprecation_message_does_not_name_a_past_release():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         lp_panel(_panel(), y="y", shock="shock", horizons=range(0, 3))
-    msgs = [str(w.message) for w in caught if issubclass(w.category, FutureWarning)]
-    assert msgs, "lp_panel must emit a FutureWarning"
+    msgs = [str(w.message) for w in caught if issubclass(w.category, DeprecationWarning)]
+    assert msgs, "lp_panel must emit a DeprecationWarning"
     msg = msgs[0]
     assert "2.0.0" not in msg
     major = int(puremacro.__version__.split(".")[0])
     assert f"removed in {major}." not in msg
-    assert "deferred" in msg
-    assert "puremacro.lp.panel.panel_lp" in msg
+    assert "v8.0.0" in msg
+    assert "puremacro.lp.panel_lp" in msg
+    assert "puremacro.lp.panel_lp_dk" in msg

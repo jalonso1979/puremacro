@@ -11,6 +11,7 @@ import numpy as np
 
 from ._expr import ModelSpecError
 from .ha import HAModel
+from .ha_risk import RiskEconomy
 from .modfile import _IDENT, _Numbers, _assignment, _linspace, _read_source, _statements
 from .processes import Jump
 
@@ -135,12 +136,30 @@ def _compile(blocks: dict[str, dict], numbers: _Numbers, options: dict[str, Any]
 
 def read_ha(source: str | Path, params: Mapping[str, Any] | None) -> HAModel:
     """Parse an ordered system. No declaration is passed through to Python."""
+    return _read(source, params, risk=False)
+
+
+def load_risk_ha(source: str | Path, *, params: Mapping[str, Any] | None = None) -> RiskEconomy:
+    """Read a stationary Aiyagari model with an explicit risk_types block."""
+    return _read(source, params, risk=True)
+
+
+class _RiskNumbers(_Numbers):
+    def visit(self, node, *, enums=False):
+        value = super().visit(node, enums=enums)
+        if isinstance(value, (str, bool)):
+            raise ModelSpecError("risk_types fields must be numeric")
+        return value
+
+
+def _read(source, params, *, risk):
     text, label, _ = _read_source(source)
     statements = _statements(text, label)
     declared: set[str] = set()
     values: dict = {}
     overrides = dict(params or {})
     numbers = _Numbers(values)
+    numeric = _RiskNumbers(values)
     blocks: dict[str, dict] = {}
     current: str | None = None
     options = None
@@ -166,7 +185,17 @@ def read_ha(source: str | Path, params: Mapping[str, Any] | None) -> HAModel:
                     key, value = _assignment(s)
                 if key in content:
                     raise ModelSpecError(f"duplicate {current} definition of {key}")
-                content[key] = numbers.evaluate(value) if current == "transition" else value
+                if current == "risk_types":
+                    content[key] = numeric.evaluate(value)
+                else:
+                    content[key] = numbers.evaluate(value) if current == "transition" else value
+            elif s == "risk_types":
+                if not risk:
+                    raise ModelSpecError("use load_risk_ha for a risk_types model")
+                if options is not None or set(blocks) != {"household", "firm", "equilibrium"}:
+                    raise ModelSpecError("declare risk_types once after equilibrium and before solve")
+                current = s
+                blocks[s] = {}
             elif s in ("household", "firm", "equilibrium", "transition"):
                 if (s in blocks or (s == "household" and blocks)
                         or (s == "firm" and set(blocks) != {"household"})
@@ -198,7 +227,10 @@ def read_ha(source: str | Path, params: Mapping[str, Any] | None) -> HAModel:
                 name, expr = _assignment(s)
                 if name not in declared or name in values:
                     raise ModelSpecError(f"undeclared or duplicate calibration {name}")
-                value = overrides.get(name, numbers.evaluate(expr))
+                value = overrides.get(name, (numeric if risk else numbers).evaluate(expr))
+                if risk and (np.asarray(value).dtype.kind not in "iuf" or
+                             any(isinstance(x, (bool, np.bool_)) for x in np.asarray(value, dtype=object).flat)):
+                    raise ModelSpecError("calibrations must be numeric")
                 if isinstance(value, (bool, np.bool_, str)):
                     raise ModelSpecError("calibrations must be numeric")
                 values[name] = _Numbers.checked(value)
@@ -207,6 +239,14 @@ def read_ha(source: str | Path, params: Mapping[str, Any] | None) -> HAModel:
         if set(overrides)-declared or declared-values.keys():
             raise ModelSpecError("unknown override or uncalibrated parameter")
         with np.errstate(all="raise"):
+            if risk:
+                if "risk_types" not in blocks or "transition" in blocks:
+                    raise ModelSpecError("require stationary production with risk_types and no transition")
+                config = blocks.pop("risk_types")
+                required = {"betas", "weights", "owner_share", "return_sd", "high_prob"}
+                if set(config) != required:
+                    raise ModelSpecError(f"risk_types requires exactly {sorted(required)}")
+                return RiskEconomy(_compile(blocks, numbers, options or {}), **config)
             return _compile(blocks, numbers, options or {})
     except (ValueError, TypeError, ArithmeticError, RecursionError) as exc:
         raise ModelSpecError(f"{label}:{line}: {exc}") from exc

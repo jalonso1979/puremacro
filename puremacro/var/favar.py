@@ -8,6 +8,7 @@ Implements the two-step FAVAR framework of Bernanke, Boivin & Eliasz (2005, *QJE
 - Residual bootstrap confidence intervals for all N macroeconomic series.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -21,7 +22,7 @@ from puremacro.var.identify.cholesky import safe_cholesky
 
 
 @dataclass(frozen=True)
-class FAVARResult:
+class FAVARResult(_TabularResultMixin):
     """Results from Factor-Augmented VAR estimation.
 
     Attributes

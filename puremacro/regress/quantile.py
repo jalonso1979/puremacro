@@ -60,6 +60,7 @@ Hall, P. and Sheather, S.J. (1988). On the distribution of the studentized
 Greene, W.H. (2008). Econometric Analysis, 6th ed., pp. 407-408.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -339,7 +340,7 @@ def _k_constant(X: np.ndarray) -> int:
 
 
 @dataclass(frozen=True)
-class QuantRegResult:
+class QuantRegResult(_TabularResultMixin):
     """Result of :func:`quantreg`, with statsmodels' attribute names.
 
     A call site that reads ``q90.params["sigma_s"]``, ``q90.bse``,

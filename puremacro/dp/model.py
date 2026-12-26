@@ -32,12 +32,16 @@ finite-horizon models).
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+import math
 import time
 from typing import Any
 
 import numpy as np
+from scipy.optimize import root
 
 from puremacro import _backend as _bk
+from puremacro.core.results import _TabularResultMixin
 from puremacro.dp._expr import (
     ModelSpecError,
     compile_function,
@@ -48,12 +52,30 @@ from puremacro.dp._expr import (
     symbols,
 )
 from puremacro.dp._results import DPSolution
+from puremacro.solvers.diagnostics import make_solver_diagnostic_record
 from puremacro.vfi.discretize import markov_stationary
 from puremacro.vfi.equilibrium import stationary_equilibrium
 from puremacro.vfi.finite_horizon import FiniteHorizonProblem, life_cycle_distribution
+from puremacro.vfi.olg import stationary_age_weights
 from puremacro.vfi.problem import VFIProblem
 
 _METHODS = ("vfi", "policy_iteration", "egm", "hjb")
+
+
+@dataclass(frozen=True)
+class VectorEquilibriumResult(_TabularResultMixin):
+    """Solved declarative general equilibrium (1 or more prices, stationary or OLG)."""
+
+    prices: dict[str, float]
+    residuals: dict[str, float]
+    price: Any
+    residual: float
+    solution: Any
+    distribution: np.ndarray
+    problem: Any
+    n_evals: int
+    converged: bool = True
+    solver_diagnostics: Any = None
 
 
 def _matches_grid_transition(candidate, target, grid, xp):
@@ -105,7 +127,9 @@ class Model:
         self._newborns: Any = None
         self._aggregates: dict[str, Any] = {}
         self._clear: str | None = None
+        self._clear_eqs: list[str] = []
         self._taste: float | str | None = None
+        self._taste_homotopy: Any = None
         self._controls: list[str] = []
         self._drift: dict[str, str] = {}
         self._rate = "rho"
@@ -116,6 +140,8 @@ class Model:
         # existing defaults; solve_mod() explicitly applies file solve options.
         self._mod_source: dict[str, Any] | None = None
         self._mod_options: dict[str, Any] = {}
+        self._mod_value: str | None = None
+        self._mod_controls: dict[str, str] = {}  # successor state -> control name
 
     # ------------------------------------------------------------------ declarations
     def parameters(self, **values) -> Model:
@@ -135,8 +161,8 @@ class Model:
         return self
 
     def prices(self, **brackets) -> Model:
-        """Equilibrium prices with their root-finding bracket, e.g. ``r=(0.0, 0.04)``.
-        Phase 1 supports one price (scalar ``stationary_equilibrium``)."""
+        """Equilibrium prices with their root-finding bracket, e.g. ``r=(0.0, 0.04)``
+        or vector prices ``r=(0.0, 0.06), tau=(0.0, 0.5)``."""
         for k, br in brackets.items():
             lo, hi = (float(x) for x in br)
             if not lo < hi:
@@ -253,15 +279,17 @@ class Model:
         self._constraints.extend(str(c) for c in constraints)
         return self
 
-    def taste_shocks(self, scale) -> Model:
+    def taste_shocks(self, scale, *, homotopy: Any = None) -> Model:
         """Type-I extreme value shocks on the discrete choice with scale ``scale``
         (a number or a parameter name): values become log-sums and choices logit.
-        Solved by ``method="egm"`` only."""
+        Optional ``homotopy`` (``True`` or descending schedule of scales) enables
+        EV1 taste-shock scale continuation. Solved by ``method="egm"`` only."""
         if not isinstance(scale, str):
             scale = float(scale)
             if not np.isfinite(scale) or scale < 0:
                 raise ModelSpecError(f"taste-shock scale must be >= 0; got {scale}")
         self._taste = scale
+        self._taste_homotopy = homotopy
         return self
 
     def aggregate_shock(self, name: str, process) -> Model:
@@ -327,9 +355,24 @@ class Model:
             self._aggregates[k] = str(e)
         return self
 
-    def clear(self, expr: str) -> Model:
-        """Market-clearing residual (zero in equilibrium) in aggregates, prices and parameters."""
-        self._clear = str(expr)
+    def clear(self, *equations: str) -> Model:
+        """Market-clearing residual(s) (zero in equilibrium) in aggregates, prices and parameters.
+
+        Pass one equation per declared price in ``prices(**brackets)``, either in one
+        call ``m.clear(eq1, eq2)`` or chained ``m.clear(eq1).clear(eq2)``.
+        """
+        if not equations:
+            raise ModelSpecError("clear() needs at least one market-clearing expression")
+        eqs = [str(expr) for expr in equations]
+        if (
+            len(eqs) == 1
+            and len(self._prices) <= 1
+            and len(self._clear_eqs) == 1
+        ):
+            self._clear_eqs = eqs
+        else:
+            self._clear_eqs.extend(eqs)
+        self._clear = self._clear_eqs[0]
         return self
 
     # ------------------------------------------------------------------ compilation
@@ -339,7 +382,8 @@ class Model:
 
     def solve(self, method: str | None = None, *, backend: str = "numpy", tol: float = 1e-8,
               howard: int = 20, max_iter: int = 10_000, distribution: bool = True,
-              xtol: float = 1e-6, max_evals: int = 100, ks: dict | None = None) -> DPSolution:
+              xtol: float = 1e-6, max_evals: int = 100, ks: dict | None = None,
+              taste_homotopy: Any = None) -> DPSolution:
         """Compile and solve.
 
         ``method`` defaults to ``"hjb"`` for a model with a ``drift`` and ``"vfi"``
@@ -387,11 +431,12 @@ class Model:
                 raise ModelSpecError("a model with drift() or control() is continuous-time; use method='hjb'")
             sol = self.check().solve(method=method, backend=backend, tol=tol, howard=howard,
                                      max_iter=max_iter, distribution=distribution, xtol=xtol,
-                                     max_evals=max_evals, ks=ks)
+                                     max_evals=max_evals, ks=ks, taste_homotopy=taste_homotopy)
         sol.elapsed = time.perf_counter() - t0
         sol._provenance = {"settings": dict(
             method=method, backend=backend, tol=tol, howard=howard, max_iter=max_iter,
-            distribution=distribution, xtol=xtol, max_evals=max_evals, ks=ks)}
+            distribution=distribution, xtol=xtol, max_evals=max_evals, ks=ks,
+            taste_homotopy=taste_homotopy)}
         return sol
 
     def _check_grid_solver(self, method, backend):
@@ -560,12 +605,17 @@ class _Compiled:
             if np.ndim(v) and np.shape(v) != (m._horizon,):
                 raise ModelSpecError(f"age-varying parameter {k!r} must have length {m._horizon}")
         self.param_names = list(m._params) + list(m._prices)
-        if len(m._prices) > 1:
-            raise ModelSpecError("phase 1 supports one equilibrium price (scalar brentq)")
-        if m._prices and m._clear is None:
+        clear_eqs = list(m._clear_eqs) if m._clear_eqs else ([m._clear] if m._clear is not None else [])
+        if m._prices and not clear_eqs:
             raise ModelSpecError("prices were declared but no clear() condition")
-        if m._clear is not None and not m._prices:
+        if clear_eqs and not m._prices:
             raise ModelSpecError("clear() needs a price declared with prices()")
+        if m._prices and len(m._prices) != len(clear_eqs):
+            raise ModelSpecError(
+                f"declared {len(m._prices)} equilibrium prices {list(m._prices)} "
+                f"but {len(clear_eqs)} clear() equations; counts must match"
+            )
+        self._clear_eqs_list = clear_eqs
         if m._taste is not None:
             if m._discrete is None:
                 raise ModelSpecError("taste_shocks() needs a discrete choice")
@@ -614,7 +664,8 @@ class _Compiled:
         self.household = self._household_function("_dp_reward", self.reward, mask=True)
         self._agg_fns = {k: self._household_function(f"_dp_agg_{k}", n) for k, n in self.aggregates.items()}
         self._agg_exogenous = {k: not (self._deps(n) & self._endogenous_syms()) for k, n in self.aggregates.items()}
-        self._clear_fn = self._clear_function() if m._clear is not None else None
+        self._clear_fns = [self._clear_function(eq, idx) for idx, eq in enumerate(self._clear_eqs_list)]
+        self._clear_fn = self._clear_fns[0] if self._clear_fns else None
 
     # -------------------------------------------------------------- symbol handling
     def _endogenous_syms(self) -> set:
@@ -721,7 +772,7 @@ class _Compiled:
         return compile_function(fname, self._household_args(), body, "xp.where(_ok, _R, -_inf)",
                                 namespace=namespace, functions=fns)
 
-    def _clear_function(self):
+    def _clear_function(self, expr_text: str | None = None, idx: int = 0):
         fns = self.model._functions
         scalar_locals = [
             (n, node) for n, node in self.locals
@@ -745,8 +796,15 @@ class _Compiled:
             return resolve(name, lead)
 
         body = [f"l_{n} = {emit(node, resolve_clear, functions=fns)}" for n, node in scalar_locals]
-        node = parse(self.model._clear, [], functions=fns)
-        return compile_function("_dp_clear", args, body, emit(node, resolve_clear, functions=fns), functions=fns)
+        src_eq = str(self.model._clear or "") if expr_text is None else expr_text
+        node = parse(src_eq, [], functions=fns)
+        return compile_function(f"_dp_clear_{idx}", args, body, emit(node, resolve_clear, functions=fns), functions=fns)
+
+    def clear_residuals(self, aggs: dict, params: dict) -> np.ndarray:
+        return np.array(
+            [float(fn(*aggs.values(), *params.values(), xp=np)) for fn in self._clear_fns],
+            dtype=float,
+        )
 
     # ------------------------------------------------------------------ parameters
     def param_values(self, prices: dict | None = None) -> dict:
@@ -823,6 +881,20 @@ class _Compiled:
 
     def aggregate_values(self, sol, mu, params: dict) -> dict:
         out = {}
+        if self.finite:
+            J = int(self.model._horizon or mu.shape[0])
+            w_age = stationary_age_weights(J, survival=self.model._survival)
+            pi = markov_stationary(self.P) if any(self._agg_exogenous.values()) else None
+            for k, fn in self._agg_fns.items():
+                if self._agg_exogenous[k] and pi is not None:
+                    out[k] = float(
+                        sum(float(w_age[j]) * float(pi @ self.evaluate(fn, sol, params, age=j)[0]) for j in range(J))
+                    )
+                else:
+                    out[k] = float(
+                        sum(float(w_age[j]) * float(np.sum(mu[j] * self.evaluate(fn, sol, params, age=j))) for j in range(J))
+                    )
+            return out
         for k, fn in self._agg_fns.items():
             if self._agg_exogenous[k]:
                 pi = markov_stationary(self.P)
@@ -839,7 +911,7 @@ class _Compiled:
                           d_grid=self.d_grid, options=options)
 
     def solve(self, *, method="vfi", backend, tol, howard, max_iter, distribution, xtol,
-              max_evals, ks=None) -> DPSolution:
+              max_evals, ks=None, taste_homotopy=None) -> DPSolution:
         t0 = time.perf_counter()
         m = self.model
         if m._agg_state is not None:
@@ -863,7 +935,7 @@ class _Compiled:
             return solve_bernoulli(self, method=method, tol=tol, max_iter=max_iter,
                                    howard=howard, distribution=distribution)
         if method == "egm":
-            res = self._solve_egm(tol, max_iter, distribution, xtol, max_evals)
+            res = self._solve_egm(tol, max_iter, distribution, xtol, max_evals, taste_homotopy=taste_homotopy)
             res.elapsed = time.perf_counter() - t0
             return res
         if m._taste is not None:
@@ -873,12 +945,31 @@ class _Compiled:
             options = dict(method=method, tol=tol, max_iter=max_iter)
         if self.finite:
             if m._prices:
-                raise ModelSpecError("equilibrium with a finite horizon (OLG) is not in phase 1")
-            res = self._solve_finite(backend)
+                res = self._solve_vector_equilibrium(
+                    solver_fn=lambda params: self._solve_finite_with_params(params, backend),
+                    xtol=xtol,
+                    max_evals=max_evals,
+                    method_label="vfi-finite",
+                )
+            else:
+                res = self._solve_finite(backend)
             res.elapsed = time.perf_counter() - t0
             return res
         if m._prices:
-            res = self._solve_equilibrium(backend, options, xtol, max_evals)
+            if len(m._prices) == 1:
+                res = self._solve_equilibrium(backend, options, xtol, max_evals)
+            else:
+                def _vfi_hh(params: dict) -> tuple[Any, np.ndarray, Any]:
+                    pr = self._vfi_problem(params, options)
+                    sl = pr.solve(backend)
+                    return sl, pr.stationary_distribution(sl), pr
+
+                res = self._solve_vector_equilibrium(
+                    solver_fn=_vfi_hh,
+                    xtol=xtol,
+                    max_evals=max_evals,
+                    method_label=options.get("method", "vfi"),
+                )
             res.elapsed = time.perf_counter() - t0
             return res
         params = self.param_values()
@@ -889,26 +980,194 @@ class _Compiled:
         return DPSolution(self, sol, params=params, distribution=mu, aggregates=aggs, method=method,
                           elapsed=time.perf_counter() - t0)
 
-    def _solve_egm(self, tol, max_iter, distribution, xtol, max_evals) -> DPSolution:
+    def _solve_egm(self, tol, max_iter, distribution, xtol, max_evals, *, taste_homotopy=None) -> DPSolution:
         from puremacro.dp._egm import EGMPlan
 
         plan = EGMPlan(self)
+        hom = taste_homotopy if taste_homotopy is not None else self.model._taste_homotopy
         if self.finite:
             if self.model._prices:
-                raise ModelSpecError("equilibrium with a finite horizon (OLG) is not supported yet")
+                def _egm_lc_hh(params: dict) -> tuple[Any, np.ndarray, Any]:
+                    if hasattr(plan, "illiquid_name"):
+                        sl = plan.solve_life_cycle(params)
+                    else:
+                        sl = plan.solve_life_cycle(params, taste_homotopy=hom)
+                    return sl, plan.distribution(sl), None
+
+                return self._solve_vector_equilibrium(
+                    solver_fn=_egm_lc_hh,
+                    xtol=xtol,
+                    max_evals=max_evals,
+                    method_label="egm",
+                )
             params = self.param_values()
-            sol_lc = plan.solve_life_cycle(params)
-            return DPSolution(self, sol_lc, params=params, distribution=plan.distribution(sol_lc), method="egm")
+            if hasattr(plan, "illiquid_name"):
+                sol_lc = plan.solve_life_cycle(params)
+            else:
+                sol_lc = plan.solve_life_cycle(params, taste_homotopy=hom)
+            mu_lc = plan.distribution(sol_lc) if distribution else None
+            aggs_lc = self.aggregate_values(sol_lc, mu_lc, params) if (mu_lc is not None and self.aggregates) else {}
+            return DPSolution(self, sol_lc, params=params, distribution=mu_lc, aggregates=aggs_lc, method="egm")
         if self.model._prices:
-            eq, params, aggs = plan.equilibrium(tol=tol, max_iter=max_iter, xtol=xtol, max_evals=max_evals)
-            (pname, _), = self.model._prices.items()
-            return DPSolution(self, eq.solution, params=params, distribution=eq.distribution,
-                              aggregates=aggs, prices={pname: eq.price}, equilibrium=eq, method="egm")
+            if len(self.model._prices) == 1 and not hasattr(plan, "illiquid_name") and hom is None:
+                eq, params, aggs = plan.equilibrium(tol=tol, max_iter=max_iter, xtol=xtol, max_evals=max_evals)
+                (pname, _), = self.model._prices.items()
+                return DPSolution(self, eq.solution, params=params, distribution=eq.distribution,
+                                  aggregates=aggs, prices={pname: eq.price}, equilibrium=eq, method="egm")
+
+            def _egm_inf_hh(params: dict) -> tuple[Any, np.ndarray, Any]:
+                if hasattr(plan, "illiquid_name"):
+                    sl = plan.solve_household(params, tol=tol, max_iter=max_iter)
+                else:
+                    sl = plan.solve_household(params, tol=tol, max_iter=max_iter, taste_homotopy=hom)
+                return sl, plan.distribution(sl), None
+
+            return self._solve_vector_equilibrium(
+                solver_fn=_egm_inf_hh,
+                xtol=xtol,
+                max_evals=max_evals,
+                method_label="egm",
+            )
         params = self.param_values()
-        sol = plan.solve_household(params, tol=tol, max_iter=max_iter)
+        if hasattr(plan, "illiquid_name"):
+            sol = plan.solve_household(params, tol=tol, max_iter=max_iter)
+        else:
+            sol = plan.solve_household(params, tol=tol, max_iter=max_iter, taste_homotopy=hom)
         mu = plan.distribution(sol) if distribution else None
         aggs = self.aggregate_values(sol, mu, params) if (mu is not None and self.aggregates) else {}
         return DPSolution(self, sol, params=params, distribution=mu, aggregates=aggs, method="egm")
+
+    def _solve_vector_equilibrium(
+        self,
+        *,
+        solver_fn: Any,
+        xtol: float,
+        max_evals: int,
+        method_label: str,
+    ) -> DPSolution:
+        from scipy.optimize import brentq
+
+        p_names = tuple(self.model._prices.keys())
+        k_dim = len(p_names)
+        lo = np.array([self.model._prices[k][0] for k in p_names], dtype=float)
+        hi = np.array([self.model._prices[k][1] for k in p_names], dtype=float)
+        counter = {"n": 0}
+        best: dict[str, Any] = {"err": float("inf")}
+
+        def _eval_vec(x_vec: np.ndarray) -> np.ndarray:
+            counter["n"] += 1
+            p_map = {nm: float(x_vec[i]) for i, nm in enumerate(p_names)}
+            params = self.param_values(p_map)
+            sol, mu, prob = solver_fn(params)
+            aggs = self.aggregate_values(sol, mu, params)
+            res = self.clear_residuals(aggs, params)
+            err = float(np.max(np.abs(res))) if np.all(np.isfinite(res)) else float("inf")
+            if err < best["err"]:
+                best.update(err=err, x=x_vec.copy(), p_map=p_map, params=params, sol=sol, mu=mu, prob=prob, aggs=aggs, res=res.copy())
+            return res
+
+        if k_dim == 1:
+            p_star = float(brentq(lambda val: float(_eval_vec(np.array([float(val)]))[0]), float(lo[0]), float(hi[0]), xtol=xtol, maxiter=max_evals))
+            _eval_vec(np.array([p_star]))
+        else:
+            x0 = 0.5 * (lo + hi)
+            p0 = np.clip((x0 - lo) / (hi - lo), 1e-12, 1.0 - 1e-12)
+            u0 = np.log(p0 / (1.0 - p0))
+            max_fev = max(40, int(max_evals) * k_dim)
+
+            def _obj_u(u_vec: np.ndarray) -> np.ndarray:
+                if counter["n"] >= max_fev:
+                    return np.asarray(best.get("res", np.ones(k_dim)), dtype=float)
+                sig = 1.0 / (1.0 + np.exp(-np.clip(u_vec, -36.0, 36.0)))
+                xc = lo + (hi - lo) * sig
+                rv = _eval_vec(xc)
+                return rv if np.all(np.isfinite(rv)) else np.full(k_dim, 1e6, dtype=float)
+
+            opt = root(
+                _obj_u,
+                u0,
+                method="hybr",
+                options={"eps": 1e-8, "xtol": max(1e-13, float(xtol)), "maxfev": max_fev},
+            )
+            sig_f = 1.0 / (1.0 + np.exp(-np.clip(np.asarray(opt.x, dtype=float), -36.0, 36.0)))
+            _eval_vec(lo + (hi - lo) * sig_f)
+            if best["err"] > max(float(xtol) * 10.0, 1e-6) and counter["n"] < max_fev:
+                # Direct box-extended polish from best candidate
+                def _obj_x(xv: np.ndarray) -> np.ndarray:
+                    xc = np.clip(xv, lo, hi)
+                    rv_in = _eval_vec(xc)
+                    return rv_in + 1e2 * (xv - xc)
+
+                rem = max(20, max_fev - counter["n"])
+                pol = root(
+                    _obj_x,
+                    np.asarray(best.get("x", x0), dtype=float),
+                    method="hybr",
+                    options={"eps": 1e-7, "xtol": max(1e-13, float(xtol)), "maxfev": rem},
+                )
+                _eval_vec(np.clip(np.asarray(pol.x, dtype=float), lo, hi))
+
+        p_map_star = dict(best["p_map"])
+        res_vec = np.asarray(best["res"], dtype=float)
+        res_dict = {f"eq_{i}": float(res_vec[i]) for i in range(k_dim)}
+        max_res = float(np.max(np.abs(res_vec)))
+        conv = bool(max_res <= max(float(xtol) * 10.0, 1e-6) and math.isfinite(max_res))
+        diag = make_solver_diagnostic_record(
+            converged=conv,
+            iterations=int(counter["n"]),
+            stopping_reason="tolerance_met" if conv else "max_evaluations",
+            solver_method="dp_vector_ge_hybr" if k_dim > 1 else "dp_scalar_ge_brentq",
+            tolerance=float(xtol),
+            is_accurate=conv,
+            max_residual=max_res,
+            residual_norm=float(np.linalg.norm(res_vec)),
+            residual_type="declarative_market_clearing",
+            accuracy_tolerance=max(float(xtol) * 10.0, 1e-6),
+            residuals=res_dict,
+            is_supported=True,
+            regime="interior",
+            evidence={"prices": p_map_star},
+        )
+        eq_obj = VectorEquilibriumResult(
+            prices=p_map_star,
+            residuals=res_dict,
+            price=float(best["x"][0]) if k_dim == 1 else tuple(float(v) for v in best["x"]),
+            residual=max_res if k_dim > 1 else float(res_vec[0]),
+            solution=best["sol"],
+            distribution=best["mu"],
+            problem=best["prob"],
+            n_evals=int(counter["n"]),
+            converged=conv,
+            solver_diagnostics=diag,
+        )
+        return DPSolution(
+            self,
+            best["sol"],
+            params=best["params"],
+            distribution=best["mu"],
+            aggregates=best["aggs"],
+            prices=p_map_star,
+            equilibrium=eq_obj,
+            method=method_label,
+        )
+
+    def _solve_finite_with_params(self, params: dict, backend: str) -> tuple[Any, np.ndarray, Any]:
+        m = self.model
+        prob = FiniteHorizonProblem(
+            a_grid=self.a_arg,
+            z_grid=self.z_arg,
+            P_z=self.P,
+            return_fn=self.household,
+            beta=self.beta,
+            horizon=int(m._horizon or 0),
+            params=params,
+            d_grid=self.d_grid,
+            terminal_value=m._terminal,
+            survival=m._survival,
+        )
+        sol = prob.solve(backend)
+        dist = life_cycle_distribution(sol, self.P, m._newborns)
+        return sol, dist, prob
 
     def _solve_equilibrium(self, backend, options, xtol, max_evals) -> DPSolution:
         (pname, (lo, hi)), = self.model._prices.items()
@@ -940,4 +1199,4 @@ class _Compiled:
         return DPSolution(self, sol, params=params, distribution=dist)
 
 
-__all__ = ["Model"]
+__all__ = ["Model", "VectorEquilibriumResult"]

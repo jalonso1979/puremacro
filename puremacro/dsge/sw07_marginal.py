@@ -19,6 +19,7 @@ damped Newton polish on central-difference derivatives, the procedure
 ``tools/build_sw07_data.py`` uses for the replication fixture. New in 4.6.0.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import time
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ __all__ = ["SW07MarginalLikelihoodResult", "sw07_laplace_mdd", "sw07_log_posteri
 
 
 @dataclass(frozen=True)
-class SW07MarginalLikelihoodResult:
+class SW07MarginalLikelihoodResult(_TabularResultMixin):
     """Posterior mode and Laplace marginal data density of the SW07 model."""
 
     mode: dict[str, float]

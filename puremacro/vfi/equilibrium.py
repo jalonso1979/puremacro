@@ -13,6 +13,7 @@ The engine runs the inner solve + stationary distribution at each candidate
 price. (Vector-price GE via a multivariate root-finder is a deferred extension.)
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -22,7 +23,7 @@ from puremacro.vfi.permanent_types import solve_permanent_types
 
 
 @dataclass(frozen=True)
-class EquilibriumResult:
+class EquilibriumResult(_TabularResultMixin):
     """A solved stationary general equilibrium."""
     price: float
     residual: float

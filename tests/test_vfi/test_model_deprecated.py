@@ -1,4 +1,4 @@
-"""``vfi.Model`` is deprecated in favour of ``puremacro.dp`` and removed in 6.0."""
+"""``vfi.Model`` is deprecated in favour of ``puremacro.dp``."""
 from __future__ import annotations
 
 import warnings
@@ -7,7 +7,8 @@ import numpy as np
 
 from puremacro.vfi import Model
 
-MESSAGE = ("vfi.Model is deprecated and will be removed in 6.0; declare the model with "
+MESSAGE = ("vfi.Model is deprecated and will be removed in a future major release; "
+           "declare the model with "
            "puremacro.dp (see docs/dp.md, 'Porting from vfi.Model')")
 
 

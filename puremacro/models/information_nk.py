@@ -7,6 +7,7 @@ endogenous market learning or rational inattention. The continuation after
 the declared horizon is exactly zero. Welfare is not identified here.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 import hashlib
@@ -100,7 +101,7 @@ class InformationNKPath(_Report):
 
 
 @dataclass(frozen=True)
-class InformationNKSolution(_Report):
+class InformationNKSolution(_Report, _TabularResultMixin):
     information: GaussianInformation
     parameters: InformationNKParameters
     firm_weights: np.ndarray

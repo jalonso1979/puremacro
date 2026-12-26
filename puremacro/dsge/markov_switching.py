@@ -28,6 +28,7 @@ satisfying the coupled quadratic matrix equations:
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import copy
 from dataclasses import dataclass, field
@@ -94,7 +95,7 @@ class _RegimeDict(dict):
 
 
 @dataclass(frozen=True)
-class MSDSGEResult:
+class MSDSGEResult(_TabularResultMixin):
     """Frozen dataclass containing Markov-Switching DSGE equilibrium solutions.
 
     Attributes

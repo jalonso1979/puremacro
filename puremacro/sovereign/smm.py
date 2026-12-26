@@ -6,6 +6,7 @@ Bridges :func:`puremacro.sovereign.solve_fiscal_sovereign_default` with
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,12 @@ from puremacro.structural.bridge import (
     StructuralFitResult,
     ags_sensitivity,
     fit_structural,
+)
+from puremacro.structural.simulation import (
+    MomentReplication,
+    SMMFitResult,
+    SimulationPlan,
+    fit_simulated_moments,
 )
 
 __all__ = [
@@ -66,6 +73,30 @@ class SovereignSMMResult:
     def to_frame(self) -> pd.DataFrame:
         """Alias for :meth:`to_dataframe`."""
         return self.to_dataframe()
+
+    @property
+    def smm_fit(self) -> SMMFitResult | None:
+        """Full :class:`SMMFitResult` when estimated via :func:`fit_simulated_moments`."""
+        val = self.metadata.get("smm_fit")
+        return val if isinstance(val, SMMFitResult) else None
+
+    @property
+    def sampling_covariance(self) -> np.ndarray:
+        """Parameter covariance contribution from empirical HAC target uncertainty ``V_data``."""
+        sf = self.smm_fit
+        return sf.sampling_covariance if sf is not None else self.fit.covariance
+
+    @property
+    def simulation_covariance(self) -> np.ndarray:
+        """Parameter covariance contribution from Monte Carlo simulation uncertainty ``V_sim``."""
+        sf = self.smm_fit
+        return sf.simulation_covariance if sf is not None else np.zeros_like(self.fit.covariance)
+
+    @property
+    def moment_covariance(self) -> np.ndarray:
+        """Combined moment-error covariance ``V_data + V_sim - C - C.T``."""
+        sf = self.smm_fit
+        return sf.moment_covariance if sf is not None else self.fit.targets.covariance
 
     def summary(self) -> str:
         """Return a formatted ASCII summary of the SMM calibration and AGS sensitivity."""
@@ -559,6 +590,13 @@ def calibrate_fiscal_sovereign_smm(
     max_nfev: int = 25,
     tol: float = 1e-5,
     solver_kwargs: Mapping[str, Any] | None = None,
+    simulation_plan: SimulationPlan | None = None,
+    pilot_plan: SimulationPlan | None = None,
+    validation_plan: SimulationPlan | None = None,
+    combine_simulation_covariance: bool = True,
+    assume_independent: bool = True,
+    cross_covariance: Any = None,
+    assume_smooth: bool = True,
 ) -> SovereignSMMResult:
     """Calibrate structural parameters of the fiscal sovereign default model via SMM / minimum distance.
 
@@ -636,8 +674,15 @@ def calibrate_fiscal_sovereign_smm(
         raise TypeError(f"rule must be a FiscalRule or None; got {type(rule).__name__}")
     if solver_kwargs is not None and not isinstance(solver_kwargs, Mapping):
         raise TypeError("solver_kwargs must be a mapping or None")
-    if use_simulation:
-        _validate_simulation_args(seeds, periods, burn)
+    if not isinstance(combine_simulation_covariance, (bool, np.bool_)):
+        raise ValueError("combine_simulation_covariance must be boolean")
+    if simulation_plan is not None and not isinstance(simulation_plan, SimulationPlan):
+        raise TypeError("simulation_plan must be a SimulationPlan or None")
+    clean_seeds: list[int] = []
+    clean_periods = int(periods) if _is_int_like(periods) else 0
+    clean_burn = int(burn) if _is_int_like(burn) else 0
+    if use_simulation and simulation_plan is None:
+        clean_seeds, clean_periods, clean_burn = _validate_simulation_args(seeds, periods, burn)
 
     default_search = (
         "dense"
@@ -658,9 +703,17 @@ def calibrate_fiscal_sovereign_smm(
     if solver_kwargs:
         base_kwargs.update(solver_kwargs)
 
+    solve_cache: OrderedDict[bytes, FiscalSovereignResult] = OrderedDict()
+
     def _solve_at(theta_vec: np.ndarray) -> FiscalSovereignResult:
+        arr = np.asarray(theta_vec, dtype=float)
+        key = arr.tobytes()
+        cached = solve_cache.get(key)
+        if cached is not None:
+            solve_cache.move_to_end(key)
+            return cached
         kw = dict(base_kwargs)
-        for name, val in zip(pnames, theta_vec):
+        for name, val in zip(pnames, arr):
             kw[name] = float(val)
         sol = solve_fiscal_sovereign_default(**kw)
         if not sol.converged:
@@ -668,41 +721,135 @@ def calibrate_fiscal_sovereign_smm(
                 f"solve_fiscal_sovereign_default did not converge "
                 f"(residual={sol.residual:.3e}, iterations={sol.iterations})"
             )
+        solve_cache[key] = sol
+        if len(solve_cache) > 16:
+            solve_cache.popitem(last=False)
         return sol
 
-    def _moments_at(theta_vec: np.ndarray) -> np.ndarray:
-        sol = _solve_at(theta_vec)
-        return _compute_stationary_or_simulated_moments(
-            sol,
-            targets.labels,
-            use_simulation=bool(use_simulation),
-            seeds=seeds,
-            periods=periods,
-            burn=burn,
+    eff_sim_plan: SimulationPlan | None = simulation_plan
+    if eff_sim_plan is None and use_simulation and combine_simulation_covariance and len(clean_seeds) >= 2:
+        eff_sim_plan = SimulationPlan(
+            seed=int(clean_seeds[0]),
+            replications=len(clean_seeds),
+            periods=clean_periods,
+            burn_in=clean_burn,
+            role="fit",
         )
 
-    fit = fit_structural(
-        _moments_at,
-        targets,
-        theta0_arr,
-        parameter_names=pnames,
-        bounds=bounds,
-        max_nfev=max_nfev,
-        tol=tol,
-    )
+    smm_fit_obj: SMMFitResult | None = None
+    if eff_sim_plan is not None:
+        if eff_sim_plan.burn_in >= eff_sim_plan.periods:
+            raise ValueError(
+                f"simulation_plan.burn_in ({eff_sim_plan.burn_in}) must be < periods ({eff_sim_plan.periods})"
+            )
+
+        def _replicate_simulator(
+            theta_copy: np.ndarray, fresh_rng: np.random.Generator, active_plan: SimulationPlan
+        ) -> MomentReplication:
+            sol = _solve_at(theta_copy)
+            _, _, y_grid_s, _, _, _, zero_idx_s, _ = _validate_fiscal_solution(
+                sol, need_y_def=True, require_metadata_zero=True
+            )
+            y0_idx = len(y_grid_s) // 2
+            u_draw = fresh_rng.random((3, 1, active_plan.periods))
+            paths = simulate_paths(sol, zero_idx_s, y0_idx, u_draw)
+            rep_dict = ergodic_moments(paths, burn=active_plan.burn_in)[0]
+            vals = np.asarray([float(rep_dict[lbl]) for lbl in targets.labels], dtype=float)
+            status = "ok" if np.all(np.isfinite(vals)) else "nonfinite_moment"
+            return MomentReplication(values=vals, status=status, labels=targets.labels)
+
+        smm_fit_obj = fit_simulated_moments(
+            _replicate_simulator,
+            targets,
+            theta0_arr,
+            plan=eff_sim_plan,
+            definition_id="fiscal_sovereign_default_ergodic_moments_v1",
+            parameter_names=pnames,
+            bounds=bounds,
+            pilot_plan=pilot_plan,
+            validation_plan=validation_plan,
+            assume_independent=bool(assume_independent),
+            cross_covariance=cross_covariance,
+            assume_smooth=bool(assume_smooth),
+            max_nfev=max_nfev,
+            tol=tol,
+            derivative_tol=0.25,
+        )
+        # Package combined V_data + V_sim SMMFitResult into StructuralFitResult for unified API & AGS sensitivity
+        combined_targets = MomentTargets(
+            values=targets.values,
+            covariance=smm_fit_obj.moment_covariance,
+            labels=targets.labels,
+            units=targets.units,
+        )
+        diag_dict = dict(smm_fit_obj.diagnostics)
+        diag_dict["weight"] = smm_fit_obj.weight
+        diag_dict["residuals"] = smm_fit_obj.simulation.mean - targets.values
+        fit = StructuralFitResult(
+            theta=smm_fit_obj.theta,
+            parameter_names=smm_fit_obj.parameter_names,
+            covariance=smm_fit_obj.covariance,
+            standard_errors=smm_fit_obj.standard_errors,
+            model_moments=smm_fit_obj.simulation.mean,
+            targets=combined_targets,
+            jacobian=smm_fit_obj.jacobian,
+            objective=smm_fit_obj.objective,
+            success=smm_fit_obj.success,
+            inference_valid=smm_fit_obj.inference_valid,
+            identification_rank=int(diag_dict.get("identification_rank", len(pnames))),
+            condition_number=float(diag_dict.get("condition_number", float("nan"))),
+            singular_values=np.asarray(diag_dict.get("singular_values", np.array([])), dtype=float),
+            boundary=np.asarray(diag_dict.get("boundary", np.zeros(len(pnames), dtype=bool)), dtype=bool),
+            n_evals=smm_fit_obj.n_evals,
+            message=str(diag_dict.get("optimizer_message", "")),
+            j_statistic=float("nan"),
+            j_df=max(0, len(targets.labels) - len(pnames)),
+            j_pvalue=float("nan"),
+            diagnostics=diag_dict,
+        )
+    else:
+        def _moments_at(theta_vec: np.ndarray) -> np.ndarray:
+            sol = _solve_at(theta_vec)
+            return _compute_stationary_or_simulated_moments(
+                sol,
+                targets.labels,
+                use_simulation=bool(use_simulation),
+                seeds=seeds,
+                periods=periods,
+                burn=burn,
+            )
+
+        fit = fit_structural(
+            _moments_at,
+            targets,
+            theta0_arr,
+            parameter_names=pnames,
+            bounds=bounds,
+            max_nfev=max_nfev,
+            tol=tol,
+        )
     sens = ags_sensitivity(fit)
     solved_model = _solve_at(fit.theta)
     param_dict = {name: float(val) for name, val in zip(pnames, fit.theta)}
+    meta_out: dict[str, Any] = {
+        "use_simulation": bool(use_simulation or eff_sim_plan is not None),
+        "n_b": int(n_b),
+        "n_y": int(n_y),
+        "sigma_eps": float(sigma_eps),
+        "theta": float(solved_model.metadata["theta"]),
+        "covariance_mode": "empirical_plus_simulation" if smm_fit_obj is not None else "empirical_only",
+    }
+    if smm_fit_obj is not None:
+        meta_out["smm_fit"] = smm_fit_obj
+        meta_out["simulation_plan_id"] = smm_fit_obj.simulation.plan.plan_id
+        meta_out["sampling_covariance"] = smm_fit_obj.sampling_covariance
+        meta_out["parameter_simulation_covariance"] = smm_fit_obj.simulation_covariance
+        meta_out["simulation_covariance"] = smm_fit_obj.simulation.covariance
+        meta_out["moment_covariance"] = smm_fit_obj.moment_covariance
     return SovereignSMMResult(
         fit=fit,
         sensitivity=sens,
         model=solved_model,
         parameter_dict=param_dict,
-        metadata={
-            "use_simulation": bool(use_simulation),
-            "n_b": int(n_b),
-            "n_y": int(n_y),
-            "sigma_eps": float(sigma_eps),
-            "theta": float(solved_model.metadata["theta"]),
-        },
+        metadata=meta_out,
     )

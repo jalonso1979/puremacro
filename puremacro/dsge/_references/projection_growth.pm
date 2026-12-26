@@ -1,0 +1,14 @@
+use "tagged_growth.mod";
+recursive;
+    observe k(-1), a;
+    choose k;
+    equation resources = 1;
+    identities technology, resources;
+    expect Euler;
+    innovation productivity, gaussian(e);
+    domain k(-1)=[.08,.35];
+    domain a=[-.15,.15];
+    feasible c>0, k>0;
+    initial k=.16;
+end;
+solve(method=projection, orders=[8,4], seed=perturbation2, tol=1e-9, strict=true);

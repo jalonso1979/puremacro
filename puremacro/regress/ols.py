@@ -54,6 +54,7 @@ Examples
 ((3,), False)
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import re
 import warnings
@@ -677,7 +678,7 @@ def _parse_restriction_side(side: str, names: tuple[str, ...], spec: str):
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class TTestResult:
+class TTestResult(_TabularResultMixin):
     """Result of :meth:`OLSResult.t_test` — one row per restriction.
 
     Attributes
@@ -731,7 +732,7 @@ class TTestResult:
 
 
 @dataclass(frozen=True)
-class FTestResult:
+class FTestResult(_TabularResultMixin):
     """Result of :meth:`OLSResult.f_test` (a Wald test on the F scale).
 
     Attributes
@@ -764,7 +765,7 @@ class FTestResult:
 
 
 @dataclass(frozen=True)
-class PredictionResult:
+class PredictionResult(_TabularResultMixin):
     """Result of :meth:`OLSResult.get_prediction`.
 
     Attributes
@@ -802,7 +803,7 @@ class PredictionResult:
 
 
 @dataclass(frozen=True)
-class OLSResult:
+class OLSResult(_TabularResultMixin):
     """Fitted linear model, with statsmodels' attribute names.
 
     Constructed by :func:`ols`; never instantiated directly. Attribute

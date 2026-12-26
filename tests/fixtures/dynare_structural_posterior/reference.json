@@ -1,0 +1,59 @@
+{
+  "dynare": "7.2",
+  "octave": "11.3.0",
+  "data_sha256": "0984e512424976f72aaa5b85cc923f04fcfc4711163224c4c6184a2643f81537",
+  "model_sha256": "18410e9f67f765d8ee8efd5f60d1ef60561aa32772e1ef9ff4ea8131be9029ca",
+  "program_sha256": "4d4f567f8ecf4c849f94e09b89ce82fd3e4d25dbc22de28a109a4b1fc24ab480",
+  "exporter_sha256": "a55a36e5e98c0811fc4cf5ac1f7533944f1669518dd1f26255d86a549f2cf56c",
+  "data_first": "1966Q1",
+  "sample_first": "1966Q1",
+  "score_first": "1967Q1",
+  "last": "1994Q4",
+  "observables": [
+    "gdp_growth",
+    "infl",
+    "ffr"
+  ],
+  "log_prior": -1.1863368784911015,
+  "log_likelihood": -296.5096389989434,
+  "log_joint": -297.6959758774345,
+  "laplace_log_marginal_likelihood": -308.49321932243276,
+  "estimates": {
+    "stderr demand": 1.0817120744035773,
+    "stderr supply": 0.35562817573551575,
+    "stderr policy": 0.28760300227547375,
+    "persistence": 0.910916095180619
+  },
+  "curvature_order": [
+    "stderr demand",
+    "stderr supply",
+    "stderr policy",
+    "persistence"
+  ],
+  "curvature": [
+    [
+      199.3874812713625,
+      7.983750623013733,
+      0.5033490898643092,
+      3.684870459463077
+    ],
+    [
+      7.983750623013733,
+      1838.2330291560559,
+      7.006048326042453,
+      5.451032092076971
+    ],
+    [
+      0.5033490898643092,
+      7.006048326042453,
+      2849.895979053821,
+      397.4227491311146
+    ],
+    [
+      3.684870459463077,
+      5.451032092076971,
+      397.4227491311146,
+      3621.9645817005817
+    ]
+  ]
+}

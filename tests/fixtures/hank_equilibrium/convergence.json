@@ -238,7 +238,8 @@
         "market_residual_max_abs": 5.798746899321472e-13,
         "iterations": 0,
         "tolerance": 1e-09,
-        "residual_kind": "linearized"
+        "residual_kind": "linearized",
+        "euler_kkt_max": 3.28912590201415e-05
       },
       "nonlinear": {
         "mass_error": 3.9968028886505635e-15,
@@ -250,7 +251,8 @@
         "market_residual_max_abs": 5.35367316030857e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 3.28912590201415e-05
       },
       "opposite": {
         "mass_error": 3.552713678800501e-15,
@@ -262,7 +264,8 @@
         "market_residual_max_abs": 3.434221795828307e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 3.28912590201415e-05
       }
     },
     "passed": true
@@ -289,10 +292,11 @@
         "market_residual_max_abs": 5.35367316030857e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 3.28912590201415e-05
       },
       "converged": true,
-      "seconds": 0.003926458011846989,
+      "seconds": 0.006201791000421508,
       "first40": {
         "pi": [
           0.0017426029182938346,
@@ -695,10 +699,11 @@
         "market_residual_max_abs": 5.364182779606444e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 0.0002022216156380456
       },
       "converged": true,
-      "seconds": 3.046184083010303,
+      "seconds": 16.149035000000367,
       "first40": {
         "pi": [
           0.0017430422477583785,
@@ -1101,10 +1106,11 @@
         "market_residual_max_abs": 5.444876706082145e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 9.597093526699746e-06
       },
       "converged": true,
-      "seconds": 8.966465584002435,
+      "seconds": 36.15331858399986,
       "first40": {
         "pi": [
           0.001742442076765601,
@@ -1507,10 +1513,11 @@
         "market_residual_max_abs": 5.417970973259226e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 1.9473268628429998e-05
       },
       "converged": true,
-      "seconds": 9.694239458010998,
+      "seconds": 25.707903958000315,
       "first40": {
         "pi": [
           0.001742430961456324,
@@ -1913,10 +1920,11 @@
         "market_residual_max_abs": 5.079855505018454e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 1.9935519844286088e-05
       },
       "converged": true,
-      "seconds": 22.502158292016247,
+      "seconds": 42.38402608400065,
       "first40": {
         "pi": [
           0.001755415951486866,
@@ -2319,10 +2327,11 @@
         "market_residual_max_abs": 4.90607749358777e-10,
         "iterations": 4,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 2.020581502784348e-05
       },
       "converged": true,
-      "seconds": 47.16267337498721,
+      "seconds": 126.15763337499993,
       "first40": {
         "pi": [
           0.0017534845049623628,
@@ -2725,10 +2734,11 @@
         "market_residual_max_abs": 4.885370750518439e-10,
         "iterations": 4,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 2.730185123631039e-05
       },
       "converged": true,
-      "seconds": 43.79766441701213,
+      "seconds": 67.73720416700053,
       "first40": {
         "pi": [
           0.001753381160585032,
@@ -3131,10 +3141,11 @@
         "market_residual_max_abs": 4.846736610685833e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 2.923589265582378e-05
       },
       "converged": true,
-      "seconds": 70.19861620801385,
+      "seconds": 158.12982866600032,
       "first40": {
         "pi": [
           0.0017296835433922323,
@@ -3537,10 +3548,11 @@
         "market_residual_max_abs": 4.101322274147317e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 0.0030183443324463886
       },
       "converged": true,
-      "seconds": 127.36789804199361,
+      "seconds": 164.0222206670005,
       "first40": {
         "pi": [
           0.0017320888562911076,
@@ -3943,10 +3955,11 @@
         "market_residual_max_abs": 3.9789380424921743e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 0.0030129289074931416
       },
       "converged": true,
-      "seconds": 38.102484583010664,
+      "seconds": 51.726786833000006,
       "first40": {
         "pi": [
           0.0017320203675097988,
@@ -4349,10 +4362,11 @@
         "market_residual_max_abs": 4.1013198744013334e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 0.0030183443324463886
       },
       "converged": true,
-      "seconds": 31.746424458979163,
+      "seconds": 41.4945399169992,
       "first40": {
         "pi": [
           0.001732088856290935,
@@ -4755,10 +4769,11 @@
         "market_residual_max_abs": 5.353674681715269e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 3.28912590201415e-05
       },
       "converged": true,
-      "seconds": 1.138500417000614,
+      "seconds": 0.8797825000001467,
       "first40": {
         "pi": [
           0.0017426029182507116,
@@ -5161,10 +5176,11 @@
         "market_residual_max_abs": 5.353673203405606e-10,
         "iterations": 3,
         "tolerance": 1e-09,
-        "residual_kind": "nonlinear"
+        "residual_kind": "nonlinear",
+        "euler_kkt_max": 3.28912590201415e-05
       },
       "converged": true,
-      "seconds": 4.376701375003904,
+      "seconds": 3.67711595900073,
       "first40": {
         "pi": [
           0.0017426029182938754,
@@ -6245,7 +6261,7 @@
       "required": true
     }
   ],
-  "seconds": 413.03016449999996,
-  "native_source_sha256": "504ce484ca9fe2a4f7086c0b44ad36498a790e580ca70ad33c3ab09bde9d7a23",
+  "seconds": 765.0146596249997,
+  "native_source_sha256": "aa00bcb4afb1b9176c163615a79e4039669e17a6e7f49f5b6fea0df33876629d",
   "passed": true
 }

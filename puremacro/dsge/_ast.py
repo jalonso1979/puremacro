@@ -398,6 +398,8 @@ class UnaryOp(Node):
 
     def to_latex(self, symbol_map: Mapping[str, str] | None = None) -> str:
         s = self.expr.to_latex(symbol_map)
+        if isinstance(self.expr, BinOp):
+            s = rf"\left({s}\right)"
         return f"{self.op}{s}"
 
 
@@ -654,6 +656,14 @@ class BinOp(Node):
     def to_latex(self, symbol_map: Mapping[str, str] | None = None) -> str:
         l_str = self.left.to_latex(symbol_map)
         r_str = self.right.to_latex(symbol_map)
+        # Braces in TeX group source tokens, but only parentheses tell the
+        # reader that a sum is a factor, a subtrahend or a power's base.
+        if self.op == "^" and isinstance(self.left, (BinOp, UnaryOp)):
+            l_str = rf"\left({l_str}\right)"
+        if self.op == "*" and isinstance(self.left, BinOp) and self.left.op in ("+", "-"):
+            l_str = rf"\left({l_str}\right)"
+        if self.op in ("*", "-") and isinstance(self.right, BinOp) and self.right.op in ("+", "-"):
+            r_str = rf"\left({r_str}\right)"
         if self.op == "+":
             return f"{l_str} + {r_str}"
         if self.op == "-":
@@ -1027,6 +1037,7 @@ class Call(Node):
         if fn in (
             "exp",
             "log",
+            "log10",
             "sqrt",
             "sin",
             "cos",

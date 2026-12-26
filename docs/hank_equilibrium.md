@@ -103,6 +103,12 @@ reported transitions is 1.09e-29. The notebook calibration reproduces the
 authors' discretization; the extended grid establishes the stated refinement
 criterion. It does not certify every intermediate income grid.
 
+The benchmark's upper-node mass check can miss individual choices above
+the grid. In the [identification study](hank_identification.md) one stationary
+household on the 500 × 31 grid chose 601.227 with a cap of 600. The new
+moment extractor rejects this grid even though the aggregate refinement
+criterion passes. The study uses the wider cap of 900 for its 31-state target.
+
 This benchmark validates a deterministic perfect-foresight monetary transition
 around one published steady state. It does not establish accuracy for arbitrary
 large shocks, a binding lower bound on nominal rates, two assets, or aggregate

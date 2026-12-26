@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -14,11 +14,8 @@ _PUREMACRO_PATH = Path(__file__).resolve().parent.parent.parent / "puremacro"
 if _PUREMACRO_PATH.exists() and str(_PUREMACRO_PATH) not in sys.path:
     sys.path.insert(0, str(_PUREMACRO_PATH))
 
-_AdfTestFn = Callable[..., dict]
-_KpssTestFn = Callable[..., dict]
-
-adf_test: Optional[_AdfTestFn]
-kpss_test: Optional[_KpssTestFn]
+adf_test: Any
+kpss_test: Any
 
 try:
     from puremacro.tests.unit_root import adf_test, kpss_test

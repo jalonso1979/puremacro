@@ -1,8 +1,8 @@
-"""Recursive companions for named equations from a Dynare model.
+"""Recursive companions for equations from a Dynare model.
 
 The companion assigns each source equation one role. Explicit identities
 eliminate contemporaneous variables, innovation laws advance observed states,
-and time iteration integrates the remaining residuals conditional on today.
+and global methods integrate the remaining residuals conditional on today.
 No stochastic equation is multiplied through by a future random variable.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ import hashlib
 import math
 from pathlib import Path
 import re
-from typing import Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 import numpy as np
 
@@ -23,6 +23,10 @@ from .global_solution import (
 )
 from .inspection import _read_source
 from .model import NonlinearModel, read_mod
+from .projection import ProjectionResult, solve_projection
+
+if TYPE_CHECKING:
+    from .local_global import LocalDecisionRule
 
 _NAME = r"[A-Za-z_][A-Za-z_0-9]*"
 _COORD = rf"{_NAME}(?:\(\s*-1\s*\))?"
@@ -53,6 +57,9 @@ class _Spec:
     initial: dict[str, float] = field(default_factory=dict)
     feasible: list[BinOp] = field(default_factory=list)
     complementarity: dict[str, str] = field(default_factory=dict)
+    aliases: dict[str, int | str] = field(default_factory=dict)
+    method: str = "time_iteration"
+    options: dict[str, Any] = field(default_factory=dict)
 
 
 def _number(value: str) -> float:
@@ -60,6 +67,65 @@ def _number(value: str) -> float:
     if not math.isfinite(x):
         raise ModelError(f"Expected a finite number, received {value!r}")
     return x
+
+
+def _positive_int(token: str, option: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,9}", token) or int(token) == 0:
+        raise ModelError(f"{option} requires a positive integer")
+    return int(token)
+
+
+def _solve_options(row: str, spec: _Spec) -> None:
+    """Parse a closed list of typed literals. Never evaluate solver expressions."""
+    call = re.fullmatch(r"solve\s*\((.*)\)", row, re.S)
+    if not call:
+        raise ModelError("Expected solve(method=...) after the recursive block")
+    args = call[1].strip()
+    pos = 0
+    while pos < len(args):
+        item = re.compile(
+            rf"({_NAME})\s*=\s*(\[[^\[\]]*\]|{_NAME}|{_NUMBER})\s*(,\s*|$)"
+        ).match(args, pos)
+        if not item or (item[3] and item.end() == len(args)):
+            raise ModelError(f"Invalid solve option near {args[pos:pos+40]!r}")
+        name, token = item[1], item[2]
+        pos = item.end()
+        if name in spec.options:
+            raise ModelError(f"Duplicate solve option {name}")
+        if name in ("method", "basis", "seed"):
+            choices = {
+                "method": ("perturbation", "projection", "time_iteration"),
+                "basis": ("chebyshev", "linear", "smolyak"),
+                "seed": ("perturbation1", "perturbation2"),
+            }[name]
+            if token not in choices:
+                raise ModelError(f"Expected solve option {name} to be one of {choices}")
+            spec.options[name] = token
+        elif name in ("order", "quadrature_order", "max_iter", "orders"):
+            if name == "orders" and token.startswith("["):
+                spec.options[name] = tuple(_positive_int(v.strip(), name) for v in token[1:-1].split(","))
+            else:
+                spec.options[name] = _positive_int(token, name)
+            if name == "order" and spec.options[name] not in (1, 2):
+                raise ModelError("Perturbation order must be 1 or 2")
+            if name == "quadrature_order" and spec.options[name] > 100:
+                raise ModelError("quadrature_order must be between 1 and 100")
+        elif name == "tol" and re.fullmatch(_NUMBER, token):
+            spec.options[name] = _number(token)
+            if spec.options[name] <= 0:
+                raise ModelError("tol must be positive")
+        elif name == "strict" and token in ("true", "false"):
+            spec.options[name] = token == "true"
+        else:
+            raise ModelError(f"Unknown or invalid solve option {name}={token}")
+    if "method" not in spec.options:
+        raise ModelError("Specify a solve method")
+    spec.method = spec.options.pop("method")
+    global_options = {"basis", "orders", "quadrature_order", "tol", "max_iter", "seed", "strict"}
+    allowed = {"order", "strict"} if spec.method == "perturbation" else global_options
+    invalid = spec.options.keys() - allowed
+    if invalid:
+        raise ModelError(f"Unsupported option for {spec.method}: {sorted(invalid)}")
 
 
 def _parse(text: str) -> _Spec:
@@ -74,8 +140,7 @@ def _parse(text: str) -> _Spec:
         raise ModelError('Begin the companion with use "model.mod"; recursive;')
     spec = _Spec(match[1])
     if rows[-1].startswith("solve"):
-        if not re.fullmatch(r"solve\s*\(\s*method\s*=\s*time_iteration\s*\)", rows.pop()):
-            raise ModelError("Only solve(method=time_iteration) is supported")
+        _solve_options(rows.pop(), spec)
     if rows[-1] != "end":
         raise ModelError("Expected end; after the recursive declarations")
     for row in rows[2:-1]:
@@ -96,6 +161,11 @@ def _parse(text: str) -> _Spec:
             if getattr(spec, role) or len(set(names)) != len(names):
                 raise ModelError(f"duplicate {role} declaration or name in {row!r}")
             setattr(spec, role, names)
+        elif m := re.fullmatch(rf'equation\s+({_NAME})\s*=\s*([0-9]+|"[^"\r\n]+")', row):
+            if m[1] in spec.aliases:
+                raise ModelError(f"duplicate equation alias in {row!r}")
+            spec.aliases[m[1]] = (m[2][1:-1] if m[2].startswith('"') else
+                                  _positive_int(m[2], "equation index"))
         elif m := re.fullmatch(rf"innovation\s+({_NAME})\s*,\s*gaussian\(\s*({_NAME})\s*\)", row):
             if m[1] in spec.innovations:
                 raise ModelError(f"duplicate innovation equation {m[1]}")
@@ -180,8 +250,22 @@ def _role_maps(spec: _Spec, model: NonlinearModel) -> tuple[
 ]:
     """Ensure exact equation coverage and a recursive information structure."""
     dag = model._dag
-    equations: dict[str, Node] = dict(zip(model.equation_names, dag.equations))
-    if len(equations) != len(model.equation_names):
+    aliases: dict[int, str] = {}
+    for alias, source in spec.aliases.items():
+        if isinstance(source, str):
+            if model.equation_names.count(source) != 1:
+                raise ModelError(f"Expected a unique dynamic equation named {source!r}")
+            index = model.equation_names.index(source)
+        else:
+            if source > len(model.equation_names):
+                raise ModelError("Equation alias index exceeds the number of dynamic equations")
+            index = source - 1
+        if index in aliases:
+            raise ModelError(f"duplicate alias for dynamic equation {index + 1}")
+        aliases[index] = alias
+    names = tuple(aliases.get(i, name) for i, name in enumerate(model.equation_names))
+    equations: dict[str, Node] = dict(zip(names, dag.equations))
+    if len(equations) != len(names):
         raise ModelError("Source model has duplicate equation names")
     if (dag.auxiliary_variables or dag.det_shocks or dag.shocks_config.get("anticipated")
             or dag.trend_vars or dag.log_trend_vars or dag.deflators or dag.log_deflators):
@@ -195,8 +279,6 @@ def _role_maps(spec: _Spec, model: NonlinearModel) -> tuple[
         raise ModelError("Specify one expect equation per control")
     if sorted(spec.innovations.values()) != sorted(model.shocks):
         raise ModelError("Assign each source shock to exactly one innovation law")
-    if any("name" not in dag.equation_tags.get(i, {}) for i in range(len(equations))):
-        raise ModelError("Give each source equation a name tag")
     # Local expansion can fold away an invalid literal, as in sign(NaN).
     # Check the raw expressions as well as the resulting calibrated DAG.
     for record in dag.source_statements:
@@ -204,8 +286,8 @@ def _role_maps(spec: _Spec, model: NonlinearModel) -> tuple[
                 dag.local_variables and record["category"] in {"model-local", "equation"}):
             _validate_calls(record["expr"], f'{record["category"]} on line {record["line"]}')
     for i, (name, row) in enumerate(equations.items()):
-        if dag.equation_tags[i].keys() - {"name"}:
-            raise ModelError(f"{name}: only name tags are supported on recursive equations")
+        if dag.equation_tags.get(i, {}).keys() - {"name", "dynamic"}:
+            raise ModelError(f"{name}: only name and dynamic tags are supported on recursive equations")
         _validate_calls(row, name)
         if row.parameters() - model.parameter_values.keys():
             raise ModelError(f"{name}: calibrate all parameters before solving")
@@ -349,6 +431,8 @@ def _compile(spec: _Spec, model: NonlinearModel, quadrature_order: int,
                          for eq, ctl in spec.complementarity.items()},
         equation_names=spec.expect, shock_nodes=nodes, shock_weights=weights,
         metadata={"source_hashes": dict(model.source_hashes), "companion_sha256": companion_hash,
+                  "equation_aliases": dict(spec.aliases),
+                  "method": spec.method, "solve_options": dict(spec.options),
                   "parameters": dict(parameters), "identities": spec.identities,
                   "innovations": dict(spec.innovations), "shock_names": shocks,
                   "initial_policy": tuple(spec.initial[n] for n in spec.choose) if spec.initial else None},
@@ -368,33 +452,94 @@ def _read_recursive_inputs(path_or_text: str | Path, params: Mapping[str, float]
 
 
 def read_recursive_mod(path_or_text: str | Path, *, params: Mapping[str, float] | None = None,
-                       base_dir: str | Path | None = None, quadrature_order: int = 3) -> EquilibriumProblem:
+                       base_dir: str | Path | None = None, quadrature_order: int | None = None,
+                       ) -> EquilibriumProblem:
     """Compile a PureMacro recursive companion into an equilibrium problem.
 
     Read the referenced model relative to the companion file or `base_dir`.
     The problem captures a model snapshot. No steady state, perturbation
-    solution, time iteration or other file commands are run. Explicitly name
+    solution, projection or other file commands are run. Explicitly assign
     every source equation as an identity, innovation law or expected residual.
+    The integration order defaults to the declared value, otherwise three.
     See the recursive companion guide for the grammar and timing restrictions.
     """
     spec, model, digest = _read_recursive_inputs(path_or_text, params, base_dir)
+    if quadrature_order is None:
+        quadrature_order = spec.options.get("quadrature_order", 3)
     return _compile(spec, model, quadrature_order, digest)
+
+
+def _solve_recursive_loaded(spec: _Spec, model: NonlinearModel, digest: str, *,
+                            initial_policy: Any = None, method: str | None = None,
+                            quadrature_order: int | None = None, **options: Any,
+                            ) -> TimeIterationResult | ProjectionResult | LocalDecisionRule:
+    """Solve from the parsed snapshot without re-reading the source or companion."""
+    from .local_global import _local_rule
+    from .global_solution import _integer
+
+    if method in (None, "declared"):
+        method = spec.method
+    if method not in ("time_iteration", "projection", "perturbation"):
+        raise ModelError("Expected method=time_iteration, projection or perturbation")
+    # A new method starts with its own defaults. In particular, switching
+    # to perturbation cannot inherit the approximation grid from projection.
+    settings = dict(spec.options) if method == spec.method else {}
+    if initial_policy is not None and "seed" not in options:
+        settings.pop("seed", None)
+    settings.update(options)
+    if method == "perturbation" and (initial_policy is not None or quadrature_order is not None
+                                     or settings.keys() - {"order", "strict"}):
+        raise ModelError("Perturbation accepts only order and strict in a recursive companion")
+    if quadrature_order is None:
+        quadrature_order = settings.pop("quadrature_order", 3)
+    else:
+        settings.pop("quadrature_order", None)
+    problem = _compile(spec, model, quadrature_order, digest)
+
+    def local(order: int, strict: bool = True) -> LocalDecisionRule:
+        if _integer(order, "order") not in (1, 2):
+            raise ValueError("Recursive perturbation order must be 1 or 2")
+        if not isinstance(strict, bool):
+            raise ValueError("strict must be boolean")
+        lagged = [v for v in model.variables if -1 in model.timing[v]]
+        solution = model.solve(order=order, states=lagged, strict=strict)
+        return _local_rule(problem, solution, order)
+
+    if method == "perturbation":
+        return local(settings.get("order", 1), settings.get("strict", True))
+    if "seed" in settings:
+        seed = settings.pop("seed")
+        if initial_policy is not None or seed not in ("perturbation1", "perturbation2"):
+            raise ModelError("Choose either initial_policy or a perturbation1 or perturbation2 seed")
+        rule = local(1 if seed == "perturbation1" else 2)
+
+        def seed_policy(s: np.ndarray) -> np.ndarray:
+            return np.clip(rule(s), *problem.bounds(s))
+
+        initial_policy = seed_policy
+    if initial_policy is None:
+        initial_policy = problem.metadata["initial_policy"]
+    if initial_policy is None:
+        raise ModelError("Supply initial values, seed=perturbation1 or pass initial_policy")
+    if method == "projection":
+        return solve_projection(problem, initial_policy, **settings)
+    return solve_time_iteration(problem, initial_policy, **settings)
 
 
 def solve_recursive_mod(path_or_text: str | Path, *, initial_policy: Any = None,
                         params: Mapping[str, float] | None = None,
-                        base_dir: str | Path | None = None, quadrature_order: int = 3,
-                        **options: Any) -> TimeIterationResult:
-    """Compile the companion and forward solver options to time iteration.
+                        base_dir: str | Path | None = None, quadrature_order: int | None = None,
+                        method: str | None = None, **options: Any,
+                        ) -> TimeIterationResult | ProjectionResult | LocalDecisionRule:
+    """Solve a recursive companion by its declared method or an explicit override.
 
-    An explicit initial policy overrides the companion's constant initial
-    values. Numerical convergence and domain diagnostics are retained on the
-    returned time iteration result.
+    Absent a declaration, time iteration remains the default. Changing
+    methods discards the other method's solve options. Within a method,
+    Python arguments override the declared options. For a global solve,
+    an explicit initial policy overrides the seed or constant initial values.
+    A perturbation seed is clipped only at the control bounds. A direct
+    perturbation solve returns an unconstrained local rule in observed levels.
     """
-    problem = read_recursive_mod(path_or_text, params=params, base_dir=base_dir,
-                                 quadrature_order=quadrature_order)
-    if initial_policy is None:
-        initial_policy = problem.metadata["initial_policy"]
-    if initial_policy is None:
-        raise ModelError("Supply initial values in the companion or pass initial_policy")
-    return solve_time_iteration(problem, initial_policy, **options)
+    spec, model, digest = _read_recursive_inputs(path_or_text, params, base_dir)
+    return _solve_recursive_loaded(spec, model, digest, initial_policy=initial_policy,
+                                   method=method, quadrature_order=quadrature_order, **options)

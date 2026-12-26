@@ -286,7 +286,7 @@ Cada variable endógena debe aparecer en `steady_state` (nivel) y en `irfs`
 (desviaciones en unidades del modelo). En Dynare, `irf=4` da cuatro valores
 desde el impacto hasta el horizonte 3. La innovación debe equivaler a una
 desviación estándar declarada. La CLI admite un archivo autónomo sin macros,
-covarianza diagonal y un solo comando `stoch_simul` para todas las variables.
+covarianza diagonal y un solo comando `stoch_simul` para todas las variables. Se admiten diagnósticos y `steady;` antes del comando final, con una calibración fija y `periods=0`.
 
 Con `--reference`, el código de salida es 0 si hay acuerdo dentro de `--tol`
 (tolerancia absoluta de `1e-10` por defecto), 1 si hay discrepancias o 2 si

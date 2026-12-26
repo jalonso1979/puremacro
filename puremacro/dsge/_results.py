@@ -1,5 +1,6 @@
 """Frozen-dataclass result types for puremacro.dsge."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import copy
 from dataclasses import dataclass, field
@@ -10,7 +11,7 @@ import pandas as pd
 
 
 @dataclass(frozen=True)
-class DSGEPosteriorResult:
+class DSGEPosteriorResult(_TabularResultMixin):
     """Result of puremacro.dsge.estimate_dsge (and model-specific wrappers
     like puremacro.dsge.estimate_sw07).
 
@@ -124,7 +125,7 @@ SW07PosteriorResult = DSGEPosteriorResult
 
 
 @dataclass(frozen=True)
-class NUTSResult:
+class NUTSResult(_TabularResultMixin):
     """Result of No-U-Turn Sampler (NUTS) Hamiltonian Monte Carlo estimation.
 
     Attributes
@@ -426,7 +427,7 @@ class NUTSResult:
 
 
 @dataclass(frozen=True)
-class HANKResult:
+class HANKResult(_TabularResultMixin):
     """Result of Heterogeneous-Agent New Keynesian (HANK) Sequence-Space solve.
 
     Attributes
@@ -814,7 +815,7 @@ class Dynare2ndDR:
 
 
 @dataclass(frozen=True)
-class TheoreticalMomentsResult:
+class TheoreticalMomentsResult(_TabularResultMixin):
     """Analytical theoretical moments matching Dynare's stoch_simul.
 
     Attributes
@@ -918,7 +919,15 @@ class TheoreticalMomentsResult:
 
 
 @dataclass(frozen=True)
-class StochSimulResult:
+class _IrfDisplay:
+    horizon: int
+    threshold: float
+    active_shocks: tuple[str, ...]
+    variables: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class StochSimulResult(_TabularResultMixin):
     """Consolidated result of Dynare stoch_simul execution.
 
     Attributes
@@ -949,6 +958,19 @@ class StochSimulResult:
     variable_names: tuple[str, ...]
     shock_names: tuple[str, ...]
     _sim_corr: pd.DataFrame | None = None
+    # Only ordered .mod invocations carry a Dynare horizon and active shocks.
+    _irf_display: _IrfDisplay | None = field(
+        default=None, kw_only=True, repr=False, compare=False)
+
+    def _with_irf_display(self, options, model, sigma, variables):
+        from dataclasses import replace
+
+        scales = np.diag(model._ordered_impulses(sigma))
+        active = tuple(s for s, scale in zip(self.shock_names, scales, strict=True)
+                       if scale > 5e-7)
+        return replace(self, _irf_display=_IrfDisplay(
+            int(options["irf"]), float(options["irf_plot_threshold"]),
+            active, tuple(variables) or self.variable_names))
 
     @property
     def contemporaneous_correlation(self) -> pd.DataFrame | None:
@@ -1073,9 +1095,12 @@ class StochSimulResult:
         Parameters
         ----------
         variables : Sequence[str], optional
-            Variables to include. Defaults to first 6 variables.
+            Defaults to the ordered command's variables, or the first six
+            variables for a direct Python result.
         shocks : Sequence[str], optional
-            Structural shocks to plot. Defaults to first shock.
+            Structural shocks to plot. Defaults to the first active shock.
+            Ordered .mod results use the command's irf_plot_threshold over
+            the requested dates only. Numerical IRFs are never filtered.
         style : str, default 'publication'
             Plot styling theme ('publication', 'dark', 'grayscale').
         figsize : tuple[float, float], optional
@@ -1091,11 +1116,14 @@ class StochSimulResult:
         if not self.irfs:
             return None
 
-        sel_shocks = list(shocks) if shocks is not None else list(self.shock_names[:1])
-        if not sel_shocks and self.shock_names:
-            sel_shocks = [self.shock_names[0]]
-
-        sel_vars = list(variables) if variables is not None else list(self.variable_names[:6])
+        display = self._irf_display
+        horizon = display.horizon if display else None
+        active = display.active_shocks if display else self.shock_names
+        sel_shocks = list(shocks) if shocks is not None else list(active[:1])
+        if not sel_shocks:
+            sel_shocks = list(active[:1])
+        defaults = display.variables if display else self.variable_names[:6]
+        sel_vars = list(variables) if variables is not None else list(defaults)
         if not sel_vars and self.variable_names:
             sel_vars = list(self.variable_names)
 
@@ -1103,7 +1131,9 @@ class StochSimulResult:
             (v, s)
             for s in sel_shocks
             for v in sel_vars
-            if f"{v}_{s}" in self.irfs
+            if s in active and f"{v}_{s}" in self.irfs
+            and (display is None or
+                 self.irfs[f"{v}_{s}"].iloc[:horizon].abs().max() >= display.threshold)
         ]
         if not pairs:
             return None
@@ -1125,8 +1155,8 @@ class StochSimulResult:
 
         for idx, (v, s) in enumerate(pairs):
             ax = ax_flat[idx]
-            series = self.irfs[f"{v}_{s}"]
-            h = np.arange(len(series))
+            series = self.irfs[f"{v}_{s}"].iloc[:horizon]
+            h = np.arange(len(series)) + int(self._irf_display is not None)
             col = colors[idx % len(colors)]
             ax.plot(h, series.values, color=col, lw=1.8, label=f"{v} ({s})")
             ax.axhline(0, color="gray", linestyle="--", lw=0.8, alpha=0.7)
@@ -1180,7 +1210,7 @@ __all__ = [
 
 
 @dataclass(frozen=True)
-class SmootherResult:
+class SmootherResult(_TabularResultMixin):
     """Kalman-smoother output at calibrated parameters (Dynare ``calib_smoother``).
 
     Attributes
@@ -1294,7 +1324,7 @@ class SmootherResult:
 
 
 @dataclass(frozen=True)
-class DSGEForecastResult:
+class DSGEForecastResult(_TabularResultMixin):
     """Unconditional forecast from a solved model.
 
     Attributes
@@ -1368,7 +1398,7 @@ class DSGEForecastResult:
 
 
 @dataclass(frozen=True)
-class ModeCheckResult:
+class ModeCheckResult(_TabularResultMixin):
     """One-parameter slices of an objective through a candidate mode.
 
     Attributes
@@ -1657,7 +1687,7 @@ class EigenvalueTable:
 
 
 @dataclass(frozen=True)
-class ModelDiagnosticsResult:
+class ModelDiagnosticsResult(_TabularResultMixin):
     """Frozen dataclass containing the results of DSGE model diagnostics.
 
     Attributes
@@ -1822,7 +1852,7 @@ class ModelDiagnosticsResult:
 
 
 @dataclass(frozen=True)
-class IdentificationResult:
+class IdentificationResult(_TabularResultMixin):
     """Frozen dataclass containing Iskrev (2010) and Komunjer & Ng (2011) parameter identification diagnostics.
 
     Attributes
@@ -2255,7 +2285,7 @@ class IdentificationResult:
 
 
 @dataclass(frozen=True)
-class OSRResult:
+class OSRResult(_TabularResultMixin):
     """Frozen dataclass containing Optimal Simple Rule optimization results.
 
     Attributes
@@ -2422,7 +2452,7 @@ class OSRResult:
 
 
 @dataclass(frozen=True)
-class PolicyResult:
+class PolicyResult(_TabularResultMixin):
     """Frozen dataclass containing optimal policy regime results.
 
     Attributes
@@ -2744,7 +2774,7 @@ class DiscretionaryPolicyResult(PolicyResult):
 
 
 @dataclass(frozen=True)
-class ExtendedPathResult:
+class ExtendedPathResult(_TabularResultMixin):
     """Result of Fair & Taylor (1983) non-linear extended path stochastic simulation.
 
     Extended path simulates non-linear dynamic models without perturbation by
@@ -3030,7 +3060,7 @@ class ExtendedPathResult:
 
 
 @dataclass(frozen=True)
-class ConditionalForecastResult:
+class ConditionalForecastResult(_TabularResultMixin):
     """Container for DSGE conditional forecast results (Waggoner & Zha 1999).
 
     Attributes
@@ -3185,7 +3215,7 @@ class ConditionalForecastResult:
 
 
 @dataclass(frozen=True)
-class ShockDecompositionResult:
+class ShockDecompositionResult(_TabularResultMixin):
     """Container for grouped shock decomposition results.
 
     Attributes
@@ -3373,7 +3403,7 @@ class ShockDecompositionResult:
 
 
 @dataclass(frozen=True)
-class BayesianIRFResult:
+class BayesianIRFResult(_TabularResultMixin):
     """Posterior impulse response functions and credible interval bands.
 
     Attributes
@@ -3548,7 +3578,7 @@ class BayesianIRFResult:
 
 
 @dataclass(frozen=True)
-class PriorPredictiveResult:
+class PriorPredictiveResult(_TabularResultMixin):
     """Result of prior predictive simulation.
 
     Attributes
@@ -3694,7 +3724,7 @@ class CallableDataFrame(pd.DataFrame):
 
 
 @dataclass(frozen=True)
-class ModelParityResult:
+class ModelParityResult(_TabularResultMixin):
     """Individual DSGE model Dynare parity verification result."""
 
     model_name: str
@@ -3822,7 +3852,7 @@ class ModelParityResult:
 
 
 @dataclass
-class ParityDashboardResult:
+class ParityDashboardResult(_TabularResultMixin):
     """Dynare parity verification result and publication scorecard."""
 
     passed: bool = True
@@ -4039,6 +4069,12 @@ class DynareCommandResults:
     perfect_foresight : Any or None
         Result of ``perfect_foresight_solver`` / ``simul`` command
         (:class:`PerfectForesightResult` or :class:`MCPResult`).
+    estimation : OrderedLikelihoodResult, OrderedPosteriorResult or None
+        Observed-data likelihood or posterior mode from a final ordered
+        estimation command.
+    steady, resid, check, model_diagnostics, model_info
+        Most recent full result for each ordered diagnostic or steady-state
+        command. Use invocations to compare consecutive evaluations.
     commands_executed : tuple[str, ...]
         Ordered tuple of command names executed from the .mod file.
     """
@@ -4053,6 +4089,14 @@ class DynareCommandResults:
     perfect_foresight: Any | None = None
     commands_executed: tuple[str, ...] = ()
     invocations: tuple[DynareCommandInvocation, ...] = ()
+    estimation: Any | None = None
+    steady: pd.Series | None = None
+    resid: pd.Series | None = None
+    check: EigenvalueTable | None = None
+    model_diagnostics: ModelDiagnosticsResult | None = None
+    model_info: Any | None = None
+    method_of_moments: Any | None = None
+    report: Any | None = None
 
     @property
     def calib_smoother(self) -> SmootherResult | None:
@@ -4099,6 +4143,14 @@ class DynareCommandResults:
         ]
         if self.histval:
             lines.append(f"  histval             : {self.histval}")
+        if self.model_info is not None:
+            lines.append(self.model_info.summary())
+        if self.resid is not None:
+            lines.append(f"Maximum absolute residual {self.resid.abs().max(skipna=False):.6g}")
+        if self.check is not None:
+            lines.append(self.check.bk_status)
+        if self.model_diagnostics is not None:
+            lines.append(self.model_diagnostics.summary())
         if self.stoch_simul is not None:
             lines.append(f"  stoch_simul         : order={self.stoch_simul.order}, irfs={len(self.stoch_simul.irfs)}")
         if self.ramsey is not None:
@@ -4115,6 +4167,11 @@ class DynareCommandResults:
             lines.append(f"  calib_smoother      : log_likelihood={self.smoother.log_likelihood:.4f}")
         if self.shock_decomposition is not None:
             lines.append(f"  shock_decomposition : {type(self.shock_decomposition).__name__}")
+        if self.estimation is not None:
+            lines.append(f"  estimation          : log_likelihood={self.estimation.log_likelihood:.6f}")
+            evidence = getattr(self.estimation, "laplace_log_marginal_likelihood", None)
+            if evidence is not None:
+                lines.append(f"  posterior mode      : Laplace log marginal likelihood={evidence:.6f}")
         if self.perfect_foresight is not None:
             lines.append(
                 f"  perfect_foresight   : converged={getattr(self.perfect_foresight, 'converged', None)}, "

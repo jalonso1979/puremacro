@@ -1,0 +1,22 @@
+var gross;
+varexo innovation;
+parameters rho mu;
+rho=.6;
+mu=1.01;
+model;
+    gross=mu^(1-rho)*gross(-1)^rho*exp(innovation);
+end;
+steady_state_model;
+    gross=mu;
+end;
+shocks;
+    var innovation; stderr .004;
+end;
+varobs gross;
+estimated_params;
+    rho,.5,-.95,.95;
+    mu,1.006,1.002,1.015;
+    stderr innovation,.003,.0001,.01;
+end;
+estimation(order=1,mode_compute=5,silent_optimizer,cova_compute=0,mh_replic=0,
+           first_obs=41,nobs=100,presample=2,lik_init=1,datafile=historical,nograph);

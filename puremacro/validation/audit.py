@@ -355,3 +355,10 @@ def audit_result(result: Any, *, model: Any = None,
                          "tolerances": out.tol,
                          "scope": "numerical evidence for supplied result; no external validation claim"})
     return AuditReport(tuple(out.rows), out.maps, deepcopy(out.metadata))
+
+
+def diagnostics_record(result_or_report: Any, **kwargs: Any) -> Any:
+    """Return a canonical :class:`~puremacro.solvers.diagnostics.SolverDiagnosticRecord` for any result, model, or report."""
+    from puremacro.core.results import extract_diagnostics_record
+
+    return extract_diagnostics_record(result_or_report, **kwargs)

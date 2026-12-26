@@ -20,6 +20,8 @@ from typing import Callable
 
 import numpy as np
 
+import puremacro._backend as _bk
+
 __all__ = ["exhaustive_maximize", "maximize", "min_candidate_consumption"]
 
 Utility = Callable[[np.ndarray], np.ndarray]
@@ -32,7 +34,8 @@ def min_candidate_consumption(b_grid: np.ndarray, y_grid: np.ndarray, q: np.ndar
 
 
 def maximize(b_grid: np.ndarray, y_grid: np.ndarray, q: np.ndarray, ev: np.ndarray,
-             beta: float, u: Utility, column_penalty: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+             beta: float, u: Utility, column_penalty: np.ndarray | None = None, *,
+             backend: str = "numpy", gamma: float | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Repayment value and debt-index policy with bounded search workspace.
 
     ``column_penalty[m, j]`` (``inf`` for forbidden nodes) is subtracted from
@@ -44,6 +47,36 @@ def maximize(b_grid: np.ndarray, y_grid: np.ndarray, q: np.ndarray, ev: np.ndarr
     arrays small without changing arithmetic, sorting, or tie-breaking within
     any income column.
     """
+    if backend not in ("numpy", "numba", "auto"):
+        raise ValueError(f"Unknown backend {backend!r}; expected 'numpy', 'numba', or 'auto'")
+    eff_backend = ("numba" if _bk.backend_available("numba") else "numpy") if backend == "auto" else backend
+    if eff_backend == "numba" and gamma is not None:
+        from puremacro.sovereign._kernels_accel import monotone_maximize_kernel
+
+        order = np.argsort(-(q * b_grid[:, None]), axis=0, kind="stable")
+        sorted_q = np.take_along_axis(q, order, axis=0)
+        sorted_b = b_grid[order]
+        sorted_ev = np.take_along_axis(ev, order, axis=0)
+        has_pen = column_penalty is not None
+        sorted_pen = (
+            np.zeros((1, 1), dtype=np.float64)
+            if column_penalty is None
+            else np.ascontiguousarray(np.take_along_axis(column_penalty, order, axis=0), dtype=np.float64)
+        )
+        val, pol = monotone_maximize_kernel(
+            np.ascontiguousarray(b_grid, dtype=np.float64),
+            np.ascontiguousarray(y_grid, dtype=np.float64),
+            np.ascontiguousarray(sorted_q, dtype=np.float64),
+            np.ascontiguousarray(sorted_b, dtype=np.float64),
+            np.ascontiguousarray(sorted_ev, dtype=np.float64),
+            np.ascontiguousarray(order, dtype=np.int64),
+            float(beta),
+            float(gamma),
+            bool(has_pen),
+            sorted_pen,
+        )
+        return val, pol.astype(int, copy=False)
+
     n_b, n_y = q.shape
     block_income = 32
     if n_y <= block_income:

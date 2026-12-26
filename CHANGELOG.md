@@ -9,6 +9,346 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## 7.4.0 (2026-12-26)
+
+**Run supported Dynare files directly in Python, trace pension reforms across generations, combine identification restrictions in structural VARs and evaluate real-time nowcasts.** Try the [monetary policy experiment](https://jalonso1979.github.io/puremacro/docs/assets/dynare.html).
+
+### Added
+
+- **Generalized Vector-Price OLG, Inherited-Cohort Transitions & Smooth DC-EGM Homotopy (`S5`):** Added reusable `olg_multi_price_equilibrium`, `olg_transition_path`, `cohort_welfare_cev`, `OLGMultiPriceEquilibrium`, and `OLGTransitionResult` in `puremacro.vfi.olg` supporting vector factor and fiscal/bequest closures `(r, w, payroll_tax | benefit, bequest_transfer)` via sequence-space Newton-Krylov with `SolverDiagnosticRecord` Laffer branch-multiplicity and terminal-horizon audits; lifted single-price limits in `dp.Model.prices(**brackets)` and `dp.Model.clear(*equations)` (`VectorEquilibriumResult`); added finite-horizon `horizon(T)` backward induction to `TwoAssetEGMPlan`; and added EV1 taste-shock scale homotopy (`solve_dcegm_homotopy`, `sigma_eps` continuation) across `dp._egm` and `dp.pension_{ge,transition,refinement}`, eliminating discrete retirement/claiming grid-jump welfare sign flips (`< 0.02 pp` CEV drift across `81..321` nodes).
+- **Continuous-Time HJB MIT Transitions, Sparse Continuous-Time SSJ & Two-Asset Achdou Engine (`S6`):** Added `puremacro.vfi.hjb_transition` (`solve_hjb_transition`, `HJBTransitionResult`, `hjb_sequence_jacobian`, `HJBSequenceJacobianResult`) coupling implicit backward upwind HJB and forward adjoint KFE PDEs (`< 1e-10` mass conservation) with sparse `splu`-resolvent continuous-time Fake-News Jacobians wired into `dsge.ssj_dag.HetBlock.from_hjb`; added `solve_two_asset_hjb_achdou` and `solve_two_asset_kfe_achdou` (`TwoAssetHJBSolution`) in `puremacro.vfi.hjb_achdou` (2D Kaplan–Moll–Violante liquid/illiquid upwind CSC M-matrix and adjoint stationary density); and extended `puremacro.dp._hjb` to compile 2-state/2-control declarative drift models.
+- **Sparse Block Stacked Newton-Krylov (`< 150 MB`), Semismooth MCP & Adjoint Boundaries (`S7`):** Added analytical/graph-colored sparse CSR per-date Jacobian block storage (`block_format="auto"|"sparse"|"dense"`) and sparse SuperLU/ILU block preconditioning in `puremacro.dsge.stacked_newton` (solving `n_vars=1000, T=200` under `96 MB` peak `tracemalloc` RAM, `>33x` below `3.2 GB` dense); added semismooth Fischer–Burmeister Newton-Krylov `mcp=True` variable bounds with physical KKT complementarity auditing (`< 1e-12` parity with `solve_perfect_foresight(..., mcp=True)`) and `simulate_stacked_surprise_shocks`; and extended `linearize_stacked` (`puremacro.dsge.stacked_adjoint`) to nonlinear `terminal_policy` and active-set MCP boundaries.
+- **EV1 Long-Term Sovereign Debt, Competitive Mendoza Pecuniary Externalities & $N\times S$ Trade/Spatial IO (`S8`):** Added `solve_sovereign_long_term` (`long_term_method="ev1_inclusive"|"chatterjee_eyigungor"`) in `puremacro.sovereign.arellano`, decentralized competitive equilibrium (`equilibrium="competitive"|"planner"`) with working-capital wedges and `compute_pigouvian_debt_tax` in `puremacro.sovereign.mendoza`, and combined empirical-HAC + simulation covariance wiring via `structural.fit_simulated_moments` in `puremacro.sovereign.smm`; added lazy runtime GPU routing (`backend="mlx"|"torch"|"auto"`), `fiscal_closure="consumption_tax"|"labor_tax"`, non-flat `NestedCESTechnology` and dual Gorman polar Stone–Geary Hicksian/household welfare bridges, $N$-country $\times$ $S$-sector dynamic `trade.reallocation` transitions, and `10x10` native FIGARO/EXIOBASE 3 MRIO counterfactual certificates (`< 1e-10`); and extended `DynamicSpatialHatModel` (`puremacro.spatial.dynamic_hat`) to multi-sector $(N\times N\times S)$ input-output networks and sector-region migration.
+- **Unified Zero+Sign+Narrative+Proxy SVAR, Multi-IV Weak-Robust Sets & State-Dependent Panel LP (`E5`):** Added `puremacro.var.identify.unified` (`unified_svar`, `UnifiedSVARResult`, `ProxyRestriction`) jointly combining ARRW zero-restriction manifold volume elements, IRF sign restrictions, AD-RR/LMN narrative shock and HD `1/omega` importance weights, and external proxy likelihood/orthogonality restrictions with Kish ESS and Giacomini–Kitagawa robust bounds; generalized `proxy_svar_ar_set`, `mop_critical_values`, `patnaik_effective_df`, and `lp_iv` to multiple instruments ($k_z \ge 2$) with Patnaik $K_{\text{eff}}$ Anderson–Rubin / Kleibergen KLM sets and simultaneous `supt` bands; extended `panel_lp_iv` (`cov_type="cluster"|"twoway"|"driscoll_kraay"`, panel weak-IV AR/KLM sets) and added `puremacro.lp.panel_state_dep` (`panel_lp_state_dep`, `panel_lp_state_dep_iv`, `StateDepPanelLPResult`); and extended `puremacro.structural.lp.lp_moment_targets` (`helmert_basis`) to `iv=`, `panel=`, and full-rank Helmert-projected `distributional=` shares.
+- **Multivariate Ragged-Edge Real-Time Nowcast Backtesting (`E6`):** Added `puremacro.nowcast.backtest` (`backtest_realtime_nowcast`, `RealtimeNowcastBacktestResult`) replaying mixed-frequency ragged-edge `VintagePanel`/`.pmz` cutoffs across `DynamicFactorModel`, `mf_var`, `bvar_sv`, `bayesian_lp`, and `forecast_penalized` with causal within-vintage transforms, sequential `banbura_modugno_news` attribution, `"first"`/`"fixed"`/`"latest"` WIS and CRPS scoring, and fail-closed `VINTAGE_SEMANTICS` lookahead guards.
+- **LatAm & Market-Expectations Real-Time Vintages and `MX`/`EU` Subnational Panels (`E7`):** Added pure byte-to-tidy parsers, schema-drift canaries, SQLite `realtime_vintages` persistence, and zero-pickle `.pmz` cartridges for Colombia (`fetch.realtime.banrep`), Peru (`fetch.realtime.bcrp`), Argentina (`fetch.realtime.bcra`), BCB Focus Olinda dated expectations (`fetch.realtime.bcb_focus`), and Banxico SIE expectations (`fetch.realtime.banxico_expectations`); added packaged 32-state `mx_state_centroids.csv` alongside `build_mexico_state_panel` (`fetch.subnational.mexico_inegi`) and `build_eurostat_nuts2_panel` (`fetch.subnational.eurostat_nuts2`) with regional-to-national accounting checks.
+- **Pyodide Lab 2.0 Manifest, Pure-NumPy Bilingual `Slides 1–8` Labs & `qwen3-4b` `.pmz` Cache / Structured Extraction (`E8`):** Added `playground/manifest.json` (`browser_native` vs `colab_offload_recommended` across all 79 showcase pairs and 53 Dynamic Models tutorials with `IDBFS` `.pmstudy`/`.pmz` persistence), bilingual launchers `playground/00_start_here{,_es}.py`, and 16 pure-NumPy/Pyodide-native `playground/slides_labs/slide_01..08_{en,es}.py` companion labs; upgraded `notebooks/course/_tutor.py` to `qwen3-4b` (`lang="en"|"es"`); and added remote `base_url` local-RAM budget bypass, `sqlite3`-free JSON/`.pmz` `CompletionCache` + `pack_completion_cartridge`, and schema-validated `puremacro.llm.extract_structured()`.
+- **Curated `puremacro.timeseries` & `puremacro.panels` Domain Subpackages & Hypothesis Conformance Suites (`Q7`, `Q8`):** Added PEP 562 lazy `puremacro.timeseries` and `puremacro.panels` namespaces (`<= 25` cold-import modules, documented in [`ARCHITECTURE.md`](ARCHITECTURE.md)), 4 deterministic shrinking Hypothesis `@given` conformance suites (`tests/test_conformance/test_hypothesis_{econometrics,state_space,dp_distributions,mod_parser}.py`), LPT `xdist` duration bin-packing (`tools/update_test_durations.py`, `tests/fixtures/test_file_durations.json`), and a 10-workload hardware-independent `tracemalloc` KiB / solver-iteration / cold-import CI benchmark gate (`benchmarks/baselines.json`, [`docs/benchmarks.md`](docs/benchmarks.md)).
+
+### Changed
+
+- **Two-Tier `<12 min` PR CI, Scoped `mypy`, Scoring Deduplication & Wheel Budget (`E6`, `Q7`, `Q8`):** Split `.github/workflows/ci.yml` into a `<12 min` PR fast tier (`affected_tests.py`, scoped `mypy`, Node Pyodide Gate 6, smoke benchmark `--check`, `mkdocs --strict`, wheel hygiene, and `min-dependency-floor`) vs the 11-leg full OS × Python matrix; replaced global `ignore_missing_imports = true` in `pyproject.toml` with explicit third-party `[[tool.mypy.overrides]]` and `check_untyped_defs = true` across core/solvers/runtime/structural/stat_tests/timeseries/panels; deduplicated `crps_gaussian`, `crps_ensemble`, `pit_uniformity_test`, and `model_confidence_set` across `puremacro.forecast` and `puremacro.nowcast`; deduplicated `tests/fixtures/dynare_live/` onto `puremacro.dsge._references`; and tightened the clean-wheel hygiene budget in `tools/release_check.py` to `<= 9.8 MiB`.
+
+### Fixed
+
+- Restored full backward compatibility across external `*_steadystate.m` DAG parameter-dependency tracking, residual/guard error diagnostics, and `fsolve` certification in `puremacro.dsge._steady_file` and `_steady_fsolve`, aligned DataFrame row/column labels in 2nd-order `puremacro.dsge.parity`, re-raised `MissingEngineError` on uncached `.parquet`/`.xlsx` fallbacks in `puremacro.shock_atlas`, preserved `@functools.wraps` metadata on `puremacro.narrative.sources._http` telemetry wrappers, and added a runtime Metal device check in `puremacro._backend.backend_available("mlx")` for headless macOS runners.
+
+## 7.3.0 (2026-12-25)
+
+**Pure-Python Native Dynare (`pm.dynare`) & diffuse DSGE estimation, multi-state HANK & `[accel]` kernels, `puremacro-mcp` 2.0 & `.pmstudy` v3, unified result/diagnostic protocols (`>93%` Export Quintet), and the 21-subsystem validation scorecard (JOSS Reference Release).**
+
+### Added
+
+- **Pure-Python Native Dynare (`pm.dynare` / `puremacro-dynare`, `S1`–`S2`):** Statement-boundary `inspect_mod` recovery across 100% of valid in-repo `.mod` files, CP1252 comment support, SSA `steady_state_model` propagation, restricted `*_steadystate.m` / `*_steadystate2.m` AST translation, decoupled display and optimizer flags (`noprint`, `nofunctions`, `nomoments`, `tex`, `irf_plot_threshold`, `silent_optimizer`), 0-state forward-looking New Keynesian systems, multi-constraint ($2^K$) nonzero-steady-state and order-2 pruned `.mod` OccBin ([`docs/occbin_mod.md`](docs/occbin_mod.md)), public `puremacro.dsge.pac` NLS/iterative-OLS polynomial adjustment costs ([`docs/dynare_pac.md`](docs/dynare_pac.md)), order-3 `Dynare3rdDR` offline parity verification (`--order 3` across `.json`, `.npz` with `allow_pickle=False`, and `.mat`), `farmer_toda` discretization in `puremacro.dp.modfile`, and browser-ready `playground/03_dynamic_dynare_lab.py` — all with zero MATLAB, GNU Octave, or subprocess dependencies ([`docs/dynare_native.md`](docs/dynare_native.md), [`docs/dynare_port.md`](docs/dynare_port.md)).
+- **Exact Diffuse DSGE Likelihoods, Analytical Diffuse Scores & Bayesian Samplers (`S2`):** Schur–Sylvester rotated Koopman–Durbin exact diffuse Kalman filtering (`lik_init=2|3` / `diffuse_filter`) wired to `puremacro.state_space`, analytical diffuse `kalman_score` with differentiable Schur–Sylvester subspace tangents and steady-state chain-rule sensitivities, `estimate_dsge_bayesian(..., sampler="rwmh"|"nuts"|"smc")`, boundary-pole `laplace_mdd` withholding (`LAPLACE_MDD_WITHHELD_BOUNDARY`), per-draw nonlinear relinearization, caller `DataFrame` window binding, and `DualArray` + outer steady-state recalibration in `HANKDAGDifferentiableAdapter` ([`docs/dsge_estimation.md`](docs/dsge_estimation.md), [`docs/dynare_posterior.md`](docs/dynare_posterior.md)).
+- **Multi-State Sequence-Space HANK, Schur Determinacy Audit & `[accel]` Hot Kernels (`S3`–`S4`):** Generalized 1- and 2-asset sequence-space HANK (`puremacro.models.hank_sequence_space`, `hank_fiscal`, `hank_two_asset_equilibrium`) from 2-state defaults to arbitrary `n_s >= 2` Rouwenhorst/Farmer–Toda chains, superstar Pareto states, and permanent patience/return-risk types; matrix-free directional 2D EGM Jacobian-vector products; `audit_hank_subspace_determinacy` in `puremacro.models._hank_schur`; `HetBlock.from_dp_model`; and lazy optional Numba/MLX/CuPy hot kernels (`models/_hank_kernels_accel`, `sovereign/_kernels_accel`, `dsge/_kernels_accel`) with pure-NumPy Pyodide fallback.
+- **Agentic `puremacro-mcp` 2.0, Unified CLI & `.pmstudy` v3 (`E3`–`E4`):** Expanded stdlib-only `puremacro.mcp_server` (`~22 ms` cold import) to **22** sandboxed tools, **4** MCP resources, and **5** MCP prompts ([`docs/mcp_server.md`](docs/mcp_server.md)); extended `puremacro.cli` with `puremacro study {run,inspect,compare,verify}`, `monitor`, and `nowcast`; upgraded `puremacro.runtime.store` and `puremacro.study` archives to `FORMAT_VERSION = 3` (lossless named `pd.MultiIndex` rows and columns, backward-compatible with v1/v2, zero `pickle`); and expanded `StudySpec` to **14** allowlisted empirical methods with `to_json()`/`from_json()` and bilingual (`lang="en"|"es"`) reporting ([`docs/studies.md`](docs/studies.md)).
+- **21-Subsystem Self-Validation Scorecard (`puremacro.validation.scorecard()`):** Added 25 self-contained checks across 5 structural and spatial-climate subsystems (`hank`, `dynare`, `hjb`, `spatial_ge`, `climate`), expanding the validation gallery from 116 checks in 16 subsystems to **141 checks across 21 subsystems** (`22` external reference, `46` analytical result, `73` internal consistency; [`docs/VALIDATION.md`](docs/VALIDATION.md)).
+
+### Changed
+
+- **Unified Result & Diagnostic Protocols (`Q5`) & `puremacro.stat_tests` De-Collision (`Q6`):** Shipped `puremacro.core.results` (`TabularResultProtocol`, `_TabularResultMixin`, `DiagnosticEnvelope`, lazy `attach_tabular_methods`), lifting Export Quintet (`.summary()`, `.to_frame()`, `.to_latex()`, `.to_typst()`, `.to_markdown()`) parity above **93%** (`>300` result classes); bridged `SolverDiagnosticRecord` ↔ `QualityReport` ↔ `AuditReport` via `.diagnostics_record()`; registered `DynamicModelDifferentiableAdapter`; promoted `breaks` and `unit_root` into `puremacro.stat_tests` (retaining `v8.0.0` `DeprecationWarning` shims in `puremacro.tests`); and relocated stray in-package `test_*.py` files to root `tests/` (`0` unit tests shipped in wheel).
+- Emitted a `v8.0.0` `DeprecationWarning` on `puremacro.dsge.hank_nonlinear.solve_hank_aggregate_risk_order2`.
+
+## 7.2.0 (2026-12-25)
+
+**Stream integration (vintage forecast evaluation, bounded-moment identification, lifecycle/pension & two-asset equilibria), PEP 562 lazy subpackage loading, empirical SVAR/SCM/cache/connector hardening, and 211/211 bilingual documentation parity.**
+
+### Added
+
+- Native Dynare integration (`puremacro.dynare` / `puremacro-dynare`), two-asset and lifecycle/pension general-equilibrium and transition solvers, and observed SCF/USMPD household workflows integrated onto the `7.1.1` baseline.
+- [HANK identification study](docs/hank_identification.md) compares aggregate and household consumption moments across numerical grids and horizons. `hank_consumption_moments` checks household and equilibrium accounting. `test_moment_candidates` retains unresolved hypotheses on finite parameter lists. One-asset calibration accepts optional starting preferences for parameter sweeps.
+- [HANK consumption gradients](docs/hank_adjoint.md) decompose the linearized effect of each monetary shock into direct and equilibrium contributions.
+- [Structural moment tests with numerical error](docs/bounded_moments.md) expose the range of a test statistic under a declared error ball. `invert_bounded_moments` encloses disconnected parameter sets and reports unresolved intervals on a finite domain.
+- [Sparse adjoints](docs/stacked_adjoint.md) reuse a factorization of the stacked transition Jacobian for forward and transpose solves, products and objective gradients at smooth solutions with fixed boundaries.
+- [DSGE variance decomposition by cycle length](docs/dsge_band_variance.md) reports shock contributions within each band and the fraction of total variance in that band. It requires a stationary model with uncorrelated innovations.
+- [Forecast rankings](docs/forecast_rankings.md) provide paired loss intervals and rank bounds using common time blocks across countries and models, with optional `studentization="resample"`.
+- `puremacro.forecast.backtest_vintages` replays point or quantile forecasts against first, fixed-age (`revision_months`) and latest observed editions ([offline GDP study](docs/forecast_evaluation.md)).
+- `score_quantiles`, `pinball_loss` and `interval_score` report distributional forecast losses, weighted interval scores, empirical coverage, interval widths and tail miss rates.
+- **Release Automation, Wheel Hygiene & `statsmodels 0.15` / Python 3.14 CI (`Q1`, `Q2`, `Q4`, `Q6`):** Added stdlib-only `tools/release_bump.py` (`--prepare` and `--post-publish`), clean-room wheel hygiene checks (`< 10.5 MB`, `0` `.png`, `0` `test_*.py`), Node Pyodide Gate 6 in `.github/workflows/release.yml` (`tests/test_pyodide_dynamic_smoke.py`), `os.lstat` iCloud eviction preflight and parallel `xdist` Gate 1 in `tools/release_check.py`, `DiscreteResult.bic_deviance` supporting `statsmodels>=0.14,<0.16`, Python `3.14` CI matrix legs and package classifier, generalized `puremacro._optional` (`MissingOptionalDependencyError` across all 10 optional extras including `accel`, `torch`, and `workstation`), and auto-discovered 211/211 bijective English/Spanish documentation & Rosetta prose-symbol guards (`ARCHITECTURE.md` covering all 50 subpackages).
+- **Empirical Exports, Portable `shock_atlas` & Central-Bank Connector Telemetry (`E1`, `E2`):** Attached dynamic $h=0\dots H$ `proxy_svar_ar_set` bounds in `puremacro.var.svar.svar_proxy`; exported `barunik_krehlik`/`BKConnectednessResult` in `puremacro.connectedness` and 5 empirical estimators in `puremacro.climate`; upgraded `puremacro.shock_atlas` to 3-tier `.pmz`-first offline resolution (`puremacro[data]` hint); registered 9 central-bank `iter_*` connectors (`76` total text sources in `fetch.registry.sources("text")`) with opt-in HTTP telemetry in `puremacro.narrative.sources._http`; and refreshed `docs/examples_gallery.json` (`102 PASS, 7 SKIP, 1 known FAIL`) preserving the fail-closed `0.005` `romer_romer_2010_replication` tolerance.
+
+### Changed
+
+- **PEP 562 Lazy Subpackage Loading (`Q3`):** Converted `dsge`, `dp`, `models`, `trade`, `fetch`, `vfi`, `lp`, `var`, `sovereign`, and `core` `__init__.py` hubs to PEP 562 lazy loading via `puremacro._lazy_init` (`3` modules on subpackage import; `4–14` loaded `puremacro.*` modules on cold symbol probes, `<= 25` budget, `0` `lp` leak on `var`).
+- **Empirical Kernel Unification, Zero-Pickle Cache & `v8.0.0` Deprecations (`E1`, `E2`):** Unified `puremacro.var.svar.svar_sign_narrative` onto `puremacro.var.identify.narrative_sign` Antolín-Díaz & Rubio-Ramírez `1/omega` importance weights (`< 1e-12` parity); delegated `puremacro.causal.synthetic_control` to `SyntheticControlResult` (`return_dict=True` `v8.0.0` `DeprecationWarning`); emitted `v8.0.0` `DeprecationWarning`s on `regress.lp.lp_panel`, `var.identify.sign_zero`, and unanchored `trade.geary_khamis`; and migrated `puremacro.cache` to zero-pickle `.pmz`, `.npz` (`allow_pickle=False`), and strict RFC 8259 JSON storage with unified cache environment variables.
+- Structural point tests and quadratic inversions now report unresolved covariance when the moment-error correlation matrix has an estimated infinity-norm condition number of at least 1/√ε.
+- DSGE spectral integration now subdivides the frequency range near persistent roots so sharp spectral peaks are resolved accurately.
+- The forecast and nowcast ensemble CRPS functions sort draws in $O(M \log M)$ with linear workspace per row while preserving each module's scoring convention.
+- Hardened `MANIFEST.in` packaging exclusions and relaxed `[dev]` `statsmodels` upper bound to `<0.16`.
+
+### Fixed
+
+- The Stata/MATLAB/Dynare comparison tables in `README.md` and `README.es.md` now show executable calls: `klein_solve(A, B, n_pre=..., C=C)`, `estimate_dsge_bayesian(loglik, priors, ...)`, `stat_tests.unit_root.dfgls_test` and `sa.x11_arima` / `sa.deseasonalize_x13`.
+- The `vfi.Model` deprecation warning, docstring, `dp` guides and notebook 21 now state removal in a future major release rather than 6.0.
+
+### Preview 7.3.0a14 (2026-12-22)
+
+**Private development preview.** [Porting guide](docs/dynare_port.md) · [Guía de migración](docs/es/dynare_port.md)
+
+- Run five more unedited Galí programs from the pinned DSGE_mod study set.
+  Preserve comment delimiters in quoted labels, respect an explicit nonlinear
+  price-level normalization, and apply `irf_plot_threshold` only to plots.
+- Translate checked scalar roots, small square calibration systems, bounded
+  affine solves, terminal log conversions and zero-deviation output loops
+  in external steady-state files. Structural extraction keeps their source hashes.
+- Return parameter tables and declaration descriptions as LaTeX. Collect
+  outputs from the current run into one document without scanning folders.
+- Compare every requested response date with Dynare, including the last.
+
+### Preview 7.3.0a13 (2026-12-21)
+
+**Private development preview.** [Migration guide](docs/dynare_migration.md) · [Guía de migración](docs/es/dynare_migration.md)
+
+- Inspect later commands when a host statement has a safe boundary. Host code remains blocked.
+  Read Windows-1252 comments in otherwise ASCII models and hash the original files.
+- Estimate first-order nonlinear models in levels at candidate-specific steady states.
+  Support a native score-based mode search (`mode_compute=5`) and `silent_optimizer`.
+- Bind quarterly observations to a declared name with `pm.dynare.bind`. Compare declared
+  estimation windows and normal factors on model locals at a fixed calibration with
+  `pm.dynare.observed_windows`.
+- Solve supported PAC trend components with tagged forecast and target equations.
+  Export the companion, impact, intercept, growth corrections and shock covariance.
+- Display the requested count of response dates in ordered `stoch_simul` selections
+  and CSV output. The full Python result retains the inclusive horizon.
+- Keep stationary moments and finite responses in ordered first-order models
+  with a unit root. Undefined unconditional moments appear as `NaN`.
+- Read the structural equations before a trailing host study, including the
+  Smets–Wouters prior loop. The study remains blocked for ordered execution.
+
+### Preview 7.3.0a12 (2026-12-21)
+
+**Private development preview.** [Model checks](docs/dynare_examples.md) · [Verificación de modelos](docs/es/dynare_examples.md)
+
+- Respect the declared order in `pm.dynare.theoretical`, with explicit linearization
+  via `order=1`. Compare analytical moments and fixed impulses without generating data.
+- Score observed series at the calibration with `pm.dynare.observed`, including
+  stationary measurements from systems with an unobserved nominal unit root.
+- Fit PAC coefficients on an explicitly supplied quarterly panel with the declared
+  dates and report robust standard errors. Evaluate Ramsey welfare at different
+  initial multipliers in the structural study.
+- Refine a saved household steady state on request and check sensitivity to the
+  horizon before interpreting heterogeneous-agent dynamics.
+- Report convergence, identification and the implications of exchanging
+  observationally equivalent persistence parameters.
+
+### Preview 7.3.0a11 (2026-12-21)
+
+**Local development preview.** [Running original files](docs/dynare_examples.md) · [Archivos originales](docs/es/dynare_examples.md)
+
+- Run three fiscal impulse-response studies in order. Read literal observed matrices,
+  log differences and ratios from a declared file in an authorized data folder.
+- Export dated quarterly IRFs to PDF and CSV from a bounded dseries and report grammar.
+- Solve polynomial adjustment costs with auxiliary VAR forecasts. Fit their
+  coefficients conditionally using supplied observations.
+- Compute nonlinear Ramsey steady states, discounted multipliers, policy responses
+  and welfare under commitment. Solve household grids and finite-horizon sequence
+  systems with calibration, Euler and conditioning diagnostics.
+- Request a structural study with `pm.dynare.theoretical(path)` or
+  `puremacro-dynare execute model.mod --theoretical`. Omitted requests for
+  random samples, estimation or host scripts are explicit. A structural study
+  does not establish full command compatibility.
+
+### Preview 7.3.0a10 (2026-12-20)
+
+**Local development preview.** [Migrating a Dynare model](docs/dynare_migration.md) · [Migración desde Dynare](docs/es/dynare_migration.md)
+
+#### Added
+
+- `pm.dynare.inspect(path)` reports compatibility, missing inputs and suggested actions before executing a file. It recognizes ordinary programs and the separate OccBin grammar.
+- Native trend normalization, first-order policy rules and commitment, and first-order estimation with log transformations extend the supported Dynare syntax. See the compatibility guide for limits.
+- Estimate bounded structural parameters by first-order minimum distance with `matched_irfs` and `method_of_moments(mom_method=irf_matching,order=1)`. The bundled fiscal exercise uses empirical SVAR responses.
+- The release workflow checks the installed wheel against native model files, observed inflation and independent numerical benchmarks.
+
+#### Fixed
+
+- Preserve conditional uncertainty in supported nonlinear expressions involving distant endogenous leads. Users of higher-order approximations and users of correlated shocks should consult the [correctness advisories](docs/ADVISORY.md) before interpreting earlier results.
+
+#### Known limitations
+
+- This preview covers a subset of Dynare. Optimizers and posterior draws can differ across implementations. External scripts require explicit translation.
+- The unrelated Romer–Romer 2010 horizon-ten t statistic remains outside the published rounding interval. The validation threshold is unchanged.
+
+### Preview 7.3.0a9 (2026-12-20)
+
+**Local development preview.** [Run a Dynare file in Python](docs/dynare_native.md) · [Ejecute un archivo de Dynare en Python](docs/es/dynare_native.md)
+
+- `pm.dynare("model.mod")` executes supported commands in order. No external runtime is selected automatically. Read the original `.mod`, restricted scalar helpers and recognized `_steadystate.m` calibration files directly.
+- Perfect foresight with expectation errors now returns a plan per information date, expected leads, terminal levels and one-step surprises. Ordered execution supports `rplot` and static and dynamic LaTeX equation output.
+- OccBin accepts nonlinear model equations, linearizes each regime around the relaxed equilibrium and reports errors in the original equations separately.
+- Ordered estimation can filter, smooth and forecast with variable selection and measurement error. Supply observations directly or authorize the folder of a numeric CSV or MAT file.
+- Corrected the allocation of correlated shocks in higher-order decompositions and responses. The recursive ordering follows the declared shocks.
+- The reference validation tools distinguish native execution from cross-engine comparisons. General MATLAB scripts and the full Dynare command language remain outside this preview.
+
+### Preview 7.3.0a8 (2026-12-20)
+
+**Local development preview.** [Port a Dynare project](docs/dynare_port.md) · [Cómo usar un proyecto de Dynare](docs/es/dynare_port.md)
+
+- Compile single-output arithmetic `external_function` helpers from adjacent `.m` files in Python. Run a reviewed project separately with installed Dynare using `run_dynare(..., trusted=True)`. Check levels and first-order responses with `compare`.
+- Read [linear OccBin files](docs/occbin_mod.md) with up to two constraints, joint equation tags and simultaneous or successive unexpected innovations. Export the binding dates and next-period forecasts.
+- Supply a data directory explicitly for a relative CSV `datafile`. Run [posterior sampling](docs/dynare_posterior.md) with multiple independent chains, inspect diagnostics and withhold Laplace evidence near a support boundary. Validate the two course specifications against Dynare using 288 observed U.S. quarters.
+- Audit the published Romer–Romer tax replication statistic at horizon 10 against the author program and a high-precision regression. Retain the strict rounding discrepancy in the gallery.
+
+### Preview 7.3.0a7 (2026-12-20)
+
+**Local development preview.** [Port an existing .mod](docs/dynare_port.md) · [Cómo usar un modelo de Dynare](docs/es/dynare_port.md)
+
+- Execute Dynare `model(block)`, separate `[static]` and `[dynamic]` equations, inspect block dependencies by date and pass numerical preprocessor switches via `defines`. An omitted initial guess defaults to zero for file-based models. Terminal steady states must satisfy their equations.
+- First-order `stoch_simul` and the model’s variance shares now use the declared correlation and shock order. Direct `irf(shock, size=...)` calls still isolate one innovation.
+- Execute a linear one-constraint [OccBin file](docs/occbin_mod.md) with one declared surprise at impact. Compare constrained and unconstrained paths and verify equation residuals.
+- Choose perturbation, time iteration or joint [projection](docs/dsge_methods.md) from a recursive companion. Equation aliases keep the source .mod intact. The dense projection method targets small grids.
+- Declare objectives, continuation values and invertible controls in a [Bellman program](docs/dp_unified.md). Use Euler inequalities and budget checks to compare savings.
+- [Compare methods](docs/method_comparison.md) at a common calibration. Reports retain failures, accuracy tests, policy differences, runtime and input provenance.
+
+### Preview 7.3.0a6 (2026-12-20)
+
+**Local development preview.** [Solve a DSGE file](docs/dsge_language.md) · [Guía en español](docs/es/dsge_language.md)
+
+- Use `pm.load(path).structure()` to inspect equation timing, structural rank
+  and recursive blocks. Use `.run()` for a source-ordered command program.
+- Added `model_info;`, `resid;`, `resid(non_zero);`, `check;` and
+  `model_diagnostics;`. Ordered execution retains successive steady states,
+  source positions and partial diagnostics if a later policy solve fails.
+  Legacy aggregate execution now rejects these diagnostic commands explicitly.
+- Parameters assigned by `steady_state_model` now reach the equations, shock
+  covariance and subsequent solves. They are outputs. Override their inputs
+  with `read_mod(...).recalibrate({...})`. Centered differences propagate
+  these assignments in parameter sensitivities.
+- Pure jump and static DSGE systems can request first-order solutions without
+  a lagged state. The standard determinacy test still applies.
+- Corrected ordered execution of a final `estimation` on an unsolved file.
+  The included New Keynesian model has independent Dynare 7.2 reference
+  values for its calibration, roots, steady levels and first-order responses.
+
+### Preview 7.3.0a5 (2026-12-20)
+
+**Local development preview.** Exercises W and X include English and Spanish notebooks.
+
+- Choose `saving = continuous;` in a life-cycle block to optimize between
+  asset nodes and propagate the distribution with linear weights. Discrete
+  saving remains the default. Compare pension transitions across grids and
+  horizons with `robustness()`, including searches that fail to clear.
+- Combine permanent discount types and business return risk in a stationary
+  `risk_types` block. Fit parameters by minimum distance or match group
+  shares conditional on fixed preference and risk assumptions.
+- Compare owner wealth and top shares with the 2022 SCF under three ownership
+  definitions. `tools/reference_validation/business_targets.py` rebuilds the
+  estimates and survey uncertainty from official inputs.
+
+### Preview 7.3.0a4 (2026-12-19)
+
+**Local development preview.** Exercises U and V include English and Spanish notebooks.
+
+- Add a `transition` block after `solve` in a pension economy. Carry existing
+  wealth and irreversible claims through an announced reform, optionally
+  preserve earlier benefits, and compare welfare over remaining lifetimes.
+  Verify dated goods, capital and treasury accounts and the terminal population.
+- Fit an Aiyagari model with `load(...).estimate` or `dp.estimate_ha`. Inspect
+  the local Jacobian, active bounds, held-out errors and equilibrium quality.
+- Add `puremacro.models.wealth_targets.wealth_targets` for US 2022 PWT and
+  SCF aggregates with survey uncertainty and an alternative wealth definition.
+  Rebuild from source archives with `tools/reference_validation/wealth_targets.py`.
+
+### Preview 7.3.0a3 (2026-12-19)
+
+**Local development preview.** Exercises R–T include runnable English and Spanish notebooks.
+
+#### Added
+
+- Recompute saving, hours and pension claims as a payroll tax or a base
+  benefit adjusts to balance stationary accounts. Track gross estate receipts,
+  multiple fiscal solutions and discrete jumps.
+- Append `pension_ge` to a life-cycle file and solve for competitive factor
+  prices and payroll tax. Decompose a reform from one baseline into outside
+  funding, fiscal adjustment and market clearing. Audit ownership, goods,
+  factor payments and the government budget on each equilibrium grid.
+- Continue the ordered Dynare estimation filter into a holdout sample at
+  fixed parameters. Inspect joint predictive densities, error covariances
+  and order-dependent conditional scores. Check a three-observable structural
+  model against native Dynare and held-out historical U.S. observations.
+
+### Preview 7.3.0a2 (2026-12-19)
+
+**Local development preview.** Exercises N–Q include runnable English and Spanish notebooks.
+
+#### Added
+
+- Give a two-asset economy a `hank_policy` block to solve for equilibrium
+  responses to announced monetary and debt changes. Compare sequence-space
+  derivatives with nonlinear paths and track cohorts by initial liquidity.
+- Declare a finite `lifecycle` problem with Markov earnings risk, survival,
+  saving, continuous work hours and irreversible pension claiming. Check
+  discrete decisions, cohort flows and consumption equivalents at fixed prices.
+- Estimate an interior posterior mode with independent priors in ordered
+  Dynare files. Inspect curvature, compare Laplace log marginal likelihoods
+  with Dynare and quantify approximation error on historical observations.
+- Compare linked households in the Federal Reserve's 2007–09 panel. The
+  analysis describes changes across two interviews and does not identify
+  quarterly causal effects of monetary policy.
+
+#### Fixed
+
+- Check the two-asset backward block against the solved household before
+  using its arrays for transition derivatives. Reject unary operations on
+  strings and Boolean constants in numeric declarations.
+
+### Preview 7.3.0a1 (2026-12-19)
+
+**Local development preview.** Exercises J–M are available in English and Spanish.
+
+#### Added
+
+- Declare a stationary two-asset economy in a `.mod` file. Solve for a
+  liquid rate and a consol price, then check household optimality, both
+  markets, accounting and sensitivity to the asset grids.
+- Evaluate or maximize a stationary linear model's likelihood with one
+  terminal `estimation` command in ordered mode. Check dates, forecast
+  covariances and an inflation benchmark against Dynare. The optimizer
+  supports finite bounds and maximum likelihood without priors.
+- Compare three definitions of household liquidity within the same observed
+  SCF families. Report weight coverage, ties and changes in quintile.
+- Reconstruct monetary surprises from the SF Fed's event windows. Split
+  announcements by equity comovement and estimate a joint spending response
+  with uncertainty for the contrast. The survey and time series remain separate.
+
+### Preview 7.2.0rc1 (2026-12-19)
+
+**Study equilibrium responses to reforms, estimate historical consumption responses and check forecasts against Dynare.**
+
+This local release candidate is for evaluation. The last stable release is 7.1.0.
+
+#### Added
+
+- Compare a coupled reform across grid sizes, horizons, market tolerances
+  and upper bounds with `model.robustness()`. Keep failed attempts,
+  welfare rankings and matched differences in the report.
+- Declare permanent household types with different discount factors and
+  target transfers while clearing common markets. Inspect conditional
+  welfare and the population shares that gain or lose.
+- Replay second- and third-order Dynare output from archived or new runs
+  with `puremacro-dynare replay`. Inspect policy coefficients, paths and
+  finite-sample moments under the same realized shocks.
+- Compare HANK incidence with weighted repeated cross-sections and joint
+  local projection uncertainty. Controls named `x` now preserve shock lags.
+- Solve for hours and saving jointly under a linear net wage, check household
+  budgets and labor optimality, and report welfare at fixed baseline hours.
+- Differentiate stationary and transition equilibria with `model.jacobian()`.
+  Inspect direct and market feedback terms and check against new solutions.
+- Use `benchmark_sw07` to compare historical forecasts, shocks and contributions
+  against Dynare on two panels of seven U.S. series from 1966Q1 to 2004Q4.
+- Estimate consumption projections with two PCE vintages and two published
+  surprise measures. Inspect seven waves of directly reported SCF items and
+  a separate one-asset HANK steady state in `models.observed_consumption`.
+- Add six research tutorials and executable notebooks in English and Spanish.
+
+#### Known limitations
+
+- Survey tabulations are conditional on direct reporting. Household quarterly
+  spending responses are unidentified in triennial cross-sections.
+- The original Romer and Romer (2010) peak response matches to two decimals.
+  The printed t-statistic still misses the strict rounding threshold by about
+  0.000003925. The gallery retains that failure.
+
 ## 7.1.1 (2026-12-21)
 
 **Corrected impulse responses for correlated shocks and forecasts of nonlinear expressions with distant leads.**

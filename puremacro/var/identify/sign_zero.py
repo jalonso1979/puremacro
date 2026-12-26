@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from numbers import Integral, Real
 from typing import Iterable
+import warnings
 
 import numpy as np
 
@@ -130,6 +131,14 @@ def sign_zero(
         based on structural vector autoregressions identified with sign
         and zero restrictions. Econometrica 86(2), 685-720.
     """
+    warnings.warn(
+        "puremacro.var.identify.sign_zero is deprecated and will be removed in "
+        "v8.0.0; use puremacro.var.identify.sign_zero_arrw (or "
+        "puremacro.var.identify.arrw.sign_zero_arrw) for volume-corrected "
+        "uniform sign-and-zero SVAR inference instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     if isinstance(n_draws, (bool, np.bool_)) or not isinstance(n_draws, Integral) or n_draws < 0:
         raise ValueError("n_draws must be a nonnegative integer")
     n_draws = int(n_draws)

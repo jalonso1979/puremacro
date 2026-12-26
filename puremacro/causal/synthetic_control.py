@@ -1,109 +1,155 @@
-"""Abadie, Diamond & Hainmueller (2010) Synthetic Control Method."""
+"""Abadie, Diamond & Hainmueller (2010) Synthetic Control Method.
+
+Delegates to :func:`puremacro.synthetic_control.synthetic_control` and returns
+:class:`~puremacro.synthetic_control.SyntheticControlResult` by default.
+Passing ``return_dict=True`` emits a :class:`DeprecationWarning` scheduled for
+removal in ``v8.0.0`` and returns the legacy 6-key dictionary.
+"""
 from __future__ import annotations
 
-from typing import Dict, Any
+from typing import Any, Dict, Sequence
+import warnings
+
 import numpy as np
-import scipy.optimize
+import pandas as pd
+
+from puremacro.synthetic_control import (
+    SyntheticControlResult,
+    synthetic_control as _canonical_synthetic_control,
+)
 
 
 def synthetic_control(
-    Y_matrix: np.ndarray,
-    treated_idx: int,
-    treat_time: int,
-) -> Dict[str, Any]:
+    Y_matrix: np.ndarray | pd.DataFrame | Sequence[Sequence[float]],
+    treated_idx: int | str,
+    treat_time: int | Sequence[Any],
+    post_period: Sequence[Any] | None = None,
+    *,
+    predictors: pd.DataFrame | None = None,
+    placebo: bool = False,
+    return_dict: bool = False,
+) -> SyntheticControlResult | Dict[str, Any]:
     """Synthetic Control Method for micro/macro policy evaluation.
 
-    Donor weights are fitted on the pre-treatment rows by SLSQP under
-    ``w >= 0`` and ``sum(w) == 1``; the synthetic series is then carried
-    across the whole sample and the post-treatment gap averaged.
+    Delegates donor-weight QP optimization, optional covariate matching, and
+    in-space placebo inference to :func:`puremacro.synthetic_control.synthetic_control`,
+    returning a frozen :class:`~puremacro.synthetic_control.SyntheticControlResult`
+    by default.
 
-    Indexing convention
-    -------------------
-    ``treat_time`` is the **0-indexed row of the first treated period** —
-    the same integer you would use to inject an effect with
-    ``Y_matrix[treat_time:, treated_idx] += tau``. The two windows
-    partition the sample with no gap and no overlap:
+    Indexing convention (matrix form)
+    ---------------------------------
+    When ``treat_time`` is an integer, it is the **0-indexed row of the first
+    treated period**:
 
     - pre-treatment (fits the weights): rows ``[0, treat_time)``
     - post-treatment (averaged into ``att_post``): rows ``[treat_time, T)``
 
-    So ``treat_time`` counts the pre-treatment rows. The MATLAB port in
-    ``matlab/+puremacro/+causal/synthetic_control.m`` is 1-indexed:
-    MATLAB ``treat_time = t`` is this function's ``treat_time = t - 1``.
+    Alternatively, ``Y_matrix`` may be passed as a :class:`pandas.DataFrame`
+    with ``treated_idx`` naming a column and ``treat_time`` / ``post_period``
+    giving pre- and post-treatment index label lists directly.
 
     Parameters
     ----------
-    Y_matrix : ndarray, shape (T, N_total)
+    Y_matrix : array-like of shape (T, N_total) or pd.DataFrame
         Panel of outcomes, rows are periods and columns are units.
-    treated_idx : int
-        Column index of the treated unit. Every other column is a donor.
-    treat_time : int
-        0-indexed row of the first treated period, ``1 <= treat_time < T``.
-        At ``treat_time = 1`` the weights are fitted on a single row and
-        are not identified; the pre-window is empty below that.
+    treated_idx : int or str
+        0-based column index (or DataFrame column label) of the treated unit.
+    treat_time : int or Sequence
+        0-indexed row of the first treated period (``1 <= treat_time < T``),
+        or sequence of pre-treatment index labels when ``post_period`` is given.
+    post_period : Sequence, optional
+        Sequence of post-treatment index labels when ``Y_matrix`` is a DataFrame
+        and ``treat_time`` lists pre-treatment labels.
+    predictors : pd.DataFrame, optional
+        Pre-treatment covariates ``(n_predictors, n_units)`` forwarded to
+        :func:`puremacro.synthetic_control.synthetic_control`.
+    placebo : bool, default False
+        Whether to compute leak-free in-space donor ``placebo_gaps``.
+    return_dict : bool, default False
+        Deprecated legacy compatibility shim. When ``True``, emits a
+        :class:`DeprecationWarning` (scheduled for removal in ``v8.0.0``) and
+        returns the legacy 6-key ``dict``.
 
     Returns
     -------
-    dict
-        Six keys:
-
-        ``weights`` : ndarray, shape (N_donors,)
-            Fitted donor weights, ordered as the non-treated columns of
-            ``Y_matrix``. Non-negative and summing to 1.
-        ``y_treated`` : ndarray, shape (T,)
-            The treated unit's actual outcome path, all ``T`` rows.
-        ``y_synthetic`` : ndarray, shape (T,)
-            The counterfactual ``Y_donors @ weights``, all ``T`` rows.
-        ``att_path`` : ndarray, shape (T,)
-            ``y_treated - y_synthetic`` period by period. Pre-treatment
-            entries are the fit residuals, not effects.
-        ``att_post`` : float
-            Mean of ``att_path[treat_time:]`` — the post-treatment ATT.
-        ``treat_time`` : int
-            Echoed back unchanged, for plotting the treatment line.
-
-    References
-    ----------
-    Abadie, A., Diamond, A. and Hainmueller, J. (2010). Synthetic control
-        methods for comparative case studies. JASA 105(490), 493-505.
+    SyntheticControlResult or dict
+        :class:`~puremacro.synthetic_control.SyntheticControlResult` by default
+        (which also supports backward-compatible ``res[key]`` subscripting for
+        ``"weights"``, ``"y_treated"``, ``"y_synthetic"``, ``"att_path"``,
+        ``"att_post"``, and ``"treat_time"``), or a plain 6-key ``dict`` when
+        ``return_dict=True``.
     """
-    Y_matrix = np.asarray(Y_matrix, dtype=float)
-    T, N_total = Y_matrix.shape
+    if isinstance(Y_matrix, pd.DataFrame) and post_period is not None:
+        df = Y_matrix
+        if isinstance(treated_idx, (int, np.integer)) and treated_idx not in df.columns:
+            treated_unit = str(df.columns[int(treated_idx)])
+        else:
+            if not isinstance(treated_idx, str) and treated_idx in df.columns:
+                df = df.copy()
+                df.columns = pd.Index([str(c) for c in df.columns])
+                if predictors is not None:
+                    predictors = predictors.copy()
+                    predictors.columns = pd.Index([str(c) for c in predictors.columns])
+            treated_unit = str(treated_idx)
+        pre_labels = list(treat_time) if not isinstance(treat_time, (int, np.integer)) else list(df.index[: int(treat_time)])
+        post_labels = list(post_period)
+    else:
+        if isinstance(Y_matrix, pd.DataFrame):
+            arr = Y_matrix.to_numpy(dtype=float)
+            T, N_total = arr.shape
+            col_names = [str(c) for c in Y_matrix.columns]
+            idx_labels = list(Y_matrix.index)
+        else:
+            arr = np.asarray(Y_matrix, dtype=float)
+            if arr.ndim != 2:
+                raise ValueError(f"Y_matrix must be 2-D of shape (T, N); got shape {arr.shape}.")
+            T, N_total = arr.shape
+            col_names = [f"unit_{j}" for j in range(N_total)]
+            idx_labels = list(range(T))
 
-    donor_mask = np.ones(N_total, dtype=bool)
-    donor_mask[treated_idx] = False
+        if isinstance(treated_idx, (int, np.integer)) and not isinstance(treated_idx, (bool, np.bool_)):
+            t_col_idx = int(treated_idx)
+            if t_col_idx < 0:
+                t_col_idx += N_total
+            if not (0 <= t_col_idx < N_total):
+                raise IndexError(f"treated_idx={treated_idx} out of bounds for {N_total} units.")
+            treated_unit = col_names[t_col_idx]
+        elif str(treated_idx) in col_names:
+            treated_unit = str(treated_idx)
+        else:
+            raise ValueError(f"Unknown treated_idx={treated_idx!r}.")
 
-    y_treated = Y_matrix[:, treated_idx]
-    Y_donors = Y_matrix[:, donor_mask]
-    N_donors = Y_donors.shape[1]
+        if not isinstance(treat_time, (int, np.integer)) or isinstance(treat_time, (bool, np.bool_)):
+            raise ValueError(f"treat_time must be an integer in [1, {T - 1}] when post_period is omitted.")
+        t_split = int(treat_time)
+        if not (1 <= t_split < T):
+            raise ValueError(f"treat_time must satisfy 1 <= treat_time < T ({T}); got {t_split}.")
 
-    # treat_time is the 0-indexed first treated row, so it is also the
-    # count of pre-treatment rows: [0, treat_time) fits, [treat_time, T)
-    # is scored. Subtracting one here (as the 1-indexed MATLAB port must)
-    # drops row treat_time - 1 out of both windows.
-    T_pre = treat_time
-    y_pre = y_treated[:T_pre]
-    Y_donors_pre = Y_donors[:T_pre, :]
+        df = pd.DataFrame(arr, index=idx_labels, columns=col_names)
+        pre_labels = idx_labels[:t_split]
+        post_labels = idx_labels[t_split:]
 
-    def objective(w):
-        return np.sum((y_pre - Y_donors_pre @ w) ** 2)
+    result = _canonical_synthetic_control(
+        df,
+        treated_unit=str(treated_unit),
+        pre_period=pre_labels,
+        post_period=post_labels,
+        predictors=predictors,
+        placebo=placebo,
+    )
 
-    w0 = np.ones(N_donors) / N_donors
-    bounds = [(0.0, 1.0) for _ in range(N_donors)]
-    constraints = {"type": "eq", "fun": lambda w: np.sum(w) - 1.0}
+    if return_dict:
+        warnings.warn(
+            "puremacro.causal.synthetic_control(..., return_dict=True) returning a raw "
+            "dict is deprecated and will be removed in v8.0.0; use "
+            "puremacro.synthetic_control.synthetic_control (returning "
+            "SyntheticControlResult) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return {k: result[k] for k in result.keys()}
 
-    res_opt = scipy.optimize.minimize(objective, w0, bounds=bounds, constraints=constraints, method="SLSQP")
-    w_opt = res_opt.x
+    return result
 
-    y_synthetic = Y_donors @ w_opt
-    att_path = y_treated - y_synthetic
-    att_post = float(np.mean(att_path[treat_time:]))
 
-    return {
-        "weights": w_opt,
-        "y_treated": y_treated,
-        "y_synthetic": y_synthetic,
-        "att_path": att_path,
-        "att_post": att_post,
-        "treat_time": treat_time,
-    }
+__all__ = ["SyntheticControlResult", "synthetic_control"]

@@ -4,6 +4,7 @@ Supports English, Spanish, Portuguese, German, French, Italian, Japanese, and Ch
 for classifying central bank communications, fiscal announcements, and macro uncertainty.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import re
 from dataclasses import dataclass, field
@@ -226,7 +227,7 @@ def _build_regex(terms: list[str]) -> re.Pattern:
 
 
 @dataclass
-class MultilingualScoreResult:
+class MultilingualScoreResult(_TabularResultMixin):
     language: str
     token_count: int
     net_sentiment: float

@@ -3,10 +3,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
-from typing import Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
+
+from puremacro.core.results import _TabularResultMixin
+
+if TYPE_CHECKING:
+    from puremacro.solvers.diagnostics import SolverDiagnosticRecord
 
 
 @dataclass(frozen=True)
@@ -42,7 +47,7 @@ def _jsonable(value):
 
 
 @dataclass(frozen=True)
-class AuditReport:
+class AuditReport(_TabularResultMixin):
     """Snapshot of evidence for one result, including residual maps.
 
     ``solver_converged`` describes the solver's own declaration only. There is
@@ -83,11 +88,21 @@ class AuditReport:
         """Strict, deterministic JSON; nonfinite failed values are named strings."""
         return json.dumps(self.to_dict(), sort_keys=True, indent=indent, allow_nan=False)
 
-    def to_markdown(self) -> str:
+    def to_markdown(self, **kwargs: Any) -> str:
         from puremacro.reports import df_to_markdown
         table = self.to_dataframe().drop(columns=["details"])
-        return ("Result audit (each check has its own scope)\n\n" + df_to_markdown(table)
+        return ("Result audit (each check has its own scope)\n\n" + df_to_markdown(table, **kwargs)
                 + "\n\nEvidence metadata: `" + json.dumps(_jsonable(self.metadata), sort_keys=True) + "`")
+
+    def summary(self) -> str:
+        """Human-readable audit summary table."""
+        return self.to_markdown()
+
+    def diagnostics_record(self, **kwargs: Any) -> SolverDiagnosticRecord:
+        """Convert this audit report into a canonical :class:`~puremacro.solvers.diagnostics.SolverDiagnosticRecord`."""
+        from puremacro.solvers.diagnostics import SolverDiagnosticRecord
+
+        return SolverDiagnosticRecord.from_audit_report(self)
 
 
 @dataclass(frozen=True)

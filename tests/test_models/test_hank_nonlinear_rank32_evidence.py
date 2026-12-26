@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT/"tests/fixtures/hank_nonlinear_rank32"
 
@@ -23,7 +25,7 @@ def record():
 def test_compression_refinement_has_its_own_sources_and_unchanged_inputs(record):
     assert record["completed"]
     for name, digest in record["source_sha256"].items():
-        assert sha(ROOT/name) == digest
+        assert sha(hank_source(ROOT / name, digest)) == digest
         assert sha(FIXTURE/"sources"/(name+".txt")) == digest
     for name, digest in record["artifact_sha256"].items():
         assert sha(FIXTURE/name) == digest
@@ -33,7 +35,7 @@ def test_compression_refinement_has_its_own_sources_and_unchanged_inputs(record)
     assert record["numerical_tolerance"] == 1e-8
     assert record["horizon_tolerance"] == record["branching_tolerance"] == 1e-6
     assert record["original_audit_tolerance"] == 1e-5
-    held = pd.read_csv(FIXTURE/"held_out_innovations.csv").innovation.to_numpy()
+    held = pd.read_csv(FIXTURE/"held_out_innovations.csv", float_precision="round_trip").innovation.to_numpy()
     np.testing.assert_allclose(held, np.random.default_rng(9917).normal(0., 1e-4, 48), atol=1e-18, rtol=1e-14)
 
 

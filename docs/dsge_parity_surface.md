@@ -304,7 +304,7 @@ appear in both `steady_state` (level) and `irfs` (deviations in model units).
 Dynare's `irf=4` gives four entries, from impact through horizon 3. The
 innovation must equal one declared standard deviation. The CLI accepts a
 standalone file without macros, a diagonal shock covariance and a single
-`stoch_simul` command covering all variables.
+`stoch_simul` command covering all variables. Static diagnostics and `steady;` may precede the final command. Keep the calibration fixed and `periods=0`.
 
 With `--reference`, the exit code is 0 for agreement within `--tol` (absolute,
 default `1e-10`), 1 for disagreement or 2 for unavailable comparisons.

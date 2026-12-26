@@ -18,6 +18,7 @@ from .arrw import (
     sign_zero_arrw,
 )
 from .proxy_robust import ProxyARSetResult, proxy_svar_ar_set
+from .unified import ProxyRestriction, UnifiedSVARResult, unified_svar
 from ._results import (
     ProxySVARResult,
     CholeskySVARResult,
@@ -46,4 +47,5 @@ __all__ = [
     "MaxShareResult", "MagMavSVARResult",
     "ARRWResult", "arrw_volume_element", "log_arrw_volume_element", "sign_zero_arrw",
     "ProxyARSetResult", "proxy_svar_ar_set",
+    "ProxyRestriction", "UnifiedSVARResult", "unified_svar",
 ]

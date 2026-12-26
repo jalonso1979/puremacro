@@ -15,6 +15,7 @@ Key capabilities:
   .to_latex(), .to_typst()).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import inspect
 import time
@@ -380,7 +381,7 @@ class FEMMesh:
 
 
 @dataclass(frozen=True)
-class FEMSolution:
+class FEMSolution(_TabularResultMixin):
     """Result of solving a dynamic economic model via Finite Element Method.
 
     Attributes

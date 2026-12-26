@@ -79,6 +79,36 @@ class DPSolution(SolutionQuality):
         return np.stack([c.evaluate(fn, self.raw, self.params, age=j)
                          for j in range(self.raw.horizon)])
 
+    def euler_residuals(self, assets: Sequence[float] | None = None) -> np.ndarray:
+        """Signed Euler errors for a stationary one-asset saving problem.
+
+        Return beta E[R' u'(c')]/u'(c) - 1 with slack at the asset bounds
+        removed. Rows index current assets (the model grid by default), columns
+        index current shocks. Interpolate next marginal utility linearly at
+        the implied next assets, as in the stationary EGM validation report.
+        Interpolate current consumption and saving at requested assets.
+
+        Requires an EGM-compatible budget, utility and constraints without
+        discrete actions. For VFI and policy iteration this checks the
+        continuous-choice Euler condition, which grid maximizers need not
+        satisfy exactly. The upper endpoint is treated as a saving cap.
+        """
+        from ._egm import EGMPlan
+        from ._expr import ModelSpecError
+
+        m = self._c.model
+        if (self.method not in ("vfi", "policy_iteration", "egm") or self._c.finite
+                or len(m._states) != 1 or m._discrete or m._continuous or m._transitions
+                or m._categorical or m._bernoulli or m._agg_state or m._taste is not None):
+            raise ModelSpecError("Euler checks require a stationary one-asset saving model "
+                                 "without other decisions")
+        plan = EGMPlan(self._c)
+        consumption = self.policy(plan.cname)
+        if self.method == "egm" and not np.allclose(self.raw.c, consumption, atol=1e-11, rtol=1e-11):
+            raise ModelSpecError("the consumption policy violates the declared budget")
+        return plan.euler_residuals(self.params, consumption,
+                                    self.policy(m._states[0][0] + "(+1)"), assets)
+
     def mean(self, expr: str):
         """Population mean of ``expr`` under the solved distribution: a float, or
         one value per age for a finite horizon (each cohort has mass 1)."""

@@ -43,6 +43,7 @@ from __future__ import annotations
 import importlib.util
 import math
 import os
+import urllib.parse
 from dataclasses import dataclass
 
 __all__ = [
@@ -53,6 +54,7 @@ __all__ = [
     "canonical",
     "check_fits",
     "device_budget_gb",
+    "is_remote_base_url",
     "pick_model",
     "resolve_model_id",
 ]
@@ -317,12 +319,48 @@ def pick_model(tier: str | None = None, *, budget_gb: float | None = None) -> Mo
     return reference if budget >= reference.min_budget_gb else MODELS[ALIASES["small"]]
 
 
-def check_fits(spec: ModelSpec, budget_gb: float) -> None:
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", ""})
+
+
+def is_remote_base_url(base_url: str | None = None) -> bool:
+    """Return True when ``base_url`` (or ``$PUREMACRO_LLM_BASE_URL``) targets a remote server.
+
+    Loopback and local addresses (``localhost``, ``127.0.0.0/8``, ``::1``, ``0.0.0.0``)
+    execute on the local host and remain subject to :func:`device_budget_gb`; any
+    non-loopback remote server hosts the weights on its own hardware and therefore
+    bypasses local RAM rejection.
+    """
+    raw = (
+        base_url
+        if base_url is not None
+        else os.environ.get("PUREMACRO_LLM_BASE_URL", "")
+    ).strip()
+    if not raw:
+        return False
+    target = raw if "://" in raw else f"http://{raw}"
+    host = (urllib.parse.urlparse(target).hostname or "").strip().lower()
+    if not host or host in _LOCAL_HOSTS or host.endswith(".localhost"):
+        return False
+    if host.startswith("127.") and all(part.isdigit() for part in host.split(".")):
+        return False
+    return True
+
+
+def check_fits(
+    spec: ModelSpec,
+    budget_gb: float,
+    *,
+    base_url: str | None = None,
+) -> None:
     """Raise :class:`ModelTooLarge` if ``spec`` does not fit in ``budget_gb``.
 
-    A model fits when the budget reaches its ``min_budget_gb``. The exception names the
-    largest Qwen3 of the ladder that does fit, or None when not even the smallest does.
+    A model fits when the budget reaches its ``min_budget_gb``, or when ``base_url``
+    (or ``$PUREMACRO_LLM_BASE_URL``) points to a non-loopback remote server. The
+    exception names the largest Qwen3 of the ladder that does fit, or None when not
+    even the smallest does.
     """
+    if is_remote_base_url(base_url):
+        return
     if budget_gb >= spec.min_budget_gb:
         return
     fitting = [alias for alias in _LADDER if MODELS[alias].min_budget_gb <= budget_gb]

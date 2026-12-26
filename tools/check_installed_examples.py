@@ -40,6 +40,36 @@ socket.create_connection = offline
 socket.socket.connect = offline
 socket.getaddrinfo = offline
 
+# Test the public entry point from package resources without a checkout.
+from puremacro.dsge import load_sw07_data
+refs = files("puremacro.dsge").joinpath("_references")
+news = refs.joinpath("dividend_news.mod")
+assert puremacro.dynare.inspect(news).exit_code == 0
+revisions = puremacro.dynare(news).perfect_foresight
+assert revisions.converged and tuple(revisions.plans) == (1, 3, 6)
+np.testing.assert_allclose(revisions.forecast_errors.q.loc[[3, 6]], [.243, .676], atol=1e-10, rtol=0)
+growth_file = refs.joinpath("irreversible_growth.mod")
+assert puremacro.dynare.inspect(growth_file).exit_code == 0
+investment = puremacro.dynare(growth_file)
+assert investment.converged and investment.binding_periods == 2
+assert investment.max_residual < 1e-10
+signal = refs.joinpath("price_signal.mod")
+observed = load_sw07_data("authors", first_obs="1966Q1", last_obs="2004Q4")
+assert puremacro.dynare.inspect(signal, data=observed).exit_code == 0
+estimate = puremacro.dynare(signal, data=observed).estimation
+assert len(estimate.observations) == 116 and len(estimate.forecast_mean) == 8
+np.testing.assert_allclose(estimate.forecast_mean.infl.iloc[0], .581607, atol=1e-6, rtol=0)
+trend = puremacro.dynare(refs.joinpath("trend_growth.mod"))
+np.testing.assert_allclose(trend.steady["ratio"], 8.5, atol=1e-10, rtol=0)
+match = puremacro.dynare(refs.joinpath("fiscal_responses.mod")).method_of_moments
+assert len(match.targets) == 47 and match.jacobian_rank == 4
+np.testing.assert_allclose(match.objective, 7.81214211, atol=2e-6, rtol=0)
+policy = refs.joinpath("policy_rules.mod")
+rule = puremacro.dynare(policy).osr
+assert rule.loss_opt < rule.loss_initial
+assert puremacro.dynare(policy, defines={"RAMSEY": 1}).ramsey is not None
+print("PASS: native Dynare revisions, OccBin, forecasts, trends, policy and fiscal IRF fit", flush=True)
+
 # Exercise the wheel's Bellman file and the Dynare equations linked by a .pm companion.
 growth = files('puremacro.dp').joinpath('_examples', 'growth.mod')
 solution = puremacro.load(growth, params={'nodes': 101}).solve()

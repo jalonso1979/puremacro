@@ -58,6 +58,7 @@ Sokal, A. (1997). Monte Carlo methods in statistical mechanics: foundations
     and new algorithms. In Functional Integration, Springer, 131-192.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Callable, Sequence
@@ -106,7 +107,7 @@ class _Presentable:
 
 # ============================================================================ effective sample size
 @dataclass(frozen=True)
-class ESSResult(_Presentable):
+class ESSResult(_Presentable, _TabularResultMixin):
     """How many independent observations an annual series carries.
 
     Attributes
@@ -247,7 +248,7 @@ def smoother_df(x: np.ndarray, lam: float, eval_years: np.ndarray | None = None,
 
 # ============================================================================ reference distributions
 @dataclass(frozen=True)
-class ReferenceResult(_Presentable):
+class ReferenceResult(_Presentable, _TabularResultMixin):
     """A window statistic against an empirical reference distribution.
 
     Attributes
@@ -566,7 +567,7 @@ def window_template(sample_ages: np.ndarray, start: float, end: float, lifetime:
 
 
 @dataclass(frozen=True)
-class MatchedFilterResult(_Presentable):
+class MatchedFilterResult(_Presentable, _TabularResultMixin):
     """GLS / matched-filter estimate of a window amplitude on discrete samples.
 
     Attributes
@@ -822,7 +823,7 @@ def _stacked_nll(theta, records, keep, y, X, tb):
 
 
 @dataclass(frozen=True)
-class StackedMatchedFilterResult(_Presentable):
+class StackedMatchedFilterResult(_Presentable, _TabularResultMixin):
     """Matched filter on several records of one atmosphere.
 
     Attributes
@@ -971,7 +972,7 @@ def stacked_matched_filter(records: Sequence[ProxyRecord], start: int, end: int,
 
 # ============================================================================ calibration harness
 @dataclass(frozen=True)
-class CalibrationResult(_Presentable):
+class CalibrationResult(_Presentable, _TabularResultMixin):
     """Size and power of the matched filter on one sampling design.
 
     Attributes

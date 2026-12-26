@@ -53,10 +53,11 @@ The original data give a horizon-ten response of **-3.0808127631** and
 t statistic **-3.5249960750**. Software parity passes, and the response and trough
 horizon reproduce the printed results. The t statistic misses the -3.53
 rounding interval by **0.000003925**. An independent read of the authors' RATS
-databanks corroborates this value. Its source is unresolved; neither intermediate
-rounding nor a wider tolerance is used to force agreement. The published case
-and application therefore report **FAIL**, with a nonzero command exit status.
-This is a verified discrepancy, not a claim that all published targets agree.
+databanks corroborates this value. The [display audit](research_benchmarks.md#why-the-printed-t-statistic-still-fails)
+shows how rounding an intermediate five-decimal display could produce the
+printed number. The original console output is unavailable. The published
+case and application retain **FAIL** and a nonzero exit code because they
+compare the unrounded estimate to the published number.
 
 The scope is this original-data baseline. It does not reproduce every
 robustness exercise or independently establish the narrative exclusion

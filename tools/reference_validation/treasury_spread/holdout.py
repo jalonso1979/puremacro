@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from puremacro.forecast import interval_score
+
 from .backtest import LEVEL, MATURITIES, backtest, load_panel, score
 
 EXTENSION = Path(__file__).with_name("month_end_par_yields_2025_2026.csv")
@@ -54,9 +56,10 @@ def holdout_forecasts(panel: pd.DataFrame) -> pd.DataFrame:
 def holdout_scores(forecasts: pd.DataFrame) -> pd.DataFrame:
     """Add exact coverage counts and the mean central interval score in basis points."""
     lower, upper, actual = forecasts["lower"], forecasts["upper"], forecasts["actual"]
-    below, above = (lower - actual).clip(lower=0), (actual - upper).clip(lower=0)
-    interval_score = 100 * (upper - lower + 2 * (below + above) / (1 - LEVEL))
-    intervals = forecasts.assign(covered=actual.between(lower, upper), interval_score_bp=interval_score)
+    intervals = forecasts.assign(
+        covered=actual.between(lower, upper),
+        interval_score_bp=100 * interval_score(actual, lower, upper, alpha=1 - LEVEL),
+    )
     extra = intervals.groupby(["horizon", "method"]).agg(
         covered=("covered", "sum"), interval_score_bp=("interval_score_bp", "mean")
     )

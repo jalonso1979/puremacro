@@ -1,0 +1,12 @@
+{
+  "python": "3.14.6",
+  "numpy": "2.5.2",
+  "scipy": "1.18.1",
+  "pandas": "3.0.5",
+  "solver_hash": "aa00bcb4afb1b9176c163615a79e4039669e17a6e7f49f5b6fea0df33876629d",
+  "workers": 2,
+  "calibrations": 2,
+  "paths": 2,
+  "moments_sha256": "acdfa05a8d77d07a4aadbac2f10b5eb1c7e0da18f7d1d3958152fa6257ccb6da",
+  "ledger_sha256": "266495e13de402562f7f50a895616eec87317e20480d9fa73a643c8e98b7797e"
+}

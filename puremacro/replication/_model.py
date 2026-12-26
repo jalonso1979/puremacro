@@ -7,6 +7,7 @@ metrics, which are compared to the paper's reported ``target`` at a
 so the kinds encode "what counts as reproducing it".
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import enum
 import math
@@ -101,7 +102,7 @@ class ReplicationCase:
 
 
 @dataclass(frozen=True)
-class CaseResult:
+class CaseResult(_TabularResultMixin):
     id: str
     family: str
     paper: str

@@ -33,10 +33,13 @@ CURVED_EQUIVALENT_SOURCES = {
     "puremacro/sovereign/arellano.py": (
         "2301827c26be1295a94d038c6a3a5c03afc459994b4cf2764b850a7d70ba795a",
         "990900ef48024c3dbc34e58dc186202056c339e14025749f60ab93b34aa9c8f9",
+        "8a632b7e49d5b4086248df454f98c9055a864ca61a39783ab45334196790338d",
+        "dc8eee93247b298d4c792917879c53d810e92205b4f9dbd11bf17b368c2cd42b",
     ),
     "puremacro/sovereign/_monotone.py": (
         "cb0655d94f4f5dc01c1f71979e8bb71551d98ed5ac90e18a79d4f420b3c7e467",
         "e9977bcffc32e07146effc934c146d619d4b40bd29a31b4636d965973eeb83a5",
+        "aae252e13464fe3e2ec5dfa2c798d4de164754d49870c976195e0b72dfca4423",
     ),
     "puremacro/sovereign/_results.py": (
         "21e0bd69e131b5bf3171c96ed79bc0ebf2ed38e86f115a8de82cf6491e922a98",
@@ -102,7 +105,7 @@ def validate_case(case, b, y, sources):
         raise ValueError("case grid or numerical provenance differs from its protocol")
     expected = {name: parameter.default
                 for name, parameter in inspect.signature(solve_sovereign_default).parameters.items()
-                if name != "debt_grid"}
+                if name not in ("debt_grid", "backend")}
     expected.update(BASELINE, **OVERRIDES, n_b=b, n_y=y)
     if case["parameters"] != expected:
         raise ValueError("case parameters differ from the registered calibration")

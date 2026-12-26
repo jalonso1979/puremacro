@@ -19,6 +19,7 @@ Key Components:
 4. `solve_dcegm`: Functional entry point for solving discrete-continuous problems.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import time
 import warnings
@@ -369,7 +370,7 @@ def upper_envelope(
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class DCEGMSolution:
+class DCEGMSolution(_TabularResultMixin):
     """Solution container for discrete-continuous models solved via DC-EGM.
 
     Parameters

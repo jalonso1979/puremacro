@@ -14,6 +14,22 @@ without re-running it), and what to do.
 
 ---
 
+## 2026-12-20 — Check responses to correlated shocks and nonlinear leads
+
+**Fixed in [7.1.1](https://pypi.org/project/puremacro/7.1.1/).** If you used 7.1.0 or earlier, see the [recomputation guide](research_reliability.md).
+
+### Correlated innovations
+
+If a shocks block includes `corr` or an off-diagonal covariance, or you supplied a nondiagonal covariance matrix in Python, rerun `stoch_simul` impulse responses and forecast-error variance decompositions. The previous implementation could use marginal standard deviations alone when allocating innovations. In the two Collard examples this split the contribution to capital variance equally. The corrected recursive decomposition gives 55% and 45% in the declared order.
+
+Keep `varexo` in the original order when comparing the corrected results. The recursive factorization depends on that order. **Diagonal covariance matrices and explicit single-innovation `irf(shock, size=...)` calls are unaffected by this correction.** Nonlinear response definitions can still differ between engines.
+
+### Nonlinear functions of distant leads
+
+Check stochastic second- and third-order `.mod` solutions with products, powers, ratios or functions of endogenous variables dated two or more periods ahead. Substituting a separate conditional forecast for each future variable can drop the variance or covariance inside a nonlinear expression.
+
+For \(x_t=0.5x_{t-1}+e_t\), with shock standard deviation 0.1, the unconditional mean implied by `q=x(+2)^2` is \(0.01/(1-0.5^2)=0.013333\ldots\). Earlier code returned 0.003333. Recompute higher-order decision rules, moments and any estimates or welfare calculations that use them. Check the new model residuals and timing. **One-period leads, expressions affine in the distant leads and deterministic perfect foresight do not suffer this omitted conditional variance.** The issue vanishes when the relevant conditional uncertainty is zero.
+
 ## 2026-11-12 — Econometric, structural and data-provenance corrections in 6.4.0, versions up to 6.3.0
 
 **Fixed in the published [6.4.0 release](https://pypi.org/project/puremacro/6.4.0/)** (see `CHANGELOG.md` for full details).

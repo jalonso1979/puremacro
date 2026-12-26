@@ -20,7 +20,8 @@ Result-Object Presentation Standard 2.0+:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+import math
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -766,6 +767,8 @@ def svar_proxy(
     alpha: float = 0.10,
     seed: int = 42,
     var_names: Sequence[str] | None = None,
+    hac: str = "newey_west",
+    bandwidth: int | None = None,
 ) -> SVARResult:
     """Identify an SVAR column using an external instrument (Mertens & Ravn 2013; Stock & Watson 2018).
 
@@ -792,6 +795,11 @@ def svar_proxy(
         Random seed for bootstrap inference.
     var_names : Sequence[str], optional
         Variable names.
+    hac : {"newey_west", "ehw"}, default "newey_west"
+        HAC covariance estimator passed to :func:`~puremacro.var.identify.proxy_robust.proxy_svar_ar_set`
+        for dynamic ``h = 0..horizon`` joint-HAC Anderson-Rubin confidence sets.
+    bandwidth : int, optional
+        Bartlett lag truncation bandwidth passed to ``proxy_svar_ar_set``.
 
     Returns
     -------
@@ -918,6 +926,71 @@ def svar_proxy(
             ci_lower = np.quantile(stack, alpha / 2.0, axis=0)
             ci_upper = np.quantile(stack, 1.0 - alpha / 2.0, axis=0)
 
+    # Dynamic h = 0..horizon Montiel Olea-Stock-Watson (2021) joint-HAC AR sets
+    from puremacro.var.identify.proxy_robust import ProxyARSetResult, proxy_svar_ar_set
+
+    proxy_ar_bundle: dict[str, Any] | None = None
+    if T_eff > 1 + n * p and float(z_tilde @ z_tilde) > 1e-24:
+        Y_named = pd.DataFrame(Y_arr, columns=list(names))
+        by_idx: dict[int, ProxyARSetResult] = {}
+        by_var: dict[str, ProxyARSetResult] = {}
+        dyn_point = np.empty((horizon + 1, n), dtype=float)
+        dyn_ar_lo = np.empty((horizon + 1, n), dtype=float)
+        dyn_ar_hi = np.empty((horizon + 1, n), dtype=float)
+        dyn_dm_lo = np.empty((horizon + 1, n), dtype=float)
+        dyn_dm_hi = np.empty((horizon + 1, n), dtype=float)
+        dyn_types: list[tuple[str, ...]] = []
+        for k in range(n):
+            ar_k = proxy_svar_ar_set(
+                Y_named,
+                z_aligned,
+                p,
+                horizon=horizon,
+                target_var=k,
+                normalize_var=shocked_var,
+                level=1.0 - alpha,
+                hac=hac,
+                bandwidth=bandwidth,
+            )
+            by_idx[k] = ar_k
+            by_var[names[k]] = ar_k
+            dyn_point[:, k] = ar_k.point
+            dyn_ar_lo[:, k] = ar_k.ar_lower
+            dyn_ar_hi[:, k] = ar_k.ar_upper
+            dyn_dm_lo[:, k] = ar_k.dm_lower
+            dyn_dm_hi[:, k] = ar_k.dm_upper
+            dyn_types.append(ar_k.set_type)
+
+        if shock_scale > 0.0:
+            scaled_lo = dyn_ar_lo * shock_scale
+            scaled_hi = dyn_ar_hi * shock_scale
+        elif shock_scale < 0.0:
+            scaled_lo = dyn_ar_hi * shock_scale
+            scaled_hi = dyn_ar_lo * shock_scale
+        else:
+            scaled_lo = np.where(np.isnan(dyn_ar_lo), np.nan, 0.0)
+            scaled_hi = np.where(np.isnan(dyn_ar_hi), np.nan, 0.0)
+
+        norm_res = by_idx[shocked_var]
+        proxy_ar_bundle = {
+            "results": tuple(by_idx[k] for k in range(n)),
+            "by_index": by_idx,
+            "by_variable": by_var,
+            "unit_point": dyn_point,
+            "ar_lower": dyn_ar_lo,
+            "ar_upper": dyn_ar_hi,
+            "dm_lower": dyn_dm_lo,
+            "dm_upper": dyn_dm_hi,
+            "scaled_ar_lower": scaled_lo,
+            "scaled_ar_upper": scaled_hi,
+            "set_type": tuple(dyn_types),
+            "first_stage_F": float(norm_res.first_stage_F),
+            "hac": norm_res.hac,
+            "bandwidth": norm_res.bandwidth,
+            "level": norm_res.level,
+            "is_bounded": all(r.is_bounded for r in by_idx.values()),
+        }
+
     diagnostics: dict[str, Any] = {
         "mop_f": float(mop_f),
         "first_stage_f": float(mop_f),
@@ -927,6 +1000,7 @@ def svar_proxy(
         "ar_relative_lower": ar_rel_lower,
         "ar_relative_upper": ar_rel_upper,
         "ar_bounded": ar_bounded,
+        "proxy_ar_set": proxy_ar_bundle,
         "impact_vector": b_col_scaled,
         "unit_shock_impact": unit_shock_vec,
         "n_valid_instrument": T_z,
@@ -1008,60 +1082,111 @@ def _parse_sign_restrictions(
     return parsed
 
 
-def _check_narrative_restrictions(
-    narrative_restrictions: Sequence[tuple[str, int, int, int]],
-    eps: np.ndarray,
-    B0: np.ndarray,
+def _coerce_svar_narrative_specs(
+    narrative_restrictions: Sequence[Any],
+    *,
+    dates_index: pd.DatetimeIndex | None,
     n: int,
     p: int,
-) -> bool:
-    """Verify whether all narrative restrictions hold for structural shocks eps and impact B0."""
-    T_eff = eps.shape[0]
+    T: int,
+) -> list[tuple[Any, int]]:
+    """Normalize legacy 4-tuples, NarrativeRestriction objects, 3-tuples, or NarrativeEvents."""
+    from puremacro.var.identify.narrative_sign import (
+        NarrativeRestriction,
+        _coerce_restriction,
+        _map_date_to_eps_row,
+    )
+
+    T_eff = T - p
+    specs: list[tuple[Any, int]] = []
     for item in narrative_restrictions:
-        if len(item) != 4:
-            raise ValueError(
-                "svar_sign_narrative: narrative restriction must be a 4-tuple "
-                f"(kind, shock_idx, t_idx, val); got {item!r}."
-            )
-        kind = str(item[0]).lower().strip()
-        a1, a2, a3 = int(item[1]), int(item[2]), int(item[3])
-        # Automatically disambiguate (shock_idx, t_idx) if user swapped order and t_idx >= n
-        if a1 >= n and 0 <= a2 < n:
-            shock_idx, t_raw = a2, a1
-        else:
-            shock_idx, t_raw = a1, a2
+        if (
+            isinstance(item, (tuple, list))
+            and len(item) == 4
+            and isinstance(item[0], str)
+        ):
+            kind = str(item[0]).lower().strip()
+            a1, a2, a3 = int(item[1]), int(item[2]), item[3]
+            if a1 >= n and 0 <= a2 < n:
+                shock_idx, t_raw = a2, a1
+            else:
+                shock_idx, t_raw = a1, a2
 
-        t_idx = t_raw - p if (t_raw >= T_eff and 0 <= t_raw - p < T_eff) else t_raw
-        if not (0 <= shock_idx < n and 0 <= t_idx < T_eff):
-            raise ValueError(
-                f"svar_sign_narrative: narrative index (shock={shock_idx}, t={t_raw}) out of bounds."
-            )
+            t_idx = t_raw - p if (t_raw >= T_eff and 0 <= t_raw - p < T_eff) else t_raw
+            if not (0 <= shock_idx < n and 0 <= t_idx < T_eff):
+                raise ValueError(
+                    f"svar_sign_narrative: narrative index (shock={shock_idx}, t={t_raw}) out of bounds."
+                )
 
-        if kind in {"shock_sign", "sign"}:
-            if a3 not in (-1, 1):
-                raise ValueError(f"Narrative shock_sign must be +1 or -1; got {a3}.")
-            if np.sign(eps[t_idx, shock_idx]) != a3:
-                return False
-        elif kind in {"hd_dominance", "dominance", "hd_max"}:
-            var_idx = a3
-            if not (0 <= var_idx < n):
-                raise ValueError(f"Narrative hd_dominance var_idx={var_idx} out of bounds.")
-            contribs = np.abs(B0[var_idx, :] * eps[t_idx, :])
-            own = contribs[shock_idx]
-            others = np.delete(contribs, shock_idx)
-            if own < float(np.max(others)):
-                return False
+            if kind in {"shock_sign", "sign"}:
+                s_val = int(a3)
+                if s_val not in (-1, 1):
+                    raise ValueError(f"Narrative shock_sign must be +1 or -1; got {s_val}.")
+                spec = NarrativeRestriction(
+                    kind="shock_sign",
+                    date=t_idx + p,
+                    shock=shock_idx,
+                    sign=s_val,
+                )
+            elif kind in {"hd_dominance", "dominance", "hd_max"}:
+                var_idx = int(a3)
+                if not (0 <= var_idx < n):
+                    raise ValueError(
+                        f"Narrative hd_dominance var_idx={var_idx} out of bounds."
+                    )
+                spec = NarrativeRestriction(
+                    kind="hd_dominance",
+                    date=t_idx + p,
+                    shock=shock_idx,
+                    variable=var_idx,
+                    window=0,
+                    dominance="most",
+                )
+            elif kind == "shock_bound":
+                if isinstance(a3, (tuple, list)) and len(a3) == 2:
+                    lo_b, hi_b = a3
+                else:
+                    lo_b, hi_b = float(a3), None
+                spec = NarrativeRestriction(
+                    kind="shock_bound",
+                    date=t_idx + p,
+                    shock=shock_idx,
+                    min_magnitude=None if lo_b is None else float(lo_b),
+                    max_magnitude=None if hi_b is None else float(hi_b),
+                )
+            else:
+                raise ValueError(f"Unknown narrative restriction kind {kind!r}.")
+            specs.append((spec, t_idx))
         else:
-            raise ValueError(f"Unknown narrative restriction kind {kind!r}.")
-    return True
+            spec = _coerce_restriction(item)
+            if not (0 <= spec.shock < n):
+                raise ValueError(
+                    f"svar_sign_narrative: shock index {spec.shock} out of bounds for n={n}."
+                )
+            if spec.kind == "hd_dominance" and (
+                spec.variable is None or not (0 <= int(spec.variable) < n)
+            ):
+                raise ValueError(
+                    f"svar_sign_narrative: variable index {spec.variable} out of bounds for n={n}."
+                )
+            t_eps = _map_date_to_eps_row(spec.date, dates_index, p=p, T=T)
+            if spec.kind == "hd_dominance" and t_eps + int(spec.window) >= T_eff:
+                raise ValueError(
+                    f"svar_sign_narrative: hd_dominance window exceeds effective sample T_eff={T_eff}."
+                )
+            specs.append((spec, t_eps))
+    return specs
 
 
 def svar_sign_narrative(
     Y: np.ndarray | pd.DataFrame,
     p: int = 4,
     *,
-    sign_restrictions: Mapping[tuple[int, int, int], int] | Sequence[tuple[int, int, int, int]],
-    narrative_restrictions: Sequence[tuple[str, int, int, int]] | None = None,
+    sign_restrictions: Mapping[tuple[int, int, int], int] | Sequence[tuple[int, int, int, int]] | None = None,
+    narrative_restrictions: Sequence[Any] | None = None,
+    zero_restrictions: Iterable[tuple[int, ...]] | None = None,
+    importance_weights: bool = True,
+    n_weight_sims: int = 500,
     horizon: int = 20,
     n_draws: int = 500,
     max_trials: int = 20000,
@@ -1069,12 +1194,13 @@ def svar_sign_narrative(
     seed: int = 42,
     var_names: Sequence[str] | None = None,
 ) -> SVARResult:
-    """Identify an SVAR via Haar-QR sign & narrative restrictions with GK (2021) bounds.
+    """Identify an SVAR via Haar/ARRW sign, zero & narrative restrictions with GK (2021) bounds.
 
-    Combines Rubio-Ramírez, Waggoner & Zha (2010) sign restrictions and
-    Antolín-Díaz & Rubio-Ramírez (2018) narrative sign / historical decomposition
-    restrictions, and reports Giacomini & Kitagawa (2021, *Econometrica*)
-    prior-robust identified-set bounds ``gk_lower`` and ``gk_upper``.
+    Delegates narrative restriction evaluation and Antolín-Díaz & Rubio-Ramírez (2018)
+    ``1 / omega`` importance weighting to :mod:`puremacro.var.identify.narrative_sign`
+    and exact zero-restriction manifold projection / Theorem 3 volume elements to
+    :mod:`puremacro.var.identify.arrw`, while reporting Giacomini & Kitagawa
+    (2021, *Econometrica*) prior-robust identified-set bounds ``gk_lower`` and ``gk_upper``.
 
     Parameters
     ----------
@@ -1082,24 +1208,36 @@ def svar_sign_narrative(
         Endogenous time-series data.
     p : int, default 4
         VAR lag order.
-    sign_restrictions : Mapping[(var_idx, shock_idx, horizon), sign] or Sequence[(var_idx, shock_idx, horizon, sign)]
+    sign_restrictions : Mapping[(var_idx, shock_idx, horizon), sign] or Sequence[(var_idx, shock_idx, horizon, sign)], optional
         Traditional impulse-response sign restrictions where ``sign`` is ``+1`` or ``-1``.
-    narrative_restrictions : Sequence[(kind, shock_idx, t_idx, val)], optional
-        Narrative restrictions at residual time index ``t_idx``:
-        - ``("shock_sign", shock_idx, t_idx, +1/-1)``: structural shock sign at ``t_idx``.
-        - ``("hd_dominance", shock_idx, t_idx, var_idx)``: shock ``shock_idx`` is the
-          largest contemporaneous contributor to variable ``var_idx`` at ``t_idx``.
+    narrative_restrictions : Sequence, optional
+        Narrative restrictions as 4-tuples ``(kind, shock_idx, t_idx, val)``,
+        :class:`~puremacro.var.identify.narrative_sign.NarrativeRestriction` objects,
+        ``(date, shock, sign)`` 3-tuples, or ``NarrativeEvent`` instances.
+    zero_restrictions : Iterable[(var_idx, shock_idx) or (horizon, var_idx, shock_idx)], optional
+        Exact zero restrictions on structural impulse responses, sampled on the
+        ARRW (2018) conditional orthogonal manifold and weighted by
+        :func:`~puremacro.var.identify.arrw.arrw_volume_element`.
+    importance_weights : bool, default True
+        When ``True`` (default), weights accepted draws by the AD-RR (2018)
+        ``1 / omega`` narrative importance weight (and ARRW manifold volume-element
+        weight when ``zero_restrictions`` is supplied). Set ``False`` for uniform
+        unweighted quantiles across accepted draws.
+    n_weight_sims : int, default 500
+        Monte Carlo draws used to estimate ``omega`` for Type II/III ``hd_dominance``
+        or ``shock_bound`` narrative restrictions (Type I ``shock_sign`` uses exact
+        closed-form ``0.5 ** k``).
     horizon : int, default 20
         Maximum IRF and FEVD horizon.
     n_draws : int, default 500
         Target number of accepted orthogonal rotations ``Q``.
     max_trials : int, default 20000
-        Maximum number of Haar-QR rotation proposals.
+        Maximum number of orthogonal rotation proposals.
     alpha : float, default 0.16
-        Tail probability for pointwise percentile bands ``ci_lower`` and ``ci_upper``
-        (default 0.16 gives 68% bands).
+        Tail probability for pointwise weighted percentile bands ``ci_lower`` and
+        ``ci_upper`` (default 0.16 gives 68% bands).
     seed : int, default 42
-        Random seed for Haar rotation sampling.
+        Random seed for rotation sampling and importance-weight simulation.
     var_names : Sequence[str], optional
         Variable names.
 
@@ -1107,73 +1245,178 @@ def svar_sign_narrative(
     -------
     SVARResult
     """
+    from puremacro.var.identify.arrw import (
+        _column_order,
+        _draw_q_conditional,
+        _ma_matrices,
+        _normalize_zeros,
+        arrw_volume_element,
+        log_arrw_volume_element,
+    )
+    from puremacro.var.identify.narrative_sign import (
+        _check_sign_matrix,
+        _coerce_dates,
+        _eval_restrictions,
+        _fevd_from_irf,
+        _stack_coefficients,
+        _weighted_median_fevd,
+        _weighted_quantile,
+    )
+
     if horizon < 0:
         raise ValueError(f"horizon must be >= 0; got {horizon}.")
     if not (0.0 < alpha < 1.0):
         raise ValueError(f"alpha must be in (0, 1); got {alpha}.")
     if n_draws < 1 or max_trials < 1:
         raise ValueError("n_draws and max_trials must be >= 1.")
+    if n_weight_sims < 1:
+        raise ValueError(f"n_weight_sims must be >= 1; got {n_weight_sims}.")
 
-    Y_arr, names, A_list, _, Sigma, resid = _extract_var_inputs(Y, p, var_names)
+    dates_index: pd.DatetimeIndex | None = None
+    if isinstance(Y, pd.DataFrame) and isinstance(Y.index, (pd.DatetimeIndex, pd.PeriodIndex)):
+        dates_index = _coerce_dates(Y.index)
+
+    Y_arr, names, A_list, c_vec, Sigma, resid = _extract_var_inputs(Y, p, var_names)
     T, n = Y_arr.shape
     T_eff = resid.shape[0]
 
-    parsed_signs = _parse_sign_restrictions(sign_restrictions, n=n, horizon=horizon)
-    narr_list = list(narrative_restrictions) if narrative_restrictions is not None else []
-
-    Sigma_u = (resid.T @ resid) / T_eff
-    L = safe_cholesky(Sigma_u, name="svar_sign_narrative Sigma_u")
-    e_whitened = np.linalg.solve(L, resid.T).T  # (T_eff, n)
-
-    # Precompute Cholesky-orthogonalized IRF basis Phi_L of shape (horizon + 1, n, n)
-    Phi_L = compute_irf(A_list, L, horizon=horizon)
-
-    # Group sign restrictions by shock column j so we can flip individual column signs
-    restr_by_shock: dict[int, list[tuple[int, int, int]]] = {j: [] for j in range(n)}
+    parsed_signs = (
+        _parse_sign_restrictions(sign_restrictions, n=n, horizon=horizon)
+        if sign_restrictions is not None
+        else []
+    )
+    targets: dict[int, np.ndarray] = {}
     for v_idx, s_idx, h, s in parsed_signs:
-        restr_by_shock[s_idx].append((v_idx, h, s))
+        mat = targets.setdefault(h, np.zeros((n, n), dtype=float))
+        if mat[v_idx, s_idx] != 0.0 and mat[v_idx, s_idx] != float(s):
+            raise ValueError(
+                f"svar_sign_narrative: conflicting sign restrictions at (var={v_idx}, shock={s_idx}, h={h})."
+            )
+        mat[v_idx, s_idx] = float(s)
 
-    rng = np.random.default_rng(seed)
+    zeros_norm = _normalize_zeros(zero_restrictions, n=n, horizon=horizon)
+    for h_z, i_z, j_z in zeros_norm:
+        if h_z in targets and targets[h_z][i_z, j_z] != 0.0:
+            raise ValueError(
+                f"svar_sign_narrative: contradictory zero and sign restriction at (h={h_z}, var={i_z}, shock={j_z})."
+            )
+
+    narr_raw = list(narrative_restrictions) if narrative_restrictions is not None else []
+    specs = _coerce_svar_narrative_specs(
+        narr_raw, dates_index=dates_index, n=n, p=p, T=T
+    )
+
+    touched: set[int] = set()
+    max_L = 0
+    for spec, t_eps in specs:
+        if spec.kind in ("shock_sign", "shock_bound"):
+            touched.add(t_eps)
+        else:
+            touched.update(range(t_eps, t_eps + int(spec.window) + 1))
+            max_L = max(max_L, int(spec.window))
+    rows = sorted(touched)
+    row_loc = {t_r: idx for idx, t_r in enumerate(rows)}
+    all_type1 = all(spec.kind == "shock_sign" for spec, _ in specs)
+    n_distinct_type1 = len(
+        {(t_eps, spec.shock) for spec, t_eps in specs if spec.kind == "shock_sign"}
+    )
+
+    L = safe_cholesky(Sigma, name="svar_sign_narrative Sigma")
+    scales = np.sqrt(np.diag(Sigma))
+    H_full = max(horizon, max_L)
+
+    by_col, col_order = _column_order(zeros_norm, n)
+    max_h_zero = max((h_z for h_z, _, _ in zeros_norm), default=0)
+    Phi_zero = _ma_matrices(A_list, max_h_zero) if max_h_zero > 0 else [np.eye(n, dtype=float)]
+    Phi_L_zero = [Ph @ L for Ph in Phi_zero]
+    B_ols = _stack_coefficients(c_vec, A_list, p)
+
+    _rot_ss, _w_ss = np.random.SeedSequence(seed).spawn(2)
+    rng = np.random.default_rng(_rot_ss)
+    rng_w = np.random.default_rng(_w_ss)
+
     accepted_irfs: list[np.ndarray] = []
     accepted_B0s: list[np.ndarray] = []
+    accepted_fevds: list[np.ndarray] = []
+    log_weights: list[float] = []
+    volume_elements: list[float] = []
     trials = 0
+    n_trad = 0
+    n_weight_floor = 0
 
     while len(accepted_irfs) < n_draws and trials < max_trials:
         trials += 1
-        G = rng.standard_normal((n, n))
-        Q, R_mat = np.linalg.qr(G)
-        d = np.diag(R_mat)
-        Q = Q * np.where(d >= 0.0, 1.0, -1.0)[None, :]
-
-        # Try flipping individual column signs using the first restriction on each shock
-        for j in range(n):
-            if restr_by_shock[j]:
-                v0, h0, s0 = restr_by_shock[j][0]
-                resp0 = float(Phi_L[h0, v0, :] @ Q[:, j])
-                if np.sign(resp0) != s0:
-                    Q[:, j] = -Q[:, j]
-            else:
-                if float(L[j, :] @ Q[:, j]) < 0.0:
-                    Q[:, j] = -Q[:, j]
-
-        irf_cand = np.einsum("hij,jk->hik", Phi_L, Q)
-
-        signs_ok = True
-        for v_idx, s_idx, h, s in parsed_signs:
-            if np.sign(irf_cand[h, v_idx, s_idx]) != s:
-                signs_ok = False
-                break
-        if not signs_ok:
-            continue
+        if zeros_norm:
+            Q_opt = _draw_q_conditional(Phi_L_zero, by_col, col_order, rng)
+            if Q_opt is None:
+                continue
+            Q = Q_opt
+            if not (np.isfinite(Q).all() and np.allclose(Q.T @ Q, np.eye(n), rtol=0.0, atol=1e-10)):
+                continue
+        else:
+            G = rng.standard_normal((n, n))
+            Q, R_mat = np.linalg.qr(G)
+            d = np.diag(R_mat)
+            Q = Q @ np.diag(np.where(d >= 0.0, 1.0, -1.0))
 
         B0_cand = L @ Q
-        if narr_list:
-            eps_cand = e_whitened @ Q
-            if not _check_narrative_restrictions(narr_list, eps_cand, B0_cand, n=n, p=p):
+        ir_full = compute_irf(A_list, B0_cand, H_full)
+        if not np.isfinite(ir_full).all():
+            continue
+
+        if zeros_norm and not all(
+            abs(ir_full[h_z, i_z, j_z]) / scales[i_z] < 1e-10
+            for h_z, i_z, j_z in zeros_norm
+        ):
+            continue
+
+        if not _check_sign_matrix(ir_full, targets):
+            continue
+        n_trad += 1
+
+        if specs:
+            eps_cand = resid @ np.linalg.inv(B0_cand).T
+            eps_rows = eps_cand[rows][None, :, :]
+            ok = _eval_restrictions(specs, eps_rows, ir_full, row_loc)[0]
+            if not ok.all():
                 continue
 
+        # AD-RR (2018) 1 / omega narrative importance weight
+        if specs and importance_weights:
+            if all_type1:
+                omega = 0.5 ** n_distinct_type1
+            else:
+                sims = rng_w.standard_normal((n_weight_sims, len(rows), n))
+                ok_sim = _eval_restrictions(specs, sims, ir_full, row_loc)
+                omega = float(ok_sim.all(axis=1).mean())
+                if omega < 1.0 / n_weight_sims:
+                    omega = 1.0 / n_weight_sims
+                    n_weight_floor += 1
+            log_w_narr = -math.log(omega)
+        else:
+            log_w_narr = 0.0
+
+        # ARRW (2018) Theorem 3 manifold volume-element passthrough for zero_restrictions
+        if zeros_norm:
+            try:
+                A0_cand = np.linalg.solve(L.T, Q)
+                Ap_cand = B_ols @ A0_cand
+                log_v = log_arrw_volume_element(A0_cand, Ap_cand, zeros=zeros_norm, p=p)
+                vol = arrw_volume_element(A0_cand, Ap_cand, zeros=zeros_norm, p=p)
+            except (np.linalg.LinAlgError, ValueError):
+                continue
+            if not np.isfinite(log_v):
+                continue
+            volume_elements.append(vol)
+            log_w_zero = -log_v if importance_weights else 0.0
+        else:
+            log_w_zero = 0.0
+
+        irf_cand = ir_full[: horizon + 1]
         accepted_irfs.append(irf_cand)
         accepted_B0s.append(B0_cand)
+        accepted_fevds.append(_fevd_from_irf(irf_cand))
+        log_weights.append(log_w_narr + log_w_zero)
 
     if not accepted_irfs:
         raise RuntimeError(
@@ -1183,27 +1426,42 @@ def svar_sign_narrative(
 
     irf_stack = np.stack(accepted_irfs, axis=0)  # (M, H+1, n, n)
     B0_stack = np.stack(accepted_B0s, axis=0)    # (M, n, n)
+    fevd_stack = np.stack(accepted_fevds, axis=0)
+    m = len(accepted_irfs)
 
-    # Pointwise median and Fry-Pagan (2011) median-target draw
-    irf_med = np.median(irf_stack, axis=0)
-    scale_std = np.std(irf_stack, axis=0)
-    scale_std = np.where(scale_std > 1e-12, scale_std, 1.0)
-    dists = np.sum(((irf_stack - irf_med[None, ...]) / scale_std[None, ...]) ** 2, axis=(1, 2, 3))
+    if importance_weights:
+        lw_arr = np.asarray(log_weights, dtype=float)
+        w_raw = np.exp(lw_arr - np.max(lw_arr))
+        w_norm = w_raw / np.sum(w_raw)
+    else:
+        w_norm = np.full(m, 1.0 / m, dtype=float)
+    ess = float(1.0 / np.sum(w_norm ** 2))
+
+    # Pointwise weighted quantiles and representative median-target draw
+    irf_med = _weighted_quantile(irf_stack, 0.5, w_norm)
+    ci_lower = _weighted_quantile(irf_stack, alpha / 2.0, w_norm)
+    ci_upper = _weighted_quantile(irf_stack, 1.0 - alpha / 2.0, w_norm)
+    fevd_arr = _weighted_median_fevd(fevd_stack, w_norm)
+
+    dists = np.sum((irf_stack - irf_med[None, ...]) ** 2, axis=(1, 2, 3))
     best_idx = int(np.argmin(dists))
-
     B0_best = B0_stack[best_idx]
-    fevd_arr = compute_fevd(A_list, B0_best, horizon=horizon)
-    shocks = e_whitened @ np.linalg.solve(L, B0_best)
+    shocks = _compute_structural_shocks(resid, B0_best)
 
-    ci_lower = np.quantile(irf_stack, alpha / 2.0, axis=0)
-    ci_upper = np.quantile(irf_stack, 1.0 - alpha / 2.0, axis=0)
     gk_lower = np.min(irf_stack, axis=0)
     gk_upper = np.max(irf_stack, axis=0)
 
     diagnostics: dict[str, Any] = {
-        "n_accepted": len(accepted_irfs),
+        "n_accepted": m,
+        "n_traditional_accepted": n_trad,
         "n_trials": trials,
-        "acceptance_rate": float(len(accepted_irfs)) / float(trials),
+        "acceptance_rate": float(m) / float(trials),
+        "weights": w_norm,
+        "ess": ess,
+        "importance_weights": bool(importance_weights),
+        "n_weight_floor": n_weight_floor,
+        "zero_restrictions": zeros_norm,
+        "volume_elements": np.asarray(volume_elements, dtype=float) if zeros_norm else None,
         "identified_set_mean_width": float(np.mean(gk_upper - gk_lower)),
         "identified_set_impact_width": gk_upper[0] - gk_lower[0],
         "accepted_B0_draws": B0_stack,
@@ -1219,6 +1477,8 @@ def svar_sign_narrative(
         "max_trials": max_trials,
         "alpha": alpha,
         "seed": seed,
+        "importance_weights": bool(importance_weights),
+        "n_weight_sims": n_weight_sims,
     }
     return SVARResult(
         B0=B0_best,

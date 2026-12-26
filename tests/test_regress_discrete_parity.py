@@ -116,6 +116,8 @@ def test_logit_matches_statsmodels_logit():
     assert abs(res.llf - ref.llf) < ATOL
     assert abs(res.aic - ref.aic) < ATOL
     assert abs(res.bic - ref.bic) < ATOL
+    assert abs(res.bic_llf - ref.bic) < ATOL
+    assert np.isnan(res.bic_deviance)
     assert abs(res.prsquared - ref.prsquared) < ATOL
     assert res.nobs == int(ref.nobs)
     assert res.df_resid == ref.df_resid
@@ -387,16 +389,16 @@ def test_poisson_matches_statsmodels_glm():
     assert abs(res.pearson_chi2 - ref.pearson_chi2) < ATOL
     assert abs(res.aic - ref.aic) < ATOL
     assert abs(res.bic_llf - ref.bic_llf) < ATOL
+    assert abs(res.bic_deviance - ref.bic_deviance) < ATOL
     assert res.nobs == int(ref.nobs)
     assert res.df_resid == float(ref.df_resid)
     assert res.df_model == float(ref.df_model)
     assert res.scale == ref.scale == 1.0
     assert res.use_t is False and ref.use_t is False
-    # GLMResults.bic was removed in statsmodels 0.15 in favor of bic_deviance.
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FutureWarning)
-        ref_bic = getattr(ref, "bic_deviance", getattr(ref, "bic", None))
-        assert abs(res.bic - ref_bic) < ATOL
+    # GLMResults.bic changed from deviance to llf in statsmodels 0.15;
+    # DiscreteResult exposes both bic_llf and bic_deviance explicitly while
+    # preserving v7.x Poisson .bic == .bic_deviance until v8.0.0.
+    assert abs(res.bic - ref.bic_deviance) < ATOL
     assert np.max(np.abs(res.mu - np.asarray(ref.fittedvalues))) < ATOL
 
 

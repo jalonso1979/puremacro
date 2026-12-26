@@ -14,6 +14,7 @@ recursion; no GPU/numba path). Requires positive felicity, ``psi != 1`` and
 ``gamma != 1`` (the log limits are excluded).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Callable
@@ -24,7 +25,7 @@ from puremacro.vfi.returnfn import build_return_tensor
 
 
 @dataclass(frozen=True)
-class EpsteinZinSolution:
+class EpsteinZinSolution(_TabularResultMixin):
     """Solved value and greedy policy under Epstein-Zin preferences (numpy)."""
     V: np.ndarray                 # (n_a, n_z), strictly positive
     policy_aprime: np.ndarray     # (n_a, n_z) int a'-indices

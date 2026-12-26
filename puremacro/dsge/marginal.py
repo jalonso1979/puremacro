@@ -26,6 +26,7 @@ scale-dependent constant to every log-likelihood. On Smets-Wouters (2007) that
 constant is about 114 log points.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 import warnings
@@ -90,7 +91,7 @@ def laplace_mdd(log_post_mode: float, hessian_inv: np.ndarray) -> float:
 
 
 @dataclass(frozen=True)
-class HarmonicMeanResult:
+class HarmonicMeanResult(_TabularResultMixin):
     """Geweke (1999) modified harmonic mean, at every truncation level.
 
     Attributes

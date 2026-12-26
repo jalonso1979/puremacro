@@ -15,6 +15,7 @@ This pairs naturally with FRED-ALFRED-style data delivered by
 ``puremacro.fetch.fetch_fred_alfred``.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from typing import Callable
 
@@ -652,7 +653,7 @@ def latest_release(
 
 
 @_dataclass(frozen=True)
-class MankiwShapiroResult:
+class MankiwShapiroResult(_TabularResultMixin):
     """Outcome of the news-vs-noise test pair on one revision sample.
 
     Both regressions share the dependent variable ``r = final -

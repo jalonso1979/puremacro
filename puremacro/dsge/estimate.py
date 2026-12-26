@@ -202,34 +202,33 @@ def _make_neg_log_posterior(
     failure: "_LikelihoodFailure | None" = None,
     caller: str = "estimate_dsge",
     presample: int = 0,
-    lik_init: str = "stationary",
+    lik_init: str | int = "stationary",
     diffuse_scale: float = 10.0,
 ):
     """Closure returning -log_posterior(vec).
 
-    With ``lik_init="stationary"`` (default) the Kalman recursion is started
-    from the model's **unconditional** state distribution
-    (:func:`_stationary_init`), not from ``kalman_filter``'s
-    approximately-diffuse ``P0 = 1e6 * I``; see the module docstring for why
-    the likelihood level depends on that choice. A draw whose transition
-    matrix has a (near-)unit root has no unconditional distribution — the
-    diffuse default is used for it and a ``UserWarning`` naming ``caller`` is
-    emitted once per closure. ``lik_init="diffuse"`` starts every draw from
-    ``P0 = diffuse_scale * I`` (Dynare's ``lik_init=2`` with its default
-    ``Harvey_scale_factor = 10``) and ``a0`` at the state steady state.
-
-    ``presample`` (Dynare's option of the same name) runs the filter through
-    the first ``presample`` rows of ``y`` from that initialisation and drops
-    their likelihood contributions: the likelihood is that of
-    ``y[presample:]`` conditional on ``y[:presample]``. New in 4.6.0.
-
-    ``penalty`` is the value returned when a draw is infeasible.  It is
-    ``+inf`` for the MCMC target (an infeasible draw must be rejected) and
-    a large finite number for the mode optimiser (L-BFGS-B cannot
-    finite-difference across ``inf`` and would stop at iteration 1).
+    Supports ``lik_init`` in ``("stationary", "diffuse", "exact_diffuse",
+    "full_diffuse", "harvey_kappa", "auto", 1, 2, 3)``:
+    - ``"stationary"`` (default): unconditional Lyapunov state distribution;
+      warns once and uses exact Schur-Sylvester Koopman-Durbin diffuse filtering
+      if a draw has a unit root.
+    - ``1``: strict stationary Lyapunov (rejects unit-root draws).
+    - ``"diffuse"``: ``P0 = diffuse_scale * I`` (default ``10.0``) on stationary
+      models (SW07 compatibility), or exact Schur-Sylvester Koopman-Durbin
+      diffuse filtering when ``T`` has unit roots.
+    - ``2`` / ``"harvey_kappa"``: large-kappa initialization ``P0 = kappa * I``.
+    - ``3`` / ``"exact_diffuse"`` / ``"full_diffuse"`` / ``"auto"``: exact
+      Schur-Sylvester Koopman-Durbin diffuse Kalman filter via ``state_space.py``.
     """
-    if lik_init not in ("stationary", "diffuse"):
-        raise ValueError(f"{caller}: lik_init must be 'stationary' or 'diffuse', got {lik_init!r}")
+    valid_inits = (
+        "stationary", "diffuse", "exact_diffuse", "full_diffuse",
+        "harvey_kappa", "auto", 1, 2, 3,
+    )
+    if isinstance(lik_init, bool) or lik_init not in valid_inits:
+        raise ValueError(
+            f"{caller}: lik_init must be 'stationary', 'diffuse', 'exact_diffuse', "
+            f"'harvey_kappa', or 1|2|3, got {lik_init!r}"
+        )
     presample = int(presample)
     if presample < 0 or presample >= len(y):
         raise ValueError(f"{caller}: presample must lie in [0, {len(y) - 1}], got {presample}")
@@ -245,33 +244,62 @@ def _make_neg_log_posterior(
             return penalty
         try:
             ssm = observation_eq(params)
-            a0, P0 = _stationary_init(ssm)
-            if lik_init == "diffuse":
-                m_states = ssm.T.shape[0]
-                a0 = np.zeros(m_states) if a0 is None else a0
-                P0 = float(diffuse_scale) * np.eye(m_states)
-            elif P0 is None and not warned[0]:
-                warned[0] = True
-                warnings.warn(
-                    f"{caller}: the transition matrix at some parameter "
-                    "draws has a (near-)unit root, so the state has no "
-                    "unconditional covariance; kalman_filter's diffuse "
-                    "P0 = 1e6*I is used for those draws instead. The "
-                    "log-likelihood LEVEL of such draws depends on that "
-                    "arbitrary constant and is not comparable across "
-                    "models -- treat any marginal likelihood built on it "
-                    "as invalid.",
-                    UserWarning,
-                    stacklevel=2,
+            if lik_init in (3, "exact_diffuse", "full_diffuse", "auto"):
+                from ._ordered_unit_roots import _run_diffuse_dsge_filter
+
+                out = _run_diffuse_dsge_filter(y, ssm, lik_init=lik_init)
+                ll = float(out["period_loglik"][presample:].sum()) if presample > 0 else float(out["loglik"])
+            elif lik_init in (2, "harvey_kappa"):
+                kappa = 1e7 if (lik_init == "harvey_kappa" and diffuse_scale == 10.0) else float(diffuse_scale)
+                if lik_init == 2 and diffuse_scale == 10.0:
+                    kappa = 1e7
+                from ._ordered_unit_roots import _run_diffuse_dsge_filter
+
+                out = _run_diffuse_dsge_filter(
+                    y, ssm, lik_init=2, harvey_scale_factor=kappa,
                 )
-            if presample > 0:
-                pre = kalman_filter(y[:presample], ssm, a0=a0, P0=P0)
-                # One-step-ahead state after the last presample observation.
-                a0, P0 = pre["a_pred"][-1], pre["P_pred"][-1]
-                out = kalman_filter(y[presample:], ssm, a0=a0, P0=P0)
+                ll = float(out["period_loglik"][presample:].sum()) if presample > 0 else float(out["loglik"])
             else:
-                out = kalman_filter(y, ssm, a0=a0, P0=P0)
-            ll = out["loglik"]
+                a0, P0 = _stationary_init(ssm)
+                if lik_init == 1 and P0 is None:
+                    raise ValueError("lik_init=1 requires a stationary transition matrix")
+                if lik_init == "diffuse":
+                    if P0 is None:
+                        from ._ordered_unit_roots import _run_diffuse_dsge_filter
+
+                        out = _run_diffuse_dsge_filter(y, ssm, lik_init="exact_diffuse")
+                        ll = float(out["period_loglik"][presample:].sum()) if presample > 0 else float(out["loglik"])
+                        if not np.isfinite(ll):
+                            return penalty
+                        return -(ll + lp)
+                    m_states = ssm.T.shape[0]
+                    a0 = np.zeros(m_states) if a0 is None else a0
+                    P0 = float(diffuse_scale) * np.eye(m_states)
+                elif P0 is None:
+                    if not warned[0]:
+                        warned[0] = True
+                        warnings.warn(
+                            f"{caller}: the transition matrix at some parameter "
+                            "draws has a (near-)unit root, so the state has no "
+                            "unconditional covariance; exact Koopman-Durbin diffuse "
+                            "initialisation is used for those unit-root directions.",
+                            UserWarning,
+                            stacklevel=2,
+                        )
+                    from ._ordered_unit_roots import _run_diffuse_dsge_filter
+
+                    out = _run_diffuse_dsge_filter(y, ssm, lik_init="exact_diffuse")
+                    ll = float(out["period_loglik"][presample:].sum()) if presample > 0 else float(out["loglik"])
+                    if not np.isfinite(ll):
+                        return penalty
+                    return -(ll + lp)
+                if presample > 0:
+                    pre = kalman_filter(y[:presample], ssm, a0=a0, P0=P0)
+                    a0, P0 = pre["a_pred"][-1], pre["P_pred"][-1]
+                    out = kalman_filter(y[presample:], ssm, a0=a0, P0=P0)
+                else:
+                    out = kalman_filter(y, ssm, a0=a0, P0=P0)
+                ll = out["loglik"]
         except (np.linalg.LinAlgError, ValueError, RuntimeError,
                 ZeroDivisionError, FloatingPointError) as exc:
             if failure is not None:
@@ -847,7 +875,7 @@ def estimate_dsge(
         raise ValueError("data contains NaN in observed_vars")
     y = data[list(observed_vars)].to_numpy()
     presample = int(presample)
-    if (presample != 0 or lik_init != "stationary") and method != "kalman":
+    if (presample != 0 or lik_init != "stationary") and method not in ("kalman", "nuts"):
         raise ValueError("estimate_dsge: presample and lik_init are supported for method='kalman' only")
     if presample < 0 or len(data) - presample < 10:
         raise ValueError(
@@ -1200,12 +1228,17 @@ def estimate_dsge(
                     return -np.inf, np.zeros(len(v))
                 return lp, np.asarray(custom_grad_fn(v), dtype=float)
         elif (model_template is not None
-              and all(name in (getattr(model_template, "_params", None) or {}) for name in names)):
+              and all(
+                  name in (getattr(model_template, "_params", None) or {})
+                  or name.startswith(("SE_", "CORR_"))
+                  for name in names
+              )):
             from puremacro.dsge._gradients import log_posterior_and_gradient
 
             def target_fn(v):
                 return log_posterior_and_gradient(
                     v, names, model_template, y, observed_vars, priors, fixed,
+                    presample=presample, lik_init=lik_init,
                 )
         else:
             def _pos_log_post(v_in: np.ndarray) -> float:
@@ -1248,7 +1281,7 @@ def estimate_dsge(
             model_name=model_name,
             mode=mode_dict,
             mode_hessian_inv=inv_H if use_hessian else None,
-            data_n_obs=len(data),
+            data_n_obs=len(data) - presample,
             record_warmup=kwargs.get("record_warmup", False),
             bounds=bounds_list,
             priors=dict(priors),

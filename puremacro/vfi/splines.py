@@ -21,6 +21,7 @@ using smooth and shape-preserving splines:
   NVIDIA CuPy GPU) with automatic warning-safe fallback to NumPy.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import inspect
 import time
@@ -658,7 +659,7 @@ class SchumakerSpline:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class SplineCollocationSolution:
+class SplineCollocationSolution(_TabularResultMixin):
     """Frozen solution object from continuous spline collocation.
 
     Attributes

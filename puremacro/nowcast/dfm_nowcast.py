@@ -22,6 +22,7 @@ Implements the nowcasting framework of Giannone, Reichlin & Small (2008,
   surprise into the nowcast.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ import pandas as pd
 
 
 @dataclass(frozen=True)
-class NowcastResult:
+class NowcastResult(_TabularResultMixin):
     """Results from Mixed-Frequency DFM GDP Nowcast.
 
     Attributes

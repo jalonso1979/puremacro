@@ -37,6 +37,7 @@ or the loaders in ``puremacro.trade.data`` and pass their arrays or
 ``RawIOData`` through :meth:`BalancedIOTable.from_raw`.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -143,7 +144,7 @@ def infer_merchandise_mask(sector_codes: Sequence[str]) -> np.ndarray:
 
 
 @dataclass(frozen=True)
-class TableBuildReport:
+class TableBuildReport(_TabularResultMixin):
     """Provenance and gate values of one table build.
 
     Attributes

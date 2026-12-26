@@ -23,8 +23,19 @@ Diebold, F.X., Gunther, T.A. and Tay, A.S. (1998). Evaluating density
 """
 from __future__ import annotations
 
+from typing import Any, Sequence
+
 import numpy as np
+import pandas as pd
 from scipy.stats import norm
+
+from puremacro.forecast._crps import _ensemble_crps
+from puremacro.forecast.density import (
+    _crps_gaussian_kernel,
+    _ks_uniformity_kernel,
+)
+from puremacro.forecast.mcs import model_confidence_set as _bootstrap_mcs
+from puremacro.nowcast.combine import model_confidence_set as _combine_mcs
 
 
 def crps_gaussian(
@@ -35,60 +46,24 @@ def crps_gaussian(
     ``CRPS(F, y) = σ · ( z (2 Φ(z) - 1) + 2 φ(z) - 1/√π )``,
     ``z = (y - μ) / σ``.
 
-    Parameters
-    ----------
-    realised : ndarray
-        Realised values ``y``.
-    mu : ndarray
-        Predictive means.
-    sigma : ndarray
-        Predictive standard deviations.
-
-    Returns
-    -------
-    ndarray
-        Per-observation CRPS values (same shape as the broadcast inputs).
-        Smaller is better.
+    Delegates to the shared :func:`puremacro.forecast.density._crps_gaussian_kernel`.
     """
-    realised = np.asarray(realised, dtype=float)
-    mu = np.asarray(mu, dtype=float)
-    sigma = np.asarray(sigma, dtype=float)
-    sigma_safe = np.maximum(sigma, 1e-12)
-    z = (realised - mu) / sigma_safe
-    return sigma_safe * (z * (2 * norm.cdf(z) - 1)
-                          + 2 * norm.pdf(z)
-                          - 1.0 / np.sqrt(np.pi))
+    return _crps_gaussian_kernel(realised, mu, sigma, ravel=False)
 
 
-def crps_ensemble(realised: np.ndarray, ensemble: np.ndarray) -> np.ndarray:
-    """Sample-based CRPS for an ensemble of forecast draws.
+def crps_ensemble(
+    realised: np.ndarray,
+    ensemble: np.ndarray,
+    *,
+    fair: bool = False,
+) -> np.ndarray:
+    """CRPS of an ensemble of forecast draws via the shared ``_ensemble_crps`` kernel.
 
-    For each observation t,
-
-        ``CRPS(F̂_t, y_t) = (1/M) Σ_i |x_i - y_t|
-                            - 1/(2 M²) Σ_i Σ_j |x_i - x_j|``.
-
-    Parameters
-    ----------
-    realised : (T,) ndarray
-        Observed values.
-    ensemble : (T, M) ndarray
-        ``M`` forecast draws per period.
-
-    Returns
-    -------
-    ndarray
-        ``(T,)`` array of per-period CRPS values. Smaller is better.
+    Defaults to ``fair=False`` (empirical CDF score with denominator ``2 M²``)
+    for backward compatibility with ``puremacro.nowcast``; pass ``fair=True``
+    for the Gneiting-Raftery ``M(M - 1)`` unbiased pair denominator.
     """
-    realised = np.asarray(realised, dtype=float).ravel()
-    ensemble = np.asarray(ensemble, dtype=float)
-    T, M = ensemble.shape
-    crps = np.empty(T)
-    for t in range(T):
-        x = ensemble[t]
-        crps[t] = (np.abs(x - realised[t]).mean()
-                    - 0.5 * np.abs(x[:, None] - x[None, :]).mean())
-    return crps
+    return _ensemble_crps(realised, ensemble, fair=bool(fair))
 
 
 def log_score_gaussian(
@@ -175,8 +150,109 @@ def pit_histogram(
     return {"pit": pit, "hist": hist, "edges": edges}
 
 
+def pit_uniformity_test(
+    realised: np.ndarray | pd.Series | Sequence[float],
+    ensemble_or_pit: np.ndarray | pd.Series | None = None,
+    mu: np.ndarray | pd.Series | None = None,
+    sigma: np.ndarray | pd.Series | None = None,
+    *,
+    n_bins: int = 10,
+    alpha: float = 0.05,
+    ks_only: bool = False,
+) -> Any:
+    """Unified PIT uniformity test delegating to the shared ``forecast``/``nowcast`` kernels.
+
+    When ``ks_only=True`` and a 1-D PIT vector is supplied, returns
+    ``{"stat": ks_stat, "p_value": ks_pvalue}`` from ``_ks_uniformity_kernel``.
+    Otherwise returns :class:`~puremacro.nowcast.evaluation.PITUniformityResult`.
+    """
+    if ks_only and ensemble_or_pit is None and mu is None and sigma is None:
+        stat, p_val = _ks_uniformity_kernel(np.asarray(realised, dtype=float))
+        return {"stat": stat, "p_value": p_val}
+    from puremacro.nowcast.evaluation import pit_uniformity_test as _eval_pit_test
+
+    return _eval_pit_test(
+        realised,
+        ensemble_or_pit=ensemble_or_pit,
+        mu=mu,
+        sigma=sigma,
+        n_bins=n_bins,
+        alpha=alpha,
+    )
+
+
+def model_confidence_set(
+    forecasts_or_losses: np.ndarray | None = None,
+    realised: np.ndarray | None = None,
+    *,
+    forecasts: np.ndarray | None = None,
+    realized: np.ndarray | None = None,
+    method: str = "auto",
+    loss: str = "mse",
+    power: float = 2.0,
+    alpha: float = 0.10,
+    statistic: str = "tmax",
+    n_boot: int = 1000,
+    block: float | None = None,
+    bootstrap: str = "stationary",
+    seed: int | None = None,
+) -> dict[str, Any]:
+    """Unified Model Confidence Set bridging combination weights and HLN (2011) bootstrap inference.
+
+    - When called with two positional arrays ``(forecasts, realised)`` and
+      ``method="auto"`` (or ``method="combine"``), returns the thresholded MSE
+      subset combination ``{"combined", "weights", "method", "kept"}`` from
+      :func:`puremacro.nowcast.combine.model_confidence_set`.
+    - When called with a ``(T, M)`` ``losses`` matrix, keyword ``forecasts=`` /
+      ``realized=``, or ``method="bootstrap"``, delegates directly to the shared
+      Hansen-Lunde-Nason (2011) block-bootstrap elimination kernel
+      :func:`puremacro.forecast.mcs.model_confidence_set`.
+    """
+    mode = str(method).strip().lower()
+    if mode not in {"auto", "combine", "bootstrap"}:
+        raise ValueError(
+            f"method must be 'auto', 'combine', or 'bootstrap'; got {method!r}"
+        )
+    if mode == "combine" or (
+        mode == "auto"
+        and forecasts_or_losses is not None
+        and realised is not None
+        and forecasts is None
+        and realized is None
+    ):
+        if forecasts_or_losses is None or realised is None:
+            raise ValueError(
+                "method='combine' requires positional (forecasts, realised) arrays"
+            )
+        return _combine_mcs(forecasts_or_losses, realised, alpha=alpha)
+
+    fc_arg = forecasts
+    real_arg = realized if realized is not None else realised
+    losses_arg = forecasts_or_losses
+    if real_arg is not None and fc_arg is None and losses_arg is not None:
+        fc_arg = losses_arg
+        losses_arg = None
+    return _bootstrap_mcs(
+        losses_arg,
+        forecasts=fc_arg,
+        realized=real_arg,
+        loss=loss,
+        power=power,
+        alpha=alpha,
+        statistic=statistic,
+        n_boot=n_boot,
+        block=block,
+        bootstrap=bootstrap,
+        seed=seed,
+    )
+
+
 __all__ = [
-    "crps_gaussian", "crps_ensemble",
-    "log_score_gaussian", "brier_score",
+    "crps_gaussian",
+    "crps_ensemble",
+    "log_score_gaussian",
+    "brier_score",
     "pit_histogram",
+    "pit_uniformity_test",
+    "model_confidence_set",
 ]

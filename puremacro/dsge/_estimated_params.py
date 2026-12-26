@@ -72,10 +72,12 @@ __all__ = [
     "parse_estimated_params",
     "parse_estimated_params_init",
     "parse_estimated_params_bounds",
+    "_has_use_calibration",
+    "_merge_estimated_params_overrides",
 ]
 
 
-_KINDS = ("param", "stderr_shock", "corr_shock", "stderr_obs")
+_KINDS = ("param", "stderr_shock", "corr_shock", "stderr_obs", "corr_obs")
 
 # Dynare's PRIOR_SHAPE keywords, lowercased. dirichlet_pdf is recognised so it
 # can be refused by name rather than silently read as "no prior".
@@ -256,6 +258,12 @@ def _build_prior(shape: str, p: list, statement: str) -> Prior:
         kind = "type2" if shape == "inv_gamma2_pdf" else "type1"
         lo = 1e-4 if p3 is None else p3
         hi = math.inf if p4 is None else p4
+        if kind == "type1" and p2 == math.inf:
+            # Dynare's explicit infinite-SD convention picks nu=2. For
+            # X² ~ IG(1, s/2), E[X] = sqrt(pi*s/2), Var[X] is infinite.
+            if p1 is None or not 0 < p1 < math.inf or not 0 < 2*p1*p1/math.pi < math.inf:
+                raise ValueError("infinite-SD inverse gamma needs a positive finite mean and scale")
+            return Prior("invgamma", p1, p2, lo, hi, kind=kind, nu=2., s=2*p1*p1/math.pi)
         return InvGammaPrior(mean=p1, std=p2, lb=lo, ub=hi, kind=kind)
     if shape == "uniform_pdf":
         if p3 is not None and p4 is not None:
@@ -345,13 +353,20 @@ def parse_estimated_params(
 
         # -- classify the target ------------------------------------------
         if kind_hint == "corr":
-            for t in target:
-                if t not in shocks:
-                    raise ValueError(
-                        f"corr target {t!r} is not a declared varexo "
-                        f"(statement: {statement!r}); have {shocks}"
-                    )
-            kind, name = "corr_shock", f"CORR_{target[0]}_{target[1]}"
+            if target[0] == target[1]:
+                raise ValueError(
+                    f"corr target {target!r} must name two distinct shocks or observables "
+                    f"(statement: {statement!r})"
+                )
+            if all(t in shocks for t in target):
+                kind, name = "corr_shock", f"CORR_{target[0]}_{target[1]}"
+            elif all(t in varobs for t in target):
+                kind, name = "corr_obs", f"CORR_{target[0]}_{target[1]}"
+            else:
+                raise ValueError(
+                    f"corr targets {target!r} must both be declared varexo or both varobs "
+                    f"(statement: {statement!r}); have varexo={shocks}, varobs={varobs}"
+                )
         elif kind_hint == "stderr":
             t = target[0]
             if t in shocks:
@@ -403,6 +418,9 @@ def parse_estimated_params(
             jscale = 1.0
         else:
             p = [_num(f) for f in tail[:4]]
+            if (shape in {"inv_gamma_pdf", "inv_gamma1_pdf"} and len(p) >= 2
+                    and p[1] == math.inf and tail[1].lower() not in {"inf", "+inf"}):
+                raise ValueError("use explicit Inf for an infinite inverse-gamma standard deviation")
             prior = _build_prior(shape, p, statement)
             jscale_field = tail[4] if len(tail) > 4 else ""
             jscale_raw = _num(jscale_field)
@@ -458,6 +476,92 @@ def parse_estimated_params_init(
             raise ValueError(f"estimated_params_init: no value in {statement!r}")
         out[_named(kind_hint, target, shocks, varobs)] = _num(fields[0])
     return out
+
+
+def _has_use_calibration(text: str) -> bool:
+    """Return True if `estimated_params_init(use_calibration);` or `use_calibration;` is declared."""
+    clean = _strip_comments(text)
+    m = re.search(
+        r"\bestimated_params_init\s*(\([^)]*\))?\s*;(.*?)\bend\s*;",
+        clean,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if m is None:
+        return False
+    header_opts = m.group(1) or ""
+    if re.search(r"\buse_calibration\b", header_opts, re.IGNORECASE):
+        return True
+    body = m.group(2) or ""
+    return any(
+        re.match(r"^\s*use_calibration\s*$", stmt.strip(), re.IGNORECASE)
+        for stmt in body.split(";")
+        if stmt.strip()
+    )
+
+
+def _merge_estimated_params_overrides(
+    specs: EstimatedParams,
+    init_map: dict | None = None,
+    bounds_map: dict | None = None,
+    *,
+    use_calibration: bool = False,
+    calibration: dict | None = None,
+    shock_cov: np.ndarray | None = None,
+    shocks: Sequence[str] = (),
+) -> EstimatedParams:
+    """Apply `use_calibration`, `estimated_params_init`, and `estimated_params_bounds` overrides."""
+    init_d = dict(init_map or {})
+    bounds_d = dict(bounds_map or {})
+    cal_d = dict(calibration or {})
+    shock_list = list(shocks)
+    cov = np.asarray(shock_cov, dtype=float) if shock_cov is not None else None
+
+    merged_specs: list[EstimatedParamSpec] = []
+    for s in specs:
+        new_init = s.init
+        new_lb = s.lb
+        new_ub = s.ub
+
+        if use_calibration:
+            if s.kind == "param" and s.name in cal_d:
+                new_init = float(cal_d[s.name])
+            elif s.kind == "stderr_shock" and cov is not None and s.target[0] in shock_list:
+                idx = shock_list.index(s.target[0])
+                sd_val = math.sqrt(max(float(cov[idx, idx]), 0.0))
+                if sd_val > 0.0:
+                    new_init = sd_val
+            elif s.kind == "corr_shock" and cov is not None and all(t in shock_list for t in s.target):
+                i1, i2 = shock_list.index(s.target[0]), shock_list.index(s.target[1])
+                den = math.sqrt(max(float(cov[i1, i1]) * float(cov[i2, i2]), 0.0))
+                new_init = float(cov[i1, i2]) / den if den > 0.0 else 0.0
+
+        if s.name in init_d and init_d[s.name] is not None:
+            new_init = float(init_d[s.name])
+
+        if s.name in bounds_d:
+            lo_b, hi_b = bounds_d[s.name]
+            if lo_b is not None and math.isfinite(lo_b):
+                new_lb = float(lo_b)
+            elif lo_b == -math.inf:
+                new_lb = -math.inf
+            if hi_b is not None and math.isfinite(hi_b):
+                new_ub = float(hi_b)
+            elif hi_b == math.inf:
+                new_ub = math.inf
+
+        merged_specs.append(
+            EstimatedParamSpec(
+                kind=s.kind,
+                target=s.target,
+                name=s.name,
+                prior=s.prior,
+                init=new_init,
+                lb=new_lb,
+                ub=new_ub,
+                jscale=s.jscale,
+            )
+        )
+    return EstimatedParams(specs=tuple(merged_specs))
 
 
 def parse_estimated_params_bounds(

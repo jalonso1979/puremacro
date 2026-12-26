@@ -447,10 +447,23 @@ def test_scenario_archive_rejects_modified_incomplete_or_invalid_evidence(data, 
         load_study(mutate_archive(payload, mutate))
 
 
-def test_scenario_rejects_silent_named_column_metadata_loss(data, lp_spec):
+def test_scenario_preserves_named_multiindex_columns_and_rejects_lossy_codecs(data, lp_spec, monkeypatch):
+    from puremacro.runtime import store
     base = scenario_for(run_study(data, lp_spec))
     named = pd.DataFrame([[1., .2], [.2, 1.]], columns=pd.MultiIndex.from_tuples(
         [("output", 0), ("output", 1)], names=["response", "horizon"]))
+    recorded = record_scenario(
+        base.to_frame().drop(columns=["unit", "shock_unit"]), base.spec,
+        inputs=base.inputs, transformed_inputs=base.data, model_source=base.model_source,
+        parameters={}, audits=base.audits, provenance={}, evidence={"named_columns": named},
+    )
+    loaded = load_study(save_study(recorded))
+    assert isinstance(loaded, ScenarioResult)
+    pd.testing.assert_frame_equal(loaded.evidence["named_columns"], named, check_exact=True)
+    assert list(loaded.evidence["named_columns"].columns.names) == ["response", "horizon"]
+
+    # Still fails closed if a codec ever drops column metadata on round-trip (as v2 did).
+    monkeypatch.setattr(store, "dumps_frame", lambda df, compress=True: store._dumps_frame(df, compress=compress, schema_version=2))
     with pytest.raises(ValueError, match="losslessly"):
         record_scenario(base.to_frame().drop(columns=["unit", "shock_unit"]), base.spec,
             inputs=base.inputs, transformed_inputs=base.data, model_source=base.model_source,

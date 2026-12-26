@@ -6,6 +6,7 @@ stronger assumptions. Re-estimating every VARX* in every draw accounts for the
 generated residuals under this specified reference DGP.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -17,7 +18,7 @@ from .estimate import companion
 
 
 @dataclass(frozen=True, eq=False)
-class GVARIndependentNullResult:
+class GVARIndependentNullResult(_TabularResultMixin):
     """Bootstrap reference under independent country processes, not general WE.
 
     ``table`` retains the observed residual-augmented F statistics but uses

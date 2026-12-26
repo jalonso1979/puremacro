@@ -21,6 +21,7 @@ Schmitt-Grohé, S. & Uribe, M. (2012). "What's News in Business Cycles."
     Econometrica, 80(6), 2733-2764.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import copy
 from dataclasses import dataclass, field
@@ -41,7 +42,7 @@ from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 
 @dataclass(frozen=True)
-class NewsIRFResult:
+class NewsIRFResult(_TabularResultMixin):
     """Impulse response container for surprise and news (anticipated) shocks.
 
     Contenedor de funciones de impulso-respuesta para perturbaciones sorpresa y
@@ -217,7 +218,7 @@ class NewsIRFResult:
 
 
 @dataclass(frozen=True)
-class NewsDecompositionResult:
+class NewsDecompositionResult(_TabularResultMixin):
     """Variance decomposition container separating surprise and news components.
 
     Contenedor de descomposición de varianza separando componentes sorpresa y

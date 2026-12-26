@@ -366,11 +366,13 @@ assert "numpy" not in sys.modules
 assert "puremacro.climate_panel" not in sys.modules
 assert "puremacro.financial_panel" not in sys.modules
 assert "puremacro.dynamic" not in sys.modules
-assert {"__version__", "load", "build_climate_panel", "build_financial_panel"} == set(puremacro.__all__)
-assert "load" in dir(puremacro)
+assert {"__version__", "load", "dynare", "build_climate_panel", "build_financial_panel"} == set(puremacro.__all__)
+assert {"load", "dynare"}.issubset(dir(puremacro))
 loader = puremacro.load
-from puremacro.dynamic import load
+runner = puremacro.dynare
+from puremacro.dynamic import load, dynare
 assert loader is load
+assert runner is dynare and callable(runner) and callable(runner.inspect)
 assert "numpy" not in sys.modules
 assert "pandas" not in sys.modules
 assert "puremacro.dp" not in sys.modules and "puremacro.dsge" not in sys.modules

@@ -108,10 +108,13 @@ def validate_prior_sources(prior, current):
         MONOTONE_SOURCE: (
             *MONOTONE_EQUIVALENCE,
             'e9977bcffc32e07146effc934c146d619d4b40bd29a31b4636d965973eeb83a5',
+            'aae252e13464fe3e2ec5dfa2c798d4de164754d49870c976195e0b72dfca4423',
         ),
         'puremacro/sovereign/arellano.py': (
             *EXPLICIT_GRID_EQUIVALENCE,
             '990900ef48024c3dbc34e58dc186202056c339e14025749f60ab93b34aa9c8f9',
+            '8a632b7e49d5b4086248df454f98c9055a864ca61a39783ab45334196790338d',
+            'dc8eee93247b298d4c792917879c53d810e92205b4f9dbd11bf17b368c2cd42b',
         ),
         'puremacro/sovereign/_results.py': (
             '21e0bd69e131b5bf3171c96ed79bc0ebf2ed38e86f115a8de82cf6491e922a98',

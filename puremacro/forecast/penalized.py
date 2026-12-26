@@ -11,6 +11,7 @@ Zou (2006, *JASA*) and Hastie, Tibshirani & Wainwright (2015):
 - Direct multi-horizon macroeconomic forecasting: y_{t+h|t} = beta_0 + X_t @ beta.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +27,7 @@ _RIDGE_LAMBDA_MAX_FACTOR = 10.0
 
 
 @dataclass(frozen=True)
-class PenalizedForecastResult:
+class PenalizedForecastResult(_TabularResultMixin):
     """Results from Penalized Macroeconomic Forecasting.
 
     Attributes

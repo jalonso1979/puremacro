@@ -22,207 +22,223 @@ and the synthetic table live in :mod:`puremacro.trade.data` (for example
 """
 from __future__ import annotations
 
-from ._results import (
-    GearyKhamisResult,
-    NashTariffResult,
-    OptimalTariffResult,
-    ScenarioBatchResult,
-    TradeCalibrationResult,
-    TradeEquilibriumResult,
-    WelfarePayoffMatrixResult,
-)
-from .calibration import calibrate_trade_model
-from .compensation import CompensationPlan, balanced_compensation
-from .adjustment import SourcingAdjustmentResult, solve_sourcing_adjustment
-from .incidence_transition import HouseholdIncidencePath, household_incidence_path
-from .equilibrium import (
-    compute_equilibrium_residuals,
-    evaluate_equilibrium_residuals,
-    pack_equilibrium_vector,
-    unpack_equilibrium_vector,
-)
-from .postprocessing import compute_postprocessing_flows
-from .solver import (
-    ViabilityResult,
-    build_initial_guess,
-    check_hawkins_simon_viability,
-    solve_equilibrium,
-    solve_trade_equilibrium,
-)
-from .geary_khamis import (
-    compute_geary_khamis,
-    compute_geary_khamis_ppp,
-    restore_capital_formation,
-    solve_multilateral_ppp,
-)
-from .scenarios import (
-    CompositeTariffScenario,
-    ScenarioComparisonResult,
-    TariffScenario,
-    build_tariff_matrices,
-    combine_scenarios,
-    run_scenario,
-    run_scenario_batch,
-    summarize_scenario_batch,
-)
-from .welfare import HicksianWelfareResult, compute_hicksian_welfare
-from .policy_solver import PolicyEquilibriumError, solve_policy_equilibrium
-from . import game, optimal_tariffs
-from .optimal_tariffs import (
-    build_strategic_tariffs,
-    compute_unilateral_optimal_tariff,
-    compute_welfare_payoff_matrix,
-    evaluate_national_welfare,
-    get_country_code,
-    resolve_country_indices,
-    solve_multilateral_nash_tariffs,
-)
-from .caliendo_parro import CaliendoParroModel, CaliendoParroResult
-from .policy_analytics import (
-    EffectiveRateOfProtectionResult,
-    SupplyChainVulnerabilityResult,
-    TariffRevenueIncidenceResult,
-    WelfareDecompositionResult,
-    calculate_tariff_revenue_incidence,
-    compute_effective_rate_of_protection,
-    compute_supply_chain_vulnerability,
-    decompose_welfare_effects,
-)
-from .flexible import (
-    FlexibleEquilibriumResult,
-    FlexibleMarketStructureConfig,
-    FlexiblePreferenceConfig,
-    FlexibleTechnologyConfig,
-    FlexibleTradeEquilibriumResult,
-    FlexibleTradeModelConfig,
-    compute_atkeson_burstein_markups,
-    compute_benchmark_market_shares,
-    compute_convergence_diagnostics,
-    compute_dixit_stiglitz_varieties,
-    compute_nested_ces_costs,
-    compute_nested_factor_demands,
-    compute_stone_geary_final_demand,
-    compute_variety_price_scaling,
-    smooth_subsistence_scaling,
-    solve_flexible_trade_equilibrium,
-)
-from .plot import plot_scenario_distributions, plot_terms_of_trade_vs_welfare
-from .gpu import (
-    BatchedJacobianEvaluator,
-    DeviceInfo,
-    detect_device,
-    device_context,
-    get_memory_usage,
-    reset_peak_memory,
-    select_compute_device,
-    solve_homotopy_continuation,
-    solve_trade_equilibrium_gpu,
-    solve_trade_equilibrium_mlx,
-)
-from . import ces_newton, condensed, continuation, dynamic, household, mrio, stability
-from .ces_newton import (
-    CESBlockJacobian,
-    CESBlockNewtonResult,
-    CESNewtonError,
-    NestedCESTechnology,
-    certify_ces_equilibrium,
-    continue_tariff_homotopy,
-    solve_ces_block_newton,
-)
-from .household import (
-    HouseholdCalibrationResult,
-    HouseholdDemandResult,
-    HouseholdDomainError,
-    HouseholdPreferences,
-    HouseholdWelfareResult,
-    SupernumeraryFitResult,
-    calibrate_household,
-    compute_household_welfare,
-    compute_household_welfare_from_results,
-    fit_supernumerary_share,
-    household_expenditure_from_calibration,
-    household_prices_from_result,
-)
-from .distributional import (
-    DistributionalWelfareResult,
-    HouseholdGroups,
-    compute_distributional_welfare,
-    distributional_welfare_from_results,
-    prepare_household_groups,
-)
-from .continuation import (
-    DirectTargetResult,
-    ParameterContinuationFailure,
-    ParameterContinuationResult,
-    continue_parameter,
-    sigma_path,
-    try_starts,
-)
-from .stability import StabilityError, StabilityResult, reduced_stability
-from .mrio import (
-    Concordance,
-    MRIOAccountingReport,
-    MRIOBuildReport,
-    MRIOIntegrityError,
-    MRIOTable,
-    SourceRecord,
-    aggregate_mrio,
-    check_oecd_source,
-    identify_source,
-    read_exiobase_native,
-    read_figaro_native,
-    read_oecd_native,
-    regularize_table,
-    to_calibration_matrix,
-)
-from .condensed import (
-    BalancedIOTable,
-    CondensedEquilibriumResult,
-    CondensedMeasuresResult,
-    CondensedSolveError,
-    RawFlowCertificate,
-    TariffWedges,
-    build_tariff_wedges,
-    calibrate_condensed,
-    certify_raw_flows,
-    compute_measures,
-    solve_condensed,
-)
-from .dynamic import (
-    ConsumptionEquivalentResult,
-    DynamicAccounts,
-    DynamicCalibration,
-    DynamicDeterminacyError,
-    DynamicEconomy,
-    DynamicSolveError,
-    DynamicStabilityResult,
-    DynamicSteadyStateResult,
-    DynamicTariff,
-    DynamicTransitionResult,
-    calibrate_dynamic,
-    run_horizon_ladder,
-    solve_dynamic_steady_state,
-    solve_dynamic_transition,
-     tariff_path,
-)
-from . import network_macro
-from .reallocation import (
-    ReallocationEconomy,
-    ReallocationSteadyState,
-    ReallocationTransitionResult,
-    ReallocationHorizonResult,
-    ReallocationSolveError,
-    audit_reallocation,
-    reallocation_stability,
-    solve_reallocation_steady_state,
-    solve_reallocation_transition,
-    run_reallocation_horizon_ladder,
-)
-from .network_macro import (
-    NetworkMacroDecompositionResult,
-    baqaee_farhi_decomposition,
-    solve_exact_ces_network_prices,
-)
+import importlib
+from typing import TYPE_CHECKING, Any
+
+from puremacro._lazy_init import bind_lazy_exports
+
+if TYPE_CHECKING:
+    from . import (
+        ces_newton,
+        condensed,
+        continuation,
+        dynamic,
+        game,
+        household,
+        mrio,
+        network_macro,
+        optimal_tariffs,
+        reallocation,
+        stability,
+    )
+    from ._results import (
+        GearyKhamisResult,
+        NashTariffResult,
+        OptimalTariffResult,
+        ScenarioBatchResult,
+        TradeCalibrationResult,
+        TradeEquilibriumResult,
+        WelfarePayoffMatrixResult,
+    )
+    from .adjustment import SourcingAdjustmentResult, solve_sourcing_adjustment
+    from .calibration import calibrate_trade_model
+    from .caliendo_parro import CaliendoParroModel, CaliendoParroResult
+    from .ces_newton import (
+        CESBlockJacobian,
+        CESBlockNewtonResult,
+        CESNewtonError,
+        NestedCESTechnology,
+        certify_ces_equilibrium,
+        continue_tariff_homotopy,
+        solve_ces_block_newton,
+    )
+    from .compensation import CompensationPlan, balanced_compensation
+    from .condensed import (
+        BalancedIOTable,
+        CondensedEquilibriumResult,
+        CondensedMeasuresResult,
+        CondensedSolveError,
+        RawFlowCertificate,
+        TariffWedges,
+        build_tariff_wedges,
+        calibrate_condensed,
+        certify_raw_flows,
+        compute_measures,
+        solve_condensed,
+    )
+    from .continuation import (
+        DirectTargetResult,
+        ParameterContinuationFailure,
+        ParameterContinuationResult,
+        continue_parameter,
+        sigma_path,
+        try_starts,
+    )
+    from .distributional import (
+        DistributionalWelfareResult,
+        HouseholdGroups,
+        compute_distributional_welfare,
+        distributional_welfare_from_results,
+        prepare_household_groups,
+    )
+    from .dynamic import (
+        ConsumptionEquivalentResult,
+        DynamicAccounts,
+        DynamicCalibration,
+        DynamicDeterminacyError,
+        DynamicEconomy,
+        DynamicSolveError,
+        DynamicStabilityResult,
+        DynamicSteadyStateResult,
+        DynamicTariff,
+        DynamicTransitionResult,
+        calibrate_dynamic,
+        run_horizon_ladder,
+        solve_dynamic_steady_state,
+        solve_dynamic_transition,
+        tariff_path,
+    )
+    from .equilibrium import (
+        compute_equilibrium_residuals,
+        evaluate_equilibrium_residuals,
+        pack_equilibrium_vector,
+        unpack_equilibrium_vector,
+    )
+    from .flexible import (
+        FlexibleEquilibriumResult,
+        FlexibleMarketStructureConfig,
+        FlexiblePreferenceConfig,
+        FlexibleTechnologyConfig,
+        FlexibleTradeEquilibriumResult,
+        FlexibleTradeModelConfig,
+        compute_atkeson_burstein_markups,
+        compute_benchmark_market_shares,
+        compute_convergence_diagnostics,
+        compute_dixit_stiglitz_varieties,
+        compute_nested_ces_costs,
+        compute_nested_factor_demands,
+        compute_stone_geary_final_demand,
+        compute_variety_price_scaling,
+        smooth_subsistence_scaling,
+        solve_flexible_trade_equilibrium,
+    )
+    from .geary_khamis import (
+        compute_geary_khamis,
+        compute_geary_khamis_ppp,
+        restore_capital_formation,
+        solve_multilateral_ppp,
+    )
+    from .gpu import (
+        BatchedJacobianEvaluator,
+        DeviceInfo,
+        detect_device,
+        device_context,
+        get_memory_usage,
+        reset_peak_memory,
+        select_compute_device,
+        solve_homotopy_continuation,
+        solve_trade_equilibrium_gpu,
+        solve_trade_equilibrium_mlx,
+    )
+    from .household import (
+        HouseholdCalibrationResult,
+        HouseholdDemandResult,
+        HouseholdDomainError,
+        HouseholdPreferences,
+        HouseholdWelfareResult,
+        SupernumeraryFitResult,
+        calibrate_household,
+        compute_household_welfare,
+        compute_household_welfare_from_results,
+        fit_supernumerary_share,
+        household_expenditure_from_calibration,
+        household_prices_from_result,
+    )
+    from .incidence_transition import HouseholdIncidencePath, household_incidence_path
+    from .mrio import (
+        Concordance,
+        MRIOAccountingReport,
+        MRIOBuildReport,
+        MRIOIntegrityError,
+        MRIOTable,
+        SourceRecord,
+        aggregate_mrio,
+        check_oecd_source,
+        identify_source,
+        read_exiobase_native,
+        read_figaro_native,
+        read_oecd_native,
+        regularize_table,
+        to_calibration_matrix,
+    )
+    from .network_macro import (
+        NetworkMacroDecompositionResult,
+        baqaee_farhi_decomposition,
+        solve_exact_ces_network_prices,
+    )
+    from .optimal_tariffs import (
+        build_strategic_tariffs,
+        compute_unilateral_optimal_tariff,
+        compute_welfare_payoff_matrix,
+        evaluate_national_welfare,
+        get_country_code,
+        resolve_country_indices,
+        solve_multilateral_nash_tariffs,
+    )
+    from .plot import plot_scenario_distributions, plot_terms_of_trade_vs_welfare
+    from .policy_analytics import (
+        EffectiveRateOfProtectionResult,
+        SupplyChainVulnerabilityResult,
+        TariffRevenueIncidenceResult,
+        WelfareDecompositionResult,
+        calculate_tariff_revenue_incidence,
+        compute_effective_rate_of_protection,
+        compute_supply_chain_vulnerability,
+        decompose_welfare_effects,
+    )
+    from .policy_solver import PolicyEquilibriumError, solve_policy_equilibrium
+    from .postprocessing import compute_postprocessing_flows
+    from .reallocation import (
+        ReallocationEconomy,
+        ReallocationHorizonResult,
+        ReallocationSolveError,
+        ReallocationSteadyState,
+        ReallocationTransitionResult,
+        audit_reallocation,
+        reallocation_stability,
+        run_reallocation_horizon_ladder,
+        solve_reallocation_steady_state,
+        solve_reallocation_transition,
+    )
+    from .scenarios import (
+        CompositeTariffScenario,
+        ScenarioComparisonResult,
+        TariffScenario,
+        build_tariff_matrices,
+        combine_scenarios,
+        run_scenario,
+        run_scenario_batch,
+        summarize_scenario_batch,
+    )
+    from .solver import (
+        ViabilityResult,
+        build_initial_guess,
+        check_hawkins_simon_viability,
+        solve_equilibrium,
+        solve_trade_equilibrium,
+    )
+    from .stability import StabilityError, StabilityResult, reduced_stability
+    from .welfare import HicksianWelfareResult, compute_hicksian_welfare
 
 __all__: list[str] = [
     "calibrate_trade_model",
@@ -390,12 +406,292 @@ __all__: list[str] = [
     "NetworkMacroDecompositionResult",
     "baqaee_farhi_decomposition",
     "solve_exact_ces_network_prices",
-    "CompensationPlan", "balanced_compensation",
-    "SourcingAdjustmentResult", "solve_sourcing_adjustment",
-    "HouseholdIncidencePath", "household_incidence_path",
+    "CompensationPlan",
+    "balanced_compensation",
+    "SourcingAdjustmentResult",
+    "solve_sourcing_adjustment",
+    "HouseholdIncidencePath",
+    "household_incidence_path",
     "reallocation",
-    "ReallocationEconomy", "ReallocationSteadyState", "ReallocationTransitionResult",
-    "ReallocationHorizonResult", "ReallocationSolveError", "audit_reallocation",
-    "reallocation_stability", "solve_reallocation_steady_state",
-    "solve_reallocation_transition", "run_reallocation_horizon_ladder",
+    "ReallocationEconomy",
+    "ReallocationSteadyState",
+    "ReallocationTransitionResult",
+    "ReallocationHorizonResult",
+    "ReallocationSolveError",
+    "audit_reallocation",
+    "reallocation_stability",
+    "solve_reallocation_steady_state",
+    "solve_reallocation_transition",
+    "run_reallocation_horizon_ladder",
 ]
+
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    # Submodules re-exported in __all__
+    "optimal_tariffs": (".optimal_tariffs", None),
+    "game": (".game", None),
+    "ces_newton": (".ces_newton", None),
+    "household": (".household", None),
+    "continuation": (".continuation", None),
+    "stability": (".stability", None),
+    "mrio": (".mrio", None),
+    "condensed": (".condensed", None),
+    "dynamic": (".dynamic", None),
+    "network_macro": (".network_macro", None),
+    "reallocation": (".reallocation", None),
+    # ._results
+    "GearyKhamisResult": ("._results", "GearyKhamisResult"),
+    "NashTariffResult": ("._results", "NashTariffResult"),
+    "OptimalTariffResult": ("._results", "OptimalTariffResult"),
+    "ScenarioBatchResult": ("._results", "ScenarioBatchResult"),
+    "TradeCalibrationResult": ("._results", "TradeCalibrationResult"),
+    "TradeEquilibriumResult": ("._results", "TradeEquilibriumResult"),
+    "WelfarePayoffMatrixResult": ("._results", "WelfarePayoffMatrixResult"),
+    # .calibration, .compensation, .adjustment, .incidence_transition
+    "calibrate_trade_model": (".calibration", "calibrate_trade_model"),
+    "CompensationPlan": (".compensation", "CompensationPlan"),
+    "balanced_compensation": (".compensation", "balanced_compensation"),
+    "SourcingAdjustmentResult": (".adjustment", "SourcingAdjustmentResult"),
+    "solve_sourcing_adjustment": (".adjustment", "solve_sourcing_adjustment"),
+    "HouseholdIncidencePath": (".incidence_transition", "HouseholdIncidencePath"),
+    "household_incidence_path": (".incidence_transition", "household_incidence_path"),
+    # .equilibrium, .postprocessing, .solver
+    "compute_equilibrium_residuals": (".equilibrium", "compute_equilibrium_residuals"),
+    "evaluate_equilibrium_residuals": (".equilibrium", "evaluate_equilibrium_residuals"),
+    "pack_equilibrium_vector": (".equilibrium", "pack_equilibrium_vector"),
+    "unpack_equilibrium_vector": (".equilibrium", "unpack_equilibrium_vector"),
+    "compute_postprocessing_flows": (".postprocessing", "compute_postprocessing_flows"),
+    "ViabilityResult": (".solver", "ViabilityResult"),
+    "build_initial_guess": (".solver", "build_initial_guess"),
+    "check_hawkins_simon_viability": (".solver", "check_hawkins_simon_viability"),
+    "solve_equilibrium": (".solver", "solve_equilibrium"),
+    "solve_trade_equilibrium": (".solver", "solve_trade_equilibrium"),
+    # .geary_khamis, .scenarios, .welfare, .policy_solver
+    "compute_geary_khamis": (".geary_khamis", "compute_geary_khamis"),
+    "compute_geary_khamis_ppp": (".geary_khamis", "compute_geary_khamis_ppp"),
+    "restore_capital_formation": (".geary_khamis", "restore_capital_formation"),
+    "solve_multilateral_ppp": (".geary_khamis", "solve_multilateral_ppp"),
+    "CompositeTariffScenario": (".scenarios", "CompositeTariffScenario"),
+    "ScenarioComparisonResult": (".scenarios", "ScenarioComparisonResult"),
+    "TariffScenario": (".scenarios", "TariffScenario"),
+    "build_tariff_matrices": (".scenarios", "build_tariff_matrices"),
+    "combine_scenarios": (".scenarios", "combine_scenarios"),
+    "run_scenario": (".scenarios", "run_scenario"),
+    "run_scenario_batch": (".scenarios", "run_scenario_batch"),
+    "summarize_scenario_batch": (".scenarios", "summarize_scenario_batch"),
+    "HicksianWelfareResult": (".welfare", "HicksianWelfareResult"),
+    "compute_hicksian_welfare": (".welfare", "compute_hicksian_welfare"),
+    "PolicyEquilibriumError": (".policy_solver", "PolicyEquilibriumError"),
+    "solve_policy_equilibrium": (".policy_solver", "solve_policy_equilibrium"),
+    # .optimal_tariffs, .caliendo_parro, .policy_analytics
+    "build_strategic_tariffs": (".optimal_tariffs", "build_strategic_tariffs"),
+    "compute_unilateral_optimal_tariff": (".optimal_tariffs", "compute_unilateral_optimal_tariff"),
+    "compute_welfare_payoff_matrix": (".optimal_tariffs", "compute_welfare_payoff_matrix"),
+    "evaluate_national_welfare": (".optimal_tariffs", "evaluate_national_welfare"),
+    "get_country_code": (".optimal_tariffs", "get_country_code"),
+    "resolve_country_indices": (".optimal_tariffs", "resolve_country_indices"),
+    "solve_multilateral_nash_tariffs": (".optimal_tariffs", "solve_multilateral_nash_tariffs"),
+    "CaliendoParroModel": (".caliendo_parro", "CaliendoParroModel"),
+    "CaliendoParroResult": (".caliendo_parro", "CaliendoParroResult"),
+    "EffectiveRateOfProtectionResult": (".policy_analytics", "EffectiveRateOfProtectionResult"),
+    "SupplyChainVulnerabilityResult": (".policy_analytics", "SupplyChainVulnerabilityResult"),
+    "TariffRevenueIncidenceResult": (".policy_analytics", "TariffRevenueIncidenceResult"),
+    "WelfareDecompositionResult": (".policy_analytics", "WelfareDecompositionResult"),
+    "calculate_tariff_revenue_incidence": (".policy_analytics", "calculate_tariff_revenue_incidence"),
+    "compute_effective_rate_of_protection": (".policy_analytics", "compute_effective_rate_of_protection"),
+    "compute_supply_chain_vulnerability": (".policy_analytics", "compute_supply_chain_vulnerability"),
+    "decompose_welfare_effects": (".policy_analytics", "decompose_welfare_effects"),
+    # .flexible
+    "FlexibleEquilibriumResult": (".flexible", "FlexibleEquilibriumResult"),
+    "FlexibleMarketStructureConfig": (".flexible", "FlexibleMarketStructureConfig"),
+    "FlexiblePreferenceConfig": (".flexible", "FlexiblePreferenceConfig"),
+    "FlexibleTechnologyConfig": (".flexible", "FlexibleTechnologyConfig"),
+    "FlexibleTradeEquilibriumResult": (".flexible", "FlexibleTradeEquilibriumResult"),
+    "FlexibleTradeModelConfig": (".flexible", "FlexibleTradeModelConfig"),
+    "compute_atkeson_burstein_markups": (".flexible", "compute_atkeson_burstein_markups"),
+    "compute_benchmark_market_shares": (".flexible", "compute_benchmark_market_shares"),
+    "compute_convergence_diagnostics": (".flexible", "compute_convergence_diagnostics"),
+    "compute_dixit_stiglitz_varieties": (".flexible", "compute_dixit_stiglitz_varieties"),
+    "compute_nested_ces_costs": (".flexible", "compute_nested_ces_costs"),
+    "compute_nested_factor_demands": (".flexible", "compute_nested_factor_demands"),
+    "compute_stone_geary_final_demand": (".flexible", "compute_stone_geary_final_demand"),
+    "compute_variety_price_scaling": (".flexible", "compute_variety_price_scaling"),
+    "smooth_subsistence_scaling": (".flexible", "smooth_subsistence_scaling"),
+    "solve_flexible_trade_equilibrium": (".flexible", "solve_flexible_trade_equilibrium"),
+    # .plot & .gpu
+    "plot_scenario_distributions": (".plot", "plot_scenario_distributions"),
+    "plot_terms_of_trade_vs_welfare": (".plot", "plot_terms_of_trade_vs_welfare"),
+    "BatchedJacobianEvaluator": (".gpu", "BatchedJacobianEvaluator"),
+    "DeviceInfo": (".gpu", "DeviceInfo"),
+    "detect_device": (".gpu", "detect_device"),
+    "device_context": (".gpu", "device_context"),
+    "get_memory_usage": (".gpu", "get_memory_usage"),
+    "reset_peak_memory": (".gpu", "reset_peak_memory"),
+    "select_compute_device": (".gpu", "select_compute_device"),
+    "solve_homotopy_continuation": (".gpu", "solve_homotopy_continuation"),
+    "solve_trade_equilibrium_gpu": (".gpu", "solve_trade_equilibrium_gpu"),
+    "solve_trade_equilibrium_mlx": (".gpu", "solve_trade_equilibrium_mlx"),
+    # .ces_newton
+    "CESBlockJacobian": (".ces_newton", "CESBlockJacobian"),
+    "CESBlockNewtonResult": (".ces_newton", "CESBlockNewtonResult"),
+    "CESNewtonError": (".ces_newton", "CESNewtonError"),
+    "NestedCESTechnology": (".ces_newton", "NestedCESTechnology"),
+    "certify_ces_equilibrium": (".ces_newton", "certify_ces_equilibrium"),
+    "continue_tariff_homotopy": (".ces_newton", "continue_tariff_homotopy"),
+    "solve_ces_block_newton": (".ces_newton", "solve_ces_block_newton"),
+    # .household & .distributional
+    "HouseholdCalibrationResult": (".household", "HouseholdCalibrationResult"),
+    "HouseholdDemandResult": (".household", "HouseholdDemandResult"),
+    "HouseholdDomainError": (".household", "HouseholdDomainError"),
+    "HouseholdPreferences": (".household", "HouseholdPreferences"),
+    "HouseholdWelfareResult": (".household", "HouseholdWelfareResult"),
+    "SupernumeraryFitResult": (".household", "SupernumeraryFitResult"),
+    "calibrate_household": (".household", "calibrate_household"),
+    "compute_household_welfare": (".household", "compute_household_welfare"),
+    "compute_household_welfare_from_results": (".household", "compute_household_welfare_from_results"),
+    "fit_supernumerary_share": (".household", "fit_supernumerary_share"),
+    "household_expenditure_from_calibration": (".household", "household_expenditure_from_calibration"),
+    "household_prices_from_result": (".household", "household_prices_from_result"),
+    "DistributionalWelfareResult": (".distributional", "DistributionalWelfareResult"),
+    "HouseholdGroups": (".distributional", "HouseholdGroups"),
+    "compute_distributional_welfare": (".distributional", "compute_distributional_welfare"),
+    "distributional_welfare_from_results": (".distributional", "distributional_welfare_from_results"),
+    "prepare_household_groups": (".distributional", "prepare_household_groups"),
+    # .continuation & .stability
+    "DirectTargetResult": (".continuation", "DirectTargetResult"),
+    "ParameterContinuationFailure": (".continuation", "ParameterContinuationFailure"),
+    "ParameterContinuationResult": (".continuation", "ParameterContinuationResult"),
+    "continue_parameter": (".continuation", "continue_parameter"),
+    "sigma_path": (".continuation", "sigma_path"),
+    "try_starts": (".continuation", "try_starts"),
+    "StabilityError": (".stability", "StabilityError"),
+    "StabilityResult": (".stability", "StabilityResult"),
+    "reduced_stability": (".stability", "reduced_stability"),
+    # .mrio
+    "Concordance": (".mrio", "Concordance"),
+    "MRIOAccountingReport": (".mrio", "MRIOAccountingReport"),
+    "MRIOBuildReport": (".mrio", "MRIOBuildReport"),
+    "MRIOIntegrityError": (".mrio", "MRIOIntegrityError"),
+    "MRIOTable": (".mrio", "MRIOTable"),
+    "SourceRecord": (".mrio", "SourceRecord"),
+    "aggregate_mrio": (".mrio", "aggregate_mrio"),
+    "check_oecd_source": (".mrio", "check_oecd_source"),
+    "identify_source": (".mrio", "identify_source"),
+    "read_exiobase_native": (".mrio", "read_exiobase_native"),
+    "read_figaro_native": (".mrio", "read_figaro_native"),
+    "read_oecd_native": (".mrio", "read_oecd_native"),
+    "regularize_table": (".mrio", "regularize_table"),
+    "to_calibration_matrix": (".mrio", "to_calibration_matrix"),
+    # .condensed
+    "BalancedIOTable": (".condensed", "BalancedIOTable"),
+    "CondensedEquilibriumResult": (".condensed", "CondensedEquilibriumResult"),
+    "CondensedMeasuresResult": (".condensed", "CondensedMeasuresResult"),
+    "CondensedSolveError": (".condensed", "CondensedSolveError"),
+    "RawFlowCertificate": (".condensed", "RawFlowCertificate"),
+    "TariffWedges": (".condensed", "TariffWedges"),
+    "build_tariff_wedges": (".condensed", "build_tariff_wedges"),
+    "calibrate_condensed": (".condensed", "calibrate_condensed"),
+    "certify_raw_flows": (".condensed", "certify_raw_flows"),
+    "compute_measures": (".condensed", "compute_measures"),
+    "solve_condensed": (".condensed", "solve_condensed"),
+    # .dynamic
+    "ConsumptionEquivalentResult": (".dynamic", "ConsumptionEquivalentResult"),
+    "DynamicAccounts": (".dynamic", "DynamicAccounts"),
+    "DynamicCalibration": (".dynamic", "DynamicCalibration"),
+    "DynamicDeterminacyError": (".dynamic", "DynamicDeterminacyError"),
+    "DynamicEconomy": (".dynamic", "DynamicEconomy"),
+    "DynamicSolveError": (".dynamic", "DynamicSolveError"),
+    "DynamicStabilityResult": (".dynamic", "DynamicStabilityResult"),
+    "DynamicSteadyStateResult": (".dynamic", "DynamicSteadyStateResult"),
+    "DynamicTariff": (".dynamic", "DynamicTariff"),
+    "DynamicTransitionResult": (".dynamic", "DynamicTransitionResult"),
+    "calibrate_dynamic": (".dynamic", "calibrate_dynamic"),
+    "run_horizon_ladder": (".dynamic", "run_horizon_ladder"),
+    "solve_dynamic_steady_state": (".dynamic", "solve_dynamic_steady_state"),
+    "solve_dynamic_transition": (".dynamic", "solve_dynamic_transition"),
+    "tariff_path": (".dynamic", "tariff_path"),
+    # .reallocation & .network_macro
+    "ReallocationEconomy": (".reallocation", "ReallocationEconomy"),
+    "ReallocationSteadyState": (".reallocation", "ReallocationSteadyState"),
+    "ReallocationTransitionResult": (".reallocation", "ReallocationTransitionResult"),
+    "ReallocationHorizonResult": (".reallocation", "ReallocationHorizonResult"),
+    "ReallocationSolveError": (".reallocation", "ReallocationSolveError"),
+    "audit_reallocation": (".reallocation", "audit_reallocation"),
+    "reallocation_stability": (".reallocation", "reallocation_stability"),
+    "solve_reallocation_steady_state": (".reallocation", "solve_reallocation_steady_state"),
+    "solve_reallocation_transition": (".reallocation", "solve_reallocation_transition"),
+    "run_reallocation_horizon_ladder": (".reallocation", "run_reallocation_horizon_ladder"),
+    "NetworkMacroDecompositionResult": (".network_macro", "NetworkMacroDecompositionResult"),
+    "baqaee_farhi_decomposition": (".network_macro", "baqaee_farhi_decomposition"),
+    "solve_exact_ces_network_prices": (".network_macro", "solve_exact_ces_network_prices"),
+}
+
+_COMPAT_SUBMODULES = frozenset({
+    "_results",
+    "_accounting",
+    "regularize",
+    "data",
+    "calibration",
+    "distributional",
+    "compensation",
+    "adjustment",
+    "incidence_transition",
+    "equilibrium",
+    "postprocessing",
+    "solver",
+    "geary_khamis",
+    "scenarios",
+    "welfare",
+    "policy_solver",
+    "caliendo_parro",
+    "policy_analytics",
+    "flexible",
+    "plot",
+    "gpu",
+})
+
+
+_TABULAR_ATTACH_CLASSES = frozenset({
+    "HouseholdCalibrationResult",
+    "HouseholdDemandResult",
+    "HouseholdWelfareResult",
+    "SupernumeraryFitResult",
+    "SourcingAdjustmentResult",
+})
+
+
+def _post_resolve(name: str, val: Any, mod: Any) -> Any:
+    if name in _TABULAR_ATTACH_CLASSES and isinstance(val, type):
+        from puremacro.core.results import attach_tabular_methods
+
+        attach_tabular_methods(val)
+    elif name == "household":
+        from puremacro.core.results import attach_tabular_methods
+
+        for cls_name in _TABULAR_ATTACH_CLASSES:
+            cls_obj = getattr(val, cls_name, None)
+            if isinstance(cls_obj, type):
+                attach_tabular_methods(cls_obj)
+    return val
+
+
+def _extra_getattr(name: str) -> Any:
+    if name in _COMPAT_SUBMODULES:
+        mod = importlib.import_module(f".{name}", __name__)
+        if name == "adjustment":
+            from puremacro.core.results import attach_tabular_methods
+
+            cls_obj = getattr(mod, "SourcingAdjustmentResult", None)
+            if isinstance(cls_obj, type):
+                attach_tabular_methods(cls_obj)
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__getattr__, __dir__ = bind_lazy_exports(
+    __name__,
+    globals(),
+    _LAZY_EXPORTS,
+    extra_getattr=_extra_getattr,
+    post_resolve=_post_resolve,
+)

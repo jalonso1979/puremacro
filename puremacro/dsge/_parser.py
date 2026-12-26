@@ -34,9 +34,156 @@ from puremacro.dsge._estimated_params import (
 # Optional import of macro preprocessor (Worker M1)
 preprocess_macro: Any
 try:
-    from puremacro.dsge._macro import preprocess_macro  # type: ignore
+    from puremacro.dsge._mod_text import preprocess_macro  # type: ignore
 except ImportError:
     preprocess_macro = None
+
+
+# Contextual commands keep existing variable and parameter names legal.
+_TEX_COMMANDS = frozenset({
+    "write_latex_dynamic_model", "write_latex_static_model",
+    "write_latex_original_model", "write_latex_parameter_table",
+    "write_latex_definitions", "collect_latex_files",
+})
+_DIAGNOSTICS = frozenset({"resid", "check", "model_diagnostics", "model_info"})
+_EXTRA_END_BLOCKS = frozenset({
+    "mshocks", "ramsey_constraints", "matched_moments", "homotopy_setup",
+    "epilogue", "irf_calibration", "moment_calibration", "svar_identification",
+})
+_CANONICAL_OPTION_KEYS: dict[str, str] = {
+    "tex": "tex",
+    "noprint": "noprint",
+    "nodisplay": "nodisplay",
+    "nograph": "nograph",
+    "graph": "graph",
+    "graph_format": "graph_format",
+    "nomoments": "nomoments",
+    "nofunctions": "nofunctions",
+    "nocorr": "nocorr",
+    "nodecomposition": "nodecomposition",
+    "nodiagnostic": "nodiagnostic",
+    "silent_optimizer": "silent_optimizer",
+    "plot_priors": "plot_priors",
+    "homotopysteps": "homotopy_steps",
+    "homotopy_steps": "homotopy_steps",
+    "homotopy_mode": "homotopy_mode",
+    "harvey_scale_factor": "Harvey_scale_factor",
+    "diffuse_filter": "diffuse_filter",
+    "kalman_algo": "kalman_algo",
+    "lik_init": "lik_init",
+    "loglinear": "loglinear",
+    "logdata": "logdata",
+    "lmmcp": "lmmcp",
+    "write_equation_tags": "write_equation_tags",
+    "contemporaneous_correlation": "contemporaneous_correlation",
+    "k_order_solver": "k_order_solver",
+    "simul_replic": "simul_replic",
+    "irf_plot_threshold": "irf_plot_threshold",
+}
+
+
+def _fold_const_ast(node: Node) -> int | float | bool | None:
+    """Fold pure literal AST expressions without invoking ``Node.eval``."""
+    if isinstance(node, Const):
+        return node.value
+    if isinstance(node, Param):
+        low = node.name.lower()
+        if low == "true":
+            return True
+        if low == "false":
+            return False
+        return None
+    if isinstance(node, UnaryOp):
+        inner = _fold_const_ast(node.expr)
+        if inner is None or isinstance(inner, bool):
+            return None
+        if node.op == "+":
+            return +inner
+        if node.op == "-":
+            return -inner
+        return None
+    if isinstance(node, BinOp):
+        lv = _fold_const_ast(node.left)
+        rv = _fold_const_ast(node.right)
+        if lv is None or rv is None or isinstance(lv, bool) or isinstance(rv, bool):
+            return None
+        try:
+            if node.op == "+":
+                return lv + rv
+            if node.op == "-":
+                return lv - rv
+            if node.op == "*":
+                return lv * rv
+            if node.op == "/":
+                return lv / rv if rv != 0 else None
+            if node.op == "^":
+                return lv ** rv
+        except (ArithmeticError, ValueError, TypeError):
+            return None
+    return None
+
+
+def _node_to_mod_str(node: Node) -> str:
+    """Render an AST ``Node`` back into compact Dynare expression text."""
+    if isinstance(node, Const):
+        return repr(node.value)
+    if isinstance(node, Param):
+        return node.name
+    if isinstance(node, Var):
+        return f"{node.name}({node.lead:+d})" if node.lead else node.name
+    if isinstance(node, _LocalRef):
+        return f"{node.name}({node.lead:+d})" if node.lead else node.name
+    if isinstance(node, UnaryOp):
+        return f"({node.op}{_node_to_mod_str(node.expr)})"
+    if isinstance(node, BinOp):
+        return f"({_node_to_mod_str(node.left)} {node.op} {_node_to_mod_str(node.right)})"
+    if isinstance(node, Call):
+        args_s = ", ".join(_node_to_mod_str(a) for a in node.args)
+        return f"{node.func}({args_s})"
+    return str(node)
+
+
+def _desugar_complementarity(
+    side1: tuple[str, Node],
+    side2: tuple[str, Node],
+    variables: Sequence[str],
+) -> tuple[Node, str, str | None]:
+    """Desugar ``<side1> ⟂ <side2>`` into ``(eq_residual_node, mcp_tag, mcp_upper_tag)``."""
+    rel_ops = {"<", "<=", ">", ">="}
+    is_rel1 = isinstance(side1[1], BinOp) and side1[1].op in rel_ops
+    is_rel2 = isinstance(side2[1], BinOp) and side2[1].op in rel_ops
+    if is_rel2 and not is_rel1:
+        eq_node, bound_node = side1[1], side2[1]
+    elif is_rel1 and not is_rel2:
+        eq_node, bound_node = side2[1], side1[1]
+    elif side1[0] == "eq" and side2[0] != "eq":
+        eq_node, bound_node = side1[1], side2[1]
+    else:
+        eq_node, bound_node = side2[1], side1[1]
+
+    var_set = set(variables)
+    if isinstance(bound_node, BinOp) and bound_node.op in rel_ops:
+        # Chained double-sided bound: lb <= x <= ub
+        if (
+            isinstance(bound_node.left, BinOp)
+            and bound_node.left.op in ("<", "<=")
+            and isinstance(bound_node.left.right, (Var, Param))
+            and bound_node.left.right.name in var_set
+        ):
+            vname = bound_node.left.right.name
+            lo_op = ">=" if bound_node.left.op == "<=" else ">"
+            lo_s = f"{vname} {lo_op} {_node_to_mod_str(bound_node.left.left)}"
+            hi_s = f"{vname} {bound_node.op} {_node_to_mod_str(bound_node.right)}"
+            return eq_node, lo_s, hi_s
+        if isinstance(bound_node.left, (Var, Param)) and bound_node.left.name in var_set:
+            return eq_node, f"{bound_node.left.name} {bound_node.op} {_node_to_mod_str(bound_node.right)}", None
+        if isinstance(bound_node.right, (Var, Param)) and bound_node.right.name in var_set:
+            flip = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}[bound_node.op]
+            return eq_node, f"{bound_node.right.name} {flip} {_node_to_mod_str(bound_node.left)}", None
+        return eq_node, _node_to_mod_str(bound_node), None
+    if isinstance(bound_node, (Var, Param)) and bound_node.name in var_set:
+        return eq_node, f"{bound_node.name} >= 0", None
+    return eq_node, _node_to_mod_str(bound_node), None
 
 
 class DynareParseError(Exception):
@@ -53,7 +200,7 @@ class DynareFeatureError(NotImplementedError):
     """A .mod construct puremacro recognises but does not implement yet."""
 
 
-class _StrictParseError(DynareParseError, ValueError):
+class _StrictParseError(DynareParseError, ModelError):
     """Located numerical syntax error that cannot enter the legacy fallback."""
 
 
@@ -65,6 +212,8 @@ class Token:
     value: Any
     line: int
     col: int
+    # A decoded string omits the delimiters and may contain escapes.
+    end_col: int | None = field(default=None, repr=False, compare=False)
 
 
 def _integer_date(token: Token) -> int:
@@ -204,8 +353,9 @@ KEYWORDS = {
 class Tokenizer:
     """Pure-Python character-by-character tokenizer for Dynare .mod source text."""
 
-    def __init__(self, text: str, *, strict: bool = False):
+    def __init__(self, text: str, *, strict: bool = False, host_transpose: bool = False):
         self.strict = strict
+        self.host_transpose = host_transpose
         self.comments: list[dict[str, Any]] = []
         self.text = text
         self.n = len(text)
@@ -240,6 +390,39 @@ class Tokenizer:
             if ch.isspace():
                 self._advance()
                 continue
+
+            # MATLAB block comments: %{ ... %} on standalone lines
+            if ch == "%" and self._peek(1) == "{":
+                line_start_idx = self.text.rfind("\n", 0, self.pos) + 1
+                line_end_idx = self.text.find("\n", self.pos + 2)
+                if line_end_idx == -1:
+                    line_end_idx = self.n
+                before_ok = all(c in (" ", "\t") for c in self.text[line_start_idx:self.pos])
+                after_ok = all(c in (" ", "\t", "\r") for c in self.text[self.pos + 2 : line_end_idx])
+                if before_ok and after_ok:
+                    comment_start = (self.line, self.col)
+                    self._advance()  # %
+                    self._advance()  # {
+                    closed = False
+                    while self.pos < self.n:
+                        if self._peek() == "%" and self._peek(1) == "}":
+                            cl_start = self.text.rfind("\n", 0, self.pos) + 1
+                            cl_end = self.text.find("\n", self.pos + 2)
+                            if cl_end == -1:
+                                cl_end = self.n
+                            if all(c in (" ", "\t") for c in self.text[cl_start:self.pos]) and all(
+                                c in (" ", "\t", "\r") for c in self.text[self.pos + 2 : cl_end]
+                            ):
+                                self._advance()  # %
+                                self._advance()  # }
+                                closed = True
+                                break
+                        self._advance()
+                    if not closed and self.strict:
+                        raise DynareParseError("Unclosed block comment", *comment_start)
+                    self.comments.append(dict(name="comment", category="comment", line=comment_start[0],
+                        col=comment_start[1], end_line=self.line, end_col=self.col))
+                    continue
 
             # Line comments: // or %
             if (ch == "/" and self._peek(1) == "/") or ch == "%":
@@ -291,6 +474,18 @@ class Tokenizer:
                 tokens.append(Token("TEX", "".join(buf), start_line, start_col))
                 continue
 
+            # Only inspection can recognize MATLAB's postfix apostrophe.
+            # Require a directly adjacent operand (or its dotted form) so
+            # quoted labels and strings separated by whitespace stay strings.
+            if self.host_transpose and ch == "'" and tokens:
+                before = self.pos - 1
+                if before >= 0 and self.text[before] == ".":
+                    before -= 1
+                if before >= 0 and (self.text[before].isalnum() or self.text[before] in "_)]}"):
+                    self._advance()
+                    tokens.append(Token("TRANSPOSE", ch, start_line, start_col))
+                    continue
+
             # String literal: "..." or '...'
             if ch in ('"', "'"):
                 quote_char = self._advance()
@@ -307,7 +502,7 @@ class Tokenizer:
                         buf.append(c)
                 if self.strict and not closed:
                     raise DynareParseError("Unclosed quoted string", start_line, start_col)
-                tokens.append(Token("STRING", "".join(buf), start_line, start_col))
+                tokens.append(Token("STRING", "".join(buf), start_line, start_col, end_col=self.col))
                 continue
 
             # Numbers: integers, floats, scientific notation, leading dot (.025)
@@ -338,6 +533,14 @@ class Tokenizer:
                 else:
                     val = int(num_str)
                 tokens.append(Token("NUMBER", val, start_line, start_col))
+                continue
+
+            # ASCII complementarity operator: _|_
+            if ch == "_" and self._peek(1) == "|" and self._peek(2) == "_":
+                self._advance()
+                self._advance()
+                self._advance()
+                tokens.append(Token("PERP", "_|_", start_line, start_col))
                 continue
 
             # Identifiers and keywords: [A-Za-z_][A-Za-z0-9_]*
@@ -429,6 +632,8 @@ class Tokenizer:
                 tokens.append(Token("BAR", "|", start_line, start_col))
             elif ch == "\\":
                 tokens.append(Token("BACKSLASH", "\\", start_line, start_col))
+            elif ch in ("\u22a5", "\u27c2"):
+                tokens.append(Token("PERP", ch, start_line, start_col))
             else:
                 raise DynareParseError(
                     f"Unexpected character {ch!r}", start_line, start_col
@@ -514,8 +719,10 @@ def _eval_steady_state_defs(
     param_values: Mapping[str, float],
     variables: Sequence[str],
     auxiliary: Mapping[str, Mapping[str, Any]],
-    local_variables: Mapping[str, Node] | None = None,
-) -> dict[str, float]:
+    parameters: Sequence[str],
+    local_variables: Mapping[str, Node],
+    exogenous: Mapping[str, float] | None = None,
+) -> tuple[dict[str, float], dict[str, float]]:
     """Evaluate a ``steady_state_model`` block in order at ``param_values``.
 
     Assignments run top to bottom, so helper quantities defined early
@@ -525,36 +732,59 @@ def _eval_steady_state_defs(
     the variable it shifts. An assignment that cannot be evaluated raises
     ``ValueError`` naming it.
     """
+    # Inputs may be a complete snapshot from a previous solve. An old output
+    # must never mask a cyclic dependency or a forward reference.
+    outputs = set(defs).intersection(parameters)
+    effective = dict(param_values)
+    scope = {k: v for k, v in effective.items() if k not in defs}
     ss_scope: dict[tuple[str, int] | str, float] = {}
-    ss_scope.update(param_values)
-    if local_variables:
-        for loc_name, loc_node in local_variables.items():
-            if not loc_node.variables():
-                try:
-                    p_scope = {k: v for k, v in ss_scope.items() if isinstance(k, str)}
-                    ss_scope[loc_name] = float(loc_node.eval(ss_scope, p_scope))
-                except Exception:
-                    pass
+    for symbol, level in (exogenous or {}).items():
+        ss_scope[symbol] = ss_scope[(symbol, 0)] = level
     for s_name, s_expr in defs.items():
         try:
-            p_scope = {**param_values, **{k: v for k, v in ss_scope.items() if isinstance(k, str)}}
-            val = s_expr.eval(ss_scope, p_scope)
-            ss_scope[s_name] = float(val)
+            # A block helper shadows a same-named model local. Evaluate other
+            # parameter-only locals on demand, after earlier assignments.
+            for name in s_expr.parameters().intersection(local_variables) - defs.keys():
+                if name in scope:
+                    continue
+                local = local_variables[name]
+                if local.variables():
+                    raise ValueError(f"model local {name!r} depends on a variable")
+                scope[name] = float(local.eval({}, scope))
+            val = float(s_expr.eval(ss_scope, scope))
+            if not math.isfinite(val):
+                raise ValueError("assignment must be finite")
+            ss_scope[s_name] = scope[s_name] = val
+            if s_name in outputs:
+                effective[s_name] = val
         except Exception as exc:
-            raise ValueError(
+            raise ModelError(
                 f"could not evaluate '{s_name}' in the steady_state_model block: {exc}"
             ) from exc
-    steady_state = {v: ss_scope.get(v, 0.0) for v in variables}
+    # A terminal log conversion in an external calibration is applied
+    # after its level has been used in all accounting identities.
+    steady_state = {v: ss_scope.get("$log:" + v, ss_scope.get(v, 0.0)) for v in variables}
     for aux, info in auxiliary.items():
         if info.get("kind") in ("exo_lag", "exo_lead"):
-            steady_state[aux] = 0.0
+            steady_state[aux] = (exogenous or {}).get(info["root"], 0.0)
         elif info.get("kind") == "joint_lead":
-            # As for exo_lag and exo_lead above, shocks are zero at steady state.
-            scope_aux = {**steady_state, **dict.fromkeys(info["shocks"], 0.0)}
-            steady_state[aux] = float(info["expression"].eval(scope_aux, param_values))
+            scope_aux = {**dict.fromkeys(info["shocks"], 0.0), **steady_state, **(exogenous or {})}
+            steady_state[aux] = float(info["expression"].eval(scope_aux, effective))
         else:
             steady_state[aux] = steady_state.get(info["root"], 0.0)
-    return steady_state
+    return effective, steady_state
+
+
+def _initial_exogenous(
+    init: Mapping[str, Node], params: Mapping[str, float], shocks: Sequence[str],
+    locals_: Mapping[str, Node],
+) -> dict[str, float]:
+    """Use the declared exogenous levels when compiling a conditional steady state."""
+    values = _eval_initval_defs(init, params, shocks, {}, locals_)
+    for name in shocks:
+        if name in init and (name not in values or not math.isfinite(values[name])):
+            raise ModelError(f"Cannot evaluate initial exogenous level {name!r}")
+    return {name: values.get(name, 0.0) for name in shocks}
 
 
 def _eval_initval_defs(
@@ -636,6 +866,12 @@ def _render_equations_hoisted(
         elif isinstance(node, BinOp):
             kids = (node.left, node.right)
         elif isinstance(node, Call):
+            if node.func in ("_select_max", "_select_min"):
+                # Branch-specific arithmetic (e.g. log of a parameter)
+                # must remain inside the generated scalar conditional.
+                for key in sorted(node.parameters()):
+                    params_used.setdefault(key, None)
+                return False
             kids = tuple(node.args)
         else:
             return False
@@ -775,6 +1011,7 @@ class ParsedModelDAG:
     local_variables: dict[str, Node] = field(default_factory=dict)
     auxiliary_variables: dict[str, dict[str, Any]] = field(default_factory=dict)
     tex_labels: dict[str, str] = field(default_factory=dict)
+    long_names: dict[str, str] = field(default_factory=dict, kw_only=True)
     shock_cov: np.ndarray | None = None
     steady_state: dict[str, float] | None = None
     guess: dict[str, float] | None = None
@@ -803,6 +1040,17 @@ class ParsedModelDAG:
     commands: list[dict[str, Any]] = field(default_factory=list)
     source_statements: list[dict[str, Any]] = field(default_factory=list)
     param_assignments: dict[str, Node] = field(default_factory=dict)
+    # For tagged models both lists use the dynamic equation ordering. Source
+    # indices refer to unfiltered equation statements, before auxiliary rows.
+    static_equations: list[Node] | None = None
+    static_tags: dict[int, dict[str, str]] = field(default_factory=dict)
+    dynamic_indices: tuple[int, ...] = ()
+    static_indices: tuple[int, ...] = ()
+    model_options: dict[str, Any] = field(default_factory=dict)
+    estimated_params_init_use_calibration: bool = False
+    steady_state_steps: list[tuple[str, Node]] = field(default_factory=list)
+    steady_state_param_updates: dict[str, Node] = field(default_factory=dict)
+    steady_program: Any | None = None
 
     @property
     def varexo_det(self) -> list[str]:
@@ -812,11 +1060,103 @@ class ParsedModelDAG:
     def varexo_det(self, val: list[str]) -> None:
         self.det_shocks = val
 
-    def _merged_params(self, params: Mapping[str, float] | None) -> dict[str, float]:
+    @property
+    def calibrated_parameters(self) -> tuple[str, ...]:
+        """Declared parameters assigned by the steady-state block, in source order."""
+        return tuple(k for k in (self.steady_state_model or {}) if k in self.parameters)
+
+    def validate_overrides(self, params: Mapping[str, float] | None) -> None:
+        """Reject explicit attempts to override outputs of the calibration."""
+        if not params:
+            return
+        conflicts = set(self.calibrated_parameters).intersection(params)
+        if conflicts:
+            raise ModelError(
+                f"Cannot override parameters computed by steady_state_model: {sorted(conflicts)}. "
+                "Change their inputs instead."
+            )
+        if self.calibrated_parameters:
+            unknown = set(params) - set(self.parameters)
+            if unknown:
+                raise ModelError(f"Unknown parameters: {sorted(unknown)}")
+        if not all(math.isfinite(float(v)) for v in params.values()):
+            raise ModelError("Parameters must have finite calibrated values")
+
+    def evaluate_steady_program(
+        self,
+        param_dict: Mapping[str, float] | None = None,
+        exo_dict: Mapping[str, float] | None = None,
+    ) -> tuple[dict[str, float], dict[str, float]]:
+        """Evaluate companion ``*_steadystate[2].m`` or inline ``steady_state_model;`` in pure Python.
+
+        Returns ``(steady_state_map, updated_param_map)``.
+        """
+        merged = dict(self.parameter_values)
+        if param_dict:
+            merged.update({str(k): float(v) for k, v in dict(param_dict).items()})
+        exo = (
+            {str(k): float(v) for k, v in dict(exo_dict).items()}
+            if exo_dict is not None
+            else _initial_exogenous(self.initval or {}, merged, self.shocks, self.local_variables)
+        )
+        if self.steady_program is not None:
+            try:
+                ss_raw, updated_params = self.steady_program.evaluate(merged, exo)
+            except Exception as exc:
+                prog_name = getattr(getattr(self.steady_program, "path", None), "name", "external")
+                raise ModelError(
+                    f"steady_state_model ({prog_name}) could not evaluate external steady state: {exc}"
+                ) from exc
+            steady_state = {v: float(ss_raw.get(v, 0.0)) for v in self.variables}
+            for aux, info in self.auxiliary_variables.items():
+                if info.get("kind") in ("exo_lag", "exo_lead"):
+                    steady_state[aux] = exo.get(info["root"], 0.0)
+                elif info.get("kind") == "joint_lead":
+                    scope_aux = {**dict.fromkeys(info["shocks"], 0.0), **steady_state, **exo}
+                    steady_state[aux] = float(info["expression"].eval(scope_aux, updated_params))
+                else:
+                    steady_state[aux] = steady_state.get(info["root"], 0.0)
+            return steady_state, updated_params
+        if self.steady_state_model:
+            updated_params, steady_state = _eval_steady_state_defs(
+                self.steady_state_model,
+                merged,
+                self.variables,
+                self.auxiliary_variables,
+                self.parameters,
+                self.local_variables,
+                exo,
+            )
+            return steady_state, updated_params
+        raise ValueError("Model does not define a steady_program or steady_state_model.")
+
+    def evaluate_calibration(
+        self, params: Mapping[str, float] | None = None
+    ) -> tuple[dict[str, float], dict[str, float] | None]:
+        """Return effective parameters and declared steady levels without mutation.
+
+        Accept a partial or full snapshot. Every output of the steady-state
+        block is computed afresh. Explicit user overrides should first pass
+        :meth:`validate_overrides`. Top-level assignments remain fixed.
+        """
         merged = dict(self.parameter_values)
         if params:
             merged.update({str(k): float(v) for k, v in dict(params).items()})
-        return merged
+        if self.steady_program is not None:
+            ss_map, updated_params = self.evaluate_steady_program(merged)
+            return updated_params, ss_map
+        if not self.steady_state_model:
+            return merged, None
+        return _eval_steady_state_defs(
+            self.steady_state_model, merged, self.variables, self.auxiliary_variables,
+            self.parameters, self.local_variables,
+            _initial_exogenous(self.initval or {}, merged, self.shocks, self.local_variables),
+        )
+
+    def _merged_params(self, params: Mapping[str, float] | None) -> dict[str, float]:
+        if self.calibrated_parameters:
+            return self.evaluate_calibration(params)[0]
+        return {**self.parameter_values, **{str(k): float(v) for k, v in (params or {}).items()}}
 
     def evaluate_locals(
         self, params: Mapping[str, float] | None = None
@@ -879,14 +1219,7 @@ class ParsedModelDAG:
         ValueError
             An assignment in the block cannot be evaluated at ``params``.
         """
-        if not self.steady_state_model:
-            return None
-        return _eval_steady_state_defs(
-            self.steady_state_model,
-            self._merged_params(params),
-            self.variables,
-            self.auxiliary_variables,
-        )
+        return self.evaluate_calibration(params)[1]
 
     def _steady_state_model_fn(
         self, params_dict: Mapping[str, float] | None = None
@@ -923,6 +1256,7 @@ class ParsedModelDAG:
             self._merged_params(params),
             self.variables,
             self.auxiliary_variables,
+            self.local_variables,
         )
 
     def compile_equations(self) -> Callable:
@@ -941,9 +1275,15 @@ class ParsedModelDAG:
         so keeping locals symbolic does not multiply their cost by the
         number of places they are used.
         """
-        prologue, py_exprs = _render_equations_hoisted(
-            self.equations, set(self.shocks)
-        )
+        equations = self._compile_rows(self.equations)
+        if self.static_equations is not None:
+            # A dynamic path can legitimately have three equal arguments.
+            # Only the steady-state caller may request the replacement system.
+            setattr(equations, "_static_equations", self._compile_rows(self.static_equations))
+        return equations
+
+    def _compile_rows(self, rows: list[Node]) -> Callable:
+        prologue, py_exprs = _render_equations_hoisted(rows, set(self.shocks))
         code_body = (
             "def _generated_equations(lead, curr, lag, shocks, params, steady_state=None):\n"
             "    if steady_state is None:\n"
@@ -1057,10 +1397,8 @@ def _joint_leads(p: Parser) -> dict[str, dict[str, Any]]:
         if label in p.variables + p.parameters + p.shocks:
             raise ValueError(f"reserved auxiliary variable {label}")
         names[n] = label
-        auxiliary[label] = {
-            "root": label, "kind": "joint_lead", "expression": shifted,
-            "shocks": tuple(p.shocks),
-        }
+        auxiliary[label] = {"root": label, "kind": "joint_lead",
+                            "expression": shifted, "shocks": tuple(p.shocks)}
         rows.append(BinOp("-", Var(label), shifted))
         return Var(label, 1)
 
@@ -1080,6 +1418,14 @@ class Parser:
 
     def __init__(self, tokens: list[Token], raw_text: str = "", *, collect_only: bool = False):
         self.tokens = tokens
+        self.irf_inputs: dict[str, Any] = {}
+        self.irf_target_budget = 100_000
+        self.external_dir: Path | None = None
+        self.external_sources: dict[str, str] = {}
+        self.external_functions: dict[str, tuple[tuple[str, ...], Node]] = {}
+        self.steady_helpers: dict[str, tuple[tuple[str, ...], Node]] = {}
+        self._in_steady_state_model = False
+        self.external_budget = [100_000]
         self.pos = 0
         self.raw_text = raw_text
         self.collect_only = collect_only
@@ -1106,7 +1452,13 @@ class Parser:
         self.local_var_names: set[str] = set()
         self._in_model_block: bool = False
         self.tex_labels: dict[str, str] = {}
+        self.long_names: dict[str, str] = {}
         self.is_linear: bool = False
+        self.model_options: dict[str, Any] = {}
+        self.estimated_params_init_use_calibration: bool = False
+        self.steady_state_steps: list[tuple[str, Node]] = []
+        self.steady_state_param_updates: dict[str, Node] = {}
+        self.parser_issues: list[dict[str, Any]] = []
 
         # Blocks
         self.initval_defs: dict[str, Node] = {}
@@ -1123,6 +1475,8 @@ class Parser:
         self.has_shocks_block: bool = False
         self.options: dict[str, Any] = {}
         self.trend_vars: list[str] = []
+        self.trend_growth: dict[str, Node] = {}
+        self.trend_deflators: dict[str, Node] = {}
         self.log_trend_vars: list[str] = []
         self.deflators: dict[str, str] = {}
         self.log_deflators: dict[str, str] = {}
@@ -1312,7 +1666,12 @@ class Parser:
                     and not is_local
                 )
 
-                can_be_lead_lag = not is_math_fn
+                is_helper = (self._in_steady_state_model and self.external_dir is not None
+                             and not is_math_fn and ident not in self.external_functions
+                             and ident not in self.variables + self.shocks + self.parameters
+                             and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*", ident) is not None
+                             and (self.external_dir / (ident + ".m")).is_file())
+                can_be_lead_lag = not is_math_fn and not is_helper and ident not in self.external_functions
                 if can_be_lead_lag:
                     tok2 = self._peek_token(2)
                     tok3 = self._peek_token(3)
@@ -1350,13 +1709,22 @@ class Parser:
                     while self._match("COMMA"):
                         args.append(self.parse_expression())
                 self._expect("RPAREN")
+                if ident in self.external_functions:
+                    from ._external_scalar import expand
+
+                    return expand(self, ident, args, t)
+                if is_helper:
+                    from ._external_scalar import steady_helper
+
+                    return steady_helper(self, ident, args, t)
                 return Call(ident, tuple(args))
 
             # Identifier without parenthesis
             self._advance()
             if self._in_model_block and ident in self.local_var_names:
                 return _LocalRef(ident, 0)
-            if ident in self.variables or ident in self.shocks:
+            if (ident in self.variables or ident in self.shocks
+                    or ident in self.trend_growth):
                 return Var(ident, 0)
             if ident in self.parameters:
                 return Param(ident)
@@ -1381,21 +1749,36 @@ class Parser:
             if self._curr().type in ("IDENT", "KEYWORD"):
                 tok = self._curr()
                 name = str(self._advance().value)
-                if name in seen:
-                    raise DynareParseError(
-                        f"Symbol '{name}' declared twice", tok.line, tok.col
-                    )
-                seen.add(name)
-                ids.append(name)
+                is_dup = name in seen
+                if is_dup:
+                    if self.collect_only and type(self).__name__ != "_RamseyParser":
+                        self.parser_issues.append(dict(
+                            code="DUPLICATE_DECLARATION",
+                            reason=f"Symbol '{name}' declared twice.",
+                            remedy="Declare each symbol once.",
+                            line=tok.line,
+                            col=tok.col,
+                        ))
+                    else:
+                        raise DynareParseError(
+                            f"Symbol '{name}' declared twice", tok.line, tok.col
+                        )
+                else:
+                    seen.add(name)
+                    ids.append(name)
                 # Capture optional TeX label
                 if self._curr().type == "TEX":
                     tex_tok = self._advance()
                     tex_str = str(tex_tok.value).strip("$").strip()
                     self.tex_labels[name] = tex_str
-                # Skip optional options in parentheses e.g. (long_name='...')
+                # Preserve declaration descriptions for write_latex_definitions.
                 if self._curr().type == "LPAREN":
                     self._advance()
                     while self._curr().type != "RPAREN" and self._curr().type != "EOF":
+                        if (self._curr().type == "IDENT" and self._curr().value == "long_name"
+                                and self._peek_token(1).type == "ASSIGN"
+                                and self._peek_token(2).type == "STRING"):
+                            self.long_names[name] = str(self._peek_token(2).value)
                         self._advance()
                     self._match("RPAREN")
             else:
@@ -1413,6 +1796,9 @@ class Parser:
             if self._curr().type in ("IDENT", "KEYWORD", "STRING"):
                 key = str(self._advance().value)
                 val = key
+                if key in ("static", "dynamic") and (key in tags or self._curr().type == "ASSIGN"):
+                    tok = self._curr()
+                    raise _StrictParseError(f"Use [{key}] once as a bare tag", tok.line, tok.col)
                 if self._match("ASSIGN"):
                     if self._curr().type in ("STRING", "IDENT", "KEYWORD", "NUMBER"):
                         val = str(self._advance().value)
@@ -1423,15 +1809,45 @@ class Parser:
         return tags
 
     def _parse_model_block(self) -> None:
-        """Parse model; or model(linear); block."""
+        """Parse model; or model(linear, block, bytecode, use_dll, ...); block."""
         self._expect("KEYWORD", "model")
+        allowed_flags = {
+            "linear", "block", "bytecode", "use_dll", "static", "no_static",
+            "differentiate_forward_vars", "kronecker", "parallel_local_files",
+        }
+        allowed_kv = {"mfs", "cutoff"}
         if self._match("LPAREN"):
-            if (
-                self._curr().type in ("KEYWORD", "IDENT")
-                and self._curr().value == "linear"
-            ):
+            opts_seen: dict[str, Any] = {}
+            while self._curr().type != "RPAREN" and self._curr().type != "EOF":
+                tok = self._curr()
+                opt_key = str(tok.value) if tok.type in ("IDENT", "KEYWORD") else ""
+                if (opt_key not in allowed_flags and opt_key not in allowed_kv) or opt_key in opts_seen:
+                    raise _StrictParseError(f"Unsupported or repeated model option {tok.value!r}",
+                                            tok.line, tok.col)
                 self._advance()
-                self.is_linear = True
+                if opt_key in allowed_kv:
+                    if self._match("ASSIGN"):
+                        sign = -1 if self._match("MINUS") else 1
+                        num_tok = self._expect("NUMBER")
+                        opts_seen[opt_key] = sign * num_tok.value
+                    else:
+                        opts_seen[opt_key] = 1 if opt_key == "mfs" else 1e-15
+                elif self._match("ASSIGN"):
+                    val_tok = self._curr()
+                    if val_tok.type == "NUMBER" and val_tok.value in (0, 1):
+                        self._advance()
+                        opts_seen[opt_key] = bool(val_tok.value)
+                    elif val_tok.type in ("IDENT", "STRING") and str(val_tok.value).lower() in ("true", "false"):
+                        self._advance()
+                        opts_seen[opt_key] = str(val_tok.value).lower() == "true"
+                    else:
+                        raise _StrictParseError(f"Invalid value for model option {opt_key!r}", val_tok.line, val_tok.col)
+                else:
+                    opts_seen[opt_key] = True
+                if not self._match("COMMA"):
+                    break
+            self.model_options.update(opts_seen)
+            self.is_linear |= bool(opts_seen.get("linear"))
             self._expect("RPAREN")
         self._expect("SEMI")
 
@@ -1469,6 +1885,10 @@ class Parser:
 
                 # Check for model-local '#' variable definition
                 if self._match("HASH"):
+                    if tags:
+                        tok = self.tokens[statement_start]
+                        raise _StrictParseError("Equation tags cannot label a model-local definition",
+                                                tok.line, tok.col)
                     var_tok = self._expect("IDENT")
                     name = str(var_tok.value)
                     if name in self.variables:
@@ -1478,18 +1898,32 @@ class Parser:
                     self._expect("ASSIGN")
                     expr = self.parse_expression()
                     self._expect("SEMI")
+                    if name in self.local_var_defs or name in self.parameters + self.shocks + self.det_shocks:
+                        raise _StrictParseError(f"Repeated or conflicting model-local name {name!r}",
+                                                var_tok.line, var_tok.col)
                     self.local_var_defs[name] = expr
                     self._record_statement(statement_start, "model-local", expr=expr)
                     continue
 
-                # Regular model equation: lhs = rhs; or expr;
-                lhs = self.parse_expression()
-                eq_node: Node
-                if self._match("ASSIGN"):
-                    rhs = self.parse_expression()
-                    eq_node = BinOp("-", lhs, rhs)
-                else:
-                    eq_node = lhs
+                # Regular model equation: lhs = rhs; or expr; (with optional ⟂ / _|_ / | complementarity)
+                def _parse_eq_side() -> tuple[str, Node]:
+                    side_lhs = self.parse_expression()
+                    if self._match("ASSIGN"):
+                        side_rhs = self.parse_expression()
+                        return ("eq", BinOp("-", side_lhs, side_rhs))
+                    return ("expr", side_lhs)
+
+                side1 = _parse_eq_side()
+                eq_node: Node = side1[1]
+                if self._curr().type in ("PERP", "BAR"):
+                    self._advance()
+                    side2 = _parse_eq_side()
+                    eq_node, mcp_tag, mcp_upper = _desugar_complementarity(
+                        side1, side2, self.variables
+                    )
+                    tags.setdefault("mcp", mcp_tag)
+                    if mcp_upper is not None:
+                        tags.setdefault("mcp_upper", mcp_upper)
                 self._expect("SEMI")
 
                 eq_idx = len(self.equations)
@@ -1507,105 +1941,261 @@ class Parser:
         finally:
             self._in_model_block = False
 
+    def _sync_block_statement_to_semi(self) -> None:
+        """Advance to the end of the current statement inside a block without crossing ``end;``."""
+        depth = 0
+        while self._curr().type != "EOF":
+            ct = self._curr()
+            if depth == 0 and ct.type == "KEYWORD" and ct.value == "end":
+                return
+            if ct.type in ("LPAREN", "LBRACKET", "LBRACE"):
+                depth += 1
+            elif ct.type in ("RPAREN", "RBRACKET", "RBRACE"):
+                depth = max(0, depth - 1)
+            elif ct.type == "SEMI" and depth == 0:
+                self._advance()
+                return
+            self._advance()
+
     def _parse_assignment_block(self, block_name: str) -> dict[str, Node]:
         """Parse assignment block (initval, histval, endval, steady_state_model) storing AST expressions."""
         self._expect("KEYWORD", block_name)
+        if self._match("LPAREN"):
+            while self._curr().type not in ("RPAREN", "EOF"):
+                self._advance()
+            self._expect("RPAREN")
         self._expect("SEMI")
         defs: dict[str, Node] = {}
+        steps: list[tuple[str, Node]] = []
+        ssa_counts: dict[str, int] = {}
+        seen_params: set[str] = set()
         self._indexed_zero_targets = set()
         while self._curr().type != "EOF":
             if self._curr().type == "KEYWORD" and self._curr().value == "end":
                 self._advance()
                 self._expect("SEMI")
                 break
-            if self._curr().type in ("IDENT", "KEYWORD"):
-                name = str(self._advance().value)
-                idx_val: int | None = None
-                if self._match("LPAREN"):
-                    # Handle possible lead/lag index like y(0), y(-1), y(-2), y(+1)
-                    sign = 1
-                    if self._curr().type in ("NUMBER", "INT", "MINUS", "PLUS"):
-                        if self._curr().type in ("MINUS", "PLUS"):
-                            if self._advance().type == "MINUS":
-                                sign = -1
-                        if self._curr().type in ("NUMBER", "INT"):
-                            idx_val = sign * _integer_date(self._advance())
-                    self._expect("RPAREN")
+            if self._match("SEMI"):
+                continue
+            stmt_tok = self._curr()
+            # Multi-output call in steady_state_model / initval: [a, b] = helper(...);
+            if self.collect_only and stmt_tok.type == "LBRACKET":
+                saved_pos = self.pos
+                self._advance()
+                lhs_names: list[str] = []
+                ok_multi = True
+                while self._curr().type not in ("RBRACKET", "EOF"):
+                    if self._match("COMMA"):
+                        continue
+                    if self._curr().type in ("IDENT", "KEYWORD"):
+                        lhs_names.append(str(self._advance().value))
+                    elif self._match("TILDE"):
+                        continue
+                    else:
+                        ok_multi = False
+                        break
+                if ok_multi and self._match("RBRACKET") and self._match("ASSIGN"):
+                    self._sync_block_statement_to_semi()
+                    for nm in lhs_names:
+                        defs.setdefault(nm, Const(0.0))
+                    self.parser_issues.append(dict(
+                        code="BLOCK_STATEMENT_UNSUPPORTED",
+                        reason=f"Multi-output assignment in {block_name} is not supported by the native AST block evaluator.",
+                        remedy="Move multi-output steady-state code into a companion <stem>_steadystate.m file.",
+                        line=stmt_tok.line,
+                        col=stmt_tok.col,
+                    ))
+                    continue
+                self.pos = saved_pos
 
-                self._expect("ASSIGN")
-                expr = self.parse_expression()
-                self._expect("SEMI")
-                target_key = name
-                if idx_val is not None:
-                    if block_name == "histval":
-                        if name in self.shocks:
-                            if idx_val <= 0:
-                                target_key = f"AUX_EXO_LAG_{name}_{abs(idx_val) + 1}"
-                        elif idx_val == 0:
-                            target_key = name
-                            self._indexed_zero_targets.add(name)
-                        elif idx_val < 0:
-                            target_key = f"AUX_LAG_{name}_{abs(idx_val)}"
-                    elif block_name == "endval":
-                        if name in self.shocks:
-                            if idx_val > 0:
-                                target_key = f"AUX_EXO_LEAD_{name}_{idx_val}"
-                        elif idx_val == 0:
-                            target_key = name
-                            self._indexed_zero_targets.add(name)
-                        elif idx_val > 0:
-                            target_key = f"AUX_LEAD_{name}_{idx_val}"
-                defs[target_key] = expr
+            if self._curr().type in ("IDENT", "KEYWORD"):
+                try:
+                    target = self._advance()
+                    name = str(target.value)
+                    idx_val: int | None = None
+                    if self._match("LPAREN"):
+                        if block_name == "steady_state_model" and name in self.parameters:
+                            raise _StrictParseError(
+                                f"parameter {name!r} cannot be dated in steady_state_model",
+                                target.line, target.col,
+                            )
+                        # Handle possible lead/lag index like y(0), y(-1), y(-2), y(+1)
+                        sign = 1
+                        if self._curr().type in ("NUMBER", "INT", "MINUS", "PLUS"):
+                            if self._curr().type in ("MINUS", "PLUS"):
+                                if self._advance().type == "MINUS":
+                                    sign = -1
+                            if self._curr().type in ("NUMBER", "INT"):
+                                idx_val = sign * _integer_date(self._advance())
+                        self._expect("RPAREN")
+
+                    self._expect("ASSIGN")
+                    self._in_steady_state_model = block_name == "steady_state_model"
+                    try:
+                        expr = self.parse_expression()
+                    finally:
+                        self._in_steady_state_model = False
+                    self._expect("SEMI")
+                    target_key = name
+                    if idx_val is not None:
+                        if block_name == "histval":
+                            if name in self.shocks:
+                                if idx_val <= 0:
+                                    target_key = f"AUX_EXO_LAG_{name}_{abs(idx_val) + 1}"
+                            elif idx_val == 0:
+                                target_key = name
+                                self._indexed_zero_targets.add(name)
+                            elif idx_val < 0:
+                                target_key = f"AUX_LAG_{name}_{abs(idx_val)}"
+                        elif block_name == "endval":
+                            if name in self.shocks:
+                                if idx_val > 0:
+                                    target_key = f"AUX_EXO_LEAD_{name}_{idx_val}"
+                            elif idx_val == 0:
+                                target_key = name
+                                self._indexed_zero_targets.add(name)
+                            elif idx_val > 0:
+                                target_key = f"AUX_LEAD_{name}_{idx_val}"
+                    if block_name == "steady_state_model":
+                        steps.append((target_key, expr))
+                        if target_key in self.parameters and target_key in seen_params:
+                            if self.collect_only:
+                                self.parser_issues.append(dict(
+                                    code="BLOCK_STATEMENT_UNSUPPORTED",
+                                    reason=f"Duplicate assignment to parameter {target_key!r} in steady_state_model.",
+                                    remedy="Assign each calibrated parameter at most once in steady_state_model.",
+                                    line=target.line,
+                                    col=target.col,
+                                ))
+                            else:
+                                raise _StrictParseError(
+                                    f"duplicate assignment to {target_key!r} in steady_state_model",
+                                    target.line,
+                                    target.col,
+                                )
+                        if target_key in self.parameters:
+                            seen_params.add(target_key)
+                        if target_key in defs:
+                            # Chronological SSA renaming: preserve insertion order so earlier
+                            # equations referencing the prior value of target_key read __ss_prev.
+                            ver = ssa_counts.get(target_key, 0)
+                            ssa_counts[target_key] = ver + 1
+                            prev_sym = f"__ss_prev_{target_key}_{ver}"
+
+                            def _rewrite_ssa(n: Node, old_name: str = target_key, new_name: str = prev_sym) -> Node | None:
+                                if isinstance(n, Param) and n.name == old_name:
+                                    return Param(new_name)
+                                if isinstance(n, Var) and n.name == old_name and n.lead == 0:
+                                    return Param(new_name)
+                                return None
+
+                            reordered: dict[str, Node] = {}
+                            after_prev = False
+                            for k_existing, v_existing in defs.items():
+                                if k_existing == target_key:
+                                    reordered[prev_sym] = v_existing
+                                    after_prev = True
+                                elif after_prev:
+                                    reordered[k_existing] = _substitute_node(v_existing, _rewrite_ssa)
+                                else:
+                                    reordered[k_existing] = v_existing
+                            reordered[target_key] = _substitute_node(expr, _rewrite_ssa)
+                            defs = reordered
+                        else:
+                            defs[target_key] = expr
+                    else:
+                        defs[target_key] = expr
+                except _StrictParseError as exc:
+                    if not self.collect_only:
+                        raise
+                    self._sync_block_statement_to_semi()
+                    self.parser_issues.append(dict(
+                        code="BLOCK_STATEMENT_UNSUPPORTED",
+                        reason=exc.message,
+                        remedy=f"Check statement syntax inside {block_name}.",
+                        line=exc.line or stmt_tok.line,
+                        col=exc.col or stmt_tok.col,
+                    ))
+            elif self.collect_only and block_name == "steady_state_model" and self._curr().type == "LBRACKET":
+                bad_tok = self._curr()
+                self._sync_block_statement_to_semi()
+                self.parser_issues.append(dict(
+                    code="BLOCK_STATEMENT_UNSUPPORTED",
+                    reason=f"Unsupported multi-output assignment in {block_name}.",
+                    remedy=f"Use scalar variable/parameter assignments inside {block_name} or a companion *_steadystate.m file.",
+                    line=bad_tok.line,
+                    col=bad_tok.col,
+                ))
             else:
                 if self.collect_only:
                     raise DynareParseError("Unhandled token in recognized block", self._curr().line, self._curr().col)
                 self._advance()
+        if block_name == "steady_state_model":
+            self.steady_state_steps = steps
+            self.steady_state_param_updates = {k: v for k, v in defs.items() if k in self.parameters}
         return defs
 
-    def _parse_period_list(self) -> list[int]:
-        """Parse periods range or list (e.g. 1:4, 1:2:8, 1, 2, 3, [1:4])."""
-        periods: list[int] = []
-        has_bracket = bool(self._match("LBRACKET") or self._match("LPAREN"))
-        while self._curr().type not in ("SEMI", "RBRACKET", "RPAREN", "EOF"):
-            if self._curr().type == "NUMBER":
-                raw1 = self._advance().value
-                if raw1 != int(raw1):
-                    raise ValueError("Shock periods must be positive integers")
-                val1 = int(raw1)
-                if self._match("COLON"):
-                    raw2 = self._expect("NUMBER").value
-                    if raw2 != int(raw2):
-                        raise ValueError("Shock periods must be positive integers")
-                    val2 = int(raw2)
-                    if self._match("COLON"):
-                        raw3 = self._expect("NUMBER").value
-                        if raw3 != int(raw3):
-                            raise ValueError("Shock periods must be positive integers")
-                        val3 = int(raw3)
-                        period_range = range(val1, val3 + 1, val2)
-                        if self.collect_only and len(period_range) > 100_000:
-                            raise DynareParseError("Inspection period range resource limit exceeded", self._curr().line, self._curr().col)
-                        periods.extend(period_range)
-                    else:
-                        period_range = range(val1, val2 + 1)
-                        if self.collect_only and len(period_range) > 100_000:
-                            raise DynareParseError("Inspection period range resource limit exceeded", self._curr().line, self._curr().col)
-                        periods.extend(period_range)
-                else:
-                    periods.append(val1)
-            elif self._match("COMMA"):
-                continue
-            else:
+    def _parse_period_list(self) -> list[range]:
+        """Retain one inclusive range per entry until its value is known."""
+        def positive_integer() -> int:
+            token = self._expect("NUMBER")
+            if not math.isfinite(token.value) or token.value < 1 or token.value != int(token.value):
+                raise DynareParseError("Shock periods must be positive integers", token.line, token.col)
+            return int(token.value)
+
+        groups: list[range] = []
+        total = 0
+        closing = "SEMI"
+        if self._match("LBRACKET"):
+            closing = "RBRACKET"
+        elif self._match("LPAREN"):
+            closing = "RPAREN"
+        while True:
+            token = self._curr()
+            first = positive_integer()
+            last, step = first, 1
+            if self._match("COLON"):
+                last = positive_integer()
+                if self._match("COLON"):  # PureMacro's start:step:stop extension
+                    step, last = last, positive_integer()
+            if last < first:
+                raise DynareParseError("Shock periods must be increasing within a range", token.line, token.col)
+            # Check before expanding even when the input exceeds Py_ssize_t.
+            total += (last - first) // step + 1
+            if total > 100_000:
+                raise DynareParseError("Shock periods exceed the 100000 date limit", token.line, token.col)
+            groups.append(range(first, last + 1, step))
+            if self._curr().type == closing:
                 break
-        if has_bracket:
-            if not (self._match("RBRACKET") or self._match("RPAREN")):
-                raise DynareParseError(
-                    "Expected closing bracket/parenthesis for periods",
-                    self._curr().line,
-                    self._curr().col,
-                )
+            self._match("COMMA")
+        if closing != "SEMI":
+            self._expect(closing)
         self._expect("SEMI")
-        return periods
+        return groups
+
+    def _parse_dated_shock(self, name: str) -> None:
+        """Expand Dynare's one value per date or range in declaration order."""
+        self._advance()  # periods
+        try:
+            groups = self._parse_period_list()
+            if self._curr().value != "values":
+                raise DynareParseError(
+                    f"Expected 'values' after 'periods' in shocks block for shock '{name}'",
+                    self._curr().line, self._curr().col,
+                )
+        except DynareParseError as exc:
+            # Never let the legacy parser silently discard a malformed path.
+            raise _StrictParseError(f"Invalid shock periods: {exc.message}", exc.line, exc.col) from exc
+        self._advance()
+        values = self._parse_values_list()
+        periods = [t for group in groups for t in group]
+        # Preserve the existing scalar broadcast and fully expanded per-date
+        # lists alongside Dynare's one-value-per-range syntax.
+        if len(values) == len(groups):
+            values = [value for group, value in zip(groups, values) for _ in group]
+        elif len(values) == 1:
+            values *= len(periods)
+        self._record_anticipated_shock(name, periods, values)
 
     def _parse_values_list(self) -> list[float]:
         """Parse dated values with optional commas and parenthesized expressions.
@@ -1727,101 +2317,97 @@ class Parser:
                 self._expect("SEMI")
                 break
 
-            if self._match("KEYWORD", "var"):
-                shock1 = str(self._expect("IDENT").value)
-                last_var = shock1
-                if self._curr().value == "periods":
-                    self._advance()
-                    periods = self._parse_period_list()
-                    if self._curr().value != "values":
-                        raise DynareParseError(
-                            f"Expected 'values' after 'periods' in shocks block for shock '{shock1}'",
-                            self._curr().line,
-                            self._curr().col,
-                        )
-                    self._advance()
-                    values = self._parse_values_list()
-                    if len(values) == 1 and len(periods) > 1:
-                        values = [values[0]] * len(periods)
-                    self._record_anticipated_shock(shock1, periods, values)
-                elif self._match("COMMA"):
-                    if (
-                        self._curr().type in ("KEYWORD", "IDENT")
-                        and self._curr().value == "stderr"
-                    ):
-                        self._advance()
-                        expr = self.parse_expression()
-                        self._expect("SEMI")
-                        declare("stderrs", shock1, expr)
-                    else:
-                        shock2 = str(self._expect("IDENT").value)
-                        self._expect("ASSIGN")
-                        expr = self.parse_expression()
-                        self._expect("SEMI")
-                        declare("covariances", (shock1, shock2), expr)
-                elif self._match("SEMI"):
+            stmt_tok = self._curr()
+            try:
+                if self._match("KEYWORD", "var"):
+                    shock1 = str(self._expect("IDENT").value)
+                    last_var = shock1
                     if self._curr().value == "periods":
-                        self._advance()
-                        periods = self._parse_period_list()
-                        if self._curr().value != "values":
-                            raise DynareParseError(
-                                f"Expected 'values' after 'periods' in shocks block for shock '{shock1}'",
-                                self._curr().line,
-                                self._curr().col,
-                            )
-                        self._advance()
-                        values = self._parse_values_list()
-                        if len(values) == 1 and len(periods) > 1:
-                            values = [values[0]] * len(periods)
-                        self._record_anticipated_shock(shock1, periods, values)
-                    elif (
-                        self._curr().type in ("KEYWORD", "IDENT")
-                        and self._curr().value == "stderr"
-                    ):
-                        self._advance()
-                        expr = self.parse_expression()
-                        self._expect("SEMI")
-                        declare("stderrs", shock1, expr)
-                    elif (
-                        self._curr().type in ("KEYWORD", "IDENT")
-                        and self._curr().value == "variance"
-                    ):
-                        self._advance()
+                        self._parse_dated_shock(shock1)
+                    elif self._match("COMMA"):
+                        if (
+                            self._curr().type in ("KEYWORD", "IDENT")
+                            and self._curr().value == "stderr"
+                        ):
+                            self._advance()
+                            expr = self.parse_expression()
+                            self._expect("SEMI")
+                            declare("stderrs", shock1, expr)
+                        else:
+                            shock2 = str(self._expect("IDENT").value)
+                            self._expect("ASSIGN")
+                            expr = self.parse_expression()
+                            self._expect("SEMI")
+                            declare("covariances", (shock1, shock2), expr)
+                    elif self._match("SEMI"):
+                        while self._curr().type in ("KEYWORD", "IDENT") and self._curr().value in {
+                            "periods", "stderr", "variance", "skew"
+                        }:
+                            sub_tok = self._curr()
+                            if sub_tok.value == "periods":
+                                self._parse_dated_shock(shock1)
+                            elif sub_tok.value == "stderr":
+                                self._advance()
+                                expr = self.parse_expression()
+                                self._expect("SEMI")
+                                declare("stderrs", shock1, expr)
+                            elif sub_tok.value == "variance":
+                                self._advance()
+                                expr = self.parse_expression()
+                                self._expect("SEMI")
+                                declare("variances", shock1, expr)
+                            elif sub_tok.value == "skew":
+                                raise _StrictParseError(
+                                    "Skewed shock moments are not implemented in pure-Python Gaussian shocks",
+                                    sub_tok.line,
+                                    sub_tok.col,
+                                )
+                    elif self._match("ASSIGN"):
                         expr = self.parse_expression()
                         self._expect("SEMI")
                         declare("variances", shock1, expr)
-                elif self._match("ASSIGN"):
+                elif self._curr().value == "periods" and last_var is not None:
+                    self._parse_dated_shock(last_var)
+                elif self._match("KEYWORD", "corr"):
+                    shock1 = str(self._expect("IDENT").value)
+                    self._expect("COMMA")
+                    shock2 = str(self._expect("IDENT").value)
+                    self._expect("ASSIGN")
                     expr = self.parse_expression()
                     self._expect("SEMI")
-                    declare("variances", shock1, expr)
-            elif self._curr().value == "periods" and last_var is not None:
-                self._advance()
-                periods = self._parse_period_list()
-                if self._curr().value != "values":
-                    raise DynareParseError(
-                        f"Expected 'values' after 'periods' in shocks block for shock '{last_var}'",
-                        self._curr().line,
-                        self._curr().col,
+                    declare("correlations", (shock1, shock2), expr)
+                elif self._curr().type == "IDENT" and self._curr().value in {"skew", "surprise", "multiplicative"}:
+                    raise _StrictParseError(
+                        f"Unsupported shocks clause {self._curr().value!r}",
+                        stmt_tok.line,
+                        stmt_tok.col,
                     )
-                self._advance()
-                values = self._parse_values_list()
-                if len(values) == 1 and len(periods) > 1:
-                    values = [values[0]] * len(periods)
-                self._record_anticipated_shock(last_var, periods, values)
-            elif self._match("KEYWORD", "corr"):
-                shock1 = str(self._expect("IDENT").value)
-                self._expect("COMMA")
-                shock2 = str(self._expect("IDENT").value)
-                self._expect("ASSIGN")
-                expr = self.parse_expression()
-                self._expect("SEMI")
-                declare("correlations", (shock1, shock2), expr)
-            elif self._match("SEMI"):
-                continue
-            else:
-                if self.collect_only:
-                    raise DynareParseError("Unhandled token in recognized block", self._curr().line, self._curr().col)
-                self._advance()
+                elif self._match("SEMI"):
+                    continue
+                elif self.collect_only and getattr(self, "ordered_inspection", False):
+                    raise _StrictParseError(
+                        f"Unsupported statement {self._curr().value!r} in shocks block",
+                        stmt_tok.line,
+                        stmt_tok.col,
+                    )
+                else:
+                    if self.collect_only:
+                        raise DynareParseError("Unhandled token in recognized block", self._curr().line, self._curr().col)
+                    self._advance()
+            except DynareParseError as exc:
+                if not self.collect_only or not (
+                    isinstance(exc, _StrictParseError)
+                    or getattr(self, "ordered_inspection", False)
+                ):
+                    raise
+                self._sync_block_statement_to_semi()
+                self.parser_issues.append(dict(
+                    code="BLOCK_STATEMENT_UNSUPPORTED",
+                    reason=exc.message,
+                    remedy="Use supported Gaussian variance/stderr/corr or integer period shock declarations.",
+                    line=exc.line or stmt_tok.line,
+                    col=exc.col or stmt_tok.col,
+                ))
 
         # Dynare assigns all diagonals before converting this block's corr
         # declarations to covariance entries. Later blocks can update a
@@ -1839,43 +2425,70 @@ class Parser:
         self, cmd_name: str
     ) -> tuple[dict[str, Any], list[str]]:
         """Parse ``cmd_name(opt1=val1, opt2=(a, b), flag) var1 var2;``."""
-        self._expect("KEYWORD", cmd_name)
+        contextual = self._curr().type == "IDENT"
+        self._expect("IDENT" if contextual else "KEYWORD", cmd_name)
         opts: dict[str, Any] = {}
         if self._match("LPAREN"):
             while self._curr().type != "RPAREN" and self._curr().type != "EOF":
                 if self._curr().type in ("IDENT", "KEYWORD"):
-                    opt_name = str(self._advance().value)
+                    opt_tok = self._advance()
+                    raw_opt_name = str(opt_tok.value)
+                    opt_name = _CANONICAL_OPTION_KEYS.get(raw_opt_name.lower(), raw_opt_name)
                     if self.collect_only and opt_name in opts:
-                        raise DynareParseError(f"Repeated option {opt_name!r}", self._curr().line, self._curr().col)
+                        raise DynareParseError(f"Repeated option {raw_opt_name!r}", opt_tok.line, opt_tok.col)
                     if self._match("ASSIGN"):
-                        if self.collect_only and self._curr().type not in {"LPAREN", "LBRACKET", "MINUS", "NUMBER", "IDENT", "KEYWORD", "STRING"}:
-                            raise DynareParseError(f"Missing value for option {opt_name!r}", self._curr().line, self._curr().col)
-                        if self._match("LPAREN") or self._match("LBRACKET"):
+                        if self.collect_only and self._curr().type not in {
+                            "LPAREN", "LBRACKET", "LBRACE", "MINUS", "NUMBER",
+                            "IDENT", "KEYWORD", "STRING", "TEX",
+                        }:
+                            raise DynareParseError(f"Missing value for option {raw_opt_name!r}", self._curr().line, self._curr().col)
+                        if cmd_name == "method_of_moments" and opt_name == "additional_optimizer_steps":
+                            self._expect("LBRACKET")
+                            steps_list: list[Any] = []
+                            while self._curr().type not in ("RBRACKET", "EOF"):
+                                self._match("COMMA")
+                                if self._curr().type == "RBRACKET":
+                                    break
+                                steps_list.append(self._expect("NUMBER").value)
+                            self._expect("RBRACKET")
+                            opts[opt_name] = steps_list
+                        elif self._curr().type in ("LPAREN", "LBRACKET", "LBRACE"):
+                            open_t = self._advance().type
+                            close_t = {"LPAREN": "RPAREN", "LBRACKET": "RBRACKET", "LBRACE": "RBRACE"}[open_t]
                             items: list[Any] = []
-                            while self._curr().type not in ("RPAREN", "RBRACKET", "EOF"):
-                                if self._curr().type == "COMMA":
+                            depth = 1
+                            while self._curr().type != "EOF" and depth > 0:
+                                ct = self._curr()
+                                if ct.type == open_t:
+                                    depth += 1
                                     self._advance()
                                     continue
-                                if self._curr().type == "MINUS" and self._peek_token(1).type == "NUMBER":
+                                if ct.type == close_t:
+                                    depth -= 1
+                                    self._advance()
+                                    if depth == 0:
+                                        break
+                                    continue
+                                if ct.type in ("COMMA", "SEMI"):
+                                    self._advance()
+                                    continue
+                                if ct.type == "MINUS" and self._peek_token(1).type == "NUMBER":
                                     self._advance()
                                     items.append(-self._advance().value)
-                                elif self._curr().type == "NUMBER":
+                                elif ct.type == "NUMBER":
                                     items.append(self._advance().value)
-                                elif self._curr().type in ("IDENT", "KEYWORD", "STRING"):
+                                elif ct.type in ("IDENT", "KEYWORD", "STRING", "TEX"):
                                     items.append(str(self._advance().value).strip("'\""))
                                 else:
                                     self._advance()
-                            if not (self._match("RPAREN") or self._match("RBRACKET")):
-                                pass
                             opts[opt_name] = items
                         elif self._curr().type == "MINUS" and self._peek_token(1).type == "NUMBER":
                             self._advance()
                             opts[opt_name] = -self._advance().value
                         elif self._curr().type == "NUMBER":
                             opts[opt_name] = self._advance().value
-                        elif self._curr().type in ("IDENT", "KEYWORD", "STRING"):
+                        elif self._curr().type in ("IDENT", "KEYWORD", "STRING", "TEX"):
                             val_tok = self._advance()
-                            # Could also be an expression like beta or 0.99
                             opts[opt_name] = val_tok.value
                     else:
                         opts[opt_name] = True
@@ -1888,6 +2501,8 @@ class Parser:
 
         var_list: list[str] = []
         while self._curr().type != "SEMI" and self._curr().type != "EOF":
+            if self._match("COMMA"):
+                continue
             if self._curr().type in ("IDENT", "KEYWORD"):
                 var_list.append(str(self._advance().value))
             else:
@@ -1943,18 +2558,37 @@ class Parser:
                 self._advance()
                 continue
             if self._curr().type in ("IDENT", "KEYWORD"):
+                tok_v = self._curr()
                 v1 = str(self._advance().value)
                 if self._match("COMMA"):
                     v2 = str(self._expect("IDENT").value)
                     self._match("ASSIGN")
                     expr = self.parse_expression()
                     self._expect("SEMI")
+                    if self.collect_only and ((v1, v2) in self.optim_weights or (v2, v1) in self.optim_weights):
+                        self.parser_issues.append(dict(
+                            code="DUPLICATE_OSR_WEIGHT",
+                            reason=f"Duplicate OSR weight ({v1}, {v2}).",
+                            remedy="Specify each OSR weight entry once.",
+                            line=tok_v.line,
+                            col=tok_v.col,
+                        ))
                     self.optim_weights[(v1, v2)] = expr
                 else:
                     self._match("ASSIGN")
                     expr = self.parse_expression()
                     self._expect("SEMI")
+                    if self.collect_only and v1 in self.optim_weights:
+                        self.parser_issues.append(dict(
+                            code="DUPLICATE_OSR_WEIGHT",
+                            reason=f"Duplicate OSR weight {v1}.",
+                            remedy="Specify each OSR weight entry once.",
+                            line=tok_v.line,
+                            col=tok_v.col,
+                        ))
                     self.optim_weights[v1] = expr
+            elif self.collect_only:
+                raise DynareParseError("Expected OSR target variable", self._curr().line, self._curr().col)
             else:
                 self._advance()
 
@@ -1971,13 +2605,24 @@ class Parser:
                 self._advance()
                 continue
             if self._curr().type in ("IDENT", "KEYWORD"):
+                tok_p = self._curr()
                 pname = str(self._advance().value)
                 self._expect("COMMA")
                 lb_expr = self.parse_expression()
                 self._expect("COMMA")
                 ub_expr = self.parse_expression()
                 self._expect("SEMI")
+                if self.collect_only and pname in self.osr_params_bounds:
+                    self.parser_issues.append(dict(
+                        code="DUPLICATE_OSR_WEIGHT",
+                        reason=f"Duplicate OSR bounds for {pname}.",
+                        remedy="Specify each OSR parameter bound once.",
+                        line=tok_p.line,
+                        col=tok_p.col,
+                    ))
                 self.osr_params_bounds[pname] = (lb_expr, ub_expr)
+            elif self.collect_only:
+                raise DynareParseError("Expected bounded OSR parameter", self._curr().line, self._curr().col)
             else:
                 self._advance()
 
@@ -2248,6 +2893,15 @@ class Parser:
                     config["num_regimes"] = len(first_val)
         self.markov_switching_config = config
 
+    def _parse_calibration_assignment(self) -> dict[str, Any]:
+        pname = str(self._advance().value)
+        self._expect("ASSIGN")
+        expr = self.parse_expression()
+        self._expect("SEMI")
+        if not self._seen_numerical_command or pname not in self.param_assignments:
+            self.param_assignments[pname] = expr
+        return {"expr": expr}
+
     def _skip_unrecognised_statement(self) -> None:
         """Safely skip MATLAB scripting or unhandled commands outside model blocks."""
         self._skipped = True
@@ -2278,14 +2932,19 @@ class Parser:
 
     def _record_statement(self, start: int, category: str, **metadata: Any) -> None:
         first, last = self.tokens[start], self.tokens[max(start, self.pos - 1)]
+        stmt_name = metadata.pop("statement_name", None) or str(first.value)
         self.source_statements.append(dict(
-            name=str(first.value), category=category,
+            name=stmt_name, category=category,
             line=first.line, col=first.col, end_line=last.line,
-            end_col=last.col + (1 if last.type == "SEMI" else len(str(last.value))),
+            end_col=last.end_col or last.col + (1 if last.type == "SEMI" else len(str(last.value))),
             **metadata,
         ))
 
     def parse(self) -> ParsedModelDAG:
+        matching = any(t.type == "IDENT" and t.value == "matched_irfs"
+                       and self.tokens[i+1].type in {"SEMI", "LPAREN"}
+                       for i, t in enumerate(self.tokens[:-1]))
+        irf_workspace = False
         while self._curr().type != "EOF":
             start = self.pos
             self._skipped = False
@@ -2297,76 +2956,106 @@ class Parser:
             if t.type == "KEYWORD":
                 if t.value == "var":
                     self._advance()
-                    deflator_name = None
-                    is_log_deflator = False
-                    if self._curr().type == "LPAREN":
-                        self._advance()
-                        while self._curr().type != "RPAREN" and self._curr().type != "EOF":
-                            cur = self._curr()
-                            if cur.type in ("KEYWORD", "IDENT") and cur.value in ("deflator", "log_deflator"):
-                                is_log_deflator = (cur.value == "log_deflator")
+                    deflator = None
+                    deflator_kind = None
+                    has_non_deflator_opt = False
+                    while self._curr().type == "LPAREN":
+                        key = self._peek_token().value
+                        if key in {"deflator", "log_deflator"} and deflator is None:
+                            from ._trends import option
+                            deflator_kind = str(key)
+                            deflator, text = option(self, deflator_kind)
+                            stmt_metadata["deflator_end"] = self.pos - start
+                        else:
+                            has_non_deflator_opt = True
+                            self._advance()
+                            while self._curr().type not in ("RPAREN", "EOF"):
+                                if self._curr().value in ("deflator", "log_deflator") and deflator is not None:
+                                    raise _StrictParseError("Use a single deflator option", t.line, t.col)
                                 self._advance()
-                                if self._curr().type == "ASSIGN":
-                                    self._advance()
-                                    if self._curr().type in ("IDENT", "KEYWORD"):
-                                        deflator_name = str(self._advance().value)
-                            else:
-                                self._advance()
-                        self._match("RPAREN")
+                            self._match("RPAREN")
+                    if has_non_deflator_opt:
+                        stmt_metadata.pop("deflator_end", None)
                     new_vars = self._parse_id_list()
                     for v in new_vars:
                         if v in self.shocks or v in self.parameters:
+                            if self.collect_only:
+                                self.parser_issues.append(dict(
+                                    code="DUPLICATE_DECLARATION",
+                                    reason=f"Symbol '{v}' declared twice.",
+                                    remedy="Declare each symbol once across var, varexo, and parameters.",
+                                    line=t.line,
+                                    col=t.col,
+                                ))
+                                continue
                             raise DynareParseError(
                                 f"Symbol '{v}' declared twice", t.line, t.col
                             )
-                        if v in self.variables:
-                            if deflator_name:
-                                if is_log_deflator:
-                                    self.log_deflators[v] = deflator_name
-                                else:
-                                    self.deflators[v] = deflator_name
-                            continue
-                        self.variables.append(v)
-                        if deflator_name:
-                            if is_log_deflator:
-                                self.log_deflators[v] = deflator_name
-                            else:
-                                self.deflators[v] = deflator_name
+                        if v not in self.variables:
+                            self.variables.append(v)
+                        if deflator is not None:
+                            if self.equations:
+                                raise _StrictParseError("Declare deflators before the model", t.line, t.col)
+                            if v in self.trend_deflators:
+                                raise _StrictParseError(f"Repeated deflator for {v}", t.line, t.col)
+                            self.trend_deflators[v] = deflator
+                            target = self.log_deflators if deflator_kind == "log_deflator" else self.deflators
+                            target[v] = text
                 elif t.value in ("trend_var", "log_trend_var"):
                     is_log = (t.value == "log_trend_var")
                     self._advance()
-                    growth_param = None
+                    growth = None
                     if self._curr().type == "LPAREN":
-                        self._advance()
-                        if self._curr().type in ("IDENT", "KEYWORD"):
-                            growth_param = str(self._advance().value)
-                        self._match("RPAREN")
+                        from ._trends import option
+                        key = "log_growth_factor" if is_log else "growth_factor"
+                        growth, text = option(self, key)
+                        stmt_metadata["growth_factor"] = text
                     new_trends = self._parse_id_list()
-                    if is_log:
-                        self.log_trend_vars.extend(new_trends)
-                    else:
-                        self.trend_vars.extend(new_trends)
-                    if growth_param:
-                        for tr in new_trends:
-                            self.deflators[tr] = growth_param
+                    if self.equations or not new_trends:
+                        raise _StrictParseError("Declare named trends before the model", t.line, t.col)
+                    for tr in new_trends:
+                        if tr in self.trend_vars + self.log_trend_vars:
+                            raise _StrictParseError(f"Repeated trend {tr}", t.line, t.col)
+                        (self.log_trend_vars if is_log else self.trend_vars).append(tr)
+                        if growth is not None:
+                            self.trend_growth[tr] = growth
+                            self.deflators[tr] = text
                 elif t.value == "varexo":
                     self._advance()
                     new_shocks = self._parse_id_list()
                     for s in new_shocks:
                         if s in self.variables or s in self.shocks or s in self.parameters:
+                            if self.collect_only:
+                                self.parser_issues.append(dict(
+                                    code="DUPLICATE_DECLARATION",
+                                    reason=f"Symbol '{s}' declared twice.",
+                                    remedy="Declare each symbol once across var, varexo, and parameters.",
+                                    line=t.line,
+                                    col=t.col,
+                                ))
+                                continue
                             raise DynareParseError(
                                 f"Symbol '{s}' declared twice", t.line, t.col
                             )
-                    self.shocks.extend(new_shocks)
+                        self.shocks.append(s)
                 elif t.value == "parameters":
                     self._advance()
                     new_params = self._parse_id_list()
                     for p in new_params:
                         if p in self.variables or p in self.shocks or p in self.parameters:
+                            if self.collect_only:
+                                self.parser_issues.append(dict(
+                                    code="DUPLICATE_DECLARATION",
+                                    reason=f"Symbol '{p}' declared twice.",
+                                    remedy="Declare each symbol once across var, varexo, and parameters.",
+                                    line=t.line,
+                                    col=t.col,
+                                ))
+                                continue
                             raise DynareParseError(
                                 f"Symbol '{p}' declared twice", t.line, t.col
                             )
-                    self.parameters.extend(new_params)
+                        self.parameters.append(p)
                 elif t.value == "predetermined_variables":
                     self._advance()
                     stocks = self._parse_id_list()
@@ -2398,6 +3087,16 @@ class Parser:
                         self.histval_defs = parsed_hist
                         self._histval_indexed_zero = set(self._indexed_zero_targets)
                     self.commands.append({"command": "histval"})
+                elif (t.value in {"shocks", "endval"} and self._peek_token(1).type == "LPAREN"
+                      and (self._peek_token(2).value == "learnt_in" or (
+                          self._peek_token(2).value == "overwrite" and self._peek_token(3).type == "COMMA"
+                          and self._peek_token(4).value == "learnt_in"))):
+                    from ._news import parse_news
+                    statement = parse_news(self)
+                    self._record_statement(start, "information update",
+                                           options={"learnt_in": statement.date},
+                                           update=statement)
+                    continue
                 elif t.value == "endval":
                     parsed_end = self._parse_assignment_block("endval")
                     stmt_metadata = {"defs": dict(parsed_end)}
@@ -2457,8 +3156,36 @@ class Parser:
                     "estimated_params_init",
                     "estimated_params_bounds",
                 ):
-                    # Skip tokens of this block; we delegate specialized parsing to _estimated_params
+                    block_kw = str(t.value)
                     self._advance()
+                    block_flags: dict[str, bool] = {}
+                    if self._match("LPAREN"):
+                        while self._curr().type != "RPAREN" and self._curr().type != "EOF":
+                            ftok = self._curr()
+                            fname = str(ftok.value) if ftok.type in ("IDENT", "KEYWORD") else ""
+                            allowed_ep = (
+                                {"use_calibration", "overwrite"}
+                                if block_kw == "estimated_params_init"
+                                else {"overwrite"}
+                            )
+                            if fname not in allowed_ep or fname in block_flags:
+                                raise _StrictParseError(
+                                    f"Unsupported or repeated {block_kw} option {ftok.value!r}",
+                                    ftok.line,
+                                    ftok.col,
+                                )
+                            self._advance()
+                            block_flags[fname] = True
+                            if not self._match("COMMA"):
+                                break
+                        self._expect("RPAREN")
+                    if block_kw == "estimated_params_init" and block_flags.get("use_calibration"):
+                        self.estimated_params_init_use_calibration = True
+                    if matching and block_kw == "estimated_params":
+                        irf_workspace = True
+                        stmt_metadata = {"overwrite": bool(block_flags.get("overwrite"))}
+                    elif block_flags:
+                        stmt_metadata = {"options": dict(block_flags), "overwrite": bool(block_flags.get("overwrite"))}
                     self._expect("SEMI")
                     while self._curr().type != "EOF":
                         if (
@@ -2472,16 +3199,191 @@ class Parser:
                 else:
                     self._skip_unrecognised_statement()
 
+            elif t.type == "IDENT" and t.value == "external_function" and self._peek_token(1).type == "LPAREN":
+                from ._external_scalar import declare
+
+                self._record_statement(start, "declaration", options=declare(self))
+                continue
+            elif (t.type == "IDENT" and t.value in {
+                    "perfect_foresight_with_expectation_errors_setup",
+                    "perfect_foresight_with_expectation_errors_solver", "rplot",
+                    *_TEX_COMMANDS,
+                  } and self._peek_token(1).type != "ASSIGN"):
+                opts, var_list = self._parse_command_options_and_vars(str(t.value))
+                self.commands.append({"command": str(t.value), "options": opts, "variables": var_list})
+                self._seen_numerical_command = True
+            elif (t.type == "IDENT" and t.value in _DIAGNOSTICS
+                  and self._peek_token(1).type != "ASSIGN"):
+                opts, var_list = self._parse_command_options_and_vars(str(t.value))
+                self.commands.append({"command": str(t.value), "options": opts, "variables": var_list})
+                self._seen_numerical_command = True
+            elif t.type == "IDENT" and t.value == "set_dynare_seed" and self._peek_token(1).type == "LPAREN":
+                self._advance()
+                self._expect("LPAREN")
+                seed_tok = self._curr()
+                seed_val: Any = None
+                seed_kind = "numeric"
+                if seed_tok.type == "STRING":
+                    self._advance()
+                    s_low = str(seed_tok.value).strip().lower()
+                    if s_low in ("default", "reset"):
+                        seed_val = 0
+                        seed_kind = s_low
+                    elif s_low == "clock":
+                        seed_val = "clock"
+                        seed_kind = "clock"
+                    else:
+                        seed_val = str(seed_tok.value)
+                        seed_kind = "unsupported_string"
+                else:
+                    seed_expr = self.parse_expression()
+                    folded = _fold_const_ast(seed_expr)
+                    if folded is not None and not isinstance(folded, bool):
+                        seed_val = folded
+                    else:
+                        seed_val = _node_to_mod_str(seed_expr)
+                        seed_kind = "symbolic"
+                if self._match("COMMA"):
+                    # Optional second argument such as set_dynare_seed('mersenne', 123)
+                    second_expr = self.parse_expression()
+                    folded2 = _fold_const_ast(second_expr)
+                    if seed_kind == "unsupported_string" and folded2 is not None and not isinstance(folded2, bool):
+                        seed_val = folded2
+                        seed_kind = "numeric"
+                    else:
+                        seed_kind = "unsupported_multiarg"
+                self._expect("RPAREN")
+                self._expect("SEMI")
+                stmt_metadata = {"seed": seed_val, "seed_kind": seed_kind, "options": {"seed": seed_val}}
+            elif t.type == "IDENT" and t.value == "set_param_value" and self._peek_token(1).type == "LPAREN":
+                self._advance()
+                self._expect("LPAREN")
+                p_tok = self._expect("STRING")
+                pname = str(p_tok.value)
+                self._expect("COMMA")
+                p_expr = self.parse_expression()
+                self._expect("RPAREN")
+                self._expect("SEMI")
+                if not self._seen_numerical_command:
+                    self.param_assignments[pname] = p_expr
+                folded_p = _fold_const_ast(p_expr)
+                p_opts: dict[str, Any] = {
+                    "parameter": pname,
+                    "expr": (
+                        folded_p
+                        if (folded_p is not None and not isinstance(folded_p, bool))
+                        else _node_to_mod_str(p_expr)
+                    ),
+                }
+                if folded_p is not None and not isinstance(folded_p, bool):
+                    p_opts["value"] = folded_p
+                self.commands.append({
+                    "command": "set_param_value",
+                    "options": dict(p_opts),
+                    "variables": [],
+                    "ast_expr": p_expr,
+                })
+                self._pending_command = (p_opts, [])
+                stmt_metadata = {"ast_expr": p_expr}
+            elif t.type == "IDENT" and t.value == "options_" and self._peek_token(1).type == "DOT":
+                self._advance()  # options_
+                path_parts: list[str] = []
+                while self._match("DOT"):
+                    seg = self._curr()
+                    if seg.type in ("IDENT", "KEYWORD"):
+                        path_parts.append(str(self._advance().value))
+                    else:
+                        raise DynareParseError("Expected field name after 'options_.'", seg.line, seg.col)
+                opt_path = ".".join(path_parts)
+                if self._match("ASSIGN"):
+                    val_start = self.pos
+                    parsed_val: Any = None
+                    val_is_const = False
+                    if self._curr().type == "STRING" and self._peek_token(1).type == "SEMI":
+                        parsed_val = str(self._advance().value)
+                        val_is_const = True
+                        self._expect("SEMI")
+                    else:
+                        try:
+                            rhs_node = self.parse_expression()
+                            self._expect("SEMI")
+                            folded_opt = _fold_const_ast(rhs_node)
+                            if folded_opt is not None:
+                                parsed_val = folded_opt
+                                val_is_const = True
+                            else:
+                                parsed_val = _node_to_mod_str(rhs_node)
+                        except DynareParseError:
+                            self.pos = val_start
+                            from ._inspection_scripts import _script_end
+
+                            stop_pos = _script_end(self.tokens, start)
+                            if hasattr(self, "host_tokens"):
+                                self.host_tokens[start:stop_pos] = bytes([1]) * (stop_pos - start)  # type: ignore[attr-defined]
+                            self.pos = stop_pos
+                    self._record_statement(
+                        start,
+                        "options_assignment",
+                        statement_name=f"options_.{opt_path}",
+                        option_path=opt_path,
+                        option_value=parsed_val,
+                        value_is_const=val_is_const,
+                        options={"value": parsed_val} if val_is_const else {},
+                    )
+                    continue
+                else:
+                    self._skip_unrecognised_statement()
+            elif (t.type == "IDENT" and t.value in _EXTRA_END_BLOCKS
+                  and self._peek_token(1).type in {"SEMI", "LPAREN"}):
+                self._advance()
+                if self._match("LPAREN"):
+                    depth_p = 1
+                    while self._curr().type != "EOF" and depth_p > 0:
+                        if self._curr().type == "LPAREN":
+                            depth_p += 1
+                        elif self._curr().type == "RPAREN":
+                            depth_p -= 1
+                        self._advance()
+                self._expect("SEMI")
+                depth_b = 1
+                while self._curr().type != "EOF" and depth_b > 0:
+                    ct = self._curr()
+                    if ct.type in ("IDENT", "KEYWORD") and ct.value in {"if", "for", "while", "switch", "try", *_EXTRA_END_BLOCKS}:
+                        if ct.value not in _EXTRA_END_BLOCKS or self._peek_token(1).type in {"SEMI", "LPAREN"}:
+                            depth_b += 1
+                    elif ct.type == "KEYWORD" and ct.value == "end":
+                        depth_b -= 1
+                        self._advance()
+                        if depth_b == 0:
+                            self._match("SEMI")
+                            break
+                        continue
+                    self._advance()
+                if hasattr(self, "host_tokens"):
+                    self.host_tokens[start : self.pos] = bytes([1]) * (self.pos - start)  # type: ignore[attr-defined]
+                self._skipped = True
+            elif t.type == "IDENT" and t.value == "matched_irfs" and self._peek_token(1).type != "ASSIGN":
+                from ._irf_matching import read_targets
+                rows, overwrite = read_targets(self)
+                self._record_statement(start, "declaration", irf_targets=rows, overwrite=overwrite)
+                continue
+            elif t.type == "IDENT" and t.value == "method_of_moments" and self._peek_token(1).type != "ASSIGN":
+                self._parse_command_options_and_vars("method_of_moments")
+                self._seen_numerical_command = True
+            elif (self.collect_only and t.type == "IDENT" and t.value == "estimation"
+                  and self._peek_token(1).type != "ASSIGN"):
+                self._parse_command_options_and_vars("estimation")
+                self._seen_numerical_command = True
+            elif (irf_workspace and t.type == "IDENT" and self._peek_token(1).type == "ASSIGN"
+                  and t.value not in self.parameters):
+                from ._irf_inputs import read_assignment
+                value = read_assignment(self)
+                self._record_statement(start, "IRF input", irf_input=value)
+                continue
             elif t.type == "IDENT":
                 # Check for parameter assignment outside blocks: IDENT = expr;
                 if self._peek_token(1).type == "ASSIGN":
-                    pname = str(self._advance().value)
-                    self._expect("ASSIGN")
-                    expr = self.parse_expression()
-                    self._expect("SEMI")
-                    stmt_metadata = {"expr": expr}
-                    if not self._seen_numerical_command or pname not in self.param_assignments:
-                        self.param_assignments[pname] = expr
+                    stmt_metadata = self._parse_calibration_assignment()
                 else:
                     self._skip_unrecognised_statement()
             elif t.type == "SEMI":
@@ -2492,7 +3394,9 @@ class Parser:
             category = "declaration"
             if self._skipped:
                 category = "external/script statement"
-            elif t.type == "IDENT":
+            elif "seed" in stmt_metadata:
+                category = "setting"
+            elif t.type == "IDENT" and self._pending_command is None:
                 category = "calibration assignment"
             elif len(self.commands) > before_commands or self._pending_command is not None:
                 category = "command"
@@ -2509,6 +3413,48 @@ class Parser:
                                  "variables": list(self.commands[-1].get("variables", []))})
             self._record_statement(start, category, **metadata)
 
+        if self.trend_growth or (self.trend_deflators and not (self.trend_vars or self.log_trend_vars)):
+            from ._trends import stationarize
+            stationarize(self)
+
+        # Dynare pairs the nth [static] row with the nth [dynamic] slot.
+        # Validate even on read-only inspection, before any numerical work.
+        stationary = [i for i, t in self.equation_tags.items() if "static" in t]
+        moving = [i for i, t in self.equation_tags.items() if "dynamic" in t]
+        paired = dict(zip(moving, stationary))
+        if stationary or moving:
+            records = [r for r in self.source_statements if r["category"] == "equation"]
+
+            def tag_error(index: int, message: str) -> None:
+                row = records[index]
+                raise _StrictParseError(message, row["line"], row["col"])
+
+            both = set(stationary).intersection(moving)
+            if both:
+                tag_error(min(both), "An equation cannot be both [static] and [dynamic]")
+            if len(stationary) != len(moving):
+                extra = stationary[len(moving):] or moving[len(stationary):]
+                tag_error(extra[0], "Expected one [static] equation for each [dynamic] equation")
+            for i in stationary:
+                # Check local expansions symbolically. Inspection must never
+                # evaluate expressions or simplify away an illegal lead.
+                pending = [self.equations[i]]
+                seen_locals: set[str] = set()
+                while pending:
+                    node = pending.pop()
+                    if isinstance(node, (Var, _LocalRef)) and node.lead:
+                        tag_error(i, "A [static] equation cannot contain leads or lags")
+                    if isinstance(node, _LocalRef) and node.name not in seen_locals:
+                        seen_locals.add(node.name)
+                        if node.name in self.local_var_defs:
+                            pending.append(self.local_var_defs[node.name])
+                    elif isinstance(node, BinOp):
+                        pending.extend((node.left, node.right))
+                    elif isinstance(node, UnaryOp):
+                        pending.append(node.expr)
+                    elif isinstance(node, Call):
+                        pending.extend(node.args)
+
         if self.collect_only:
             # Syntax collection only: never evaluate calibration, steady state,
             # shock expressions, local definitions, or compile derivatives.
@@ -2519,6 +3465,10 @@ class Parser:
                 commands=self.commands, source_statements=self.source_statements,
                 hetagent_block=self.hetagent_config, local_variables=self.local_var_defs,
                 equation_tags=self.equation_tags,
+                model_options=dict(self.model_options),
+                estimated_params_init_use_calibration=self.estimated_params_init_use_calibration,
+                steady_state_steps=list(self.steady_state_steps),
+                steady_state_param_updates=dict(self.steady_state_param_updates),
             )
 
         # ---------------------------------------------------------------------
@@ -2637,6 +3587,23 @@ class Parser:
                     self.planner_objective, resolved_locals
                 ).simplify()
 
+        dynamic_indices: tuple[int, ...] = ()
+        static_indices: tuple[int, ...] = ()
+        static_tags: dict[int, dict[str, str]] = {}
+        substitutions: dict[int, Node] = {}
+        if paired:
+            # Only dynamic occurrences create dated auxiliary variables.
+            omit = set(stationary)
+            dynamic_indices = tuple(i for i in range(len(self.equations)) if i not in omit)
+            static_indices = tuple(paired.get(i, i) for i in dynamic_indices)
+            substitutions = {slot: self.equations[paired[i]]
+                             for slot, i in enumerate(dynamic_indices) if i in paired}
+            static_tags = {slot: self.equation_tags[i] for slot, i in enumerate(static_indices)
+                           if i in self.equation_tags}
+            self.equation_tags = {slot: self.equation_tags[i] for slot, i in enumerate(dynamic_indices)
+                                  if i in self.equation_tags}
+            self.equations = [self.equations[i] for i in dynamic_indices]
+
         # Dynare dates a declared stock by its use in the source and by
         # its decision in the solution. Shift each occurrence once, after
         # expanding dated model locals and before creating auxiliaries.
@@ -2679,6 +3646,8 @@ class Parser:
                 validate_steady_state(node.expr)
 
         for equation in self.equations:
+            validate_steady_state(equation)
+        for equation in substitutions.values():
             validate_steady_state(equation)
 
         # ---------------------------------------------------------------------
@@ -2807,14 +3776,16 @@ class Parser:
         # re-run them at other parameter values.
         steady_state: dict[str, float] | None = None
         if self.steady_state_defs:
-            steady_state = _eval_steady_state_defs(
-                self.steady_state_defs, self.param_values, self.variables, auxiliary
+            self.param_values, steady_state = _eval_steady_state_defs(
+                self.steady_state_defs, self.param_values, self.variables, auxiliary,
+                self.parameters, resolved_locals,
+                _initial_exogenous(self.initval_defs, self.param_values, self.shocks, resolved_locals),
             )
 
         guess: dict[str, float] | None = None
         if self.initval_defs:
             guess = _eval_initval_defs(
-                self.initval_defs, self.param_values, self.variables, auxiliary
+                self.initval_defs, self.param_values, self.variables, auxiliary, resolved_locals
             )
 
         histval_values: dict[str, float] | None = None
@@ -2912,7 +3883,10 @@ class Parser:
                     shock_cov[i1, i2] = cov
                     shock_cov[i2, i1] = cov
             undeclared = [sh for sh in self.shocks if sh not in variance_declared]
-            if undeclared:
+            deterministic_only = (self.shocks_config.get("anticipated")
+                                  and not any(c["command"] in {"stoch_simul", "calib_smoother", "shock_decomposition"}
+                                              for c in self.commands))
+            if undeclared and not deterministic_only:
                 warnings.warn(
                     f"parse_mod: the shocks; block declares no variance for "
                     f"{undeclared} — following Dynare (M_.Sigma_e starts at zero), "
@@ -2951,6 +3925,37 @@ class Parser:
                     )
                 except (ValueError, ArithmeticError, np.linalg.LinAlgError, KeyError, LookupError, AssertionError, TypeError, RuntimeError, OSError, ConnectionError, Exception):
                     pass
+            if self.estimated_params_init_use_calibration:
+                cal_init: dict[str, float] = {
+                    p: float(self.param_values[p])
+                    for p in self.parameters
+                    if p in self.param_values and math.isfinite(float(self.param_values[p]))
+                }
+                for s_name, s_expr in self.shocks_config.get("stderrs", {}).items():
+                    try:
+                        cal_init[f"SE_{s_name}"] = float(s_expr.eval({}, self.param_values))
+                    except Exception:
+                        pass
+                for s_name, v_expr in self.shocks_config.get("variances", {}).items():
+                    if f"SE_{s_name}" not in cal_init:
+                        try:
+                            v_val = float(v_expr.eval({}, self.param_values))
+                            if v_val >= 0.0:
+                                cal_init[f"SE_{s_name}"] = math.sqrt(v_val)
+                        except Exception:
+                            pass
+                cal_init.update(estimated_params_init or {})
+                estimated_params_init = cal_init
+                if estimated_params is not None:
+                    from dataclasses import replace as _dc_replace
+
+                    updated_specs = tuple(
+                        _dc_replace(sp, init=cal_init[sp.name])
+                        if sp.init is None and sp.name in cal_init
+                        else sp
+                        for sp in estimated_params
+                    )
+                    estimated_params = _dc_replace(estimated_params, specs=updated_specs)
             if "estimated_params_bounds" in self.raw_text:
                 try:
                     estimated_params_bounds = parse_estimated_params_bounds(
@@ -2974,6 +3979,9 @@ class Parser:
             parameter_values=self.param_values,
             equations=self.equations,
             equation_tags=self.equation_tags,
+            static_equations=([substitutions.get(i, eq) for i, eq in enumerate(self.equations)]
+                              if substitutions else None),
+            static_tags=static_tags, dynamic_indices=dynamic_indices, static_indices=static_indices,
             is_linear=is_linear,
             steady_state_model=(
                 self.steady_state_defs if self.steady_state_defs else None
@@ -2991,6 +3999,7 @@ class Parser:
             local_variables=resolved_locals,
             auxiliary_variables=auxiliary,
             tex_labels=self.tex_labels,
+            long_names=self.long_names,
             shock_cov=shock_cov,
             steady_state=steady_state,
             guess=guess,
@@ -3019,6 +4028,10 @@ class Parser:
             commands=self.commands,
             source_statements=self.source_statements,
             param_assignments=dict(self.param_assignments),
+            model_options=dict(self.model_options),
+            estimated_params_init_use_calibration=self.estimated_params_init_use_calibration,
+            steady_state_steps=list(self.steady_state_steps),
+            steady_state_param_updates=dict(self.steady_state_param_updates),
         )
 
 
@@ -3055,4 +4068,13 @@ def parse_mod_to_dag(text: str, base_dir: Path | str | None = None) -> ParsedMod
     tokenizer = Tokenizer(text)
     tokens = tokenizer.tokenize()
     parser = Parser(tokens, raw_text=text)
-    return parser.parse()
+    parser.external_dir = Path(base_dir) if base_dir is not None else None
+    dag = parser.parse()
+    if parser.external_sources:
+        from hashlib import sha256
+
+        object.__setattr__(dag, "_external_hashes", {
+            path: sha256(source.encode("utf-8")).hexdigest()
+            for path, source in parser.external_sources.items()
+        })
+    return dag

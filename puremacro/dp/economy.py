@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -21,12 +21,20 @@ from .._quality import SolutionQuality, solve_spec
 from ._economy_spec import _number, read_economy
 from ._expr import ModelSpecError
 from .ha import _audit, _invariant
+from ._labor import _LaborAudit, labor_errors, labor_step, stationary_labor
 from .modfile import _count
 
 
 @dataclass(frozen=True)
 class EconomySteadyState(SolutionQuality):
-    """Equilibrium levels and signed market and accounting residuals."""
+    """Equilibrium levels and signed market and accounting residuals.
+
+    With a types block, distribution is the joint mass over (type, asset, z).
+    The policy and value arrays have the same shape. Each row of type_levels
+    reports means conditional on that type and its own numerical diagnostics.
+    With a labor choice, hours has the consumption shape. Value includes
+    hours costs while consumption_value contains only consumption utility.
+    """
 
     levels: pd.Series
     markets: pd.Series
@@ -37,9 +45,16 @@ class EconomySteadyState(SolutionQuality):
     value: np.ndarray
     stationarity_error: float
     iterations: int
+    type_levels: pd.DataFrame = field(default_factory=pd.DataFrame)
+    hours: np.ndarray | None = None
+    consumption_value: np.ndarray | None = None
+    _labor_audit: _LaborAudit | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     def summary(self) -> str:
-        return f"Stationary equilibrium\n{self.levels.to_string()}"
+        text = f"Stationary equilibrium\n{self.levels.to_string()}"
+        if not self.type_levels.empty:
+            text += "\nBy household type\n" + self.type_levels.to_string()
+        return text
 
 
 @dataclass(frozen=True)
@@ -49,6 +64,11 @@ class EconomyTransition(SolutionQuality):
     cev_percent is the permanent percentage change in baseline consumption
     equivalent to the reform, conditional on inherited assets and current z.
     welfare_percent compares expected utility before observing the initial state.
+    For permanent types this uses population weights on lifetime utilities
+    normalized by (1-beta_i). The type axis precedes assets and shocks.
+    type_welfare reports conditional shares and ex-ante welfare for each type.
+    With endogenous hours the consumption equivalent scales the baseline
+    consumption stream holding the baseline hours policy fixed.
     """
 
     initial: EconomySteadyState
@@ -64,13 +84,18 @@ class EconomyTransition(SolutionQuality):
     terminal_total_variation: float
     terminal_asset_gap: float
     iterations: int
-
+    type_welfare: pd.DataFrame = field(default_factory=pd.DataFrame)
+    hours: np.ndarray | None = None
     welfare_threshold_percent: ClassVar[float] = 1e-4
+    _labor_audit: _LaborAudit | None = field(default=None, repr=False, compare=False, kw_only=True)
 
-    def welfare_shares(self, *, threshold_percent: float | None = None) -> dict[str, float]:
+    def welfare_shares(
+        self, *, threshold_percent: float | None = None, household_type: str | None = None
+    ) -> dict[str, float]:
         """Return fractions of the initial population gaining, losing or unresolved.
 
         The default reporting threshold is 0.0001% of baseline consumption.
+        Set household_type to condition on a name declared in the types block.
         Changes exactly on either boundary count as unresolved. A threshold
         of zero counts every strictly signed change, including roundoff.
         This convention leaves the underlying CEVs and ex-ante welfare intact.
@@ -83,11 +108,12 @@ class EconomyTransition(SolutionQuality):
         if threshold < 0:
             raise ValueError("threshold_percent must be nonnegative")
         mu, cev = self.initial.distribution, self.cev_percent
-        return {
-            "winners": float(mu[cev > threshold].sum()),
-            "losers": float(mu[cev < -threshold].sum()),
-            "unresolved": float(mu[np.abs(cev) <= threshold].sum()),
-        }
+        if household_type is not None:
+            if household_type not in self.initial.type_levels.index:
+                raise ValueError(f"unknown household type {household_type!r}")
+            i = self.initial.type_levels.index.get_loc(household_type)
+            mu, cev = mu[i] / mu[i].sum(), cev[i]
+        return _shares(mu, cev, threshold)
 
     @property
     def winner_share(self) -> float:
@@ -106,7 +132,7 @@ class EconomyTransition(SolutionQuality):
 
     def summary(self) -> str:
         shares = self.welfare_shares()
-        return (
+        text = (
             f"{len(self.path)} periods, {self.iterations} iterations\n"
             f"Maximum market error {self.path.market_residual.max():.3g}, "
             f"accounting error {self.path.check_residual.max():.3g}\n"
@@ -118,14 +144,28 @@ class EconomyTransition(SolutionQuality):
             "Check sensitivity to tighter solves and finer grids.\n"
             f"{self.path.head().to_string()}"
         )
+        if not self.type_welfare.empty:
+            text += "\nBy household type\n" + self.type_welfare.to_string()
+        return text
 
 
-def _value(m, consumption, savings, continuation=None):
+def _shares(mu, cev, threshold):
+    return {
+        "winners": float(mu[cev > threshold].sum()),
+        "losers": float(mu[cev < -threshold].sum()),
+        "unresolved": float(mu[np.abs(cev) <= threshold].sum()),
+    }
+
+
+def _value(m, consumption, savings, continuation=None, *, hours=None):
     """Policy evaluation with the same asset lottery as the distribution."""
     P = build_continuous_transition_matrix(savings, m.assets, m.P, m.efficiency)
     log_c = np.log(consumption.ravel())
     h = 1.0 - m.gamma
     u = log_c if h == 0 else np.expm1(h * log_c) / h
+    if hours is not None:
+        chi, nu = m.labor
+        u -= chi * hours.ravel() ** (1 + nu) / (1 + nu)
     if continuation is None:
         value = spsolve(sparse.eye(P.shape[0], format="csr") - m.beta * P, u)
         if np.max(abs(value - u - m.beta * (P @ value))) > 1e-8:
@@ -137,11 +177,19 @@ def _value(m, consumption, savings, continuation=None):
     return value.reshape(consumption.shape)
 
 
-def _cev(m, v, base):
-    h = 1.0 - m.gamma
-    gain = (1.0 - m.beta) * (v - base)
+def _cev(m, v, base, consumption_base=None):
+    if consumption_base is None:
+        consumption_base = base
+    return _equivalent(
+        m.gamma, (1.0 - m.beta) * (v - base), (1.0 - m.beta) * consumption_base
+    )
+
+
+def _equivalent(gamma, gain, base):
+    """Invert a common scaling of consumption given normalized utility gains."""
+    h = 1.0 - gamma
     if h != 0:
-        gain = np.log1p(h * gain / (1.0 + h * (1.0 - m.beta) * base)) / h
+        gain = np.log1p(h * gain / (1.0 + h * base)) / h
     result = 100 * np.expm1(gain)
     if not np.isfinite(result).all():
         raise RuntimeError("cannot recover consumption-equivalent welfare")
@@ -189,12 +237,14 @@ def _broyden(evaluate, initial, tol, max_iter):
 
 @dataclass(frozen=True)
 class Economy:
-    """Simultaneously clear user-defined markets for a CRRA household.
+    """Simultaneously clear user-defined markets for one or more CRRA households.
 
     Unknowns name a vector of current aggregate variables. The model block
     determines prices for each trial vector. Aggregates are mass-weighted
     household expressions. Each equilibrium row sets one unknown equal to
     a target. Independent checks are enforced only after market clearing.
+    In a types block each name maps to (population share, discount factor).
+    Assets, risk aversion, prices and the Markov chain are shared across types.
     """
 
     parameters: Mapping[str, float]
@@ -219,15 +269,92 @@ class Economy:
     max_iter: int = 80
     egm_max_iter: int = 10000
     tail_tol: float = 0.001
+    types: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+
+    _asset_expression: str = field(default="", repr=False)
+    labor: tuple[float, float] | None = None
+    _net_wage: Any = field(default=None, repr=False)
+
+    def jacobian(self, **options):
+        """Differentiate w.r.t. inputs. Use pm.load for file parameter derivatives."""
+        from .economy_jacobian import economy_jacobian
+
+        return economy_jacobian(self, **options)
+
+    def robustness(
+        self, *, grids=None, horizons=None, tolerances=None, upper_bounds=None,
+        outcomes=("welfare", "winners", "group_welfare"),
+        threshold_percent=EconomyTransition.welfare_threshold_percent,
+        stability_pp=0.01, upper_mass_tol=1e-6,
+    ):
+        """Re-solve the declared reform over a Cartesian set of numerical choices.
+
+        The study holds economic inputs fixed. Grid sizes change only the node
+        count in the asset expression. Bounds rescale distances from the borrowing
+        limit. Each run re-solves both endpoint equilibria. See RobustnessStudy
+        for diagnostics, matched comparisons, plots and exports.
+        """
+        from .robustness import _study
+
+        return _study(
+            self, grids, horizons, tolerances, upper_bounds, outcomes,
+            threshold_percent, stability_pp, upper_mass_tol,
+        )
 
     @property
     def beta(self) -> float:
+        """The common discount factor of a model without an explicit types block."""
+        if self.types:
+            raise ValueError("discount factors are specified by type. Read model.types instead")
         return self.parameters["beta"]
+
+    def _check_stationary_rate(self, r):
+        for name, (_, beta) in self._composition.items():
+            if beta * (1 + r) >= 1:
+                raise ValueError(
+                    f"{name} stationary trial requires beta*(1+r)<1. Check the unknowns block"
+                )
+
+    @property
+    def _composition(self):
+        return self.types or {"household": (1.0, self.beta)}
+
+    def _households(self):
+        # Each household can use the existing EGM, audit and value operators.
+        if not self.types:
+            return (self,)
+        return tuple(
+            replace(self, parameters={**self.parameters, "beta": beta}, types={})
+            for _, beta in self.types.values()
+        )
+
+    @property
+    def _weights(self):
+        return np.array([share for share, _ in self._composition.values()])
+
+    def _public(self, x):
+        # Internally the type axis is always immediately before (assets, shocks).
+        return x if self.types else x.squeeze(axis=-3)
+
+    def _typed(self, x):
+        return x if self.types else x[None]
+
+    def _indicators(self, ndim):
+        for i, name in enumerate(self.types):
+            mask = (np.arange(len(self.types)) == i).astype(float)
+            yield name, mask.reshape((1, -1) + (1,) * (ndim - 2))
 
     def explain(self) -> str:
         """Show the economic coupling without running a solver."""
+        description = "".join(
+            f"Type {name}: share={share:g}, beta={beta:g}\n"
+            for name, (share, beta) in self.types.items()
+        )
+        if self.labor:
+            chi, nu = self.labor
+            description += f"Endogenous hours in [0,1], chi={chi:g}, inverse Frisch={nu:g}\n"
         return (
-            f"Saving by EGM on {len(self.assets)} asset and {len(self.efficiency)} shock states\n"
+            f"{description}Saving by EGM on {len(self.assets)} asset and {len(self.efficiency)} shock states\n"
             f"Inputs: {', '.join(self.inputs)}\nPrices and quantities: {', '.join(self._macro)}\n"
             f"Household aggregates: {', '.join(self._aggregates)}\n"
             f"Markets:\n{self._equations}\nIndependent checks: {', '.join(self._checks)}\n"
@@ -240,7 +367,8 @@ class Economy:
         T = _count(_number(periods, "periods"))
         if (
             T * len(self.unknowns) > 2000
-            or (T + 1) * len(self.assets) * len(self.efficiency) > 3_000_000
+            or (T + 1) * max(1, len(self.types)) * len(self.assets) * len(self.efficiency)
+            > 3_000_000
         ):
             raise ModelSpecError("transition too large for policies or inverse Jacobian")
         if (set(paths) | set(terminal)) - self.inputs.keys():
@@ -274,36 +402,55 @@ class Economy:
 
         for name, (mean, fn) in self._macro.items():
             env[name] = by_shock(fn) @ dist if mean else np.broadcast_to(fn(env), (n,))
-        income = by_shock(self._income)
-        if np.any(env["r"] <= -1) or np.min(income + env["r"][:, None] * self.assets[0]) <= 1.0e-10:
-            raise ValueError("infeasible income or gross return at borrowing limit")
-        return env, income
-
-    def _clear(self, env, income, mu, c, s):
         scope = {k: v[:, None, None] for k, v in env.items()}
+        scope["z"] = self.efficiency[None, None, :]
+        scope.update(self._indicators(3))
+        income = np.broadcast_to(self._income(scope), (n, max(1, len(self.types)), len(dist)))
+        resources = income + env["r"][:, None, None] * self.assets[0]
+        if self.labor:
+            wage = np.broadcast_to(self._net_wage(scope), income.shape)
+            if np.any(wage <= 0):
+                raise ValueError("endogenous labor requires a strictly positive net wage")
+            resources = resources + wage
+        if np.any(env["r"] <= -1) or np.min(resources) <= 1.0e-10:
+            raise ValueError("infeasible income or gross return at borrowing limit")
+        return env, (income, wage) if self.labor else income
+
+    def _clear(self, env, income, mu, c, s, hours=None, wage=None):
+        scope = {k: v[:, None, None, None] for k, v in env.items()}
         scope.update(
-            a=self.assets[None, :, None],
-            z=self.efficiency[None, None, :],
+            a=self.assets[None, None, :, None],
+            z=self.efficiency[None, None, None, :],
             c=c,
-            income=income[:, None, :],
+            income=income[:, :, None, :],
         )
+        if hours is not None:
+            scope.update(hours=hours, net_wage=wage[:, :, None, :], transfer=scope["income"])
+            scope["income"] = scope["net_wage"] * hours + scope["transfer"]
+        scope.update(self._indicators(4))
         scope["a(+1)"] = s
         for name, fn in self._aggregates.items():
-            env[name] = np.sum(mu * fn(scope), axis=(1, 2))
+            env[name] = np.sum(mu * fn(scope), axis=(1, 2, 3))
         errors = np.column_stack([env[k] - fn(env) for k, fn in self._targets.items()])
         if not np.isfinite(errors).all():
             raise ValueError("nonfinite market residual")
-        return errors.ravel(), (env, errors, mu, c, s)
+        return errors.ravel(), (env, errors, mu, c, s, hours, wage, income)
 
     def _report(self, data, continuation=None):
-        env, errors, mu, c, s = data
+        env, errors, mu, c, s, hours, wage, income = data
         T = len(c)
         index = pd.RangeIndex(T, name="date")
         markets = pd.DataFrame(errors, index=index, columns=list(self.unknowns))
         checks = pd.DataFrame(
             {k: np.broadcast_to(f(env), (T,)) for k, f in self._checks.items()}, index=index
         )
-        values = pd.DataFrame({k: v for k, v in env.items() if k not in self.parameters}, index=index)
+        values = pd.DataFrame(
+            {k: v for k, v in env.items() if k not in self.parameters}, index=index
+        )
+        if hours is not None:
+            values["budget_error"], values["hours_error"] = labor_errors(
+                self, c, s, hours, env["r"], wage, income
+            )
         values["market_residual"] = markets.abs().max(axis=1)
         values["check_residual"] = checks.abs().max(axis=1)
         if not np.isfinite(values.to_numpy()).all() or values.market_residual.max() > self.tol:
@@ -314,53 +461,84 @@ class Economy:
             raise RuntimeError(
                 f"accounting check {check} fails at date {date} ({checks.loc[date, check]:.4g})"
             )
-        if not np.isfinite(mu).all() or mu.min() < 0 or max(abs(mu.sum(axis=(1, 2)) - 1.0)) > 1e-10:
-            raise RuntimeError("household distribution lost mass")
+        self._check_mass(mu)
         end_c, end_r = (
             (c[0], env["r"][0])
             if continuation is None
-            else (continuation.consumption, continuation.levels["r"])
+            else (self._typed(continuation.consumption), continuation.levels["r"])
         )
-        audit = np.empty((T, 3))
+        households = self._households()
+        weights = self._weights
+        names = list(self._composition)
+        audit = np.empty((T, len(households), 3))
         for t in range(T):
-            try:
-                stats = _audit(
-                    self,
-                    mu[t],
-                    c[t],
-                    s[t],
-                    c[t + 1] if t + 1 < T else end_c,
-                    env["r"][t + 1] if t + 1 < T else end_r,
+            for i, hh in enumerate(households):
+                try:
+                    audit[t, i] = _audit(
+                        hh,
+                        mu[t, i] / weights[i],
+                        c[t, i],
+                        s[t, i],
+                        c[t + 1, i] if t + 1 < T else end_c[i],
+                        env["r"][t + 1] if t + 1 < T else end_r,
+                    )
+                except RuntimeError as exc:
+                    name = f" {names[i]}" if self.types else ""
+                    raise RuntimeError(f"household{name} at date {t}: {exc}") from exc
+        values["constrained_share"] = audit[:, :, 0] @ weights
+        values["euler_max"] = audit[:, :, 1].max(axis=1)
+        values["euler_mean"] = audit[:, :, 2] @ weights
+        return values, markets, checks, audit
+
+    def _check_mass(self, mu):
+        relative = mu.sum(axis=(2, 3)) / self._weights
+        if not np.isfinite(mu).all() or mu.min() < 0 or np.max(abs(relative - 1.0)) > 1e-10:
+            raise RuntimeError("household distribution lost mass")
+
+    def _stationary_trial(self, x, levels):
+        """Evaluate all market residuals at a common trial price vector."""
+        households, weights = self._households(), self._weights
+        env, y = self._prices(x[None, :], levels)
+        wage = None
+        if self.labor:
+            y, wage = y
+        r = env["r"][0]
+        self._check_stationary_rate(r)
+        # Separate invariant laws are essential. A chain that includes
+        # permanent type as a state has multiple closed classes.
+        shape = (1, len(households), len(self.assets), len(self.efficiency))
+        mu, c, s = np.empty(shape), np.empty(shape), np.empty(shape)
+        hours = np.empty(shape) if self.labor else None
+        errors = np.empty(len(households))
+        for i, hh in enumerate(households):
+            if hours is not None:
+                c[0, i], s[0, i], hours[0, i] = stationary_labor(hh, y[0, i], wage[0, i], 1 + r)
+            else:
+                sol = solve_egm(
+                    self.assets,
+                    self.efficiency,
+                    y[0, i],
+                    self.P,
+                    beta=hh.beta,
+                    r=r,
+                    gamma=self.gamma,
+                    tol=self.egm_tol,
+                    max_iter=self.egm_max_iter,
                 )
-            except RuntimeError as exc:
-                raise RuntimeError(f"household at date {t}: {exc}") from exc
-            audit[t] = stats
-        values[["constrained_share", "euler_max", "euler_mean"]] = audit
-        return values, markets, checks
+                c[0, i], s[0, i] = sol.c, sol.aprime
+            law, errors[i] = _invariant(hh, s[0, i])
+            mu[0, i] = weights[i] * law
+        residual, data = self._clear(env, y, mu, c, s, hours, wage)
+        return residual, data, errors
 
     def steady_state(self, *, inputs: Mapping[str, float] | None = None) -> EconomySteadyState:
         """Clear the stationary markets with optional input level overrides."""
         _, levels = self._schedule(1, {}, {} if inputs is None else inputs)
 
+        households, weights = self._households(), self._weights
+
         def evaluate(x):
-            env, y = self._prices(x[None, :], levels)
-            r = env["r"][0]
-            if self.beta * (1 + r) >= 1:
-                raise ValueError("stationary trial requires beta*(1+r)<1. Check the unknowns block")
-            sol = solve_egm(
-                self.assets,
-                self.efficiency,
-                y[0],
-                self.P,
-                beta=self.beta,
-                r=r,
-                gamma=self.gamma,
-                tol=self.egm_tol,
-                max_iter=self.egm_max_iter,
-            )
-            mu, err = _invariant(self, sol.aprime)
-            residual, data = self._clear(env, y, mu[None], sol.c[None], sol.aprime[None])
-            return residual, data, err
+            return self._stationary_trial(x, levels)
 
         # A full Newton step can cross beta*(1+r)=1 even from a feasible
         # starting guess. Backtrack on the actual equilibrium residuals.
@@ -397,19 +575,52 @@ class Economy:
                     x = trial
                     break
             else:
-                raise RuntimeError("stationary markets stalled. Check initial guesses and equations")
-        path, markets, checks = self._report(data)
-        _, _, mu, c, s = data
+                raise RuntimeError(
+                    "stationary markets stalled. Check initial guesses and equations"
+                )
+        path, markets, checks, audit = self._report(data)
+        _, _, mu, c, s, hours, wage, transfer = data
+        value = np.stack([_value(hh, c[0, i], s[0, i]) for i, hh in enumerate(households)])
+        consumption_value = None
+        if hours is not None:
+            consumption_value = self._public(value)
+            value = np.stack([
+                _value(hh, c[0, i], s[0, i], hours=hours[0, i])
+                for i, hh in enumerate(households)
+            ])
+        levels_by_type = pd.DataFrame()
+        if self.types:
+            levels_by_type = pd.DataFrame(
+                dict(
+                    share=weights,
+                    beta=[hh.beta for hh in households],
+                    assets=(mu[0] * self.assets[:, None]).sum((1, 2)) / weights,
+                    consumption=(mu[0] * c[0]).sum((1, 2)) / weights,
+                    constrained_share=audit[0, :, 0],
+                    euler_max=audit[0, :, 1],
+                    euler_mean=audit[0, :, 2],
+                    stationarity_error=error,
+                ),
+                index=pd.Index(list(self.types), name="type"),
+            )
+            if hours is not None:
+                levels_by_type["hours"] = (mu[0] * hours[0]).sum((1, 2)) / weights
         return EconomySteadyState(
             path.iloc[0],
             markets.iloc[0],
             checks.iloc[0],
-            mu[0],
-            c[0],
-            s[0],
-            _value(self, c[0], s[0]),
-            error,
+            self._public(mu[0]),
+            self._public(c[0]),
+            self._public(s[0]),
+            self._public(value),
+            float(max(error)),
             iteration,
+            levels_by_type,
+            self._public(hours[0]) if hours is not None else None,
+            consumption_value,
+            _labor_audit=_LaborAudit.capture(
+                self, hours[0] if hours is not None else None, wage, transfer
+            ),
         )
 
     def solve(self) -> EconomySteadyState | EconomyTransition:
@@ -417,6 +628,41 @@ class Economy:
         if not self.periods:
             return self.steady_state()
         return self.transition(periods=self.periods, paths=self.paths, terminal=self.terminal)
+
+    def _transition_trial(self, x, schedule, initial, final):
+        """Evaluate a sequence of prices, with fixed initial and terminal laws."""
+        T, a, z, P = len(x), self.assets, self.efficiency, self.P
+        households = self._households()
+        shape = (len(households), len(a), len(z))
+        terminal_c = self._typed(final.consumption)
+        env, y = self._prices(x, schedule)
+        wage = None
+        if self.labor:
+            y, wage = y
+        c = np.empty((T, *shape))
+        hours = np.empty_like(c) if self.labor else None
+        s = np.empty_like(c)
+        mu = np.empty((T + 1, *shape))
+        mu[0] = self._typed(initial.distribution)
+        for i, hh in enumerate(households):
+            nxt, rate = terminal_c[i], final.levels["r"]
+            for t in reversed(range(T)):
+                gross = 1 + env["r"][t]
+                rhs = hh.beta * (1 + rate) * (nxt ** (-self.gamma) @ P.T)
+                if hours is not None:
+                    c[t, i], s[t, i], hours[t, i] = labor_step(
+                        hh, y[t, i], wage[t, i], gross, rhs
+                    )
+                else:
+                    cash = gross * a[:, None] + y[t, i]
+                    spending = egm_step(rhs, a, y[t, i], gross, lambda u: u ** (-1.0 / self.gamma))
+                    s[t, i] = np.clip(cash - spending, a[0], a[-1])
+                    c[t, i] = cash - s[t, i]
+                nxt, rate = c[t, i], env["r"][t]
+            for t in range(T):
+                mu[t + 1, i] = lottery_push(mu[t, i], s[t, i], a, P)
+        residual, data = self._clear(env, y, mu[:-1], c, s, hours, wage)
+        return residual, (data, mu)
 
     def transition(
         self, *, periods: int, paths: Mapping[str, Any], terminal: Mapping[str, float] | None = None
@@ -431,46 +677,91 @@ class Economy:
         initial = self.steady_state()
         final = initial if end == self.inputs else self.steady_state(inputs=end)
         T = len(next(iter(schedule.values()))) if schedule else int(periods)
-        a, z, P = self.assets, self.efficiency, self.P
+        a = self.assets
+        households, weights = self._households(), self._weights
 
         def evaluate(x):
-            env, y = self._prices(x, schedule)
-            c = np.empty((T, len(a), len(z)))
-            s = np.empty_like(c)
-            mu = np.empty((T + 1, len(a), len(z)))
-            nxt, rate = final.consumption, final.levels["r"]
-            for t in reversed(range(T)):
-                gross = 1 + env["r"][t]
-                cash = gross * a[:, None] + y[t]
-                rhs = self.beta * (1 + rate) * (nxt ** (-self.gamma) @ P.T)
-                spending = egm_step(rhs, a, y[t], gross, lambda u: u ** (-1.0 / self.gamma))
-                s[t] = np.clip(cash - spending, a[0], a[-1])
-                c[t] = cash - s[t]
-                nxt, rate = c[t], env["r"][t]
-            mu[0] = initial.distribution
-            for t in range(T):
-                mu[t + 1] = lottery_push(mu[t], s[t], a, P)
-            residual, data = self._clear(env, y, mu[:-1], c, s)
-            return residual, (data, mu)
+            return self._transition_trial(x, schedule, initial, final)
 
         start = initial.levels[list(self.unknowns)].to_numpy()
         guess = np.tile(start, (T, 1))
+        if self.labor:
+            # With flexible hours, wages, labor and rebates can all jump
+            # at impact. Anchor future dates at the terminal equilibrium.
+            guess[1:] = final.levels[list(self.unknowns)].to_numpy()
         (data, mu), it = _broyden(evaluate, guess, self.tol * 0.1, self.max_iter)
-        path, markets, checks = self._report(data, final)
-        tv = float(0.5 * np.sum(abs(mu[-1] - final.distribution)))
-        gap = abs(float(np.sum((mu[-1] - final.distribution) * a[:, None])))
-        if not np.isfinite(gap + tv) or max(tv, gap) > self.tail_tol:
-            raise RuntimeError(
-                f"terminal mismatch (assets {gap:.3g}, total variation {tv:.3g}). Increase periods"
-            )
-        _, _, _, c, s = data
-        v = final.value
-        for t in reversed(range(T)):
-            v = _value(self, c[t], s[t], v)
-        cev = _cev(self, v, initial.value)
-        welfare = float(_cev(self, np.sum(mu[0] * v), np.sum(mu[0] * initial.value)))
+        path, markets, checks, audit = self._report(data, final)
+        self._check_mass(mu[-1:])
+        difference = mu[-1] - self._typed(final.distribution)
+        tv = float(0.5 * np.sum(abs(difference)))
+        gap = abs(float(np.sum(difference * a[:, None])))
+        # A small type's failure to reach its terminal law must not disappear
+        # behind population weights or offsetting movements in other types.
+        type_tv = 0.5 * np.sum(abs(difference), axis=(1, 2)) / weights
+        type_gap = abs(np.sum(difference * a[:, None], axis=(1, 2))) / weights
+        for i, name in enumerate(self._composition):
+            if (
+                not np.isfinite(type_gap[i] + type_tv[i])
+                or max(type_tv[i], type_gap[i]) > self.tail_tol
+            ):
+                raise RuntimeError(
+                    f"terminal mismatch for {name} (assets {type_gap[i]:.3g}, "
+                    f"total variation {type_tv[i]:.3g}). Increase periods"
+                )
+        _, _, _, c, s, hours, wage, transfer = data
+        base, end_v = self._typed(initial.value), self._typed(final.value)
+        base_c = (base if initial.consumption_value is None
+                  else self._typed(initial.consumption_value))
+        cev = np.empty_like(base)
+        rows = []
+        gain = baseline = 0.0
+        for i, hh in enumerate(households):
+            v = end_v[i]
+            for t in reversed(range(T)):
+                n = hours[t, i] if hours is not None else None
+                v = _value(hh, c[t, i], s[t, i], v, hours=n)
+            cev[i] = _cev(hh, v, base[i], base_c[i])
+            new = np.sum(mu[0, i] * v)
+            old = np.sum(mu[0, i] * base[i])
+            old_c = np.sum(mu[0, i] * base_c[i])
+            baseline += (1 - hh.beta) * old_c
+            gain += (1 - hh.beta) * (new - old)
+            if self.types:
+                shares = _shares(
+                    mu[0, i] / weights[i], cev[i], EconomyTransition.welfare_threshold_percent
+                )
+                rows.append(
+                    dict(
+                        share=weights[i],
+                        beta=hh.beta,
+                        welfare_percent=float(_cev(
+                            hh, new / weights[i], old / weights[i], old_c / weights[i]
+                        )),
+                        **shares,
+                        euler_max=audit[:, i, 1].max(),
+                        terminal_asset_gap=type_gap[i],
+                        terminal_total_variation=type_tv[i],
+                    )
+                )
+        welfare = float(_equivalent(self.gamma, gain, baseline))
+        by_type = pd.DataFrame(rows, index=pd.Index(list(self.types), name="type"))
         return EconomyTransition(
-            initial, final, path, markets, checks, mu, c, s, cev, welfare, tv, gap, it
+            initial,
+            final,
+            path,
+            markets,
+            checks,
+            self._public(mu),
+            self._public(c),
+            self._public(s),
+            self._public(cev),
+            welfare,
+            tv,
+            gap,
+            it,
+            by_type,
+            self._public(hours) if hours is not None else None,
+            _labor_audit=_LaborAudit.capture(self, hours, wage, transfer),
         )
 
 

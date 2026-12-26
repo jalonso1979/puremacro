@@ -12,6 +12,7 @@ Welch, P.D. (1967). The use of fast Fourier transform for the
     over short, modified periodograms. IEEE Trans. AU-15, 70-73.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -19,7 +20,7 @@ import numpy as np
 
 
 @dataclass(frozen=True)
-class WelchCrossResult:
+class WelchCrossResult(_TabularResultMixin):
     """Result of :func:`welch_cross`.
 
     Attributes

@@ -5,6 +5,7 @@ and zero-price equilibria. This is a contract economy with restricted household
 asset access, not a recursive Arellano model or an endogenous portfolio model.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import asdict, dataclass
 import hashlib
@@ -106,7 +107,7 @@ class SovereignBankingEquilibrium(_Report):
 
 
 @dataclass(frozen=True)
-class SovereignBankingResult(_Report):
+class SovereignBankingResult(_Report, _TabularResultMixin):
     parameters: SovereignBankingParameters
     income: np.ndarray
     productivity: np.ndarray

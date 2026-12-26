@@ -10,6 +10,7 @@ Features:
 - :class:`DynamicTopicModel`: Aggregates document-topic shares across dates into time series.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import re
 from dataclasses import dataclass
@@ -274,7 +275,7 @@ def _frobenius_residual(X, W: np.ndarray, H: np.ndarray) -> float:
 
 
 @dataclass
-class DynamicTopicModelResult:
+class DynamicTopicModelResult(_TabularResultMixin):
     """Results from DynamicTopicModel estimation."""
     topic_shares: pd.DataFrame
     topic_keywords: dict[str, list[tuple[str, float]]]

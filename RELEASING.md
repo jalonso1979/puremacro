@@ -290,10 +290,13 @@ only stdio.
 
 ## 6. JOSS submission
 
-The manuscript describes the published 6.7.0 release. Development toward 7.0.0
-can proceed while the author documents research use and confirms the public
-development history and final disclosures. A package release and a journal submission
-are separate decisions. Requirements last checked on 2026-12-03.
+The manuscript (`paper/paper.md`) describes the **7.3.0** JOSS Reference Release
+(`1,111` package modules, `893` shippable modules, `28,613` default-collected
+tests, and `141` validation checks across `21` subsystems). Tag and publish
+`v7.3.0` on PyPI, archive it on Zenodo, and confirm the public development
+history, research-use evidence and final human disclosures before submitting on
+or after **January 25, 2027**. A package release and a journal submission are
+separate decisions. Requirements last checked on 2026-12-25.
 [JOSS submission and screening criteria](https://joss.readthedocs.io/en/latest/submitting.html)
 
 ### 6.1 Manuscript and supporting files
@@ -366,9 +369,13 @@ DOI links all releases in the same series. [Zenodo DOI versioning](https://suppo
 ### 6.5 Refresh release evidence
 
 Check out the revision the manuscript will describe, install its development
-dependencies and record the commit hash. The current release counts refer to
-`v6.7.0` (`03fc0512`). Run the following commands in that checkout. The first
-two pytest commands count collection, not passes.
+dependencies and record the commit hash. The manuscript counts were refreshed on
+the `v7.3.0` release tree (`1,111` `puremacro/**/*.py` modules, `455,880` lines
+of Python, `893` shippable modules, `28,613` default / `28,888` total collected
+tests, `141` validation checks across `21` subsystems, `77` showcase notebook
+pairs and `53` Dynamic Models tutorial pairs). Run the following commands on the
+final tagged checkout to record the commit hash and refresh commit-trailer
+counts. The first two pytest commands count collection, not passes.
 
 ```bash
 git rev-parse HEAD

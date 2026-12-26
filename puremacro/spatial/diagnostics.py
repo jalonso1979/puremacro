@@ -10,6 +10,7 @@ Cliff, A.D. and Ord, J.K. (1981). Spatial Processes: Models and Applications. Pi
 Anselin, L. (1995). Local indicators of spatial association. Geographical Analysis 27(2).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -75,7 +76,7 @@ def _perm_p(observed: float, expected: float, sims: np.ndarray) -> float:
 # Result objects
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True, eq=False)
-class MoranResult:
+class MoranResult(_TabularResultMixin):
     """Result of :func:`morans_i`.
 
     Attributes
@@ -164,7 +165,7 @@ class MoranResult:
 
 
 @dataclass(frozen=True, eq=False)
-class GearyResult:
+class GearyResult(_TabularResultMixin):
     """Result of :func:`gearys_c` (fields mirror :class:`MoranResult`; the
     expectation of C is 1 and values below 1 indicate positive
     autocorrelation)."""

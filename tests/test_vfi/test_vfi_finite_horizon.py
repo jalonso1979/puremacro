@@ -119,11 +119,11 @@ def test_age_is_reserved_param():
 
 
 def test_mlx_parity():
-    import importlib.util
+    from puremacro import _backend as bk
 
-    if importlib.util.find_spec("mlx") is None:
+    if not bk.backend_available("mlx"):
         import pytest
-        pytest.skip("mlx not installed")
+        pytest.skip("mlx not available")
     n_a, n_z, J = 12, 3, 5
     a_grid = np.linspace(1e-3, 10.0, n_a)
     z_grid = np.array([-0.2, 0.0, 0.2])

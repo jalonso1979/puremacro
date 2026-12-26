@@ -33,6 +33,7 @@ Features
      occasionally binding credit policy interventions or regulatory leverage caps.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence, cast
@@ -470,7 +471,7 @@ def build_gertler_karadi_model(
 # ---------------------------------------------------------------------------
 
 @dataclass
-class GertlerKaradiResult:
+class GertlerKaradiResult(_TabularResultMixin):
     """Result container for Gertler-Karadi (2011) DSGE simulation.
 
     Attributes

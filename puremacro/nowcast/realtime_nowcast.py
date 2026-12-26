@@ -8,6 +8,7 @@ Integrates:
 - Central bank fan charts and forecast evaluation
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,7 +56,7 @@ COUNTRY_SPECS = {
 
 
 @dataclass(frozen=True)
-class RealtimeNowcastResult:
+class RealtimeNowcastResult(_TabularResultMixin):
     """Immutable result object from real-time macroeconomic nowcasting.
 
     Attributes

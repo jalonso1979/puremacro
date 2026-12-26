@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "hank_optimized"
 
@@ -24,7 +26,7 @@ def test_optimized_hank_evidence_hashes_and_scope():
     assert record["scipy_linear_algebra"]["blas"]["name"].lower() == "accelerate"
     assert {c["name"] for c in record["cases"]} == {"medium", "fine", "long"}
     for name, digest in record["source_sha256"].items():
-        assert hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == digest, name
+        assert hashlib.sha256(hank_source(ROOT / name, digest).read_bytes()).hexdigest() == digest, name
     for case in record["cases"]:
         for name, digest in case["artifact_sha256"].items():
             assert hashlib.sha256((FIXTURE / name).read_bytes()).hexdigest() == digest, name

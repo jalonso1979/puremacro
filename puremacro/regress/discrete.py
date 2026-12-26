@@ -1059,14 +1059,19 @@ class DiscreteResult:
     aic : float
         ``-2 llf + 2 k``, as both statsmodels result classes define it.
     bic : float
-        **Different convention per model, because statsmodels' is.** For
+        **Different convention per model, matching statsmodels 0.14.** For
         the logit, ``-2 llf + k log n`` (``DiscreteResults.bic``). For
         the Poisson, ``deviance - df_resid log n``
-        (``GLMResults.bic``, the deviance form statsmodels still ships
-        behind a ``FutureWarning``). Use :attr:`bic_llf` for the
-        likelihood form in both cases.
+        (``GLMResults.bic_deviance``, which was ``GLMResults.bic`` prior to
+        statsmodels 0.15; ``.bic`` will align with ``.bic_llf`` in ``v8.0.0``).
+        Use :attr:`bic_llf` for the likelihood form and :attr:`bic_deviance`
+        for the deviance form explicitly.
     bic_llf : float
         ``-2 llf + k log n`` for both models.
+    bic_deviance : float
+        ``deviance - df_resid log n`` for the Poisson (matching
+        ``GLMResults.bic_deviance`` across statsmodels 0.14 and 0.15+);
+        ``nan`` for the logit.
     endog : numpy.ndarray
         The response actually used, after missing handling.
     exog : numpy.ndarray
@@ -1172,6 +1177,11 @@ class DiscreteResult:
         """``(y - mu) / sqrt(V(mu))``."""
         var = self.mu * (1.0 - self.mu) if self.model == "Logit" else self.mu
         return (self.endog - self.mu) / np.sqrt(var)
+
+    @property
+    def bic_deviance(self) -> float:
+        """Deviance-based BIC ``deviance - df_resid * log(nobs)`` (``nan`` for Logit)."""
+        return float(self.deviance - self.df_resid * np.log(self.nobs))
 
     @property
     def prsquared(self) -> float:

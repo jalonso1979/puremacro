@@ -6,6 +6,7 @@ The Dynare case uses authenticated, previously exported package resources;
 MATLAB, Dynare and a repository checkout are not needed at runtime.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,7 +55,7 @@ class ResearchBenchmark:
 
 
 @dataclass(frozen=True)
-class BenchmarkResult:
+class BenchmarkResult(_TabularResultMixin):
     """A completed comparison; missing or malformed evidence always fails."""
 
     id: str
@@ -84,7 +85,7 @@ def _jsonable(value: Any) -> Any:
 
 
 @dataclass(frozen=True)
-class ResearchBenchmarkReport:
+class ResearchBenchmarkReport(_TabularResultMixin):
     """Evidence, version information and JSON/Markdown exports for one run."""
 
     results: tuple[BenchmarkResult, ...]

@@ -28,10 +28,19 @@ def test_legacy_narrative_path_still_imports():
 
 
 def test_legacy_path_returns_same_objects():
-    """The shim must re-export the same function objects, not redefine."""
-    from puremacro._http import safe_get_bytes as canonical
-    from puremacro.narrative.sources._http import safe_get_bytes as shim
-    assert canonical is shim
+    """The telemetry shim wraps and delegates directly to the canonical helpers."""
+    from unittest.mock import patch
+    import puremacro._http as root_http
+    import puremacro.narrative.sources._http as narrative_http
+
+    for name in ("safe_get_bytes", "safe_get_text", "safe_get_json"):
+        canonical = getattr(root_http, name)
+        shim = getattr(narrative_http, name)
+        assert getattr(shim, "__wrapped__", shim) is canonical
+
+    with patch.object(root_http, "safe_get_bytes", return_value=b"ok") as mocked:
+        assert narrative_http.safe_get_bytes("https://example.invalid/ping", telemetry=False) == b"ok"
+        mocked.assert_called_once()
 
 
 def test_user_agent_override_kwarg_present():

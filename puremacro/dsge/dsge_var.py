@@ -10,6 +10,7 @@ Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models
 for VARs. International Economic Review, 45(2), 643-673.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Sequence
@@ -44,7 +45,7 @@ def _log_mvgamma(a: float, d: int) -> float:
 
 
 @dataclass
-class DSGEVARResult:
+class DSGEVARResult(_TabularResultMixin):
     """Estimation result container for Del Negro & Schorfheide (2004) DSGE-VAR.
 
     Attributes

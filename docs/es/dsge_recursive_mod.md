@@ -108,6 +108,7 @@ choques.
 | `use "growth.mod";` | Carga un archivo local relativo al archivo complementario o al directorio indicado en `base_dir=`. Si se pasa texto, se usa por defecto el directorio de trabajo. |
 | `observe k(-1), a;` | El estado contiene el capital heredado y el valor observado del proceso actual, en ese orden. Use la convención normalizada de capital al final del periodo. |
 | `choose k;` | Elige el ahorro actual. Si hay varios controles, enumérelos en el orden de la política. El ahorro de hoy es el capital heredado mañana. |
+| `equation resources = "goods market";` | Asigna un alias a una ecuación de Dynare con nombre largo. El nombre entre comillas debe coincidir exactamente. Para una ecuación sin etiqueta, use `equation_1` directamente o asigne un alias a la primera fila con `equation resources = 1;`. |
 | `identities production, resources;` | Cada ecuación debe determinar una sola variable contemporánea adicional por suma o resta, como en `c+k=y`. El compilador verifica la identidad original al reconstruirla. |
 | `expect Euler;` | Enumera una ecuación por control. Se integra el residuo completo del lado izquierdo menos el derecho sobre las innovaciones futuras, incluida la política futura. |
 | `innovation productivity, gaussian(e);` | Actualiza la observación con el choque de mañana y las variables endógenas de hoy. Por ejemplo, `a=rho*a(-1)+e` implica \(a_{t+1}=\rho a_t+e_{t+1}\). |
@@ -124,12 +125,16 @@ mantiene en todo el intervalo.
 
 ## Alcance y evidencia
 
-- Use etiquetas de ecuación con identificadores sencillos y únicos. Asigne
-  cada ecuación una vez. El analizador resuelve los alias locales del modelo.
+- Asigne cada ecuación dinámica una sola vez. Puede identificarla mediante
+  una etiqueta, un nombre generado o un alias único. Los índices empiezan
+  en uno tras la expansión de las macros y excluyen las filas `[static]`.
+  Revise los índices al reordenar las ecuaciones. El analizador expande
+  las variables locales del modelo en el archivo de Dynare.
   El archivo complementario admite declaraciones terminadas en punto y coma,
   comentarios de línea con `//` y `%`, y una instrucción final opcional
-  `solve(method=time_iteration);`. Los ajustes numéricos se especifican con
-  argumentos de Python. `read_recursive_mod` solo compila.
+  `solve(method=time_iteration);`. Elija [perturbación, iteración temporal o
+  proyección](dsge_methods.md) y especifique los ajustes numéricos en el
+  archivo complementario o en Python. `read_recursive_mod` solo compila.
 - Se admiten ecuaciones estacionarias con un adelanto y un rezago como
   máximo, sin variables auxiliares ni operadores explícitos `EXPECTATION` o
   `STEADY_STATE`. Declare como observado cada rezago que utilicen las

@@ -11,11 +11,14 @@ Contains:
 """
 from __future__ import annotations
 
+from puremacro.nowcast.backtest import (
+    RealtimeNowcastBacktestResult,
+    backtest_realtime_nowcast,
+)
 from puremacro.nowcast.combine import (
     bates_granger,
     equal_weight,
     inverse_mse,
-    model_confidence_set,
     rank_weight,
 )
 from puremacro.nowcast.dfm import (
@@ -45,6 +48,7 @@ from puremacro.nowcast.scoring import (
     crps_ensemble,
     crps_gaussian,
     log_score_gaussian,
+    model_confidence_set,
     pit_histogram,
 )
 
@@ -57,9 +61,11 @@ __all__ = [
     "NowcastResult",
     "nowcast_gdp",
     "mf_var",
-    # Real-time orchestrator & News decomposition
+    # Real-time orchestrator, Ragged-Edge Backtest & News decomposition
     "realtime_nowcast",
     "RealtimeNowcastResult",
+    "backtest_realtime_nowcast",
+    "RealtimeNowcastBacktestResult",
     "banbura_modugno_news",
     "NewsDecompositionResult",
     # Evaluation suite & Fan charts

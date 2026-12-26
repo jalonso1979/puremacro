@@ -22,6 +22,7 @@ Every record distinguishes nine explicit statuses (:data:`FRESHNESS_STATUSES`):
 ``schema_drift``, ``credential_missing``, ``failed``, and ``not_cached``.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import argparse
 from dataclasses import asdict, dataclass
@@ -1091,7 +1092,7 @@ def _default_live_probe(spec: CohortConnectorSpec, timeout: float) -> pd.DataFra
 
 
 @dataclass(frozen=True)
-class FreshnessReport:
+class FreshnessReport(_TabularResultMixin):
     """Structured provenance and freshness report across the bounded connector cohort."""
 
     mode: str

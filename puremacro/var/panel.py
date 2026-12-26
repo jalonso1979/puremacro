@@ -32,6 +32,7 @@ Pesaran, M.H. and Smith, R. (1995). Estimating long-run relationships from
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Any
@@ -48,7 +49,7 @@ from .irf import irf as compute_irf
 # --------------------------------------------------------------------------- #
 
 @dataclass
-class PanelSVARResult:
+class PanelSVARResult(_TabularResultMixin):
     """Output of mean-group panel SVAR estimation.
 
     Attributes

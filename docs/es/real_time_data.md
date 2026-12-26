@@ -2,6 +2,9 @@
 
 # Datos en tiempo real (añadas / vintages)
 
+Para evaluar pronósticos con el primer y el último dato del archivo, véase
+[Evaluación de pronósticos y revisiones del PIB](forecast_evaluation.md).
+
 Una **añada** (*vintage*) es una edición histórica específica publicada de una serie temporal. Los institutos oficiales de estadística revisan continuamente sus estimaciones a medida que incorporan información más completa, por lo que cada trimestre de referencia acumula una secuencia de ediciones publicadas. La diferencia entre la primera estimación (avanzada o preliminar) y la última disponible define la revisión $r_t = y_{t}^{\text{final}} - y_{t}^{\text{preliminar}}$ analizada en la literatura de datos en tiempo real.
 
 ```python

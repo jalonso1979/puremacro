@@ -55,6 +55,7 @@ zero.
 See ``docs/trade_continuation.md``.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import copy
 import hashlib
@@ -140,7 +141,7 @@ class ParameterContinuationFailure(RuntimeError):
 # Result containers
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
-class ParameterContinuationResult:
+class ParameterContinuationResult(_TabularResultMixin):
     """Accepted stages, rejected trials and the final state of a parameter path.
 
     ``fractions`` are the accepted path fractions in order (the first entry is
@@ -253,7 +254,7 @@ class ParameterContinuationResult:
 
 
 @dataclass(frozen=True)
-class DirectTargetResult:
+class DirectTargetResult(_TabularResultMixin):
     """Every attempted start at one exact target and the first audited root.
 
     ``attempts`` records each start in order with ``status`` ``"accepted"`` or

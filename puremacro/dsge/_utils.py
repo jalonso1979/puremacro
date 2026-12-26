@@ -12,6 +12,7 @@ Provides:
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,7 +71,7 @@ GREEK_SYMBOLS: dict[str, str] = {
 
 
 @dataclass(frozen=True)
-class ModelInfoResult:
+class ModelInfoResult(_TabularResultMixin):
     """Frozen dataclass containing structural model summary metadata and diagnostics."""
 
     num_equations: int

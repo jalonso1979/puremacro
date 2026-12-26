@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "tests/fixtures/hank_recursive"
@@ -31,7 +32,7 @@ def test_sources_and_artifacts_are_bound_to_the_record(prior):
     assert r["completed"] and all(c["completed"] for c in r["cases"])
     for name, expected in r["source_sha256"].items():
         path = folder / "sources" / (name + ".txt") if prior else ROOT / name
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, name
+        assert hashlib.sha256(hank_source(path, expected).read_bytes()).hexdigest() == expected, name
     for name, expected in r["artifact_sha256"].items():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == expected, name
     assert all(v == "1" for v in r["blas_threads"].values())

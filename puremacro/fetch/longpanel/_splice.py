@@ -54,6 +54,7 @@ back as a row, so precedence is an auditable table rather than a
 fetchers' wide ``(code, date)`` frames into its input.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -97,7 +98,7 @@ class Seam:
 
 
 @dataclass
-class SpliceResult:
+class SpliceResult(_TabularResultMixin):
     """A spliced series, with the provenance and seams that produced it."""
     series: pd.Series
     provenance: pd.Series

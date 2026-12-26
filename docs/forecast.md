@@ -2,6 +2,8 @@
 
 # Penalized Forecasting
 
+For forecast scoring, see [Forecast evaluation and GDP revisions](forecast_evaluation.md).
+
 `puremacro.forecast.forecast_penalized` answers one question: out of a wide
 panel of candidate indicators, which few carry *h*-step-ahead information
 about the target, and what is the number for `T+h`?

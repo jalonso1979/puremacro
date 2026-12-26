@@ -22,6 +22,8 @@ def _timing(m):
     choices.extend(opt[0] for opt in (m._discrete, m._continuous) if opt is not None)
     horizon = "Infinite horizon" if not m._horizon else f"Ages 0 through {m._horizon - 1}"
     text = f"{horizon}. Choose {', '.join(choices) or 'no controls'} given current states."
+    for state, control in m._mod_controls.items():
+        text += f" Recover {control} from the transition for {state}(+1)."
     if m._transitions:
         text += " Transition rules determine " + ", ".join(k + "(+1)" for k in m._transitions) + "."
     if drawn:

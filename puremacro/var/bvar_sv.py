@@ -56,6 +56,7 @@ Carter, C. K., & Kohn, R. (1994). On Gibbs sampling for state space models.
     Biometrika, 81(3), 541-553.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -303,7 +304,7 @@ class BVAR_SV_IRF(np.ndarray):
 
 
 @dataclass
-class BVAR_SVForecast:
+class BVAR_SVForecast(_TabularResultMixin):
     """Posterior-predictive forecast paths from a BVAR-SV model.
 
     Attributes
@@ -452,7 +453,7 @@ class BVAR_SVForecast:
 
 
 @dataclass
-class BVAR_SVResult:
+class BVAR_SVResult(_TabularResultMixin):
     """Posterior estimation results for BVAR with Stochastic Volatility.
 
     All ``*_draws`` arrays pool the retained draws of every chain, so their

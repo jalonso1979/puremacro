@@ -305,6 +305,10 @@ def osr(
                     if np.isnan(v_var) or np.isinf(v_var) or v_var < 0:
                         return _penalty(gamma)
                     loss += weights_dict.get(v, 0.0) * v_var
+                # SLSQP uses absolute stopping tolerances. Normalize only its
+                # search objective so the shock units cannot end the search early.
+                if optimizer == "SLSQP" and initial_loss_ok and loss_initial > 0:
+                    return float(loss / loss_initial)
                 return float(loss)
         except (BlanchardKahnError, ModelError, ValueError, Exception):
             return _penalty(gamma)
@@ -331,7 +335,7 @@ def osr(
         _objective,
         gamma_0,
         method=optimizer,
-        bounds=scipy_bounds if optimizer in ("Nelder-Mead", "Powell", "L-BFGS-B") else None,
+        bounds=scipy_bounds if optimizer in ("Nelder-Mead", "Powell", "L-BFGS-B", "SLSQP") else None,
         options=opt_options,
     )
 

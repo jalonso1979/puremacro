@@ -51,6 +51,7 @@ HAR parser is GPL-3 licensed, so it cannot be redistributed under puremacro's
 MIT license.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import hashlib
 import json
@@ -96,6 +97,8 @@ __all__ = [
     "read_figaro_native",
     "read_oecd_native",
     "regularize_table",
+    "run_mrio_condensed_counterfactual",
+    "to_balanced_io_table",
     "to_calibration_matrix",
     "verify_zip_member",
 ]
@@ -526,7 +529,7 @@ def check_oecd_source(
 
 
 @dataclass(frozen=True)
-class MRIOAccountingReport:
+class MRIOAccountingReport(_TabularResultMixin):
     """Independent raw-account diagnostics of a table; nothing is rebalanced.
 
     Row gaps compare ``sum_j Z_ij + sum_{n,k} F_ink`` with ``output_i``; column
@@ -594,7 +597,7 @@ class MRIOAccountingReport:
 
 
 @dataclass(frozen=True)
-class MRIOBuildReport:
+class MRIOBuildReport(_TabularResultMixin):
     """Provenance, transformations and gate values of one table build.
 
     Readers attach a report with the source digests and any rounding repairs;
@@ -2569,3 +2572,109 @@ def to_calibration_matrix(
         "row_column_max_absolute_gap": gap if check_balance else None,
     }
     return matrix, details
+
+
+def to_balanced_io_table(
+    table: MRIOTable,
+    *,
+    merchandise_mask: np.ndarray | None = None,
+    negative_investment: str = "to_inventory",
+    phantom: float = 1e-6,
+    va_floor_rel: float = 1e-3,
+) -> Any:
+    """Convert an :class:`MRIOTable` directly into a :class:`~puremacro.trade.condensed.BalancedIOTable`.
+
+    Preserves country/sector registries, reference country, sparse-or-dense
+    intermediate flows, merchandise mask, and provenance metadata so native
+    FIGARO, EXIOBASE, and OECD tables can be calibrated and solved directly in
+    :mod:`puremacro.trade.condensed`.
+    """
+    from .condensed.table import BalancedIOTable
+
+    if not isinstance(table, MRIOTable):
+        raise TypeError("table must be an MRIOTable")
+    mask = merchandise_mask
+    if mask is None and table.merchandise_mask is not None:
+        mask = np.asarray(table.merchandise_mask, dtype=bool)
+    if mask is None:
+        try:
+            mask = goods_mask(table.sector_codes)
+        except Exception:
+            mask = np.ones(table.n_sectors, dtype=bool)
+    ref_country = table.reference_country or table.country_codes[-1]
+    year_val = table.metadata.get("year")
+    unit_val = str(table.metadata.get("units", ""))
+    src_val = str(table.metadata.get("dataset", table.metadata.get("source", "MRIOTable")))
+    return BalancedIOTable.from_io_table(
+        table,
+        merchandise_mask=np.asarray(mask, dtype=bool),
+        reference_country=ref_country,
+        negative_investment=negative_investment,
+        phantom=phantom,
+        va_floor_rel=va_floor_rel,
+        source=src_val,
+        year=int(year_val) if isinstance(year_val, (int, np.integer)) else None,
+        unit=unit_val,
+    )
+
+
+def run_mrio_condensed_counterfactual(
+    table: MRIOTable,
+    rates: Any,
+    *,
+    importer: str | None = None,
+    coverage: str = "goods",
+    merchandise_mask: np.ndarray | None = None,
+    negative_investment: str = "to_inventory",
+    phantom: float = 1e-6,
+    va_floor_rel: float = 1e-3,
+    closure: str = "factor",
+    numeraire: str = "factor",
+    fd_rule: str = "absorption",
+    inventories: str = "tariffed",
+    method: str = "continuation",
+    certificate_tol: float = 1e-10,
+    existence_margin: float = 1e-3,
+    run_arclength: bool = False,
+    run_multistart: bool = False,
+) -> Any:
+    """Calibrate, solve, and 10-block raw-flow certify a tariff counterfactual from an :class:`MRIOTable`.
+
+    Automatically enables ``allow_empty_purchases_abroad=True`` when ``"X"`` is
+    absent from ``table.fd_codes`` (as in native FIGARO and EXIOBASE tables).
+    Returns a certified :class:`~puremacro.trade.condensed.CondensedEquilibriumResult`.
+    """
+    from .condensed import build_tariff_wedges, calibrate_condensed, solve_condensed
+
+    bal = to_balanced_io_table(
+        table,
+        merchandise_mask=merchandise_mask,
+        negative_investment=negative_investment,
+        phantom=phantom,
+        va_floor_rel=va_floor_rel,
+    )
+    allow_empty_x = bool(
+        "X" not in table.fd_codes or np.any((bal.F[:, :, 2].sum(axis=0) + bal.TFD[:, 2]) <= 0.0)
+    )
+    calib = calibrate_condensed(
+        bal,
+        merchandise_mask=bal.merchandise_mask,
+        allow_empty_purchases_abroad=allow_empty_x,
+        existence_margin=existence_margin,
+    )
+    eff_coverage = "goods" if coverage == "merchandise" else coverage
+    wedges = build_tariff_wedges(calib, rates, importer=importer, coverage=eff_coverage)
+    return solve_condensed(
+        calib,
+        wedges,
+        closure=closure,
+        numeraire=numeraire,
+        fd_rule=fd_rule,
+        inventories=inventories,
+        method=method,
+        certify=True,
+        certificate_tol=certificate_tol,
+        existence_margin=existence_margin,
+        run_arclength=run_arclength,
+        run_multistart=run_multistart,
+    )

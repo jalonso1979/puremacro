@@ -31,6 +31,7 @@ Cobb-Douglas cost-of-living index over the C, G, X baskets.
 ``compute_measures`` gathers them into a :class:`CondensedMeasuresResult`.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -359,7 +360,7 @@ def sector_incidence(calib: CondensedCalibration, state: CondensedState, *, coun
 
 
 @dataclass(frozen=True)
-class CondensedMeasuresResult:
+class CondensedMeasuresResult(_TabularResultMixin):
     """Main measures of one equilibrium for one country (all in percent).
 
     Attributes

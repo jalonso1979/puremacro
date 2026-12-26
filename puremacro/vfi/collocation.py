@@ -11,6 +11,7 @@ using orthogonal Chebyshev polynomials of the first kind:
 - Full puremacro presentation contract (.summary(), .plot(), .to_frame(), .to_markdown(), .to_latex(), .to_typst()).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import inspect
 import time
@@ -412,7 +413,7 @@ class CollocationBasis:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class CollocationSolution:
+class CollocationSolution(_TabularResultMixin):
     """Frozen solution object from polynomial collocation.
 
     Attributes

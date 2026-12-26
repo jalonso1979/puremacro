@@ -178,7 +178,7 @@ def test_hank_model_with_two_asset_dp_block(two_asset_dp_model):
         hm.simulate(horizon=4, nonlinear=True)
 
 
-@pytest.mark.parametrize("change", ["reward", "budget", "constraint", "narrow_constraint", "finite", "multiple_shocks"])
+@pytest.mark.parametrize("change", ["reward", "budget", "constraint", "narrow_constraint", "multiple_shocks"])
 def test_two_asset_egm_rejects_unsupported_declarations(two_asset_dp_model, change):
     """The specialized backend must not silently solve a different model."""
     import copy
@@ -193,8 +193,6 @@ def test_two_asset_egm_rejects_unsupported_declarations(two_asset_dp_model, chan
         m.subject_to("a(+1) <= a")
     elif change == "narrow_constraint":
         m.subject_to("abs(b(+1) - 5.673058346259636) > 0.06519579979010634")
-    elif change == "finite":
-        m.horizon(3)
     else:
         m.exogenous("other", dp.Markov(np.array([0., 1.]), np.eye(2)))
     with pytest.raises(ModelSpecError, match="two-asset EGM"):

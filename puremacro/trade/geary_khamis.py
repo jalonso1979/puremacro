@@ -14,6 +14,7 @@ Pure NumPy, vectorised.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, Sequence
+import warnings
 import numpy as np
 
 from puremacro.trade._results import GearyKhamisResult
@@ -329,9 +330,11 @@ def compute_geary_khamis(
     calib: TradeCalibrationResult | None = None,
     method: str = "iterative",
     *,
+    base_equilibrium: Any = None,
     numeraire: str | None = None,
     tol: float = 1e-10,
     max_iter: int = 1000,
+    _warn_stacklevel: int = 2,
 ) -> GearyKhamisResult:
     """Compute multilateral Geary-Khamis Purchasing Power Parity and real GDP welfare.
 
@@ -344,11 +347,14 @@ def compute_geary_khamis(
         Counterfactual equilibrium solution (or purchaser price matrix).
     base_sol : TradeEquilibriumResult or np.ndarray, optional
         Baseline equilibrium solution (or, with an array ``equilibrium_sol``,
-        the quantity matrix).
+        the quantity matrix). Alias of ``base_equilibrium``.
     calib : TradeCalibrationResult, optional
         Calibrated model parameters, used for the country codes.
     method : {"iterative", "linear"}, default "iterative"
         Numerical solution method.
+    base_equilibrium : TradeEquilibriumResult, optional (keyword-only)
+        Explicit baseline equilibrium comparison state (required starting in
+        ``v8.0.0`` when evaluating a :class:`TradeEquilibriumResult`).
     numeraire : str, optional (keyword-only)
         Country code whose PPP is normalised to 1.0. None (default) keeps the
         unit of account fixed by the iteration's ``PPP = 1`` start; an unknown
@@ -363,13 +369,30 @@ def compute_geary_khamis(
     GearyKhamisResult
         Complete Geary-Khamis multilateral parity solution container.
     """
+    if base_sol is not None and base_equilibrium is not None and base_sol is not base_equilibrium:
+        raise ValueError("Pass only one of base_sol or base_equilibrium.")
+    effective_base = base_equilibrium if base_equilibrium is not None else base_sol
+
     # Case A: Input is raw arrays (prices, quantities)
-    if isinstance(equilibrium_sol, np.ndarray) and isinstance(base_sol, np.ndarray) and not hasattr(base_sol, "p_fd"):
+    if (
+        isinstance(equilibrium_sol, np.ndarray)
+        and isinstance(effective_base, np.ndarray)
+        and not hasattr(effective_base, "p_fd")
+    ):
         p = np.asarray(equilibrium_sol, dtype=float)
-        q = np.asarray(base_sol, dtype=float)
+        q = np.asarray(effective_base, dtype=float)
         c_codes: tuple[str, ...] = tuple(calib.country_codes) if calib is not None else ()
         return _geary_khamis_result(p, q, None, c_codes, (), method=method, numeraire=numeraire,
                                     tol=tol, max_iter=max_iter)
+
+    if effective_base is None:
+        warnings.warn(
+            "Calling puremacro.trade.geary_khamis.compute_geary_khamis without an "
+            "explicit base_equilibrium is deprecated and will be disallowed in "
+            "v8.0.0; pass base_equilibrium=<TradeEquilibriumResult> explicitly.",
+            DeprecationWarning,
+            stacklevel=_warn_stacklevel,
+        )
 
     # Case B: Input is TradeEquilibriumResult
     sol = equilibrium_sol
@@ -396,21 +419,21 @@ def compute_geary_khamis(
     q = restore_capital_formation(c_raw, xn, p_fd=p)
 
     base_quantities = None
-    if base_sol is not None:
-        c_base_raw = getattr(base_sol, "c_fd", None)
+    if effective_base is not None:
+        c_base_raw = getattr(effective_base, "c_fd", None)
         if c_base_raw is None:
-            c_base_raw = getattr(base_sol, "c_sol", None)
-        xn_base = getattr(base_sol, "XN_sol", None)
+            c_base_raw = getattr(effective_base, "c_sol", None)
+        xn_base = getattr(effective_base, "XN_sol", None)
         if c_base_raw is not None and xn_base is not None:
-            p_base_raw = getattr(base_sol, "Pfd_final", None)
+            p_base_raw = getattr(effective_base, "Pfd_final", None)
             if p_base_raw is None:
-                p_base_raw = getattr(base_sol, "p_fd", None)
+                p_base_raw = getattr(effective_base, "p_fd", None)
             if p_base_raw is None:
-                p_base_raw = getattr(base_sol, "pfd_sol", None)
+                p_base_raw = getattr(effective_base, "pfd_sol", None)
             p_base_use = np.asarray(p_base_raw, dtype=float) if p_base_raw is not None else None
             base_quantities = restore_capital_formation(c_base_raw, xn_base, p_fd=p_base_use)
-        elif isinstance(base_sol, np.ndarray):
-            base_quantities = np.asarray(base_sol, dtype=float)
+        elif isinstance(effective_base, np.ndarray):
+            base_quantities = np.asarray(effective_base, dtype=float)
 
     c_codes = tuple(getattr(sol, "country_codes", ()) or ())
     if not c_codes and calib is not None:
@@ -423,6 +446,7 @@ def compute_geary_khamis_ppp(
     equilibrium_sol: Any = None,
     base_sol: Any = None,
     *,
+    base_equilibrium: Any = None,
     pfd_sol: np.ndarray | None = None,
     c_sol: np.ndarray | None = None,
     c_base: np.ndarray | None = None,
@@ -447,14 +471,25 @@ def compute_geary_khamis_ppp(
         return compute_geary_khamis(
             equilibrium_sol=equilibrium_sol,
             base_sol=base_sol,
+            base_equilibrium=base_equilibrium,
             method=method,
             numeraire=numeraire,
             tol=tol,
             max_iter=max_iter,
+            _warn_stacklevel=3,
         )
 
     if pfd_sol is None or c_sol is None:
         raise ValueError("Either equilibrium_sol or both pfd_sol and c_sol must be provided.")
+
+    if c_base is None and base_equilibrium is None and base_sol is None:
+        warnings.warn(
+            "Calling puremacro.trade.geary_khamis.compute_geary_khamis_ppp without an "
+            "explicit base_equilibrium (or c_base) is deprecated and will be disallowed "
+            "in v8.0.0; pass base_equilibrium=<TradeEquilibriumResult> or c_base=... explicitly.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     p = np.asarray(pfd_sol, dtype=float)
     q = np.asarray(c_sol, dtype=float)
@@ -463,13 +498,25 @@ def compute_geary_khamis_ppp(
         q = restore_capital_formation(q, scen_xn)
 
     qb = None
+    eff_base = base_equilibrium if base_equilibrium is not None else base_sol
     if c_base is not None:
         qb = np.asarray(c_base, dtype=float)
         if base_xn is not None:
             qb = restore_capital_formation(qb, base_xn)
+    elif eff_base is not None:
+        c_b_raw = getattr(eff_base, "c_fd", None)
+        if c_b_raw is None:
+            c_b_raw = getattr(eff_base, "c_sol", None)
+        xn_b = getattr(eff_base, "XN_sol", None)
+        if c_b_raw is not None and xn_b is not None:
+            p_b_raw = getattr(eff_base, "Pfd_final", None) or getattr(eff_base, "p_fd", None) or getattr(eff_base, "pfd_sol", None)
+            qb = restore_capital_formation(c_b_raw, xn_b, p_fd=np.asarray(p_b_raw, dtype=float) if p_b_raw is not None else None)
 
     return _geary_khamis_result(p, q, qb, tuple(str(c) for c in country_codes), _category_codes(p.shape[-2]),
                                 method=method, numeraire=numeraire, tol=tol, max_iter=max_iter)
+
+# Convenient alias matching ``puremacro.trade.geary_khamis`` Table 6.2 naming
+geary_khamis = compute_geary_khamis
 
 
 __all__ = [
@@ -477,4 +524,5 @@ __all__ = [
     "solve_multilateral_ppp",
     "compute_geary_khamis",
     "compute_geary_khamis_ppp",
+    "geary_khamis",
 ]

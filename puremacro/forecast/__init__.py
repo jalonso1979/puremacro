@@ -1,9 +1,12 @@
-"""Macroeconomic forecasting and high-dimensional penalized regression.
-
-Contains:
-- Elastic Net and Adaptive Lasso macroeconomic forecasting (Zou 2006, Hastie et al. 2015).
-- Direct multi-horizon projection with BIC regularisation tuning.
-"""
+"""Macroeconomic forecasting, forecast evaluation and model comparison."""
+from puremacro.forecast.quantiles import (
+    QuantileScoreResult,
+    interval_score,
+    pinball_loss,
+    score_quantiles,
+)
+from puremacro.forecast.ranking import ForecastRankingResult, forecast_rankings
+from puremacro.forecast.vintage import VintageBacktestResult, backtest_vintages
 from puremacro.forecast.penalized import (
     PenalizedForecastResult,
     forecast_penalized,
@@ -25,8 +28,17 @@ from puremacro.forecast.density import (
     combine_forecasts,
     berkowitz_test,
 )
+from puremacro.nowcast.evaluation import PITUniformityResult
 
 __all__ = [
+    "QuantileScoreResult",
+    "interval_score",
+    "pinball_loss",
+    "score_quantiles",
+    "ForecastRankingResult",
+    "forecast_rankings",
+    "VintageBacktestResult",
+    "backtest_vintages",
     "PenalizedForecastResult",
     "forecast_penalized",
     "model_confidence_set",
@@ -35,6 +47,7 @@ __all__ = [
     "giacomini_white",
     "pit",
     "pit_uniformity_test",
+    "PITUniformityResult",
     "crps_gaussian",
     "crps_ensemble",
     "klic_amisano_giacomini",

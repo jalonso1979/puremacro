@@ -25,6 +25,7 @@ Arias, J. E., Rubio-Ramírez, J. F., and Waggoner, D. F. (2018). Inference
     restrictions: theory and applications. *Econometrica* 86(2), 685–720.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from collections.abc import Iterable, Mapping
@@ -48,7 +49,7 @@ _NULL_RANK_RTOL = 1e-10
 
 
 @dataclass(frozen=True)
-class ARRWResult(_IRFPlotMixin):
+class ARRWResult(_IRFPlotMixin, _TabularResultMixin):
     """Result of :func:`sign_zero_arrw`.
 
     Frozen dataclass conforming to :class:`_IRFPlotMixin` (providing

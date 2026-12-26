@@ -35,6 +35,7 @@ References
   Quarterly Journal of Economics, 109(3), 659-684.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import inspect
 import time
@@ -81,7 +82,7 @@ class TransitionShock:
 
 
 @dataclass(frozen=True)
-class ContinuousTransitionResult:
+class ContinuousTransitionResult(_TabularResultMixin):
     """Non-linear general equilibrium continuous transition path under MIT shocks.
 
     Parameters

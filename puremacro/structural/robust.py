@@ -6,6 +6,7 @@ use q-p. Exact calibration requires a Gaussian error with known covariance;
 otherwise an appropriate CLT and consistent covariance are caller assumptions.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -48,7 +49,19 @@ def _settings(alpha: float, calibration: str) -> float:
 
 def _whitener(covariance: np.ndarray) -> np.ndarray:
     scales, factor = _factor(covariance, "moment-error covariance")
-    return solve_triangular(factor, np.diag(1/scales), lower=True)
+    # A pivot test alone can accept almost collinear moments and reverse an
+    # S-test decision. Check the correlation matrix so changing units cannot
+    # change the guard. Require at least half the working precision under
+    # the usual conditioning estimate eps * cond_inf(R).
+    inverse = solve_triangular(factor, np.eye(len(scales)), lower=True)
+    correlation = covariance / scales[:, None] / scales[None, :]
+    with np.errstate(over="ignore", invalid="ignore"):
+        condition = np.linalg.norm(correlation, np.inf) * np.linalg.norm(inverse.T @ inverse, np.inf)
+    if not np.isfinite(condition) or condition >= 1 / math.sqrt(np.finfo(float).eps):
+        raise np.linalg.LinAlgError(
+            f"moment-error correlation matrix is numerically singular (condition {condition:.4g})"
+        )
+    return inverse / scales[None, :]
 
 
 class _Reports:
@@ -72,7 +85,7 @@ class _Reports:
 
 
 @dataclass(frozen=True)
-class MomentTestResult(_Reports):
+class MomentTestResult(_Reports, _TabularResultMixin):
     """Point-null S test; invalid evaluations have accepted=None, never False.
 
     Numerical validity does not verify the statistical assumptions. The null
@@ -109,6 +122,17 @@ class MomentTestResult(_Reports):
                              "status": [self.status], "calibration": [self.calibration]})
 
 
+def _model_vector(targets: MomentTargets, model_moments: Any) -> np.ndarray:
+    if isinstance(model_moments, pd.Series) and tuple(model_moments.index) != targets.labels:
+        raise ValueError("model labels must exactly match target order")
+    if np.iscomplexobj(model_moments):
+        raise ValueError("model moments must be real")
+    model = np.asarray(model_moments, dtype=float)
+    if model.shape != targets.values.shape:
+        raise ValueError("model must provide one value per target label")
+    return model
+
+
 def moment_restriction_test(targets: MomentTargets, model_moments: Any, *, covariance: Any = None,
                             alpha: float = .05, calibration: str = "asymptotic",
                             metadata: Mapping[str, Any] | None = None) -> MomentTestResult:
@@ -123,13 +147,7 @@ def moment_restriction_test(targets: MomentTargets, model_moments: Any, *, covar
     if not isinstance(targets, MomentTargets):
         raise ValueError("targets must be MomentTargets")
     alpha = _settings(alpha, calibration)
-    if isinstance(model_moments, pd.Series) and tuple(model_moments.index) != targets.labels:
-        raise ValueError("model labels must exactly match target order")
-    if np.iscomplexobj(model_moments):
-        raise ValueError("model moments must be real")
-    model = np.asarray(model_moments, dtype=float)
-    if model.shape != targets.values.shape:
-        raise ValueError("model must provide one value per target label")
+    model = _model_vector(targets, model_moments)
     cov = targets.covariance if covariance is None else _matrix(covariance, targets.labels, "moment-error covariance")
     if metadata is not None and not isinstance(metadata, Mapping):
         raise ValueError("metadata must be a mapping")
@@ -503,7 +521,7 @@ def invert_quadratic_moments(curve: QuadraticMomentCurve, targets: MomentTargets
 
 
 @dataclass(frozen=True)
-class MomentTestGridResult(_Reports):
+class MomentTestGridResult(_Reports, _TabularResultMixin):
     """Tests at sampled nodes, never a certificate about unsampled interiors."""
 
     grid: np.ndarray

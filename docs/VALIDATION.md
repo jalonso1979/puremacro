@@ -61,8 +61,8 @@ Tolerance tiers: `EXACT` (rtol 1e-10) · `TIGHT` (1e-6) · `NUMERIC` (1e-2) ·
 
 ## Coverage
 
-**116 cases across 16 subsystems — all passing.** By mechanism: internal 63,
-analytical 31, package 15, scipy 5, published 2.
+**141 cases across 21 subsystems — all passing.** By mechanism: internal 73,
+analytical 46, package 15, scipy 5, published 2.
 
 | Subsystem | Cases | Reference(s) |
 |---|---|---|
@@ -82,6 +82,11 @@ analytical 31, package 15, scipy 5, published 2.
 | `cointegration` | 4 | FM-OLS and DOLS recover a planted cointegrating β; the two agree; DOLS mitigates endogeneity bias |
 | `spatial` | 12 | Moran's I / Geary's C with their Cliff-Ord moments vs `esda` (PySAL); Conley HAC at cutoff 0 = HC0 and = an explicit Bartlett double loop; flat-kernel space-time HAC = Driscoll-Kraay; the SAR/SEM concentrated log-likelihood at ρ=0 = the OLS Gaussian log-likelihood; SDM = SAR on the augmented design and SLX = OLS on it; LeSage-Pace impacts = a brute-force dense `(I−ρW)⁻¹(Iβ+Wθ)`; the spatial panel at ρ=0 = two-way FE; the Lee-Yu correction rescales σ² by exactly T/(T−1); `spatial_lp` without a spillover = `panel_lp` |
 | `Trade` | 3 | Bundled OECD ICIO table (OECD ICIO 2023 edition, 2019; G20 countries + rest of the world, ISIC Rev.4 sections; `load_icio_data()`, built by `tools/build_icio_isic.py`): the aggregation conserves the native file's world value added and gross output; every producing industry column balances with positive value added; the calibrated model's zero-tariff equilibrium is the base year (unit prices, wages and rentals) |
+| `hank` | 5 | Multi-state 1-asset and 2-asset sequence-space Fake-News Jacobians vs centered nonlinear MIT-shock transition derivatives and ABRS Proposition 1 recursion; multi-state financed fiscal HANK (`balanced_budget` and `debt_rule`) Walrasian goods, budget, and bond-market clearing; `audit_hank_subspace_determinacy` active vs passive Taylor-rule classification and initial-state Schur projection rank-deficiency / sunspot-dimension detection |
+| `dynare` | 5 | Pure-Python `pm.load` and `pm.dynare` order-3 perturbation (`Dynare3rdDR`) vs exact Brock–Mirman Taylor derivatives and zero precautionary risk shift; multi-lead (`+2`) order-3 conditional expectation tensors $\mathbb{E}_t[x_{t+2}^2 + \gamma x_{t+2}^3]$; Schur–Sylvester exact diffuse unit-root DSGE Kalman log-likelihood vs decoupled Koopman–Durbin state-space oracle; multi-constraint `.mod` OccBin ($2^K$ regimes) vs programmatic `solve_multiconstraint_occbin`; `dsge.pac` Wiener–Kolmogorov closed-form level/difference discounting weights |
+| `hjb` | 5 | Achdou et al. (2022) implicit upwind HJB vs Merton continuous-time CRRA wealth-consumption closed form; adjoint KFE unit-mass conservation, generator null-space identity, and CTMC Poisson income marginal on a non-uniform grid; borrowing-limit state-constraint boundary $s(a_{\min}, e_{\text{low}}) = 0$; continuous-time Aiyagari precautionary rate ordering $r^*(\gamma=3) < r^*(\gamma=1.5) < \rho$ and aggregate Walras clearing $C^* = Y^* - \delta K^*$ |
+| `spatial_ge` | 5 | Allen & Arkolakis (2014) symmetric equidistant geography closed-form prices, bilateral trade shares, and welfare; prohibitive-trade autarky closed-form heterogeneous population $L_i^* \propto (\bar{a}_i \bar{A}_i)^{-1/(\alpha+\beta)}$; asymmetric 2D coordinate Walrasian regional trade balance; Caliendo–Dvorkin–Parro (2019) dynamic spatial migration hat-algebra unit-shock baseline invariance, closed-form uniform-TFP welfare $\widehat{W} = a^{1/(1-\beta)}$, and per-period gravity clearing |
+| `climate` | 5 | Monthly and annual CDD/HDD piecewise-linear partition, complementarity, and threshold-shift identities; two-way FE `climate_annual_lp` multi-horizon dynamic shock recovery while partialing out correlated co-shocks; within-year quintile `climate_mediation_lp` planted top-quintile amplification share; `monthly_dl` distributed-lag recovery under region-month and year FE; DICE-2016R 3-reservoir column-stochastic carbon mass conservation across 5-year and 10-year steps |
 
 Each case carries its full citation in the code (`ValidationCase.citation`), shown
 in the `citation` column of `scorecard()`. Key references include Lütkepohl (2005),

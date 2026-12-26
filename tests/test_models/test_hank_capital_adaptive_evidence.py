@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT/"tests/fixtures/hank_capital_adaptive"
 
@@ -18,7 +20,7 @@ def test_adaptive_records_and_exact_generators_are_bound():
     manifest = read("manifest.json")
     for name, digest in manifest["source_sha256"].items():
         path = ROOT/manifest.get("source_snapshots", {}).get(name, name)
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+        assert hashlib.sha256(hank_source(path, digest).read_bytes()).hexdigest() == digest
     for name, digest in manifest["artifact_sha256"].items():
         assert hashlib.sha256((DATA/name).read_bytes()).hexdigest() == digest
 

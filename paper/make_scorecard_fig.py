@@ -50,6 +50,11 @@ SUBSYSTEM = {
     "cointegration": "Cointegration",
     "Trade": "Quantitative trade",
     "unit_root": "Unit roots",
+    "hank": "Sequence-space HANK",
+    "dynare": "Native Dynare (.mod)",
+    "hjb": "Continuous-time HJB",
+    "spatial_ge": "Spatial general equilibrium",
+    "climate": "Climate econometrics",
 }
 INK, INK_2, MUTED, GRID, AXIS, SURFACE = (
     "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#ffffff")
@@ -68,7 +73,7 @@ def main() -> None:
     rows = sorted(tab.index, key=lambda s: (int(tab.loc[s].sum()), s))
     tab = tab.loc[rows]
 
-    fig, ax = plt.subplots(figsize=(6.4, 4.3))
+    fig, ax = plt.subplots(figsize=(6.4, 5.4))
     fig.patch.set_facecolor(SURFACE)
     left = [0] * len(tab)
     for kind in ORDER:

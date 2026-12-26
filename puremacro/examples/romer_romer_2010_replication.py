@@ -7,6 +7,7 @@ this application runs offline from authenticated package resources.
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +20,45 @@ from puremacro.replication.romer_romer_2010 import (
     estimate_rr2010_baseline, load_rr2010_data, load_rr2010_reference,
 )
 from puremacro.validation import research_benchmarks, run_research_benchmarks
+
+
+_PICTURE_CODES = "https://estima.com/webhelp/topics/picturecodes.html"
+
+
+def _display_audit(result, reference):
+    """Trace possible reporting paths separately from unrounded benchmark tests."""
+    targets = result.metadata["published_targets"]
+    h = targets["horizon"]
+    observed = float(result.t_statistics[h])
+    target = targets["t_statistic"]
+    tolerance = targets["rounding_half_width"]
+    # Form the intermediate decimal tie exactly. A binary float parsed back
+    # from "-3.52500" can lie to one side of the halfway point.
+    with localcontext() as ctx:
+        ctx.prec = 40
+        t = Decimal.from_float(observed)
+        unit = Decimal("0.01")
+        display = t.quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP)
+        return {
+            "horizon": h,
+            "paper_t": target,
+            "computed_t": observed,
+            "frozen_statsmodels_t": reference["t_statistics"][h],
+            "databank_t": result.metadata["original_program_databank_crosscheck"]["h10_t_statistic"],
+            "tolerance": tolerance,
+            "tolerance_excess": max(0.0, abs(observed - target) - tolerance),
+            "direct_two_places": str(t.quantize(unit, rounding=ROUND_HALF_UP)),
+            "program_member": result.metadata["program_member"],
+            "program_sha256": result.metadata["program_sha256"],
+            "program_line": 47,
+            "display_command": "DISPLAY H %SUMLC SERROR %CDSTAT",
+            "display_documentation": _PICTURE_CODES,
+            "possible_five_place_display": str(display),
+            "then_ties_away_from_zero": str(display.quantize(unit, rounding=ROUND_HALF_UP)),
+            "then_ties_to_even": str(display.quantize(unit, rounding=ROUND_HALF_EVEN)),
+            "historical_console_verified": False,
+            "display_used_for_acceptance": False,
+        }
 
 
 def run_application(output: str | Path):
@@ -49,6 +89,10 @@ def run_application(output: str | Path):
     pd.DataFrame(result.irf_covariance, index=range(13), columns=range(13)
                  ).to_csv(output / "response_covariance.csv")
     report.write(output)
+    audit = _display_audit(result, reference)
+    (output / "rounding_audit.json").write_text(
+        json.dumps(audit, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
 
     import matplotlib.pyplot as plt
     horizons = np.arange(13)
@@ -75,7 +119,7 @@ def run_application(output: str | Path):
                                       "absolute_rounding_tolerance": .005},
                 "artifact_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                                     for path in sorted(output.iterdir())
-                                    if path.suffix in {".csv", ".png"}},
+                                    if path.suffix in {".csv", ".png"} or path.name == "rounding_audit.json"},
                 "environment": dict(report.environment), "generated_at": report.generated_at}
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, allow_nan=False)+"\n",
                                            encoding="utf-8")
@@ -90,10 +134,19 @@ def run_application(output: str | Path):
         f"{int(np.argmin(result.irf))}. The printed paper reports -3.08 and -3.53 at horizon ten.\n\n"
         f"The t-statistic rounding comparison has absolute error "
         f"{abs(result.t_statistics[10]+3.53):.10f} against tolerance 0.005. "
-        "The bundled original-data result misses that interval by approximately 0.000003925. "
-        "This discrepancy remains unresolved; it is not removed by rounding intermediate "
-        "values, widening tolerance or omitting the selected statistic. The full software "
-        "comparison and each published metric remain separately inspectable.\n\n"
+        f"The excess is {audit['tolerance_excess']:.9f}. Direct rounding gives "
+        f"**{audit['direct_two_places']}**. The comparison uses the unrounded estimate.\n\n"
+        "## Could the printed number come from the display?\n\n"
+        "In the [authors’ archive](https://eml.berkeley.edu/~dromer/papers/DataSet.zip), "
+        f"`EXOGERNR.RAT` line {audit['program_line']} uses `{audit['display_command']}` "
+        f"without a precision override. [Estima]({_PICTURE_CODES}) describes five decimal "
+        "places as typical for `DISPLAY`. Under that convention the statistic would appear as "
+        f"`{audit['possible_five_place_display']}`. At two places the midpoint rounds to "
+        f"`{audit['then_ties_away_from_zero']}` with ties away from zero and "
+        f"`{audit['then_ties_to_even']}` with ties to even. The archive contains no console "
+        "transcript, so the reporting history remains unresolved. "
+        "[Inspect the numerical evidence](rounding_audit.json).\n\n"
+        "## Estimation and checks\n\n"
         f"The original-vintage regression has {result.nobs} quarterly observations, "
         f"1950Q1–2007Q4, and {result.df_resid} residual degrees of freedom. It regresses "
         "100 times the change in log real GDP on an intercept and lags zero through twelve "
@@ -112,7 +165,7 @@ def run_application(output: str | Path):
         "The earlier modified local-projection gallery case uses a different sample and "
         "estimator and is not the reference for this replication.\n\n"
         "Sources: [paper and citation](https://www.aeaweb.org/articles?id=10.1257/aer.100.3.763), "
-        "[author manuscript, printed p. 781](https://emlab.berkeley.edu/~dromer/papers/RomerandRomerAERJune2010.pdf), "
+        "[author manuscript, printed p. 781](https://eml.berkeley.edu/~dromer/papers/RomerandRomerAERJune2010.pdf), "
         "[original data and RATS archive](https://eml.berkeley.edu/~dromer/papers/DataSet.zip).\n"
     )
     (output / "report.md").write_text(content, encoding="utf-8")

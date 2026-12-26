@@ -102,7 +102,7 @@ import dataclasses
 import warnings
 from dataclasses import dataclass
 import math
-from typing import Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -121,6 +121,9 @@ from puremacro.dsge._results import (
     DynareCommandResults,
 )
 from puremacro.dsge._moments import _ordered_impulses, conditional_fevd, first_order_moments
+
+if TYPE_CHECKING:
+    from ._band_variance import BandVarianceResult
 
 __all__ = [
     "ModelError",
@@ -291,6 +294,11 @@ class LinearModel(SolutionQuality):
             )
 
     # -- inspection ----------------------------------------------------
+
+    @property
+    def calibrated_parameters(self) -> tuple[str, ...]:
+        """Parameters computed from the model's steady-state block, in source order."""
+        return getattr(getattr(self, "_dag", None), "calibrated_parameters", ())
 
     @property
     def n_states(self) -> int:
@@ -780,7 +788,10 @@ class LinearModel(SolutionQuality):
             Hodrick-Prescott filter smoothing parameter lambda (e.g. 1600.0).
             Theoretical moments are evaluated via Gauss-Legendre quadrature.
         bandpass_filter : tuple of (float, float), optional
-            Baxter-King bandpass filter periodicities (low, high), e.g. (6, 32).
+            Period bounds (low, high), e.g. (6, 32), for the ideal bandpass.
+            The FEVD field always refers to unfiltered forecast errors.
+            For shock contributions to the filtered variance, use
+            :meth:`band_variance_decomposition`.
         one_sided_hp_filter : bool or float, optional
             One-sided HP filter. Theoretical moments are incompatible and will raise ValueError.
         contemporaneous_correlation : bool, default True
@@ -943,6 +954,20 @@ class LinearModel(SolutionQuality):
         )
         return table * 100.0
 
+    def band_variance_decomposition(
+        self,
+        bands: Mapping[str, tuple[float, float]] | None = None,
+        *,
+        sigma: float | Mapping[str, float] | None = None,
+    ) -> BandVarianceResult:
+        """Decompose stationary variance by cycle length and shock.
+
+        See :func:`puremacro.dsge.band_variance_decomposition`. Periods
+        are in model time steps. The default bands are 2–6, 6–32 and 32–∞.
+        """
+        from ._band_variance import band_variance_decomposition
+        return band_variance_decomposition(self, bands, sigma=sigma)
+
     def fevd_result(
         self,
         horizons: Sequence[int | None] | None = None,
@@ -1056,11 +1081,11 @@ class LinearModel(SolutionQuality):
             if missing_prior:
                 raise ModelError(
                     f"LinearModel.estimate() performs Bayesian estimation and "
-                    f"requires a prior for every parameter in estimated_params; "
-                    f"{missing_prior} was declared without a prior shape (Dynare "
-                    f"maximum likelihood estimation is not implemented yet). "
-                    f"Pass priors=... explicitly or declare a prior shape in the "
-                    f".mod file."
+                    f"requires a prior for every parameter in estimated_params. "
+                    f"Missing prior declarations for {missing_prior}. "
+                    "Pass priors=... or declare each prior in the .mod file. "
+                    "For maximum likelihood on a linear model, use an ordered "
+                    "estimation command with a prior-free block."
                 )
             specs = spec_source.specs
             prior_dict = spec_source.priors()
@@ -1880,6 +1905,11 @@ class LinearModel(SolutionQuality):
         if params:
             merged.update({str(k): float(v) for k, v in dict(params).items()})
 
+        if self.calibrated_parameters:
+            dag = getattr(self, "_dag")
+            dag.validate_overrides(params)
+            merged, _ = dag.evaluate_calibration(merged)
+
         ss_fn = getattr(self, "_steady_state_model_fn", None)
         if ss_fn is None and hasattr(self, "_dag") and self._dag is not None:
             if getattr(self._dag, "steady_state_model", None):
@@ -1892,7 +1922,8 @@ class LinearModel(SolutionQuality):
                 e_0 = _Vec(shocks, np.zeros(len(shocks)), what="shock")
                 if self._dynare_equations is not None:
                     res = np.asarray(
-                        self._dynare_equations(y_v, y_v, y_v, e_0, par_vec),
+                        getattr(self._dynare_equations, "_static_equations", self._dynare_equations)(
+                            y_v, y_v, y_v, e_0, par_vec),
                         dtype=float,
                     )
                 elif self._equations is not None:
@@ -1976,10 +2007,17 @@ class LinearModel(SolutionQuality):
                 f"order={order} solutions are simulated with pruning; unpruned higher-order "
                 "simulation is not implemented. Use pruning=True (the default)."
             )
+        if (params is None and order == 1 and self.calibrated_parameters
+                and (qz_criterium is not None or shock_cov is not None)):
+            # Rebuild the snapshot so changes to the covariance or root
+            # criterion retain the calibration and source commands.
+            params = {}
         if params is not None:
             if self._dynare_equations is not None:
                 from puremacro.dsge.dynare import _resolve_dynare_model
 
+                if self.calibrated_parameters:
+                    getattr(self, "_dag").validate_overrides(params)
                 m_resolved = _resolve_dynare_model(
                     self,
                     params,
@@ -2069,6 +2107,14 @@ class LinearModel(SolutionQuality):
     @property
     def mod_commands(self) -> list[dict[str, Any]]:
         """List of parsed native Dynare command specifications from the ``.mod`` file."""
+        report = getattr(self, "_ordered_inspection", None)
+        if report is not None and any(
+            s.category == "command" and s.name == "estimation" for s in report.statements
+        ):
+            return [
+                dict(command=s.name, options=dict(s.options), variables=list(s.variables))
+                for s in report.statements if s.category == "command"
+            ]
         dag = getattr(self, "_dag", None)
         if dag is not None and getattr(dag, "commands", None):
             return list(dag.commands)
@@ -2166,12 +2212,17 @@ class LinearModel(SolutionQuality):
         ``osr`` / ``osr_params`` / ``optim_weights``, ``calib_smoother``,
         ``shock_decomposition``, ``histval`` / ``endval``, and
         ``perfect_foresight_solver`` commands to their corresponding solvers.
+        With ``ordered=True``, a final ``estimation`` on a stationary linear
+        model evaluates or maximizes a likelihood. A full independent prior
+        block with ``mode_compute=8, cova_compute=1, mh_replic=0`` instead
+        requests a posterior mode and Laplace log marginal likelihood.
 
         Parameters
         ----------
         data : pd.DataFrame, optional
             Observable time-series DataFrame required when the ``.mod`` file
-            contains ``calib_smoother`` or ``shock_decomposition`` commands.
+            contains ``calib_smoother``, ``shock_decomposition`` or a terminal
+            ``estimation`` command. Estimation requires ordered execution.
         sigma : float or Mapping[str, float], optional
             Optional shock standard deviation override.
         ordered : bool, default False
@@ -2187,7 +2238,7 @@ class LinearModel(SolutionQuality):
         DynareCommandResults
             Structured results container with attributes ``.stoch_simul``,
             ``.ramsey``, ``.osr``, ``.smoother``, ``.shock_decomposition``,
-            ``.histval``, ``.endval``, and ``.perfect_foresight``.
+            ``.histval``, ``.endval``, ``.perfect_foresight`` and ``.estimation``.
         """
         if ordered:
             from ._mod_execution import _execute_ordered
@@ -2196,6 +2247,16 @@ class LinearModel(SolutionQuality):
         dag = getattr(self, "_dag", None)
         cmd_list = self.mod_commands
         cmd_names = [c.get("command") for c in cmd_list]
+        if "estimation" in cmd_names:
+            raise ValueError("estimation requires execute_mod_commands(ordered=True, data=...)")
+        from ._parser import _DIAGNOSTICS
+
+        diagnostics = sorted(_DIAGNOSTICS.intersection(cmd_names))
+        if diagnostics:
+            raise ValueError(
+                f"Diagnostic commands {diagnostics} require execute_mod_commands(ordered=True). "
+                "Use read_mod(source).execute_mod_commands() to inspect before solving."
+            )
 
         stoch_res = None
         ramsey_res = getattr(self, "_ramsey_result", None)

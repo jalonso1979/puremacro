@@ -87,6 +87,7 @@ Krolzig, H.-M. (1997). Markov-Switching Vector Autoregressions.
     Springer Lecture Notes 454.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -99,7 +100,7 @@ from .tvecm import TVECMResult
 
 
 @dataclass(frozen=True)
-class RegimeGIRFResult:
+class RegimeGIRFResult(_TabularResultMixin):
     """Output of :func:`girf`.
 
     With ``K`` starting regimes, ``S`` shock sizes, horizon ``H`` and

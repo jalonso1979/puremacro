@@ -79,6 +79,7 @@ Scope and honest limitations
   it", which is testable.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import sys
 import warnings
@@ -282,7 +283,7 @@ def grad_fischer_burmeister(
 
 
 @dataclass(frozen=True)
-class DifferentiableOccBinResult:
+class DifferentiableOccBinResult(_TabularResultMixin):
     """Result of Differentiable OccBin simulation with smooth relaxation (tau > 0).
 
     Attributes
@@ -471,7 +472,7 @@ class DifferentiableOccBinResult:
 
 
 @dataclass(frozen=True)
-class OccBinResult:
+class OccBinResult(_TabularResultMixin):
     """Result of an OccBin simulation for occasionally binding constraints.
 
     Attributes
@@ -489,8 +490,8 @@ class OccBinResult:
         constrained-model mapping/sequence) binds in that period, so with two
         constraints ``3`` means both bind and ``2`` means only the second one.
     binding_periods : int
-        Total number of periods in which the constraint binds, i.e.
-        ``sum(regimes)``. Spells need not start at t = 1 and need not be
+        Number of periods in which at least one constraint binds. Count
+        nonzero regimes once each. Spells need not start at t = 1 or be
         contiguous, so this is a count, not a spell length.
     converged : bool
         ``True`` only if the regime iteration reached a fixed point, the
@@ -696,7 +697,7 @@ class OccBinResult:
 
 
 @dataclass(frozen=True)
-class PiecewiseKalmanResult:
+class PiecewiseKalmanResult(_TabularResultMixin):
     """Result of Piecewise Kalman Filter likelihood evaluation and state filtering.
 
     Attributes
@@ -2317,10 +2318,6 @@ def solve_multiconstraint_occbin(
     max_iter = int(max_iter)
 
     ref_matrices = _extract_model_matrices(m_unconstrained)
-    A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, variables, shocks = ref_matrices
-    n_vars = len(variables)
-    n_shocks = len(shocks)
-
     # Standardize m_constrained_dict
     if isinstance(m_constrained_dict, Mapping):
         model_items = list(m_constrained_dict.items())
@@ -2341,7 +2338,6 @@ def solve_multiconstraint_occbin(
 
     # Build constraint info for each constraint
     constraint_info = []
-    final_constraints: dict[str, OccBinConstraint] = {}
     for name, c_model in model_items:
         c_obj, eq_row, cons_mats = _auto_detect_constraint(
             m_unconstrained,
@@ -2351,11 +2347,66 @@ def solve_multiconstraint_occbin(
             caller="solve_multiconstraint_occbin",
         )
         constraint_info.append((c_obj, eq_row, cons_mats))
-        final_constraints[name] = c_obj
 
     # Splice every differing row of each constrained model into its regimes;
     # raises when two constrained models rewrite the same equation row.
     regime_matrices = _build_multi_regime_matrices(ref_matrices, constraint_info)
+
+    return _solve_regime_path(m_unconstrained, model_items, ref_matrices, regime_matrices,
+                              constraint_info, shock_seq, horizon, max_iter)
+
+
+def _declared_regime_solver(
+    reference: LinearModel,
+    alternatives: Mapping[int, Callable],
+    constraints: Mapping[str, OccBinConstraint],
+) -> tuple[Callable[[np.ndarray, np.ndarray, int], OccBinResult], dict[int, tuple]]:
+    """Prepare the complete regime table once, then re-solve at each surprise.
+
+    The public solver combines disjoint changes to a reference model. Dynare
+    tags can instead give a row three or four versions, including one unique
+    to joint binding. Use each selected system in full in that case.
+    """
+    ref = _extract_model_matrices(reference)
+    matrices = {0: ref[:5]}
+    for code, model in alternatives.items():
+        matrices[code] = _extract_model_matrices(model, ref_model=reference)[:5]
+    info = []
+    models = []
+    for k, (name, constraint) in enumerate(constraints.items()):
+        alternative = matrices[1 << k]
+        row, _ = _resolve_switching_row(ref, alternative, constraint, ref[6], "read_occbin_mod")
+        # A tagged equation can change a slope without imposing a bound.
+        # Such a trigger may stay below its cutoff in the active regime.
+        if row is not None and not _pegged_rows(alternative, [row], ref[6].index(constraint.variable)):
+            row = None
+        models.append((name, alternatives[1 << k]))
+        info.append((constraint, row, alternative))
+
+    def solve_at(initial: np.ndarray, shock: np.ndarray, horizon: int) -> OccBinResult:
+        return _solve_regime_path(reference, models, ref, matrices, info, shock, horizon,
+                                  max_iter=50, initial=initial)
+
+    return solve_at, matrices
+
+
+def _solve_regime_path(
+    m_unconstrained: LinearModel,
+    model_items: Sequence[tuple[str, Any]],
+    ref_matrices: tuple,
+    regime_matrices: dict[int, tuple],
+    constraint_info: Sequence[tuple[OccBinConstraint, int | None, tuple]],
+    shock_seq: np.ndarray,
+    horizon: int,
+    max_iter: int,
+    initial: np.ndarray | None = None,
+) -> OccBinResult:
+    """Backward recursion and forward verification on a complete regime table."""
+    K = len(model_items)
+    final_constraints = {name: record[0] for (name, _), record in zip(model_items, constraint_info)}
+    A_p_0, A_0_0, A_m_0, B_u_0, c_0, ss_0, variables, shocks = ref_matrices
+    n_vars = len(variables)
+    n_shocks = len(shocks)
 
     # Standardize shock sequence
     sh_arr = np.asarray(shock_seq, dtype=float)
@@ -2389,7 +2440,7 @@ def solve_multiconstraint_occbin(
         c_indices.append((c_obj, eq_row, idx_var, relax_idx))
 
     # Check if shocks are zero: degenerate case
-    if np.all(np.abs(shocks_mat) < 1e-14):
+    if initial is None and np.all(np.abs(shocks_mat) < 1e-14):
         zero_path = np.zeros((horizon, n_vars))
         period_index = pd.RangeIndex(1, horizon + 1, name="t")
         sim_df = pd.DataFrame(zero_path, columns=variables, index=period_index)
@@ -2428,6 +2479,8 @@ def solve_multiconstraint_occbin(
     def simulate_path(regime_seq: np.ndarray):
         P_seq, D_seq = compute_decision_rules(regime_seq)
         X = np.zeros((horizon + 1, n_vars))
+        if initial is not None:
+            X[0] = initial
         for t in range(1, horizon + 1):
             X[t] = P_seq[t] @ X[t - 1] + D_seq[t]
         sim_X = X[1:]
@@ -2567,7 +2620,7 @@ def solve_multiconstraint_occbin(
 
     if regimes_list[-1] != 0:
         reasons.append(
-            f"constraint still binds at terminal period T={horizon} (regime={regimes_list[-1]}), "
+            f"constraint still binds at terminal period T={horizon}, the last simulated period (regime={regimes_list[-1]}), "
             f"so the terminal condition P_{{T+1}} = P_0 -- that the reference regime resumes "
             f"after the horizon -- is assumed rather than verified; increase horizon"
         )

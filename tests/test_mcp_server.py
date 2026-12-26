@@ -134,7 +134,7 @@ def test_top_level_imports_are_stdlib_only_and_lazy() -> None:
         check=True,
     )
     data = json.loads(proc.stdout)
-    assert len(data["tools"]) == 14
+    assert len(data["tools"]) == 22
     loaded = set(data["loaded"])
     lazy_submodules = {
         "statsmodels",
@@ -173,6 +173,14 @@ def test_tool_registry_schema_and_deepcopy() -> None:
         "run_workbench_dossier",
         "var_conditional_forecast",
         "proxy_svar_ar_set",
+        "dsge_inspect_mod",
+        "dsge_solve_and_audit",
+        "dp_solve_mod",
+        "hank_distributional_bridge",
+        "structural_minimum_distance",
+        "realtime_nowcast_news",
+        "registry_discover_sources",
+        "study_run_and_compare",
     }
     assert set(PUREMACRO_MCP_TOOLS) == expected
     tools = list_tools()
@@ -288,7 +296,7 @@ def test_stdio_ndjson_handshake_notifications_and_errors() -> None:
     assert init_resp["result"]["capabilities"]["tools"]["listChanged"] is False
 
     assert ping_resp == {"jsonrpc": "2.0", "id": 0, "result": {}}
-    assert len(list_resp["result"]["tools"]) == 14
+    assert len(list_resp["result"]["tools"]) == 22
 
     assert call_resp["id"] == 3
     assert call_resp["result"]["isError"] is False
@@ -789,7 +797,7 @@ def test_subprocess_cli_smoke_list_and_stdio(tmp_path: Path) -> None:
         check=True,
     )
     listed = json.loads(list_proc.stdout)
-    assert len(listed["tools"]) == 14
+    assert len(listed["tools"]) == 22
 
     csv_path = tmp_path / "panel.csv"
     pd.DataFrame(_sample_panel_rows()).to_csv(csv_path, index=False)
@@ -831,7 +839,7 @@ def test_subprocess_cli_smoke_list_and_stdio(tmp_path: Path) -> None:
     responses = [json.loads(line) for line in stdio_proc.stdout.splitlines() if line.strip()]
     assert [r["id"] for r in responses] == [1, 2, 3]
     assert responses[0]["result"]["serverInfo"]["name"] == "puremacro"
-    assert len(responses[1]["result"]["tools"]) == 14
+    assert len(responses[1]["result"]["tools"]) == 22
     assert responses[2]["result"]["structuredContent"]["panel_shape"][0] == 8
 
 
@@ -1192,5 +1200,456 @@ def test_mcp_proxy_svar_ar_set_and_bounds(tmp_path: Path) -> None:
         call_tool(
             "proxy_svar_ar_set",
             {"data_path": "../escape.csv", "variables": ["rate", "gdp"], "instrument": "z_strong"},
+            allowed_root=tmp_path,
+        )
+
+
+def test_mcp_resources_and_prompts_stage3_surface() -> None:
+    from puremacro.mcp_server import (
+        UnknownPromptError,
+        UnknownResourceError,
+        get_prompt,
+        list_prompts,
+        list_resources,
+        read_resource,
+    )
+
+    resources = list_resources()
+    uris = {r["uri"] for r in resources}
+    assert uris == {
+        "puremacro://dsge/references",
+        "puremacro://registry/sources",
+        "puremacro://datasets/catalog",
+        "puremacro://docs/signal_contract",
+    }
+    for uri in uris:
+        res_payload = read_resource(uri)
+        assert res_payload["contents"][0]["uri"] == uri
+        assert len(res_payload["contents"][0]["text"]) > 20
+
+    with pytest.raises(UnknownResourceError):
+        read_resource("puremacro://unknown/item")
+
+    prompts = list_prompts()
+    prompt_names = {p["name"] for p in prompts}
+    assert prompt_names == {
+        "dynare_migration_audit",
+        "empirical_to_structural_bridge",
+        "empirical_to_hank_validation",
+        "proxy_svar_weak_iv_audit",
+        "latam_realtime_nowcast_brief",
+    }
+
+    p_hank = get_prompt("empirical_to_hank_validation", {"shock": "g_shock", "bin_cols": "q1,q2,q3,q4,q5"})
+    assert "hank_distributional_bridge" in p_hank["messages"][0]["content"]["text"]
+
+    p_svar = get_prompt("proxy_svar_weak_iv_audit", {"variables": "rate,gdp,cpi", "instrument": "gk_mp"})
+    assert "proxy_svar_ar_set" in p_svar["messages"][0]["content"]["text"]
+
+    p_latam = get_prompt("latam_realtime_nowcast_brief", {"country": "MEX", "lang": "es"})
+    assert "realtime_nowcast_news" in p_latam["messages"][0]["content"]["text"]
+
+    with pytest.raises(ValueError, match="Missing required prompt argument"):
+        get_prompt("empirical_to_hank_validation", {"shock": "g_shock"})
+    with pytest.raises(UnknownPromptError):
+        get_prompt("nonexistent_prompt", {})
+
+    # JSON-RPC framing for resources/list, resources/read, prompts/list, prompts/get
+    reqs = [
+        {"jsonrpc": "2.0", "id": 10, "method": "resources/list"},
+        {"jsonrpc": "2.0", "id": 11, "method": "resources/read", "params": {"uri": "puremacro://datasets/catalog"}},
+        {"jsonrpc": "2.0", "id": 12, "method": "prompts/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "prompts/get",
+            "params": {"name": "latam_realtime_nowcast_brief", "arguments": {"country": "BRA"}},
+        },
+    ]
+    stdin = io.StringIO("\n".join(json.dumps(r) for r in reqs) + "\n")
+    stdout = io.StringIO()
+    assert serve_stdio(stdin=stdin, stdout=stdout) == 0
+    resps = [json.loads(ln) for ln in stdout.getvalue().splitlines() if ln.strip()]
+    assert len(resps[0]["result"]["resources"]) == 4
+    assert "datasets" in resps[1]["result"]["contents"][0]["text"]
+    assert len(resps[2]["result"]["prompts"]) == 5
+    assert "BRA" in resps[3]["result"]["messages"][0]["content"]["text"]
+
+
+def test_mcp_hank_distributional_bridge_and_caps(tmp_path: Path) -> None:
+    rng = np.random.default_rng(303)
+    T = 48
+    dates = pd.date_range("2010-01-01", periods=T, freq="QS")
+    shock = rng.normal(0.0, 0.01, size=T)
+    # 5 quintile consumption share changes summing to zero
+    raw_bins = np.column_stack([
+        0.5 * shock + rng.normal(0, 0.002, T),
+        0.2 * shock + rng.normal(0, 0.002, T),
+        0.0 * shock + rng.normal(0, 0.002, T),
+        -0.3 * shock + rng.normal(0, 0.002, T),
+        -0.4 * shock + rng.normal(0, 0.002, T),
+    ])
+    raw_bins -= raw_bins.mean(axis=1, keepdims=True)
+    df = pd.DataFrame(
+        raw_bins,
+        columns=["q1", "q2", "q3", "q4", "q5"],
+    )
+    df.insert(0, "date", dates.strftime("%Y-%m-%d"))
+    df.insert(1, "g_shock", shock)
+
+    res = call_tool(
+        "hank_distributional_bridge",
+        {
+            "rows": df.to_dict(orient="records"),
+            "time_col": "date",
+            "shock": "g_shock",
+            "bin_cols": ["q1", "q2", "q3", "q4", "q5"],
+            "lags": 1,
+            "horizons": [0, 1, 2, 3],
+            "horizon": 16,
+            "n_a": 40,
+            "groups": "quintiles",
+            "closure": "balanced_budget",
+            "tax_type": "lump_sum",
+            "lang": "es",
+            "include_markdown": True,
+        },
+    )
+    assert len(res["groups"]) == 5
+    assert res["aligned_horizons"] == [0, 1, 2, 3]
+    assert res["empirical_lp"]["adding_up_max_error"] < 1e-11
+    assert res["conservation_audit"]["consumption_adding_up_error"] < 1e-10
+    assert "markdown" in res and len(res["markdown"]) > 30
+    json.dumps(res, allow_nan=False)
+
+    # Grid cap & path sandbox checks
+    with pytest.raises(ValueError, match="150"):
+        call_tool(
+            "hank_distributional_bridge",
+            {
+                "empirical_targets": {
+                    "horizons": [0, 1],
+                    "groups": ["Q1", "Q2"],
+                    "irf_matrix": [[0.1, -0.1], [0.05, -0.05]],
+                },
+                "groups": 2,
+                "n_a": 151,
+            },
+        )
+    with pytest.raises(PermissionError):
+        call_tool(
+            "hank_distributional_bridge",
+            {"data_path": "../escape.csv", "shock": "g_shock", "bin_cols": ["q1", "q2"]},
+            allowed_root=tmp_path,
+        )
+
+
+def test_mcp_structural_minimum_distance_modes() -> None:
+    # Mode 1: Parametric linear/AR1 IRF model
+    true_imp, true_rho = -0.8, 0.65
+    hs = [0, 1, 2, 3, 4]
+    target_vals = [true_imp * (true_rho ** h) for h in hs]
+    cov = np.diag([0.02] * len(hs)).tolist()
+
+    res_param = call_tool(
+        "structural_minimum_distance",
+        {
+            "targets": {
+                "values": target_vals,
+                "covariance": cov,
+                "labels": [f"y:mp:h={h}" for h in hs],
+                "units": "pct",
+            },
+            "parametric_model": {
+                "kind": "irf_ar1",
+                "theta0": [-0.5, 0.4],
+                "parameter_names": ["impact", "rho"],
+                "bounds": [[-5.0, 5.0], [-0.99, 0.99]],
+                "horizons": hs,
+            },
+            "assume_correct_specification": True,
+            "include_markdown": True,
+        },
+    )
+    assert res_param["success"] is True
+    assert res_param["theta"][0] == pytest.approx(true_imp, abs=1e-5)
+    assert res_param["theta"][1] == pytest.approx(true_rho, abs=1e-5)
+    assert "top_identifying_moment" in res_param["ags_sensitivity"]
+    assert "Sensitivity" in res_param["markdown"]
+    json.dumps(res_param, allow_nan=False)
+
+    # Mode 2: Pre-evaluated moment grid + joint-HAC lp_targets
+    ts_rows = _sample_ts_rows(72, seed=404)
+    grid_pts = [[0.2], [0.5], [0.8], [1.1], [1.4]]
+    grid_moms = [[g[0] * (0.6 ** h) for h in (0, 1, 2)] for g in grid_pts]
+    res_grid = call_tool(
+        "structural_minimum_distance",
+        {
+            "rows": ts_rows,
+            "time_col": "date",
+            "lp_targets": {
+                "responses": ["y"],
+                "shock": "x",
+                "horizons": [0, 1, 2],
+                "response_units": {"y": "pct"},
+                "shock_unit": "pp",
+                "frequency": "QS",
+                "lags": 1,
+            },
+            "moment_grid": {
+                "parameter_names": ["scale_theta"],
+                "grid_points": grid_pts,
+                "grid_moments": grid_moms,
+            },
+        },
+    )
+    assert len(res_grid["grid_evaluations"]) == 5
+    assert len(res_grid["theta"]) == 1
+    json.dumps(res_grid, allow_nan=False)
+
+    # Mode 3: Native DSGE .mod IRF matching
+    dsge_mod = """
+    var y r;
+    varexo eps_g;
+    parameters rho kappa_y;
+    rho = 0.6;
+    kappa_y = 0.8;
+    model(linear);
+      r = rho * r(-1) + eps_g;
+      y = kappa_y * r;
+    end;
+    shocks;
+      var eps_g; stderr 1.0;
+    end;
+    """
+    res_dsge = call_tool(
+        "structural_minimum_distance",
+        {
+            "targets": {
+                "values": [0.8, 0.56, 0.392],
+                "covariance": [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.01]],
+                "labels": ["y:eps_g:h=0", "y:eps_g:h=1", "y:eps_g:h=2"],
+            },
+            "dsge_model": {
+                "mod_text": dsge_mod,
+                "parameter_names": ["rho", "kappa_y"],
+                "theta0": [0.5, 0.7],
+                "bounds": [[0.05, 0.95], [0.1, 2.0]],
+                "shock": "eps_g",
+                "responses": ["y"],
+                "horizons": [0, 1, 2],
+            },
+        },
+    )
+    assert res_dsge["success"] is True
+    assert res_dsge["theta"][0] == pytest.approx(0.7, abs=1e-4)
+    assert res_dsge["theta"][1] == pytest.approx(0.8, abs=1e-4)
+    json.dumps(res_dsge, allow_nan=False)
+
+
+def test_mcp_realtime_nowcast_news_and_registry_discovery(tmp_path: Path) -> None:
+    # Registry discovery
+    reg_res = call_tool(
+        "registry_discover_sources",
+        {"kind": "vintage", "country": "MEX", "include_markdown": True},
+    )
+    assert reg_res["n_sources"] >= 1
+    assert reg_res["n_vintage_series"] >= 1
+    assert isinstance(reg_res["datasets"], (list, dict))
+    json.dumps(reg_res, allow_nan=False)
+
+    # Two-vintage real-time panel for Kalman DFM nowcast + Banbura-Modugno news
+    rng = np.random.default_rng(505)
+    dates = pd.date_range("2022-01-01", periods=16, freq="QS")
+    factor = np.cumsum(rng.normal(0.0, 0.4, size=16))
+    gdp = 2.0 + 1.0 * factor + rng.normal(0.0, 0.1, size=16)
+    ip = 1.5 + 0.8 * factor + rng.normal(0.0, 0.1, size=16)
+    sales = 1.0 + 0.9 * factor + rng.normal(0.0, 0.1, size=16)
+
+    v_rows: list[dict[str, object]] = []
+    # Vintage 1 (2026-01-15): last quarter GDP and IP unpublished, sales observed up to T-2
+    for t in range(16):
+        dt_s = dates[t].strftime("%Y-%m-%d")
+        if t < 15:
+            v_rows.append({"country": "MEX", "variable": "gdp", "date": dt_s, "vintage": "2026-01-15", "value": float(gdp[t])})
+            v_rows.append({"country": "MEX", "variable": "ip", "date": dt_s, "vintage": "2026-01-15", "value": float(ip[t])})
+            v_rows.append({"country": "MEX", "variable": "sales", "date": dt_s, "vintage": "2026-01-15", "value": float(sales[t])})
+    # Vintage 2 (2026-02-15): new release for IP & sales at T-1, revision to IP at T-2, GDP at T-1 still ragged-edge
+    for t in range(16):
+        dt_s = dates[t].strftime("%Y-%m-%d")
+        if t < 15:
+            v_rows.append({"country": "MEX", "variable": "gdp", "date": dt_s, "vintage": "2026-02-15", "value": float(gdp[t])})
+        ip_val = float(ip[t] + (0.25 if t == 14 else 0.0))
+        v_rows.append({"country": "MEX", "variable": "ip", "date": dt_s, "vintage": "2026-02-15", "value": ip_val})
+        v_rows.append({"country": "MEX", "variable": "sales", "date": dt_s, "vintage": "2026-02-15", "value": float(sales[t])})
+
+    nc_res = call_tool(
+        "realtime_nowcast_news",
+        {
+            "country": "MEX",
+            "target_variable": "gdp",
+            "rows": v_rows,
+            "method": "dfm",
+            "n_factors": 1,
+            "p": 1,
+            "decompose_news": True,
+            "lang": "es",
+            "include_markdown": True,
+        },
+    )
+    assert nc_res["country"] == "MEX"
+    assert nc_res["target_variable"] == "gdp"
+    assert math.isfinite(nc_res["nowcast"])
+    assert nc_res["news_decomposition"] is not None
+    assert nc_res["news_decomposition"]["decomposition_error"] < 1e-10
+    assert "Pronóstico en tiempo real" in nc_res["markdown"]
+    json.dumps(nc_res, allow_nan=False)
+
+    with pytest.raises(PermissionError):
+        call_tool(
+            "realtime_nowcast_news",
+            {"cartridge_path": "../outside.pmz", "country": "MEX"},
+            allowed_root=tmp_path,
+        )
+
+
+def test_mcp_end_to_end_5_tool_agentic_pipeline(tmp_path: Path) -> None:
+    # End-to-end 5-tool pipeline:
+    # 1. preflight_panel -> 2. lp_sensitivity_grid -> 3. dsge_solve_and_audit
+    # -> 4. hank_distributional_bridge -> 5. study_run_and_compare
+    rng = np.random.default_rng(606)
+    T = 64
+    dates = pd.date_range("2008-01-01", periods=T, freq="QS")
+    shock = rng.normal(0.0, 0.01, size=T)
+    y = np.zeros(T)
+    for t in range(1, T):
+        y[t] = 0.5 * y[t - 1] + 0.7 * shock[t] + rng.normal(0.0, 0.005)
+    q1 = 0.35 * shock + rng.normal(0.0, 0.002, size=T)
+    q2 = -0.35 * shock - (q1 - 0.35 * shock)
+    df = pd.DataFrame({
+        "date": dates.strftime("%Y-%m-%d"),
+        "shock": shock,
+        "y": y,
+        "q1": q1,
+        "q2": q2,
+    })
+    csv_path = tmp_path / "pipeline.csv"
+    df.to_csv(csv_path, index=False)
+
+    # 1. preflight_panel
+    pf = call_tool(
+        "preflight_panel",
+        {"data_path": "pipeline.csv", "time_col": "date"},
+        allowed_root=tmp_path,
+    )
+    assert pf["n_errors"] == 0
+
+    # 2. lp_sensitivity_grid
+    grid_res = call_tool(
+        "lp_sensitivity_grid",
+        {
+            "data_path": "pipeline.csv",
+            "time_col": "date",
+            "y": "y",
+            "x": "shock",
+            "estimator": "lp_hac",
+            "grid": {"lags": [1, 2], "estimator": ["lp_hac", "la_lp"]},
+            "base_kwargs": {"horizons": [0, 1, 2, 3]},
+        },
+        allowed_root=tmp_path,
+    )
+    assert len(grid_res["metrics"]) == 4
+
+    # 3. dsge_solve_and_audit
+    dsge_mod = """
+    var y r;
+    varexo eps_g;
+    parameters rho;
+    rho = 0.7;
+    model(linear);
+      r = rho * r(-1) + eps_g;
+      y = 0.8 * r;
+    end;
+    shocks;
+      var eps_g; stderr 0.01;
+    end;
+    stoch_simul(order=1, irf=6);
+    """
+    dsge_res = call_tool(
+        "dsge_solve_and_audit",
+        {"mod_text": dsge_mod, "order": 1, "irf_periods": 4, "audit": True},
+    )
+    assert dsge_res["audit"]["passed"] is True
+
+    # 4. hank_distributional_bridge
+    hank_res = call_tool(
+        "hank_distributional_bridge",
+        {
+            "data_path": "pipeline.csv",
+            "time_col": "date",
+            "shock": "shock",
+            "bin_cols": ["q1", "q2"],
+            "groups": "htm_vs_unconstrained",
+            "horizons": [0, 1, 2, 3],
+            "horizon": 12,
+            "n_a": 35,
+        },
+        allowed_root=tmp_path,
+    )
+    assert hank_res["conservation_audit"]["consumption_adding_up_error"] < 1e-10
+
+    # 5. study_run_and_compare (comparing lp vs la_lp on identical estimand)
+    study_df = df[["date", "shock", "y"]]
+    study_csv = tmp_path / "study_ts.csv"
+    study_df.to_csv(study_csv, index=False)
+    base_spec = {
+        "name": "jorda_lp",
+        "method": "lp",
+        "variables": [
+            {"name": "shock", "unit": "pp", "transform": "identity", "scale": 1.0},
+            {"name": "y", "unit": "pct", "transform": "identity", "scale": 1.0},
+        ],
+        "responses": ["y"],
+        "shock": "shock",
+        "frequency": "QS",
+        "identification": "observed_exogenous",
+        "lags": 2,
+        "horizon": 3,
+        "shock_size": 1.0,
+    }
+    la_spec = {**base_spec, "name": "mopm_la_lp", "method": "la_lp", "options": {"extra_lags": 1}}
+    st_res = call_tool(
+        "study_run_and_compare",
+        {
+            "data_path": "study_ts.csv",
+            "time_col": "date",
+            "specs": [base_spec, la_spec],
+            "lang": "es",
+            "include_markdown": True,
+        },
+        allowed_root=tmp_path,
+    )
+    assert st_res["n_studies"] == 2
+    assert st_res["comparison"]["studies"] == ["jorda_lp", "mopm_la_lp"]
+    assert "Estudio: jorda_lp" in st_res["studies"][0]["markdown"]
+    json.dumps(st_res, allow_nan=False)
+
+    # Incompatible estimands rejected cleanly
+    var_incompat = {
+        **base_spec,
+        "name": "cholesky_var",
+        "method": "var_cholesky",
+        "identification": "recursive",
+        "ordering": ["shock", "y"],
+    }
+    with pytest.raises(ValueError, match="unlike comparison contracts"):
+        call_tool(
+            "study_run_and_compare",
+            {
+                "data_path": "study_ts.csv",
+                "time_col": "date",
+                "specs": [base_spec, var_incompat],
+                "compare": True,
+            },
             allowed_root=tmp_path,
         )

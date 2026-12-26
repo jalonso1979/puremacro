@@ -17,6 +17,7 @@ Pyodide safety: module top-level imports are restricted to the standard library,
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import argparse
 import copy
@@ -474,7 +475,7 @@ class MacroMonitorConfig:
 
 
 @dataclass(frozen=True)
-class MacroMonitorReport:
+class MacroMonitorReport(_TabularResultMixin):
     """Immutable monitoring dossier returned by :func:`run_macro_monitor`."""
 
     config: MacroMonitorConfig

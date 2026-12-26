@@ -829,7 +829,12 @@ def solve_hank_aggregate_risk_order2(
         raise NotImplementedError("Aggregate-risk solution for a supplied model is not implemented; model=None selects the reduced demonstration")
     if steady_state is not None:
         raise NotImplementedError("A supplied steady_state is unsupported by the reduced demonstration; calibrate its explicit params instead")
-    warnings.warn("Reduced aggregate-risk demonstration with prescribed moments and coefficients; not a solved household distribution", UserWarning, stacklevel=2)
+    warnings.warn(
+        "solve_hank_aggregate_risk_order2 without a solved household distribution uses prescribed moments "
+        "and policy coefficients and is deprecated; use puremacro.models.solve_hank_second_order instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     p = {
         "beta": 0.98,
         "gamma": 2.0,

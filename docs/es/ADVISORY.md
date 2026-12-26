@@ -14,6 +14,22 @@ sin volver a correrla) y qué hacer.
 
 ---
 
+## 2026-12-20 — Revise las respuestas a choques correlacionados y los adelantos no lineales
+
+**Corregido en [7.1.1](https://pypi.org/project/puremacro/7.1.1/).** Si usó 7.1.0 o una versión anterior, consulte la [guía para repetir los cálculos](research_reliability.md).
+
+### Innovaciones correlacionadas
+
+Si el bloque de choques contiene `corr` o una covarianza fuera de la diagonal, o si especificó una matriz de covarianza no diagonal en Python, vuelva a calcular las respuestas de `stoch_simul` y las descomposiciones de la varianza del error de pronóstico. El cálculo anterior podía usar sólo las desviaciones estándar marginales al distribuir las innovaciones. En los dos ejemplos de Collard se repartía por igual la varianza del capital. La descomposición recursiva corregida asigna 55% y 45% en el orden declarado.
+
+Mantenga el orden de `varexo` para comparar resultados. La factorización recursiva depende de ese orden. **Esta corrección no afecta a las matrices diagonales ni a las llamadas explícitas a `irf(shock, size=...)` para una sola innovación.** Los programas pueden seguir usando distintas definiciones de respuesta no lineal.
+
+### Funciones no lineales de adelantos de varios periodos
+
+Revise las soluciones estocásticas de segundo y tercer orden en archivos `.mod` con productos, potencias, cocientes o funciones de variables endógenas adelantadas dos o más periodos. Sustituir cada variable futura por su pronóstico condicional por separado puede eliminar la varianza o covarianza en una expresión no lineal.
+
+Para \(x_t=0.5x_{t-1}+e_t\), con desviación estándar del choque igual a 0.1, la media incondicional de `q=x(+2)^2` es \(0.01/(1-0.5^2)=0.013333\ldots\). El cálculo anterior daba 0.003333. Vuelva a calcular las reglas de decisión de orden superior, los momentos y las estimaciones o medidas de bienestar que dependan de ellos. Revise residuos y fechas. **Esta omisión no afecta a los adelantos de un solo periodo, las expresiones afines en los adelantos lejanos o la previsión perfecta determinista.** Desaparece cuando la incertidumbre condicional relevante es cero.
+
 ## 2026-11-12 — Correcciones econométricas, estructurales y de procedencia de datos en 6.4.0, versiones hasta 6.3.0
 
 **Corregido en la [versión 6.4.0 publicada](https://pypi.org/project/puremacro/6.4.0/)** (véase `CHANGELOG.md` para el detalle completo).

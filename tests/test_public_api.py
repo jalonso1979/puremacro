@@ -12,6 +12,7 @@ import importlib
 import json
 import pkgutil
 from pathlib import Path
+import warnings
 
 import pytest
 import puremacro
@@ -23,7 +24,6 @@ def _walk_subpackages():
     """Yield (qualname, module) for every shippable subpackage."""
     skip_prefixes = (
         "puremacro.examples",
-        "puremacro.tests",
         # Optional-backend kernel modules import numba at module level by
         # design (mirrors test_pyodide_compat._SKIP_PREFIXES). Excluded so
         # the snapshot is invariant to which extras are installed.
@@ -41,7 +41,10 @@ def _walk_subpackages():
         if name == "puremacro.narrative.scoring.llm":
             continue
         try:
-            mod = importlib.import_module(name)
+            with warnings.catch_warnings():
+                if name == "puremacro.tests" or name.startswith("puremacro.tests."):
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                mod = importlib.import_module(name)
         except ImportError:
             continue
         yield name, mod

@@ -189,6 +189,7 @@ Driscoll, J.C. and Kraay, A.C. (1998). Consistent covariance matrix estimation
     80(4), 549-560.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -1394,7 +1395,7 @@ def _inference_row(b: float, se: float, z: float) -> dict:
 # The result object
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True, eq=False)
-class SpatialDiDResult:
+class SpatialDiDResult(_TabularResultMixin):
     """Result of :func:`spatial_did`.
 
     Every DataFrame is a private copy, so mutating the caller's frame — or a

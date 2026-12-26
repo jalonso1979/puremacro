@@ -1,0 +1,425 @@
+{
+  "survey": "Federal Reserve Board, Survey of Consumer Finances, public full Stata files",
+  "csv_sha256": "d362de70b690c135939f52769aa9d601a2b49d9986a6c7e1ea0ad8a32bdb8ab7",
+  "scf_sources_sha256": "80960446b9ede84c1f5a047f48d86ae84032ac893b0689555f9e8bcda7e47b8b",
+  "extra_columns": [
+    "X3727",
+    "J3727",
+    "X3728",
+    "J3728",
+    "X6755",
+    "J6755",
+    "X8473",
+    "J8473",
+    "X3765",
+    "J3765",
+    "X3730",
+    "J3730",
+    "X3736",
+    "J3736",
+    "X3742",
+    "J3742",
+    "X3748",
+    "J3748",
+    "X3754",
+    "J3754",
+    "X3760",
+    "J3760",
+    "X3732",
+    "J3732",
+    "X3738",
+    "J3738",
+    "X3744",
+    "J3744",
+    "X3750",
+    "J3750",
+    "X3756",
+    "J3756",
+    "X3762",
+    "J3762",
+    "X3719",
+    "J3719",
+    "X3721",
+    "J3721"
+  ],
+  "measures": {
+    "checking": "Original checking calculation restricted to the common sample.",
+    "deposits": "Checking plus savings grid types 1, 4, 6, 12. Public categories pool some other accounts.",
+    "deposits_cd": "Deposits plus the total from the CD question X3721."
+  },
+  "requirements": [
+    "Start from the directly reported food and checking screen in scf_sources.json.",
+    "X3727=1 with X3728=X6755 between 1 and 6, or X3727=5 with both counts inapplicable.",
+    "X8473 and X3765 must be inapplicable. No early exit or pooled untyped total.",
+    "For each savings slot require a type and balance (positive or -1 for nothing), or both inapplicable.",
+    "X3719=1 with positive total X3721 or X3719=5 with X3721 inapplicable.",
+    "All applicable J=0. Inapplicable X=0 with J=1. Require agreement in all five copies.",
+    "Weighted quintiles pool exact balance ties. Overlap is relative to the checking quintile."
+  ],
+  "waves": [
+    {
+      "year": 2004,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2004s.zip",
+      "archive_sha256": "234c2f24689c762bc4af944df131d223531ac0db862e87df316551ab14c8035c",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2004.txt",
+      "codebook_sha256": "5d4a5f793db1c263162c13016302bef01776bf7b19046e86e1775580898b8370",
+      "checking_sample": 2422,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 30,
+          "retained": 2392,
+          "retained_weight": 0.573136873463
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 86,
+          "retained": 2306,
+          "retained_weight": 0.555102401884
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 13,
+          "retained": 2293,
+          "retained_weight": 0.553234685621
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 62,
+          "retained": 2231,
+          "retained_weight": 0.54056823309
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 115,
+          "retained": 2116,
+          "retained_weight": 0.515132883078
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 32,
+          "retained": 2084,
+          "retained_weight": 0.508431287667
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 72,
+          "retained": 2012,
+          "retained_weight": 0.488861447471
+        }
+      ]
+    },
+    {
+      "year": 2007,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2007s.zip",
+      "archive_sha256": "7542b6feb77fcecffd60864e5bf6a6fc87f571caa596012fbcdc80f6c5aa9576",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2007.txt",
+      "codebook_sha256": "38af0fcb3a316936581673a58311c89bcf35b26f51ef8e233d1db1042acee3a8",
+      "checking_sample": 2393,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 26,
+          "retained": 2367,
+          "retained_weight": 0.567307194581
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 121,
+          "retained": 2246,
+          "retained_weight": 0.545076661967
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 11,
+          "retained": 2235,
+          "retained_weight": 0.542879802429
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 42,
+          "retained": 2193,
+          "retained_weight": 0.534505822683
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 152,
+          "retained": 2041,
+          "retained_weight": 0.499168178839
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 30,
+          "retained": 2011,
+          "retained_weight": 0.490699029496
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 65,
+          "retained": 1946,
+          "retained_weight": 0.472455954295
+        }
+      ]
+    },
+    {
+      "year": 2010,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2010s.zip",
+      "archive_sha256": "6b606052c345d4779fdbad509864f0e4cf99a5e79198f91c3cd76f5397df4578",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2010.txt",
+      "codebook_sha256": "b07956e8ff7a09144d9b4c455569919d3c18b6ba84f09b36fdd9da3b6e2ac078",
+      "checking_sample": 3476,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 34,
+          "retained": 3442,
+          "retained_weight": 0.539574790996
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 146,
+          "retained": 3296,
+          "retained_weight": 0.51775156659
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 26,
+          "retained": 3270,
+          "retained_weight": 0.51600033282
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 33,
+          "retained": 3237,
+          "retained_weight": 0.511741725042
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 182,
+          "retained": 3055,
+          "retained_weight": 0.482602854618
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 38,
+          "retained": 3017,
+          "retained_weight": 0.476471162441
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 147,
+          "retained": 2870,
+          "retained_weight": 0.450588677739
+        }
+      ]
+    },
+    {
+      "year": 2013,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2013s.zip",
+      "archive_sha256": "4f723236077b3123097d2dbe6b9d66e2fcfa5ad7c7373f1e899e4a963660f9f4",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2013.txt",
+      "codebook_sha256": "ed078366435f90af019fd71b39c6fc47eb3d072246feb7595ffb797623ccf256",
+      "checking_sample": 3524,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 23,
+          "retained": 3501,
+          "retained_weight": 0.596652289109
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 155,
+          "retained": 3346,
+          "retained_weight": 0.573534779112
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 14,
+          "retained": 3332,
+          "retained_weight": 0.571820847754
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 12,
+          "retained": 3320,
+          "retained_weight": 0.570162495498
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 209,
+          "retained": 3111,
+          "retained_weight": 0.533957941728
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 18,
+          "retained": 3093,
+          "retained_weight": 0.531066854795
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 129,
+          "retained": 2964,
+          "retained_weight": 0.507321440996
+        }
+      ]
+    },
+    {
+      "year": 2016,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2016s.zip",
+      "archive_sha256": "79cff2a84b40fb1d0d4c866336cf0a21bc7bd7c5354128157814b1fe7e18d3b6",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2016.txt",
+      "codebook_sha256": "bae450b629ab8b4fcbad8759ed72e7a108c92ef8c1aa0c720b8491245752f64b",
+      "checking_sample": 3731,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 21,
+          "retained": 3710,
+          "retained_weight": 0.611838943773
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 173,
+          "retained": 3537,
+          "retained_weight": 0.586647129035
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 14,
+          "retained": 3523,
+          "retained_weight": 0.585599895793
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 42,
+          "retained": 3481,
+          "retained_weight": 0.581066475523
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 170,
+          "retained": 3311,
+          "retained_weight": 0.551388214503
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 14,
+          "retained": 3297,
+          "retained_weight": 0.549307456565
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 136,
+          "retained": 3161,
+          "retained_weight": 0.524913210197
+        }
+      ]
+    },
+    {
+      "year": 2019,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2019s.zip",
+      "archive_sha256": "09557c46bd5f7ab4433fa97aa980dd47a7b542485909219e6bd42570cb3d401d",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2019.txt",
+      "codebook_sha256": "f4622d4e1fdfd1147441f8a126360f675ac46babb3da6dd410cb52962bfd6405",
+      "checking_sample": 3452,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 39,
+          "retained": 3413,
+          "retained_weight": 0.614980452805
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 159,
+          "retained": 3254,
+          "retained_weight": 0.592051814905
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 16,
+          "retained": 3238,
+          "retained_weight": 0.590458237526
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 32,
+          "retained": 3206,
+          "retained_weight": 0.586114055256
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 160,
+          "retained": 3046,
+          "retained_weight": 0.557841661057
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 17,
+          "retained": 3029,
+          "retained_weight": 0.554984344281
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 131,
+          "retained": 2898,
+          "retained_weight": 0.528957553475
+        }
+      ]
+    },
+    {
+      "year": 2022,
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2022s.zip",
+      "archive_sha256": "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2022.txt",
+      "codebook_sha256": "f0011275e744071a53c038238328156868442174b46e2a8507c6dc62e0245bf9",
+      "checking_sample": 2518,
+      "stages": [
+        {
+          "stage": "savings_status",
+          "excluded": 33,
+          "retained": 2485,
+          "retained_weight": 0.577424257785
+        },
+        {
+          "stage": "savings_counts",
+          "excluded": 130,
+          "retained": 2355,
+          "retained_weight": 0.55097256509
+        },
+        {
+          "stage": "at_most_six",
+          "excluded": 16,
+          "retained": 2339,
+          "retained_weight": 0.548170718071
+        },
+        {
+          "stage": "full_grid",
+          "excluded": 30,
+          "retained": 2309,
+          "retained_weight": 0.542009593073
+        },
+        {
+          "stage": "savings_types_and_amounts",
+          "excluded": 119,
+          "retained": 2190,
+          "retained_weight": 0.513373511373
+        },
+        {
+          "stage": "cd_status_and_total",
+          "excluded": 17,
+          "retained": 2173,
+          "retained_weight": 0.509946113815
+        },
+        {
+          "stage": "identical_across_copies",
+          "excluded": 76,
+          "retained": 2097,
+          "retained_weight": 0.485908370994
+        }
+      ]
+    }
+  ]
+}

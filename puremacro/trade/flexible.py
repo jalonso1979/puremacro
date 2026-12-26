@@ -27,6 +27,7 @@ configuration every block coincides with the core model, and
 Pure NumPy, SciPy and pandas (Pyodide-compatible).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import copy
 import sys
@@ -310,6 +311,7 @@ class FlexiblePreferenceConfig:
     sigma_trade: float | np.ndarray | None = None
     mu_s: Any = None
     subsistence_ratio: Any = None
+    stone_geary_form: str = "linear_basket"
 
     def __post_init__(self) -> None:
         for name in ("sigma_trade", "subsistence_shares", "mu_s", "subsistence_ratio"):
@@ -413,6 +415,10 @@ class FlexiblePreferenceConfig:
         object.__setattr__(self, "subsistence_shares", resolved)
         object.__setattr__(self, "mu_s", resolved)
         object.__setattr__(self, "subsistence_ratio", resolved)
+        if self.stone_geary_form not in ("linear_basket", "gorman_polar"):
+            raise ValueError(
+                f"stone_geary_form must be 'linear_basket' or 'gorman_polar', got {self.stone_geary_form!r}."
+            )
 
 
 @dataclass(frozen=True)
@@ -655,6 +661,8 @@ def _active_flexible_settings(config: FlexibleTradeModelConfig) -> tuple[str, ..
     if (_has_nonzero_setting(pref.subsistence_shares) or _has_nonzero_setting(pref.mu_s)
             or _has_nonzero_setting(pref.subsistence_ratio)):
         active.append("subsistence_shares")
+    if pref.stone_geary_form != "linear_basket":
+        active.append("stone_geary_form")
     if _differs_from(pref.sigma_trade, _config_field_default(FlexiblePreferenceConfig, "sigma_trade")):
         active.append("sigma_trade")
     if bool(market.variable_markups):
@@ -1219,6 +1227,30 @@ def _les_demand(
     budget_0, theta_sec_0, c_s0 = _extract_benchmark_household_data(calib)
     P_safe = np.maximum(P_C, 1e-12)
     mu_arr = _resolve_subsistence_shares(calib, pref_cfg)
+    sg_form = pref_cfg.stone_geary_form if pref_cfg is not None else "linear_basket"
+    if sg_form == "gorman_polar":
+        # Exact dual Gorman polar Stone-Geary LES demand:
+        # e(P, u) = sum_s P_s * gamma_s + u * S_0 * prod_s P_s**beta_s
+        # c_s(P, B) = gamma_s + beta_s * (B - sum_k P_k * gamma_k) / P_s
+        if np.all(mu_arr == 0.0):
+            return theta_sec_0 * budget / P_safe
+        c_bar = mu_arr * c_s0
+        theta_les = compute_les_marginal_budget_shares(calib, pref_cfg)
+        sub_exp = np.sum(P_safe * c_bar, axis=1, keepdims=True)
+        raw_super = budget - sub_exp
+        scale = np.maximum(np.abs(budget), np.abs(sub_exp))
+        infeasible = raw_super < -1e-12 * scale
+        if warn and np.any(infeasible):
+            overspend = np.where(infeasible, -raw_super / np.maximum(np.abs(budget), 1e-300), 0.0)
+            warnings.warn(
+                "Stone-Geary Gorman polar subsistence spending exceeds the household budget in "
+                f"{int(np.count_nonzero(infeasible))} of {infeasible.size} countries "
+                f"(largest overspend {100.0 * float(np.max(overspend)):.4g}% of the budget); "
+                "supernumerary spending is clamped at zero.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        return c_bar + theta_les * np.maximum(raw_super, 0.0) / P_safe
     if np.all(mu_arr == 0.0):
         return theta_sec_0 * budget / np.sum(theta_sec_0 * P_safe, axis=1, keepdims=True)
     u = np.maximum(budget / np.maximum(budget_0, 1e-300), 0.0)
@@ -1933,6 +1965,12 @@ def _flexible_blocks(
     ta: np.ndarray,
     tf: np.ndarray,
     foreign_saving_units: str = "numeraire",
+    *,
+    fiscal_closure: str = "lump_sum",
+    recycle_idx: int = -1,
+    t0_vec: np.ndarray | None = None,
+    money_scale: float = 1.0,
+    frisch_elasticity: float = 0.25,
 ) -> dict[str, Any]:
     """Blocks of the flexible model at the full state ``x_full``.
 
@@ -1951,14 +1989,14 @@ def _flexible_blocks(
         raise ValueError("foreign_saving_units must be 'numeraire' or 'world_income'")
     nc, ns, nfd = calib.n_countries, calib.n_sectors, calib.n_final_demand
     n = nc * ns
-    fd_tax, basic0, inv = _parameters(calib)
+    fd_tax_base, basic0, inv = _parameters(calib)
     ta = np.asarray(ta, dtype=float)
     tf = np.asarray(tf, dtype=float)
     _check_schedules(ta, tf, calib)
     tech, pref, market = config.technology, config.preference, config.market_structure
 
     v = unpack_equilibrium_vector(x_full, ns=ns, nc=nc, nfd=nfd)
-    p, y, r, w, T, B = v.p, v.y, v.r, v.w, v.T, v.invforT
+    p, y, r, w, T_raw, B = v.p, v.y, v.r, v.w, v.T.copy(), v.invforT
     pv = p.ravel(order="F")
     P_M, _, _ = compute_intermediate_composite_price(p, ta, calib, sigma=tech.sigma_inter)
     c_va, c_y, c_y_level = _unit_costs(r, w, P_M, y, calib, tech)
@@ -1972,7 +2010,53 @@ def _flexible_blocks(
         profits = np.zeros((1, 1, nc))
     labor, capital, Z = compute_nested_factor_demands(y, r, w, P_M, c_va, c_y, p, ta, calib, tech)
 
-    income = w * calib.l_endow.reshape(1, 1, nc) + r * calib.k_endow.reshape(1, 1, nc) + T + profits
+    l_base = np.asarray(calib.l_endow, dtype=float).ravel()
+    k_base = np.asarray(calib.k_endow, dtype=float).ravel()
+    base_world = float(np.sum(l_base) + np.sum(k_base))
+    fd_tax = fd_tax_base.copy()
+    l_eff = l_base.copy()
+    T = T_raw.copy()
+    is_recycled = fiscal_closure in ("consumption_tax", "labor_tax") and 0 <= recycle_idx < nc and t0_vec is not None
+    base_tax_rate = float(fd_tax_base[0, 0, recycle_idx]) if (is_recycled and fiscal_closure == "consumption_tax") else 0.0
+    recycled_tax_rate = base_tax_rate
+    labor_tax_rev = 0.0
+    t_target_r = 0.0
+
+    if is_recycled:
+        assert t0_vec is not None
+        u_slot = float(T_raw[0, 0, recycle_idx])
+        delta_u = float(np.clip((u_slot - float(t0_vec[recycle_idx])) / max(1.0, money_scale), -20.0, 20.0))
+        if fiscal_closure == "consumption_tax":
+            one_minus_tc = (1.0 - base_tax_rate) * float(np.exp(-delta_u))
+            recycled_tax_rate = 1.0 - one_minus_tc
+            fd_tax[0, 0, recycle_idx] = recycled_tax_rate
+            world_now = float(np.sum(w.ravel() * l_eff + r.ravel() * k_base))
+            t_target_r = (
+                float(t0_vec[recycle_idx])
+                if foreign_saving_units == "numeraire"
+                else float(t0_vec[recycle_idx]) * (world_now / max(base_world, 1e-12))
+            )
+            T[0, 0, recycle_idx] = t_target_r
+        else:
+            one_minus_tl = float(np.exp(-delta_u))
+            recycled_tax_rate = 1.0 - one_minus_tl
+            if frisch_elasticity > 0.0:
+                P_C_pre = compute_armington_purchaser_prices(p, tf, calib, sigma_trade=pref.sigma_trade)
+                q_c_r = float(np.sum(_extract_benchmark_household_data(calib)[1][0, :, recycle_idx] * P_C_pre[:, 0, recycle_idx]))
+                p_cons_r = max(q_c_r, 1e-12) / max(1.0 - float(fd_tax_base[0, 0, recycle_idx]), 1e-12)
+                p_cons_0 = 1.0 / max(1.0 - float(fd_tax_base[0, 0, recycle_idx]), 1e-12)
+                real_nw = (one_minus_tl * float(w[0, 0, recycle_idx])) / p_cons_r
+                l_eff[recycle_idx] = l_base[recycle_idx] * (max(real_nw / (1.0 / p_cons_0), 1e-12) ** frisch_elasticity)
+            world_now = float(np.sum(w.ravel() * l_eff + r.ravel() * k_base))
+            t_target_r = (
+                float(t0_vec[recycle_idx])
+                if foreign_saving_units == "numeraire"
+                else float(t0_vec[recycle_idx]) * (world_now / max(base_world, 1e-12))
+            )
+            labor_tax_rev = recycled_tax_rate * float(w[0, 0, recycle_idx]) * float(l_eff[recycle_idx])
+            T[0, 0, recycle_idx] = t_target_r - labor_tax_rev
+
+    income = w * l_eff.reshape(1, 1, nc) + r * k_base.reshape(1, 1, nc) + T + profits
     expenditure = calib.theta * income
     expenditure[:, inv, :] -= B
     budget = expenditure * (1.0 - fd_tax)
@@ -1995,29 +2079,39 @@ def _flexible_blocks(
     net_exports = trade.sum(1) - trade.sum(0)
     goods = y.ravel(order="F") - zm.sum(1) - fm.sum(1)
     prices = (pp - p).ravel(order="F")
-    labor_gap = calib.l_endow.ravel() - labor.sum(1).ravel()
-    capital_gap = calib.k_endow.ravel() - capital.sum(1).ravel()
+    labor_gap = l_eff - labor.sum(1).ravel()
+    capital_gap = k_base - capital.sum(1).ravel()
     budget_gap = T.ravel() - government
     if foreign_saving_units == "numeraire":
         balances = v.XN - np.asarray(calib.invforT).ravel()[:nc - 1]
     else:
-        base_world = float(np.sum(calib.l_endow) + np.sum(calib.k_endow))
-        world = float(np.sum(w.ravel() * calib.l_endow.ravel() + r.ravel() * calib.k_endow.ravel()))
+        world = float(np.sum(w.ravel() * l_eff + r.ravel() * k_base))
         balances = v.XN - np.asarray(calib.invforT).ravel()[:nc - 1] * (world / base_world)
     solver_goods = goods.copy()
     solver_goods[0] = pv[0] - 1.
     residuals = np.concatenate([solver_goods, prices, labor_gap, capital_gap, balances, budget_gap])
     physical = np.concatenate([goods, prices, labor_gap, capital_gap, net_exports - B.ravel(), budget_gap])
-    return dict(p=p, pp=pp, y=y, r=r, w=w, T=T, B=B, XN=v.XN, Z=zm, F=fm,
-                Q=Q, P=P, c=quantity, income=income, expenditure=expenditure,
-                final_tax=final_tax, production_tax=production_tax, labor=labor, capital=capital,
-                duties_i=duties_i, duties_f=duties_f, tariffs=tariffs, trade=trade,
-                producer_values=producer_values, ta=ta, tf=tf, basic0=basic0, fd_tax=fd_tax,
-                residuals=residuals, physical_residuals=physical, goods_gap=goods,
-                net_exports_gap=net_exports - B.ravel(), government=government,
-                foreign_saving_units=foreign_saving_units,
-                markup_profits=profits.ravel(), household_budget=budget[0, 0, :].copy(),
-                sector_prices=P_C, sector_quantities=c_sec)
+    out_blk: dict[str, Any] = dict(
+        p=p, pp=pp, y=y, r=r, w=w, T=T, B=B, XN=v.XN, Z=zm, F=fm,
+        Q=Q, P=P, c=quantity, income=income, expenditure=expenditure,
+        final_tax=final_tax, production_tax=production_tax, labor=labor, capital=capital,
+        duties_i=duties_i, duties_f=duties_f, tariffs=tariffs, trade=trade,
+        producer_values=producer_values, ta=ta, tf=tf, basic0=basic0, fd_tax=fd_tax,
+        residuals=residuals, physical_residuals=physical, goods_gap=goods,
+        net_exports_gap=net_exports - B.ravel(), government=government,
+        foreign_saving_units=foreign_saving_units,
+        markup_profits=profits.ravel(), household_budget=budget[0, 0, :].copy(),
+        sector_prices=P_C, sector_quantities=c_sec,
+    )
+    if is_recycled:
+        out_blk.update(
+            recycled_tax_rate=recycled_tax_rate,
+            baseline_tax_rate=base_tax_rate,
+            target_lump_sum_transfer=t_target_r,
+            labor_tax_revenue=labor_tax_rev,
+            effective_labor_supply=l_eff,
+        )
+    return out_blk
 
 
 def _foreign_saving(calib: TradeCalibrationResult, r: np.ndarray, w: np.ndarray, units: str) -> np.ndarray:
@@ -2057,9 +2151,17 @@ class _CondensedModel:
     """
 
     def __init__(self, calib: TradeCalibrationResult, config: FlexibleTradeModelConfig,
-                 ta: np.ndarray, tf: np.ndarray, foreign_saving_units: str) -> None:
+                 ta: np.ndarray, tf: np.ndarray, foreign_saving_units: str,
+                 *, fiscal_closure: str = "lump_sum", recycle_idx: int = -1,
+                 t0_vec: np.ndarray | None = None, money_scale: float = 1.0,
+                 frisch_elasticity: float = 0.25) -> None:
         self.calib, self.config, self.ta, self.tf = calib, config, ta, tf
         self.units = foreign_saving_units
+        self.fiscal_closure = fiscal_closure
+        self.recycle_idx = recycle_idx
+        self.t0_vec = t0_vec
+        self.money_scale = money_scale
+        self.frisch_elasticity = frisch_elasticity
         ns, nc = calib.n_sectors, calib.n_countries
         self.ns, self.nc, self.M = ns, nc, ns * nc
         tech, market = config.technology, config.market_structure
@@ -2130,6 +2232,41 @@ class _CondensedModel:
         extras = {"inner_converged": True, "quantity_fixed_point_converged": not self.needs_y_loop,
                   "inner_iterations": 0}
         base_income = w * calib.l_endow.reshape(1, 1, nc) + r * calib.k_endow.reshape(1, 1, nc) + T
+        fd_tax_state = self.fd_tax.copy()
+        is_rec = self.fiscal_closure in ("consumption_tax", "labor_tax") and 0 <= self.recycle_idx < nc and self.t0_vec is not None
+        if is_rec:
+            assert self.t0_vec is not None
+            u_slot = float(T[0, 0, self.recycle_idx])
+            delta_u = float(np.clip((u_slot - float(self.t0_vec[self.recycle_idx])) / max(1.0, self.money_scale), -20.0, 20.0))
+            l_base = np.asarray(calib.l_endow, dtype=float).ravel()
+            k_base = np.asarray(calib.k_endow, dtype=float).ravel()
+            base_w = float(np.sum(l_base) + np.sum(k_base))
+            if self.fiscal_closure == "consumption_tax":
+                base_tc = float(self.fd_tax[0, 0, self.recycle_idx])
+                fd_tax_state[0, 0, self.recycle_idx] = 1.0 - (1.0 - base_tc) * float(np.exp(-delta_u))
+                w_now = float(np.sum(w.ravel() * l_base + r.ravel() * k_base))
+                t_targ = float(self.t0_vec[self.recycle_idx]) if self.units == "numeraire" else float(self.t0_vec[self.recycle_idx]) * (w_now / max(base_w, 1e-12))
+                T_eff_s = T.copy()
+                T_eff_s[0, 0, self.recycle_idx] = t_targ
+                base_income = w * l_base.reshape(1, 1, nc) + r * k_base.reshape(1, 1, nc) + T_eff_s
+            else:
+                one_minus_tl = float(np.exp(-delta_u))
+                tau_l_s = 1.0 - one_minus_tl
+                l_eff_s = l_base.copy()
+                if self.frisch_elasticity > 0.0:
+                    p_init_3 = (p_warm if p_warm is not None else np.ones(M)).reshape((1, ns, nc), order="F")
+                    P_C_pre = compute_armington_purchaser_prices(p_init_3, self.tf, calib, sigma_trade=config.preference.sigma_trade)
+                    q_c_r = float(np.sum(_extract_benchmark_household_data(calib)[1][0, :, self.recycle_idx] * P_C_pre[:, 0, self.recycle_idx]))
+                    p_cons_r = max(q_c_r, 1e-12) / max(1.0 - float(self.fd_tax[0, 0, self.recycle_idx]), 1e-12)
+                    p_cons_0 = 1.0 / max(1.0 - float(self.fd_tax[0, 0, self.recycle_idx]), 1e-12)
+                    real_nw = (one_minus_tl * float(w[0, 0, self.recycle_idx])) / p_cons_r
+                    l_eff_s[self.recycle_idx] = l_base[self.recycle_idx] * (max(real_nw / (1.0 / p_cons_0), 1e-12) ** self.frisch_elasticity)
+                w_now = float(np.sum(w.ravel() * l_eff_s + r.ravel() * k_base))
+                t_targ = float(self.t0_vec[self.recycle_idx]) if self.units == "numeraire" else float(self.t0_vec[self.recycle_idx]) * (w_now / max(base_w, 1e-12))
+                T_eff_s = T.copy()
+                T_eff_s[0, 0, self.recycle_idx] = t_targ - tau_l_s * float(w[0, 0, self.recycle_idx]) * float(l_eff_s[self.recycle_idx])
+                base_income = w * l_eff_s.reshape(1, 1, nc) + r * k_base.reshape(1, 1, nc) + T_eff_s
+                B = b_raw * w_now / max(base_w, 1e-12) if (self.units != "numeraire" and (b_raw := np.asarray(calib.invforT, dtype=float).ravel()) is not None) else B
         y_new = y_guess
         p_vec = None
         for _ in range(n_loop):
@@ -2139,6 +2276,29 @@ class _CondensedModel:
             if certify and inner_diff > tol_inner:
                 extras["inner_converged"] = False
             p3 = p_vec.reshape((1, ns, nc), order="F")
+            if is_rec and self.fiscal_closure == "labor_tax" and self.frisch_elasticity > 0.0:
+                assert self.t0_vec is not None
+                u_slot = float(T[0, 0, self.recycle_idx])
+                delta_u = float(np.clip((u_slot - float(self.t0_vec[self.recycle_idx])) / max(1.0, self.money_scale), -20.0, 20.0))
+                one_minus_tl = float(np.exp(-delta_u))
+                tau_l_s = 1.0 - one_minus_tl
+                l_base = np.asarray(calib.l_endow, dtype=float).ravel()
+                k_base = np.asarray(calib.k_endow, dtype=float).ravel()
+                base_w = float(np.sum(l_base) + np.sum(k_base))
+                l_eff_s = l_base.copy()
+                P_C_pre = compute_armington_purchaser_prices(p3, self.tf, calib, sigma_trade=config.preference.sigma_trade)
+                q_c_r = float(np.sum(_extract_benchmark_household_data(calib)[1][0, :, self.recycle_idx] * P_C_pre[:, 0, self.recycle_idx]))
+                p_cons_r = max(q_c_r, 1e-12) / max(1.0 - float(self.fd_tax[0, 0, self.recycle_idx]), 1e-12)
+                p_cons_0 = 1.0 / max(1.0 - float(self.fd_tax[0, 0, self.recycle_idx]), 1e-12)
+                real_nw = (one_minus_tl * float(w[0, 0, self.recycle_idx])) / p_cons_r
+                l_eff_s[self.recycle_idx] = l_base[self.recycle_idx] * (max(real_nw / (1.0 / p_cons_0), 1e-12) ** self.frisch_elasticity)
+                w_now = float(np.sum(w.ravel() * l_eff_s + r.ravel() * k_base))
+                t_targ = float(self.t0_vec[self.recycle_idx]) if self.units == "numeraire" else float(self.t0_vec[self.recycle_idx]) * (w_now / max(base_w, 1e-12))
+                T_eff_s = T.copy()
+                T_eff_s[0, 0, self.recycle_idx] = t_targ - tau_l_s * float(w[0, 0, self.recycle_idx]) * float(l_eff_s[self.recycle_idx])
+                base_income = w * l_eff_s.reshape(1, 1, nc) + r * k_base.reshape(1, 1, nc) + T_eff_s
+                if self.units != "numeraire":
+                    B = np.asarray(calib.invforT, dtype=float).ravel() * w_now / max(base_w, 1e-12)
             P_M, _, _ = compute_intermediate_composite_price(p3, self.ta, calib, sigma=tech.sigma_inter)
             c_va, c_y, c_y_level = _unit_costs(r, w, P_M, y3, calib, tech)
             income = base_income
@@ -2148,7 +2308,7 @@ class _CondensedModel:
             expenditure = calib.theta * income
             expenditure[:, self.inv, :] -= B
             xc, _, _, _ = compute_multi_category_final_demands(
-                expenditure * (1.0 - self.fd_tax), p3, self.tf, calib, config.preference)
+                expenditure * (1.0 - fd_tax_state), p3, self.tf, calib, config.preference)
             d = np.sum(xc.reshape((M, -1), order="F"), axis=1)
             if self.leontief_intermediates:
                 y_new = la.lu_solve(self.lu_Y, d)
@@ -2176,7 +2336,12 @@ class _CondensedModel:
         """Macro residuals, the full blocks and the reconstructed state."""
         p_vec, y_vec, extras = self.state(xm, p_warm, y_warm, certify)
         x_full = self.full_state(xm, p_vec, y_vec)
-        blocks = _flexible_blocks(x_full, self.calib, self.config, self.ta, self.tf, self.units)
+        blocks = _flexible_blocks(
+            x_full, self.calib, self.config, self.ta, self.tf, self.units,
+            fiscal_closure=self.fiscal_closure, recycle_idx=self.recycle_idx,
+            t0_vec=self.t0_vec, money_scale=self.money_scale,
+            frisch_elasticity=self.frisch_elasticity,
+        )
         nc, M = self.nc, self.M
         res = blocks["residuals"]
         labor = res[2 * M:2 * M + nc]
@@ -2224,23 +2389,17 @@ def _condensed_solve(
     max_iter: int = 50,
     eps_fd: float = 1e-4,
     foreign_saving_units: str = "numeraire",
+    fiscal_closure: str = "lump_sum",
+    recycle_idx: int = -1,
+    t0_vec: np.ndarray | None = None,
+    money_scale: float = 1.0,
+    frisch_elasticity: float = 0.25,
 ) -> tuple[np.ndarray, bool, int, dict[str, Any], dict[str, Any]]:
-    """Condensed Newton, with a tariff homotopy when a direct solve stalls.
-
-    ``max_iter`` bounds the Newton iterations of the whole call, homotopy
-    included, and the returned iteration count is the total spent. Newton
-    from ``x0`` stops early when its line search finds no decrease (a stall).
-    If it does not converge, the iterations it left unused go to a tariff
-    homotopy: the schedule is reached in 4 (then 16) equal steps of the
-    multipliers from the free-trade schedule, each step warm-started from the
-    previous solution and given what remains of the budget. The first path
-    that converges at every step is returned (``meta["tariff_homotopy_steps"]``);
-    otherwise the direct attempt is reported, with
-    ``meta["tariff_homotopy_steps"] = 0`` when a homotopy was tried.
-    """
     direct = _condensed_newton(
         calib, config, ta, tf, x0=x0, max_iter=max_iter,
         tol=tol, eps_fd=eps_fd, foreign_saving_units=foreign_saving_units,
+        fiscal_closure=fiscal_closure, recycle_idx=recycle_idx, t0_vec=t0_vec,
+        money_scale=money_scale, frisch_elasticity=frisch_elasticity,
     )
     if direct[1] or max_iter == 0 or (np.all(ta == 1.0) and np.all(tf == 1.0)):
         return direct
@@ -2257,6 +2416,8 @@ def _condensed_solve(
                 calib, config, 1.0 + lam * (ta - 1.0), 1.0 + lam * (tf - 1.0),
                 x0=x_path, max_iter=max_iter - spent,
                 tol=tol, eps_fd=eps_fd, foreign_saving_units=foreign_saving_units,
+                fiscal_closure=fiscal_closure, recycle_idx=recycle_idx, t0_vec=t0_vec,
+                money_scale=money_scale, frisch_elasticity=frisch_elasticity,
             )
             spent += result[2]
             if not result[1] or (k < n_steps and spent >= max_iter):
@@ -2284,20 +2445,18 @@ def _condensed_newton(
     max_iter: int = 50,
     eps_fd: float = 1e-4,
     foreign_saving_units: str = "numeraire",
+    fiscal_closure: str = "lump_sum",
+    recycle_idx: int = -1,
+    t0_vec: np.ndarray | None = None,
+    money_scale: float = 1.0,
+    frisch_elasticity: float = 0.25,
 ) -> tuple[np.ndarray, bool, int, dict[str, Any], dict[str, Any]]:
-    """Damped Newton on the condensed macro system.
-
-    Returns ``(x_sol, converged, iterations, blocks, meta)``. The reported
-    state is certified: the inner price and quantity loops are iterated to
-    1e-13 from a cold start, and convergence requires every solved and
-    physical residual of the full blocks to be at most ``tol``. ``max_iter=0``
-    performs that evaluation at the starting point only. Newton stops early,
-    unconverged, when the backtracking line search finds no decrease of the
-    scaled residual norm (``meta["newton_stalled"]``); ``iterations`` is then
-    the number of iterations taken, not ``max_iter``.
-    """
     t_start = time.perf_counter()
-    model = _CondensedModel(calib, config, ta, tf, foreign_saving_units)
+    model = _CondensedModel(
+        calib, config, ta, tf, foreign_saving_units,
+        fiscal_closure=fiscal_closure, recycle_idx=recycle_idx, t0_vec=t0_vec,
+        money_scale=money_scale, frisch_elasticity=frisch_elasticity,
+    )
     nc = model.nc
     xm = _macro_from_x0(model, x0)
 
@@ -2408,6 +2567,24 @@ def _blocks_of_result(result: Any, calib: TradeCalibrationResult,
         tariffs = meta.get("tariff_inputs") or {}
         ta, tf, _, _ = _resolve_tariffs(calib, tariffs.get("tau"), tariffs.get("tau_fd"),
                                         tariffs.get("tauf"), tariffs.get("tauf_fd"))
+    fc = str(meta.get("fiscal_closure", "lump_sum"))
+    x_eval = np.asarray(meta.get("raw_solver_state", result.x_sol), dtype=float).ravel()
+    if fc in ("consumption_tax", "labor_tax") and "recycle_country" in meta:
+        from puremacro.trade.solver import _consistent_fd_scale, build_initial_guess
+
+        c_codes = list(calib.country_codes or ())
+        r_idx = c_codes.index(str(meta["recycle_country"])) if meta["recycle_country"] in c_codes else -1
+        M_c = calib.n_countries * calib.n_sectors
+        x_b = build_initial_guess(calib)
+        t0_v = x_b[2 * M_c + 2 * calib.n_countries : 2 * M_c + 3 * calib.n_countries].copy()
+        m_sc = float(_consistent_fd_scale(calib, len(x_b))[-1])
+        return _flexible_blocks(
+            x_eval, calib, config if config is not None else FlexibleTradeModelConfig(),
+            np.asarray(ta, dtype=float), np.asarray(tf, dtype=float),
+            meta.get("foreign_saving_units", "numeraire"),
+            fiscal_closure=fc, recycle_idx=r_idx, t0_vec=t0_v, money_scale=m_sc,
+            frisch_elasticity=float(meta.get("frisch_elasticity", 0.25)),
+        )
     return _flexible_blocks(np.asarray(result.x_sol, dtype=float).ravel(), calib,
                             config if config is not None else FlexibleTradeModelConfig(),
                             np.asarray(ta, dtype=float), np.asarray(tf, dtype=float),
@@ -2415,7 +2592,7 @@ def _blocks_of_result(result: Any, calib: TradeCalibrationResult,
 
 
 @dataclass
-class FlexibleTradeEquilibriumResult:
+class FlexibleTradeEquilibriumResult(_TabularResultMixin):
     """Solution of the flexible trade model.
 
     Attributes
@@ -2487,7 +2664,14 @@ class FlexibleTradeEquilibriumResult:
     def _flows(self) -> dict[str, Any]:
         if self._flows_cache is None:
             from puremacro.trade._accounting import postprocess
-            self._flows_cache = postprocess(self._blocks(), self._require_calib())
+            c_base = self._require_calib()
+            b = self._blocks()
+            eff_c = (
+                replace(c_base, l_endow=b["effective_labor_supply"].reshape(c_base.l_endow.shape))
+                if "effective_labor_supply" in b and self.metadata.get("fiscal_closure") == "labor_tax"
+                else c_base
+            )
+            self._flows_cache = postprocess(b, eff_c)
         return self._flows_cache
 
     @property
@@ -2704,7 +2888,7 @@ TECH_FIELDS = {
     "rho_va", "sigma_va", "sigma_y", "sigma_inter", "capacity_margins", "capacity_country",
     "capacity_sector", "penalty_scale", "penalty_exponent",
 }
-PREF_FIELDS = {"subsistence_shares", "mu_s", "subsistence_ratio", "sigma_trade"}
+PREF_FIELDS = {"subsistence_shares", "mu_s", "subsistence_ratio", "sigma_trade", "stone_geary_form"}
 MARKET_FIELDS = {
     "variable_markups", "sigma_j", "theta_j", "variety_condensation", "condense_varieties",
     "variety_expansion", "markup_min", "markup_max", "markup_bounds", "cournot_weights",
@@ -2714,6 +2898,7 @@ MODEL_FIELDS = {"max_inner_iter", "technology", "preference", "market_structure"
 SOLVER_KWARGS = {
     "tau", "tau_fd", "tauf", "tauf_fd", "tau_a", "taufd_a", "tol", "max_iter", "method", "x0",
     "eps_fd", "base_result", "accounting", "fiscal_closure", "recycle_country", "foreign_saving_units",
+    "frisch_elasticity", "recycling_params",
 }
 
 
@@ -2945,12 +3130,31 @@ def solve_flexible_trade_equilibrium(
     check_accounting(sk.pop("accounting", "consistent"))
     fiscal_closure = sk.pop("fiscal_closure", "lump_sum")
     recycle_country = sk.pop("recycle_country", None)
-    check_policy_options(fiscal_closure if fiscal_closure is not None else "lump_sum", recycle_country)
-    if fiscal_closure not in _LUMP_SUM_CLOSURES:
+    rec_params_fl = sk.pop("recycling_params", None)
+    has_explicit_frisch = "frisch_elasticity" in sk
+    frisch_elasticity = float(sk.pop("frisch_elasticity", 0.25))
+    if rec_params_fl is not None:
+        if not isinstance(rec_params_fl, dict):
+            raise TypeError("recycling_params must be a dict")
+        if recycle_country is None:
+            rc_fl = rec_params_fl.get("country", rec_params_fl.get("recycle_country"))
+            if rc_fl is not None:
+                recycle_country = str(rc_fl)
+        if not has_explicit_frisch and "frisch_elasticity" in rec_params_fl:
+            frisch_elasticity = float(rec_params_fl["frisch_elasticity"])
+    eff_fc = "lump_sum" if fiscal_closure in _LUMP_SUM_CLOSURES else str(fiscal_closure)
+    check_policy_options(eff_fc, recycle_country)
+    if eff_fc not in ("lump_sum", "consumption_tax", "labor_tax"):
         raise NotImplementedError(
-            f"fiscal_closure={fiscal_closure!r}: the flexible model implements lump-sum rebates of "
-            "all government receipts only"
+            f"fiscal_closure={fiscal_closure!r}: the flexible model implements lump-sum, "
+            "consumption_tax, and labor_tax closures only"
         )
+    recycle_idx = -1
+    if eff_fc in ("consumption_tax", "labor_tax"):
+        c_codes_all = list(calib.country_codes or ())
+        if recycle_country not in c_codes_all:
+            raise ValueError(f"Unknown recycle_country {recycle_country!r}; expected one of {c_codes_all}")
+        recycle_idx = c_codes_all.index(str(recycle_country))
     units = sk.pop("foreign_saving_units", "numeraire")
     if units not in FOREIGN_SAVING_UNITS:
         raise ValueError("foreign_saving_units must be 'numeraire' or 'world_income'")
@@ -2990,31 +3194,58 @@ def solve_flexible_trade_equilibrium(
             f"{3 * calib.n_countries} macro unknowns)."
         )
 
+    from puremacro.trade.solver import _consistent_fd_scale
+
+    x_bench_fl = build_initial_guess(calib)
+    M_fl = calib.n_countries * calib.n_sectors
+    t0_vec_fl = x_bench_fl[2 * M_fl + 2 * calib.n_countries : 2 * M_fl + 3 * calib.n_countries].copy()
+    money_scale_fl = float(_consistent_fd_scale(calib, len(x_bench_fl))[-1])
+
     meta: dict[str, Any] = {}
+    raw_solver_state_fl: np.ndarray | None = None
     if route == "quasi_condensed":
-        x_sol, conv, iters, blocks, meta = _condensed_solve(
+        x_sol_raw, conv, iters, blocks, meta = _condensed_solve(
             calib, config, ta, tf, x0=x0, tol=tol, max_iter=max_iter,
             eps_fd=float(sk.get("eps_fd", 1e-4)), foreign_saving_units=units,
+            fiscal_closure=eff_fc, recycle_idx=recycle_idx, t0_vec=t0_vec_fl,
+            money_scale=money_scale_fl, frisch_elasticity=frisch_elasticity,
         )
+        x_sol = np.asarray(x_sol_raw, dtype=float).ravel().copy()
+        if eff_fc in ("consumption_tax", "labor_tax"):
+            raw_solver_state_fl = x_sol.copy()
+            x_sol[2 * M_fl + 2 * calib.n_countries : 2 * M_fl + 3 * calib.n_countries] = blocks["T"].ravel()
         method, effective = "quasi_condensed", ("quasi_condensed" if max_iter > 0 else "residual_evaluation")
     elif max_iter == 0:
         x_sol = build_initial_guess(calib) if x0 is None else np.asarray(x0, dtype=float).ravel()
-        blocks = _flexible_blocks(x_sol, calib, config, ta, tf, units)
+        blocks = _flexible_blocks(
+            x_sol, calib, config, ta, tf, units,
+            fiscal_closure=eff_fc, recycle_idx=recycle_idx, t0_vec=t0_vec_fl,
+            money_scale=money_scale_fl, frisch_elasticity=frisch_elasticity,
+        )
         conv, iters = False, 0
         diag = compute_convergence_diagnostics(blocks["residuals"], calib)
         diag["remediation"] = diag["remediation"] + " Increase solver max_iter or reduce the shock."
         meta["convergence_diagnostic"] = diag
         method, effective = (requested if requested is not None else "newton"), "residual_evaluation"
     else:
-        core_options = {"eps_fd": sk["eps_fd"]} if "eps_fd" in sk else {}
+        core_options: dict[str, Any] = {"eps_fd": sk["eps_fd"]} if "eps_fd" in sk else {}
+        if eff_fc in ("consumption_tax", "labor_tax"):
+            core_options["frisch_elasticity"] = frisch_elasticity
         core = solve_trade_equilibrium(
             calib, tau=ta, tau_fd=tf, x0=x0, method=requested if requested is not None else "newton",
             tol=tol, max_iter=max_iter, base_result=sk.get("base_result"), foreign_saving_units=units,
+            fiscal_closure=eff_fc, recycle_country=recycle_country,
             **core_options,
         )
         x_sol = np.asarray(core.x_sol, dtype=float).ravel()
+        raw_solver_state_fl = core.metadata.get("raw_solver_state")
+        x_for_blk = np.asarray(raw_solver_state_fl if raw_solver_state_fl is not None else x_sol, dtype=float).ravel()
         conv, iters = bool(core.converged), int(core.iterations)
-        blocks = _flexible_blocks(x_sol, calib, config, ta, tf, units)
+        blocks = _flexible_blocks(
+            x_for_blk, calib, config, ta, tf, units,
+            fiscal_closure=eff_fc, recycle_idx=recycle_idx, t0_vec=t0_vec_fl,
+            money_scale=money_scale_fl, frisch_elasticity=frisch_elasticity,
+        )
         for key in ("solver_termination", "solver_residual_history", "solve_duration_seconds", "fd_step"):
             if key in core.metadata:
                 meta[key] = core.metadata[key]
@@ -3023,7 +3254,12 @@ def solve_flexible_trade_equilibrium(
         method = requested if requested is not None else "newton"
         effective = core.metadata.get("effective_method", method)
 
-    flows = postprocess(blocks, calib)
+    eff_calib_fl = (
+        replace(calib, l_endow=blocks["effective_labor_supply"].reshape(calib.l_endow.shape))
+        if eff_fc == "labor_tax" and "effective_labor_supply" in blocks
+        else calib
+    )
+    flows = postprocess(blocks, eff_calib_fl)
     nc, nfd = calib.n_countries, calib.n_final_demand
     c_codes = list(calib.country_codes) or [f"C{i:02d}" for i in range(nc)]
     negative = [
@@ -3047,7 +3283,7 @@ def solve_flexible_trade_equilibrium(
         "final_tariff_multipliers": tf,
         "foreign_saving_units": units,
         "accounting": "consistent",
-        "fiscal_closure": "lump_sum",
+        "fiscal_closure": eff_fc,
         "final_demand_sourcing": "fixed_coefficients" if config.preference.sigma_trade is None else "armington",
         "trade_balance_valuation": "producer prices",
         "bilateral_trade": blocks["trade"],
@@ -3061,6 +3297,19 @@ def solve_flexible_trade_equilibrium(
     })
     if config.market_structure.variable_markups:
         meta["markup_profits"] = blocks["markup_profits"]
+    if eff_fc in ("consumption_tax", "labor_tax"):
+        meta.update({
+            "recycle_country": recycle_country,
+            "recycled_tax_rate": float(blocks["recycled_tax_rate"]),
+            "baseline_tax_rate": float(blocks["baseline_tax_rate"]),
+            "tax_rate_change": float(blocks["recycled_tax_rate"] - blocks["baseline_tax_rate"]),
+            "target_lump_sum_transfer": float(blocks["target_lump_sum_transfer"]),
+            "labor_tax_revenue": float(blocks["labor_tax_revenue"]),
+            "effective_labor_supply": blocks["effective_labor_supply"].copy(),
+            "frisch_elasticity": frisch_elasticity if eff_fc == "labor_tax" else 0.0,
+        })
+        if raw_solver_state_fl is not None:
+            meta["raw_solver_state"] = raw_solver_state_fl.copy()
     residuals = blocks["residuals"]
     return FlexibleTradeEquilibriumResult(
         x_sol=np.asarray(x_sol, dtype=float).ravel(),
@@ -3074,6 +3323,134 @@ def solve_flexible_trade_equilibrium(
         config=config,
         _blocks_cache=blocks,
         _flows_cache=flows,
+    )
+
+
+def build_gorman_household_preferences(
+    calib: TradeCalibrationResult,
+    pref_cfg: FlexiblePreferenceConfig | None = None,
+    *,
+    category: int = 0,
+) -> Any:
+    """Build exact dual Gorman-polar :class:`~puremacro.trade.household.HouseholdPreferences` from ``pref_cfg``.
+
+    Maps ``FlexiblePreferenceConfig.subsistence_shares`` ``mu_s in [0, 1)`` onto
+    the benchmark-normalized Linear Expenditure System expenditure function
+    ``e(p, u) = sum_s p_s gamma_s + u S_0 prod_s p_s**beta_s`` of
+    :func:`puremacro.trade.household.calibrate_household`, with committed
+    subsistence ``gamma = mu_s * x0`` and marginal budget shares
+    ``beta = (1 - mu_s) * x0 / (m0 - sum_k mu_k x0_k)``. When all
+    ``mu_s == 0``, this reduces to ``rule="cobb_douglas"``.
+    """
+    from puremacro.trade.household import calibrate_household, household_expenditure_from_calibration
+
+    x0 = household_expenditure_from_calibration(calib, category=category)
+    mu_s = _resolve_subsistence_shares(calib, pref_cfg)[0]
+    if np.all(mu_s == 0.0):
+        return calibrate_household(
+            x0,
+            rule="cobb_douglas",
+            sector_codes=calib.sector_codes,
+            country_codes=calib.country_codes,
+        )
+    m0 = x0.sum(axis=0)
+    active = x0 > 0
+    shares = x0 / m0[None, :]
+    lam = 1.0 - np.sum(shares * mu_s, axis=0)
+    if np.any(lam <= 0.0):
+        raise ValueError("Subsistence shares leave nonpositive supernumerary budget share at benchmark.")
+    eta = np.where(active, (1.0 - mu_s) / lam[None, :], 0.0)
+    return calibrate_household(
+        x0,
+        rule="stone_geary",
+        expenditure_elasticities=eta,
+        supernumerary_share=lam,
+        repair_adding_up=True,
+        sector_codes=calib.sector_codes,
+        country_codes=calib.country_codes,
+    )
+
+
+def compute_flexible_gorman_welfare(
+    calib: TradeCalibrationResult,
+    eq_result: Any,
+    *,
+    base_result: Any,
+    pref_cfg: FlexiblePreferenceConfig | None = None,
+    category: int = 0,
+    tol: float = 1e-8,
+    validate: bool = True,
+) -> Any:
+    """Exact dual Stone-Geary Gorman-polar EV/CV across flexible, CES, or standard trade equilibria.
+
+    Extracts benchmark-normalized sector-composite purchaser prices (accounting
+    for both Armington final-demand sourcing and any endogenous consumption-tax
+    recycling) and purchaser household budgets, then evaluates
+    :func:`puremacro.trade.household.compute_household_welfare`.
+    """
+    from puremacro.trade._accounting import _parameters
+    from puremacro.trade._results import TradeEquilibriumResult
+    from puremacro.trade.household import (
+        compute_household_welfare,
+        household_prices_from_result,
+    )
+
+    eff_pref = pref_cfg
+    if eff_pref is None:
+        eq_cfg = getattr(eq_result, "config", None)
+        base_cfg = getattr(base_result, "config", None)
+        if isinstance(eq_cfg, FlexibleTradeModelConfig):
+            eff_pref = eq_cfg.preference
+        elif isinstance(base_cfg, FlexibleTradeModelConfig):
+            eff_pref = base_cfg.preference
+    prefs = build_gorman_household_preferences(calib, pref_cfg=eff_pref, category=category)
+    fd_tax_base, _, _ = _parameters(calib)
+
+    def _state_prices_budget(res: Any) -> tuple[np.ndarray, np.ndarray]:
+        if isinstance(res, FlexibleTradeEquilibriumResult):
+            if validate and not res.converged:
+                raise ValueError("compute_flexible_gorman_welfare requires converged equilibria.")
+            cfg_r = res.config if res.config is not None else FlexibleTradeModelConfig()
+            blk = _blocks_of_result(res, calib, cfg_r)
+            if validate:
+                eq_tol = max(float(res.metadata.get("tol", tol)), tol)
+                all_res = np.r_[blk["residuals"], blk["physical_residuals"]]
+                if not np.all(np.isfinite(all_res)) or float(np.max(np.abs(all_res))) > max(eq_tol * 10.0, 1e-6):
+                    raise ValueError("Flexible equilibrium state fails independent accounting residual audit.")
+            fd_tax_cur = np.asarray(blk["fd_tax"], dtype=float)
+            p_c_k = np.asarray(blk["sector_prices"], dtype=float)[:, category, :]
+            tax_wedge = (1.0 - fd_tax_base[0, category, :]) / np.maximum(1.0 - fd_tax_cur[0, category, :], 1e-12)
+            p_rel = p_c_k * tax_wedge[None, :]
+            m_cur = np.asarray(blk["expenditure"], dtype=float)[0, category, :].copy()
+            return p_rel, m_cur
+        eq_state = (
+            res.equilibrium
+            if hasattr(res, "equilibrium") and isinstance(res.equilibrium, TradeEquilibriumResult)
+            else res
+        )
+        if isinstance(eq_state, TradeEquilibriumResult) and str(
+            eq_state.metadata.get("fiscal_closure", "lump_sum")
+        ) in ("consumption_tax", "labor_tax"):
+            if validate and not eq_state.converged:
+                raise ValueError("compute_flexible_gorman_welfare requires converged equilibria.")
+            blk = _blocks_of_result(eq_state, calib, FlexibleTradeModelConfig())
+            fd_tax_cur = np.asarray(blk["fd_tax"], dtype=float)
+            p_c_k = np.asarray(blk["sector_prices"], dtype=float)[:, category, :]
+            tax_wedge = (1.0 - fd_tax_base[0, category, :]) / np.maximum(1.0 - fd_tax_cur[0, category, :], 1e-12)
+            p_rel = p_c_k * tax_wedge[None, :]
+            m_cur = np.asarray(blk["expenditure"], dtype=float)[0, category, :].copy()
+            return p_rel, m_cur
+        return household_prices_from_result(eq_state, calib, category=category, tol=tol)
+
+    p1, m1 = _state_prices_budget(eq_result)
+    p0, m0 = _state_prices_budget(base_result)
+    return compute_household_welfare(
+        prefs,
+        p1,
+        m1,
+        base_prices=p0,
+        base_budget=m0,
+        validate=validate,
     )
 
 
@@ -3096,6 +3473,8 @@ __all__ = [
     "smooth_subsistence_scaling",
     "compute_armington_purchaser_prices",
     "compute_armington_final_demands",
+    "build_gorman_household_preferences",
+    "compute_flexible_gorman_welfare",
     "compute_multi_category_final_demands",
     "compute_atkeson_burstein_markups",
     "compute_benchmark_market_shares",

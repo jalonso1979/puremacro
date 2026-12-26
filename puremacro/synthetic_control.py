@@ -26,7 +26,7 @@ Abadie, A., Diamond, A. and Hainmueller, J. (2010). Synthetic control
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
@@ -92,10 +92,44 @@ class SyntheticControlResult:
             "gap": gap,
         })
 
+    def to_dataframe(self) -> pd.DataFrame:
+        """Alias for :meth:`to_frame`."""
+        return self.to_frame()
+
     def weights_frame(self) -> pd.DataFrame:
         """Donor weights as a two-column table ``[donor, weight]``."""
         return pd.DataFrame({"donor": list(self.weights.index),
                              "weight": self.weights.values})
+
+    def keys(self) -> tuple[str, ...]:
+        """Legacy dict-compatible key names for ``causal.synthetic_control`` callers."""
+        return (
+            "weights",
+            "y_treated",
+            "y_synthetic",
+            "att_path",
+            "att_post",
+            "treat_time",
+        )
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.keys()
+
+    def __getitem__(self, key: str) -> Any:
+        """Backward-compatible subscript access for legacy 6-key dict callers."""
+        if key == "weights":
+            return self.weights.to_numpy(dtype=float)
+        if key == "y_treated":
+            return self.actual.to_numpy(dtype=float)
+        if key == "y_synthetic":
+            return self.synthetic.to_numpy(dtype=float)
+        if key == "att_path":
+            return (self.actual - self.synthetic).to_numpy(dtype=float)
+        if key == "att_post":
+            return float(self.treatment_effect.mean())
+        if key == "treat_time":
+            return int(len(self.actual) - len(self.treatment_effect))
+        raise KeyError(key)
 
     def to_markdown(self, **kwargs) -> str:
         """Export the actual / synthetic / gap table to Markdown."""

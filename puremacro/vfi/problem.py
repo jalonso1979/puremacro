@@ -1,5 +1,6 @@
 """Public API for the general discrete VFI engine: VFIProblem / VFISolution."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence, Tuple
@@ -34,7 +35,7 @@ def _grid_components(grid: Any, n: int) -> list[np.ndarray] | None:
 
 
 @dataclass(frozen=True)
-class VFISolution:
+class VFISolution(_TabularResultMixin):
     """Solved value function and greedy policy (always returned as numpy)."""
 
     V: np.ndarray                 # (n_a, n_z)

@@ -19,6 +19,7 @@ Waggoner, D. F., & Zha, T. (1999). Conditional forecasts in dynamic
     multivariate models. *Review of Economics and Statistics*, 81(4), 639-651.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -68,7 +69,7 @@ class LinearPathCondition:
 
 
 @dataclass(frozen=True)
-class ConditionalForecastResult:
+class ConditionalForecastResult(_TabularResultMixin):
     """Result container for VAR conditional forecasts and structural scenarios.
 
     Attributes

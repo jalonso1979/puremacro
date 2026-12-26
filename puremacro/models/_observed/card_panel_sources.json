@@ -1,0 +1,67 @@
+{
+  "provider": "Federal Reserve Board, 2007–09 Panel Survey of Consumer Finances",
+  "page": "https://www.federalreserve.gov/econres/scf_2009p.htm",
+  "urls": {
+    "scf2009ps.zip": "https://www.federalreserve.gov/econres/files/scf2009ps.zip",
+    "scf2009prw1s.zip": "https://www.federalreserve.gov/econres/files/scf2009prw1s.zip",
+    "codebk2009p.txt": "https://www.federalreserve.gov/econres/files/codebk2009p.txt",
+    "codebk2007.txt": "https://www.federalreserve.gov/econres/files/codebk2007.txt",
+    "createpanel.zip": "https://www.federalreserve.gov/econres/files/createpanel.zip"
+  },
+  "sha256": {
+    "scf2009ps.zip": "0a11df19c2747f2b10ceb7f18f53e701f2eff21483c068cdd6c972670214ee00",
+    "scf2009prw1s.zip": "a02be2f04630e8f2f16647cc984ab424b94ab3616aed0ef3633ec6aadd507120",
+    "codebk2009p.txt": "f6e724a114d0315d09e3296ffeff295fde118817fd96b9449939cca5dddc8711",
+    "codebk2007.txt": "38af0fcb3a316936581673a58311c89bcf35b26f51ef8e233d1db1042acee3a8",
+    "createpanel.zip": "b73eb49626a52bd24efaf9181fc9853ab28def1e7535bb70fbb77341c38d5326"
+  },
+  "csv_sha256": {
+    "card_panel.csv": "0af2d0b30b3553672dab451dbc99b09d1e5c40edbe3178348bb8c569a52cb472",
+    "card_transitions.csv": "951cec905faff837b8bda558e7ffa711fbd7e7a83d85de9bb6bae9ba00a10119"
+  },
+  "public_families": 3857,
+  "records": 19285,
+  "stages": [
+    {
+      "stage": "checking_2007",
+      "invalid_or_flagged": 1047,
+      "inconsistent": 260,
+      "retained": 2550,
+      "weight_share": 0.713503218194
+    },
+    {
+      "stage": "cards_2007",
+      "invalid_or_flagged": 188,
+      "inconsistent": 295,
+      "retained": 2067,
+      "weight_share": 0.597075401681
+    },
+    {
+      "stage": "cards_2009",
+      "invalid_or_flagged": 94,
+      "inconsistent": 75,
+      "retained": 1898,
+      "weight_share": 0.546444747579
+    },
+    {
+      "stage": "spending_vs_income",
+      "invalid_or_flagged": 3,
+      "inconsistent": 0,
+      "retained": 1895,
+      "weight_share": 0.545508002828
+    }
+  ],
+  "weights": "Mean of five P42001 ratio estimates. Sampling variance uses 999 published WT1B times MM vectors, plus 6/5 times between-implicate variance.",
+  "screening": "All five values stable. Shadow zero, except valid nonholder skips. 2007 aggregated amounts can include edits or moves. Disclosure treatment can obscure original response status even for stable values.",
+  "fields": {
+    "X091001": "2007 checking balance",
+    "X/P09205": "new charges on last card bills",
+    "X/P7510": "spending relative to income over prior year"
+  },
+  "units": "Nominal survey-year dollars per family. No adjustment for changing prices.",
+  "contrast": {
+    "order": "below_1000 minus at_least_1000",
+    "change": 141.4831051517,
+    "se": 47.2455597765
+  }
+}

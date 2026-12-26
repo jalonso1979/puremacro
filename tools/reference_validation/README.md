@@ -3,6 +3,15 @@
 These tools compare actual external inputs with puremacro. Ordinary tests use
 small frozen fixtures and do not require MATLAB or network access.
 
+## Consumption and identification
+
+The [HANK experiment](hank_identification/README.md) includes an offline
+replay of the nonlinear moment tables, paired Gaussian draws, and an
+interactive comparison of discrete candidates. Run
+`python -m tools.reference_validation.validate_hank_adjoint` for a separate
+linear sensitivity check against the frozen shock projection and nonlinear
+finite differences.
+
 ## One-asset households and deterministic sovereign default
 
 Run the frozen independent checks without additional dependencies:

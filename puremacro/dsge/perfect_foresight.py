@@ -25,6 +25,7 @@ scipy.sparse and SuperLU sparse direct linear solvers (scipy.sparse.linalg.spsol
 for fast, memory-efficient O(T) performance without dense O(T^3) complexity.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import math
 import re
@@ -95,7 +96,8 @@ def _validate_linear_solver(linear_solver: str, krylov_options: Mapping[str, Any
         raise TypeError("krylov_options must be a mapping or None")
     options = dict(krylov_options or {})
     allowed = {"preconditioner", "forcing", "krylov_method", "inner_m", "outer_k",
-               "krylov_maxiter", "side", "max_log_move", "time_block", "progress", "checkpoint"}
+               "krylov_maxiter", "side", "max_log_move", "time_block", "progress", "checkpoint",
+               "block_format", "ilu_drop_tol", "ilu_fill_factor"}
     unknown = set(options) - allowed
     if unknown:
         raise ValueError(f"unsupported krylov_options: {sorted(map(str, unknown))}")
@@ -106,6 +108,14 @@ def _validate_linear_solver(linear_solver: str, krylov_options: Mapping[str, Any
             _check_positive_int(options[name], name, minimum=0 if name == "outer_k" else 1)
     if options.get("max_log_move") is not None:
         _check_positive_float(options["max_log_move"], "max_log_move")
+    if options.get("block_format", "auto") not in ("auto", "sparse", "dense"):
+        raise ValueError("block_format must be 'auto', 'sparse' or 'dense'")
+    if "ilu_drop_tol" in options:
+        _check_positive_float(options["ilu_drop_tol"], "ilu_drop_tol")
+    if "ilu_fill_factor" in options:
+        ff = _check_positive_float(options["ilu_fill_factor"], "ilu_fill_factor")
+        if ff < 1.0:
+            raise ValueError("ilu_fill_factor must be >= 1.0")
     if options.get("krylov_method", "lgmres") not in ("lgmres", "gmres"):
         raise ValueError("krylov_method must be 'lgmres' or 'gmres'")
     if options.get("side", "right") not in ("left", "right"):
@@ -132,7 +142,7 @@ def _validate_linear_solver(linear_solver: str, krylov_options: Mapping[str, Any
 
 
 @dataclass(frozen=True)
-class PerfectForesightResult:
+class PerfectForesightResult(_TabularResultMixin):
     """Result of deterministic non-linear perfect foresight simulation.
 
     Attributes
@@ -301,7 +311,7 @@ class PerfectForesightResult:
 
 
 @dataclass(frozen=True)
-class MCPResult:
+class MCPResult(_TabularResultMixin):
     """Result of Mixed Complementarity Problem (MCP) non-linear simulation.
 
     Attributes
@@ -543,6 +553,7 @@ def find_steady_state(
     else:
         raise TypeError(f"Unsupported model_or_equations type: {type(model_or_equations)}")
 
+    eqs = getattr(eqs, "_static_equations", eqs)
     # Exogenous values
     if isinstance(exo_values, Mapping):
         exo_arr = np.array([float(exo_values.get(s, 0.0)) for s in s_list], dtype=float)
@@ -573,18 +584,22 @@ def find_steady_state(
             out = eqs(y_val, y_val, y_val, eps_val)
         return np.asarray(out, dtype=float).ravel()
 
-    # Try hybr, then lm, then df-sane
-    sol = scipy.optimize.root(static_fn, guess_arr, method="hybr", tol=tol)
-    if not sol.success or np.max(np.abs(static_fn(sol.x))) > max(tol, 1e-6):
-        sol_lm = scipy.optimize.root(static_fn, guess_arr, method="lm", tol=tol)
-        if sol_lm.success and np.max(np.abs(static_fn(sol_lm.x))) < np.max(np.abs(static_fn(sol.x))):
-            sol = sol_lm
-    if not sol.success or np.max(np.abs(static_fn(sol.x))) > max(tol, 1e-6):
-        sol_df = scipy.optimize.root(static_fn, guess_arr, method="df-sane", tol=tol)
-        if sol_df.success and np.max(np.abs(static_fn(sol_df.x))) < np.max(np.abs(static_fn(sol.x))):
-            sol = sol_df
+    # A small step can signal solver success at a non-root. Conversely,
+    # an exact root may trigger a no-progress flag. Check the actual equations.
+    best = float("inf")
+    for algorithm in ("hybr", "lm", "df-sane"):
+        sol = scipy.optimize.root(static_fn, guess_arr, method=algorithm, tol=tol)
+        point = np.asarray(sol.x, dtype=float)
+        if np.isfinite(point).all():
+            residual = static_fn(point)
+            if residual.shape == point.shape and np.isfinite(residual).all():
+                best = min(best, float(np.max(np.abs(residual))))
+                if best <= tol:
+                    return point
 
-    return np.asarray(sol.x, dtype=float)
+    from .build import SteadyStateError
+    raise SteadyStateError(f"steady: no verified equilibrium; maximum residual {best:.6g} "
+                           f"(tolerance {tol:g})")
 
 
 def simulate_surprise_shocks(
@@ -1143,10 +1158,16 @@ def solve_perfect_foresight(
             A, B, C = analytic_blocks(yp, yc, yl, eps)
             return A @ vp + B @ vc + C @ vl
 
+        krylov_call_settings = dict(krylov_settings)
+        block_format_opt = krylov_call_settings.pop("block_format", "auto")
         problem = StackedProblem(
             eq_fn, y_init_arr, y_ss_arr, exo_sim,
             variable_names=v_names,
             blocks_fn=(symbolic.steady_or_date_blocks if symbolic is not None else analytic_blocks),
+            sparse_blocks_fn=(
+                (lambda yp, yc, yl, eps: symbolic.sparse_blocks(yp, yc, yl, eps, role="preconditioner"))
+                if symbolic is not None else None
+            ),
             jvp_fn=(symbolic.jvp if symbolic is not None else analytic_jvp)
             if (analytic_blocks is not None and symbolic is None) else None,
             stacked_jvp_factory=(
@@ -1161,12 +1182,13 @@ def solve_perfect_foresight(
             terminal_policy=terminal_value if terminal_policy is not None else None,
             terminal_jacobian=terminal_derivative if terminal_policy is not None else None,
             mcp_specs=mcp_specs if (is_mcp and mcp_specs) else None,
+            block_format=block_format_opt,
         )
         try:
             krylov_result = solve_stacked_newton_krylov(
                 problem, Y0=Y, tol=tol, max_iter=max_iter, dampening=dampening,
                 jacobian_scale=1.0 if (is_mcp or terminal_policy is not None) else None,
-                **krylov_settings,
+                **krylov_call_settings,
             )
         except StackedNewtonError as exc:
             if exc.result is None:
@@ -1242,16 +1264,25 @@ def solve_perfect_foresight(
         dense_i, dense_j = np.indices((n_vars, n_vars))
         full_pattern = (dense_i.ravel(), dense_j.ravel())
         patterns = list(symbolic.pattern) if symbolic is not None else [full_pattern] * 3
-        if mcp_specs or terminal_policy is not None:
-            # Complementarity contributes a variable derivative on constrained rows;
-            # a terminal policy can fill the whole final current block.
-            patterns[1] = full_pattern
+        if mcp_specs and symbolic is not None:
+            # Union only the constrained (e_idx, v_idx) diagonal entries into B_t's sparse pattern.
+            b_pairs = set(zip(patterns[1][0].tolist(), patterns[1][1].tolist()))
+            for v_idx_m, e_idx_m, *_ in mcp_specs:
+                b_pairs.add((int(e_idx_m), int(v_idx_m)))
+            sorted_pairs = sorted(b_pairs)
+            patterns[1] = (
+                np.array([p[0] for p in sorted_pairs], dtype=int),
+                np.array([p[1] for p in sorted_pairs], dtype=int),
+            )
         row_parts, col_parts = [], []
         for t in range(eff_periods):
             for block, offset in ((1, 0), (0, 1), (2, -1)):
                 if not 0 <= t + offset < eff_periods:
                     continue
-                ii, jj = patterns[block]
+                if block == 1 and t == eff_periods - 1 and terminal_policy is not None:
+                    ii, jj = full_pattern
+                else:
+                    ii, jj = patterns[block]
                 row_parts.append(t * n_vars + ii)
                 col_parts.append((t + offset) * n_vars + jj)
         rows = np.concatenate(row_parts).astype(np.int32)
@@ -1416,7 +1447,10 @@ def solve_perfect_foresight(
                 for block, offset in ((1, 0), (0, 1), (2, -1)):
                     if not 0 <= t + offset < eff_periods:
                         continue
-                    ii, jj = patterns[block]
+                    if block == 1 and t == eff_periods - 1 and terminal_policy is not None:
+                        ii, jj = full_pattern
+                    else:
+                        ii, jj = patterns[block]
                     count = len(ii)
                     data[data_idx:data_idx + count] = blocks[block][ii, jj]
                     data_idx += count

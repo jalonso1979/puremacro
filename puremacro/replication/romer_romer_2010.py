@@ -7,6 +7,7 @@ retained to reproduce the paper. The frozen statsmodels reference is generated
 by a standalone exporter that never imports puremacro.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 import hashlib
@@ -120,7 +121,7 @@ def load_rr2010_reference() -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class RR2010Result:
+class RR2010Result(_TabularResultMixin):
     """The paper's Figure 4 estimates and their full joint covariance.
 
     Coefficient order is constant followed by tax lags 0--12. IRF order is

@@ -16,6 +16,7 @@ numpy-only in v1 (a multi-backend version is deferred). With d_grid == a_grid an
 Phi(d_idx,·,·) = d_idx this reduces exactly to Case 1.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Callable
@@ -24,7 +25,7 @@ import numpy as np
 
 
 @dataclass(frozen=True)
-class Case2Solution:
+class Case2Solution(_TabularResultMixin):
     """Solved Case-2 value and decision policy (numpy)."""
     V: np.ndarray            # (n_a, n_z)
     policy_d: np.ndarray     # (n_a, n_z) int indices into d_grid

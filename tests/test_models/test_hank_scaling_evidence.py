@@ -9,6 +9,8 @@ import pandas as pd
 import pytest
 from scipy.linalg import solve_discrete_lyapunov
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT/"tests/fixtures/hank_scaling"
 
@@ -33,7 +35,7 @@ def test_scaling_sources_artifacts_and_failed_configurations_are_preserved():
     assert r["completed"] and len(r["cases"]) == 12
     for name, expected in r["source_sha256"].items():
         path = ROOT/r.get("source_snapshots", {}).get(name, name)
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
+        assert hashlib.sha256(hank_source(path, expected).read_bytes()).hexdigest() == expected
     for name, expected in r["artifact_sha256"].items():
         assert hashlib.sha256((DATA/name).read_bytes()).hexdigest() == expected
     assert all(value == "1" for value in r["threads"].values())

@@ -65,6 +65,7 @@ Goldsmith-Pinkham, P., Sorkin, I. and Swift, H. (2020). Bartik instruments:
     what, when, why, and how. American Economic Review 110(8), 2586-2624.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -94,7 +95,7 @@ def _render(df: pd.DataFrame, fmt: str, **kwargs: Any) -> str:
 
 
 @dataclass(frozen=True, eq=False)
-class ShiftShareIVResult:
+class ShiftShareIVResult(_TabularResultMixin):
     """Result of :func:`shift_share_iv`.
 
     Attributes

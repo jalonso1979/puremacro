@@ -6,6 +6,8 @@ do not invert a model Jacobian or presume that parameters are strongly
 identified. They complement [local structural inference](structural_bridge.md)
 and [simulation-aware SMM](simulation_aware_smm.md).
 
+For deterministic approximation error or a nonlinear model with a justified rate-of-change bound, see [moment tests with numerical error](bounded_moments.md).
+
 ## The point-null test
 
 For empirical moments \(\hat m\), model moments \(m(\theta)\), and the full

@@ -6,6 +6,7 @@ positive for gains. The endpoint Shapley attribution is accounting, not a causal
 terms-of-trade or allocative-efficiency decomposition.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from numbers import Integral
@@ -18,11 +19,15 @@ from puremacro.reports import df_to_latex, df_to_markdown, df_to_typst
 from ._accounting import evaluate
 from ._results import TradeCalibrationResult, TradeEquilibriumResult
 
-__all__ = ["HicksianWelfareResult", "compute_hicksian_welfare"]
+__all__ = [
+    "HicksianWelfareResult",
+    "compute_hicksian_welfare",
+    "compute_stone_geary_gorman_welfare",
+]
 
 
 @dataclass(frozen=True)
-class HicksianWelfareResult:
+class HicksianWelfareResult(_TabularResultMixin):
     """Consumption EV/CV in calibration value units and baseline-price attribution.
 
     Percent EV is supplied against both baseline consumption and baseline GDP.
@@ -74,7 +79,15 @@ class HicksianWelfareResult:
         return df_to_typst(self.to_dataframe(), **kwargs)
 
 
+def _unwrap_equilibrium_state(result: Any) -> Any:
+    eq = getattr(result, "equilibrium", None)
+    if isinstance(eq, TradeEquilibriumResult):
+        return eq
+    return result
+
+
 def _checked_state(result, calib, tol):
+    result = _unwrap_equilibrium_state(result)
     if not isinstance(result, TradeEquilibriumResult):
         raise TypeError("Both states must be TradeEquilibriumResult instances")
     meta = result.metadata
@@ -86,9 +99,26 @@ def _checked_state(result, calib, tol):
         raise NotImplementedError("Hicksian attribution currently requires lump-sum fiscal transfers")
     if any(name not in meta for name in ("intermediate_tariff_multipliers", "final_tariff_multipliers")):
         raise ValueError("Result lacks tariff schedules for validation; solve it again")
-    block = evaluate(result.x_sol, calib, meta["intermediate_tariff_multipliers"],
-                     meta["final_tariff_multipliers"], None, None, sigma=meta.get("sigma", 0.),
-                     foreign_saving_units=meta.get("foreign_saving_units", "numeraire"))
+    if meta.get("effective_method") == "ces_block_newton" and isinstance(meta.get("technology"), dict):
+        from .ces_newton import NestedCESTechnology, _Model, _certificate
+
+        tech = NestedCESTechnology.validated(**meta["technology"])
+        ces_model = _Model(
+            calib,
+            meta["intermediate_tariff_multipliers"],
+            meta["final_tariff_multipliers"],
+            None,
+            None,
+            tech,
+        )
+        block = ces_model.blocks(np.asarray(result.x_sol, dtype=float).ravel())
+        cert = _certificate(ces_model, block)
+        if not np.isfinite(list(cert.values())).all() or max(cert.values()) > max(tol, 1e-7):
+            raise ValueError("Returned nested-CES state fails independent CES flow certificate")
+    else:
+        block = evaluate(result.x_sol, calib, meta["intermediate_tariff_multipliers"],
+                         meta["final_tariff_multipliers"], None, None, sigma=meta.get("sigma", 0.),
+                         foreign_saving_units=meta.get("foreign_saving_units", "numeraire"))
     equilibrium_tol = float(meta.get("tol", 1e-8))
     residuals = np.r_[block["residuals"], block["physical_residuals"]]
     if (not np.isfinite(equilibrium_tol) or equilibrium_tol <= 0
@@ -120,6 +150,8 @@ _MODEL_KEYS = (("accounting", None), ("sigma", 0.), ("fiscal_closure", None),
 
 def _check_same_model(base_result, eq_result):
     """Both states must be solutions of the same model, not only the same calibration."""
+    base_result = _unwrap_equilibrium_state(base_result)
+    eq_result = _unwrap_equilibrium_state(eq_result)
     for state in (base_result, eq_result):
         if not isinstance(state, TradeEquilibriumResult):
             raise TypeError("Both states must be TradeEquilibriumResult instances")
@@ -130,6 +162,13 @@ def _check_same_model(base_result, eq_result):
             raise ValueError(
                 f"Baseline and counterfactual were solved with different {key} "
                 f"({before!r} vs {after!r}); Hicksian welfare compares states of one model")
+    tech_before = base_result.metadata.get("technology")
+    tech_after = eq_result.metadata.get("technology")
+    if tech_before != tech_after:
+        raise ValueError(
+            f"Baseline and counterfactual were solved with different nested-CES technology "
+            f"({tech_before!r} vs {tech_after!r}); Hicksian welfare compares states of one model"
+        )
 
 
 def compute_hicksian_welfare(
@@ -197,6 +236,8 @@ def compute_hicksian_welfare(
     if calib.n_final_demand == 1 and np.any(np.asarray(calib.invforT) != 0):
         raise NotImplementedError("Single-category welfare requires zero foreign saving")
     _check_same_model(base_result, eq_result)
+    base_result = _unwrap_equilibrium_state(base_result)
+    eq_result = _unwrap_equilibrium_state(eq_result)
     before, factor0 = _checked_state(base_result, calib, tol)
     after, factor1 = _checked_state(eq_result, calib, tol)
     idx = list(categories)
@@ -273,4 +314,31 @@ def compute_hicksian_welfare(
                   "numeraire": before.get("numeraire", "first country/sector producer price = 1"),
                   "sigma": base_result.metadata.get("sigma", 0.),
                   "foreign_saving_units": base_result.metadata.get("foreign_saving_units", "numeraire")},
+    )
+
+
+def compute_stone_geary_gorman_welfare(
+    calib: TradeCalibrationResult,
+    eq_result: Any,
+    *,
+    base_result: Any,
+    pref_cfg: Any = None,
+    category: int = 0,
+    validate: bool = True,
+) -> Any:
+    """Exact dual Stone-Geary Gorman polar expenditure welfare ``e(p, u) = sum_s p_s gamma_s + u S_0 prod_s p_s**beta_s``.
+
+    Bridges :class:`FlexibleTradeEquilibriumResult`, :class:`CESBlockNewtonResult`,
+    or :class:`TradeEquilibriumResult` states directly to
+    :func:`puremacro.trade.household.compute_household_welfare`.
+    """
+    from .flexible import compute_flexible_gorman_welfare
+
+    return compute_flexible_gorman_welfare(
+        calib,
+        eq_result,
+        base_result=base_result,
+        pref_cfg=pref_cfg,
+        category=category,
+        validate=validate,
     )

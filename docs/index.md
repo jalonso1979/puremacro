@@ -16,18 +16,41 @@ research note or policy brief. Start with Python 3.11 or later:
 python -m pip install puremacro
 ```
 
+## One Dynare file, five monetary policy rules
+
+[Try the five rules](assets/dynare.html) · [Download the Python script](assets/run_policy.py) · [Cite PureMacro](https://doi.org/10.5281/zenodo.24791177)
+
+Can a stronger reaction to inflation lead to a smaller rate hike? Change one coefficient and follow the result for eight quarters. PureMacro solves the original `.mod` file locally in Python without MATLAB or Octave.
+
+```python
+from importlib.resources import files
+import puremacro as pm
+
+model = files("puremacro.dsge") / "_references" / "nk_policy.mod"
+study = pm.dynare(model)
+print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
+```
+
+For your own file, start with `pm.dynare.inspect("model.mod")`. PureMacro supports a subset of Dynare commands. At the original calibration, all 32 responses in this example match the saved Dynare 7.2 results to within 10⁻¹² in absolute model units.
+
+**Also in 7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
+
+If you use the library, please name the version and cite the [project DOI](https://doi.org/10.5281/zenodo.24791177). [Download BibTeX](assets/puremacro.bib).
+
 | Start with your task | First steps |
 |---|---|
-| **Cite the software** | Use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/v7.1.1/CITATION.cff) for 7.1.1. If you used PureMacro 6.7.0, copy or export the [citation for this release](https://doi.org/10.5281/zenodo.24791178). |
+| **Cite the software** | Use the [citation metadata](https://github.com/jalonso1979/puremacro/blob/main/CITATION.cff) for 7.4.0, or cite the [Zenodo concept DOI for all versions](https://doi.org/10.5281/zenodo.24791177). |
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](first_brief_fiscal.md), or a shock response with the [quickstart](quickstart.md); then explore [data sources](micro_data.md) and [research workflows](research_workflows.md). |
-| **Solve dynamic models** | [13 chapters and three extensions with runnable notebooks](dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. [Compare four methods](methods_lab.md) · [Validate a model](model_validation.md) |
+| **Solve dynamic models** | [13 chapters and three extensions with runnable notebooks](dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. [Run a Dynare file](dynare_port.md) · [Compare four methods](methods_lab.md) · [Validate a model](model_validation.md) |
 | **Simulate policy** | Declare a household model with [dynamic programming](dp.md), study [monetary transmission](monetary_transmission.md), or build a [trade counterfactual](trade_accounting.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-**Status checked 2026-12-21:** **7.1.1** is published on [PyPI](https://pypi.org/project/puremacro/7.1.1/). Install with `python -m pip install puremacro==7.1.1`.
+Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
 
 If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](research_reliability.md).
+
+**New in 7.3.0.** Pure-Python native Dynare execution (`pm.dynare`), diffuse DSGE estimation, multi-state HANK & `[accel]` kernels, `puremacro-mcp` 2.0, `.pmstudy` v3, unified result protocols, and the 21-subsystem validation gallery. [Migrating from Dynare](dynare_migration.md) · [Running original files](dynare_examples.md).
 
 **New in 7.1.0.** [Compare four solution methods](methods_lab.md) and [check accuracy](model_validation.md) as you refine the grid. If your Dynare file uses `predetermined_variables`, review any manual timing adjustments made for earlier versions and [check the responses](dsge_parity_surface.md).
 

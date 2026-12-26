@@ -30,6 +30,7 @@ Carter, C. and Kohn, R. (1994). On Gibbs sampling for state space
     models. Biometrika 81(3).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -39,7 +40,7 @@ from .._linalg import safe_cholesky
 
 
 @dataclass
-class TVPVARResult:
+class TVPVARResult(_TabularResultMixin):
     beta_draws: np.ndarray         # (n_draws, T_eff, k_state)
     Sigma_draws: np.ndarray        # (n_draws, n, n)
     Q_draws: np.ndarray            # (n_draws, k_state, k_state)
@@ -224,7 +225,7 @@ _KSC_VARS    = np.array([5.79596, 2.61369, 5.17950, 0.16735,
 
 
 @dataclass
-class TVPVARSVResult:
+class TVPVARSVResult(_TabularResultMixin):
     beta_draws: np.ndarray         # (D, T_eff, k_state)
     log_h_draws: np.ndarray        # (D, T_eff, n)
     A_draws: np.ndarray            # (D, n, n) — constant lower-triangular

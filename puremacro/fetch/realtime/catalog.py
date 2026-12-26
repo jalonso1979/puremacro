@@ -90,6 +90,10 @@ VARIABLE_ALIASES: dict[str, str] = {
     "igae": "activity",
     "imacec": "activity",
     "ibc_br": "activity",
+    "ise": "activity",
+    "emae": "activity",
+    "pbi_mensual": "activity",
+    "tib": "policy_rate",
 }
 
 #: Units a catalogued series can be published in, and the revision
@@ -467,6 +471,110 @@ BCCH_SERIES: dict[str, SeriesSpec] = {
         "IMACEC Índice Mensual de Actividad Económica, mensual", freq="M"),
 }
 
+BANREP_SERIES: dict[str, SeriesSpec] = {
+    "gdp_real": SeriesSpec(
+        "PIB_TRIM_CONST_SA", "level", "banrep",
+        f"PIB trimestral volumen encadenado (DANE/BanRep), desestacionalizado "
+        f"— {VERIFY_ONLINE}: confirm BanRep SUAMECA series code",
+        freq="Q"),
+    "cpi": SeriesSpec(
+        "IPC_TOTAL_IND", "index", "banrep",
+        f"Índice de Precios al Consumidor (IPC total nacional, base 2018=100), "
+        f"mensual — {VERIFY_ONLINE}: confirm BanRep SUAMECA series code",
+        freq="M"),
+    "policy_rate": SeriesSpec(
+        "TIP_INTERVENCION", "rate", "banrep",
+        f"Tasa de interés de política monetaria (intervención BanRep), diaria "
+        f"— {VERIFY_ONLINE}: confirm BanRep SUAMECA series code",
+        freq="D"),
+    "activity": SeriesSpec(
+        "ISE_TOTAL_SA", "index", "banrep",
+        f"Indicador de Seguimiento a la Economía (ISE, DANE), "
+        f"desestacionalizado, mensual — {VERIFY_ONLINE}: confirm BanRep/DANE code",
+        freq="M"),
+}
+
+BCRP_SERIES: dict[str, SeriesSpec] = {
+    "gdp_real": SeriesSpec(
+        "PN02507AQ", "level", "bcrp",
+        "PBI global (millones S/ 2007), trimestral",
+        freq="Q"),
+    "cpi": SeriesSpec(
+        "PN01270PM", "index", "bcrp",
+        "Índice de Precios al Consumidor de Lima Metropolitana, mensual",
+        freq="M"),
+    "policy_rate": SeriesSpec(
+        "PD12301MD", "rate", "bcrp",
+        f"Tasa de interés de referencia monetaria BCRP (% anual), diaria — "
+        f"{VERIFY_ONLINE}: confirm daily BCRP series id",
+        freq="D"),
+    "activity": SeriesSpec(
+        "PN01773AM", "index", "bcrp",
+        "PBI mensual: índice global desestacionalizado (base 2007=100), mensual",
+        freq="M"),
+}
+
+BCRA_SERIES: dict[str, SeriesSpec] = {
+    "gdp_real": SeriesSpec(
+        "PIB_CONST_SA", "level", "bcra",
+        f"PIB trimestral a precios constantes de 2004, desestacionalizado "
+        f"(INDEC/BCRA) — {VERIFY_ONLINE}: confirm BCRA/datos.gob.ar idVariable",
+        freq="Q"),
+    "cpi": SeriesSpec(
+        "27", "growth_mom", "bcra",
+        "Inflación mensual (IPC nivel general nacional, variación % mensual) "
+        "— BCRA Estadísticas Monetarias idVariable=27",
+        freq="M"),
+    "policy_rate": SeriesSpec(
+        "6", "rate", "bcra",
+        "Tasa de Política Monetaria (en % n.a.), diaria — BCRA Estadísticas "
+        "Monetarias idVariable=6",
+        freq="D"),
+    "activity": SeriesSpec(
+        "EMAE_SA", "index", "bcra",
+        f"Estimador Mensual de Actividad Económica (EMAE, INDEC), "
+        f"desestacionalizado, mensual — {VERIFY_ONLINE}: confirm idVariable",
+        freq="M"),
+}
+
+# Historical market-expectations vintage archives (genuine multi-vintage
+# history on first download, stamped with the survey publication/cutoff date).
+BCB_FOCUS_SERIES: dict[str, SeriesSpec] = {
+    "gdp_real": SeriesSpec(
+        "Trimestrais:PIB Total", "growth_yoy", "bcb_focus",
+        "BCB Focus Olinda ExpectativasMercadoTrimestrais: PIB Total YoY % "
+        "median forecast across dated survey vintages",
+        freq="Q"),
+    "cpi": SeriesSpec(
+        "Mensais:IPCA", "growth_mom", "bcb_focus",
+        "BCB Focus Olinda ExpectativaMercadoMensais: IPCA monthly % change "
+        "median forecast across dated survey vintages",
+        freq="M"),
+    "policy_rate": SeriesSpec(
+        "Mensais:Selic", "rate", "bcb_focus",
+        "BCB Focus Olinda ExpectativaMercadoMensais: Meta Selic (% a.a.) "
+        "median forecast across dated survey vintages",
+        freq="M"),
+}
+
+BANXICO_EXPECTATIONS_SERIES: dict[str, SeriesSpec] = {
+    "gdp_real": SeriesSpec(
+        "SR14138,SR14139", "growth_yoy", "banxico_expectations",
+        f"Encuesta Banxico expectativas PIB real anual (% var. anual, mediana "
+        f"año t / t+1) — {VERIFY_ONLINE}: confirm SIE expectation series IDs",
+        freq="Q"),
+    "cpi": SeriesSpec(
+        "SR14102,SR14103", "growth_yoy", "banxico_expectations",
+        f"Encuesta Banxico expectativas inflación general INPC (% anual, "
+        f"mediana cierre año t / t+1) — {VERIFY_ONLINE}: confirm SIE IDs",
+        freq="M"),
+    "policy_rate": SeriesSpec(
+        "SR14193,SR14194", "rate", "banxico_expectations",
+        f"Encuesta Banxico expectativas tasa de fondeo / Cetes 28d (% anual, "
+        f"mediana cierre) — {VERIFY_ONLINE}: confirm SIE expectation IDs",
+        freq="M"),
+}
+
 
 __all__ = [
     "CANONICAL_VARIABLES",
@@ -479,6 +587,11 @@ __all__ = [
     "INEGI_SERIES",
     "BCB_SERIES",
     "BCCH_SERIES",
+    "BANREP_SERIES",
+    "BCRP_SERIES",
+    "BCRA_SERIES",
+    "BCB_FOCUS_SERIES",
+    "BANXICO_EXPECTATIONS_SERIES",
     "canonical_variable",
     "register_catalog",
     "resolve_spec",

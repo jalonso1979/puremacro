@@ -25,6 +25,7 @@ Rigobon, R. (2003). Identification through heteroskedasticity.
 """
 
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 import warnings
@@ -68,7 +69,7 @@ def _canonical_signs(B: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 
 @dataclass(frozen=True)
-class HeteroResult(_IRFPlotMixin):
+class HeteroResult(_IRFPlotMixin, _TabularResultMixin):
     """Output of Rigobon heteroskedasticity identification.
 
     Attributes

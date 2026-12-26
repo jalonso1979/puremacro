@@ -37,12 +37,15 @@ With them, ``c``/``aprime`` on the result are probability-weighted means and
 model expressions are averaged over options the same way.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.optimize import brentq
+from scipy.optimize import brentq, root
 from scipy.sparse.linalg import spsolve
 
 from puremacro.dp._expr import ModelSpecError, substitute, symbols
@@ -101,7 +104,7 @@ def _affine_budget(node: Node, state: str) -> tuple[Node, Node, Node]:
 
 
 @dataclass
-class EGMHouseholdSolution:
+class EGMHouseholdSolution(_TabularResultMixin):
     """Raw EGM result as seen by ``DPSolution``: continuous policies plus the
     value of following them (policy evaluation on the lottery transition)."""
     V: np.ndarray            # (n_a, n_z)
@@ -118,8 +121,11 @@ class EGMHouseholdSolution:
     aprime_by_choice: np.ndarray | None = None
 
 
+    homotopy_schedule: tuple[float, ...] | None = None
+
+
 @dataclass
-class EGMLifeCycleSolution:
+class EGMLifeCycleSolution(_TabularResultMixin):
     """Age-indexed EGM result: arrays are (horizon, n_a, n_z)."""
     V: np.ndarray
     c: np.ndarray
@@ -131,6 +137,31 @@ class EGMLifeCycleSolution:
     choice_prob: np.ndarray | None = None  # (horizon, n_d, n_a, n_z) logit probabilities (taste shocks only)
     c_by_choice: np.ndarray | None = None
     aprime_by_choice: np.ndarray | None = None
+    homotopy_schedule: tuple[float, ...] | None = None
+
+
+def _build_homotopy_schedule(target_sigma: float, homotopy: Any) -> list[float]:
+    """Construct a descending EV1 taste-shock scale continuation schedule ending at ``target_sigma``."""
+    sig_t = float(target_sigma)
+    if sig_t < 0.0 or not np.isfinite(sig_t):
+        raise ModelSpecError(f"taste-shock scale must be finite and >= 0; got {target_sigma}")
+    if homotopy is None or homotopy is False:
+        return [sig_t]
+    if homotopy is True:
+        s_floor = max(sig_t, 1e-3)
+        s_top = max(0.15, 8.0 * s_floor)
+        sched = [float(v) for v in np.geomspace(s_top, s_floor, 5)]
+        if abs(sched[-1] - sig_t) > 1e-15:
+            sched.append(sig_t)
+        return sched
+    if isinstance(homotopy, (Sequence, np.ndarray)) and not isinstance(homotopy, (str, bytes)):
+        vals = [float(v) for v in homotopy]
+        if not vals or any((not np.isfinite(v) or v < 0.0) for v in vals):
+            raise ModelSpecError("taste_homotopy schedule requires finite non-negative numbers")
+        if abs(vals[-1] - sig_t) > 1e-15:
+            vals.append(sig_t)
+        return vals
+    raise ModelSpecError(f"taste_homotopy must be None, bool, or a sequence of scales; got {homotopy!r}")
 
 
 class EGMPlan:
@@ -140,7 +171,7 @@ class EGMPlan:
         if len(comp.state_names) == 2:
             from puremacro.dp._expr import symbols
 
-            leads = set()
+            leads: set[str] = set()
             for _, node in getattr(comp, "locals", []):
                 leads.update(n for n, l in symbols(node) if l == 1)
             if hasattr(comp, "reward"):
@@ -156,6 +187,8 @@ class EGMPlan:
         if len(comp.state_names) != 1:
             raise ModelSpecError(f"method='egm' needs exactly one state; got {comp.state_names}")
         self.comp = comp
+        self.dname: str | None
+        self.dvals: np.ndarray
         self.dname, self.dvals = m._discrete if m._discrete is not None else (None, np.zeros(1))
         self.a = comp.state_grids[0]
         self.n_z = comp.P.shape[0]
@@ -186,6 +219,11 @@ class EGMPlan:
     # ------------------------------------------------------------ structure
     def _consumption_local(self) -> str:
         comp = self.comp
+        # A named control is the consumption coordinate even when a later
+        # local wraps it in utility. _affine_budget and Felicity check this
+        # interpretation against the actual budget, constraints and reward.
+        if comp.model._mod_controls:
+            return comp.model._mod_controls[comp.state_names[0]]
         endo = {(n, lead) for n in comp.state_names for lead in (0, 1)}
         direct = {n for n, lead in symbols(comp.reward) if lead == 0} & set(comp.local_names)
         if {s for s in symbols(comp.reward) if s in endo}:
@@ -255,6 +293,42 @@ class EGMPlan:
                                  "grid's borrowing limit); the declared constraints or reward domain differ")
         return R, coh2[0] - R * a[0]
 
+    def euler_residuals(self, params, consumption, savings, assets):
+        """Evaluate the first-order conditions directly, averaging over future shocks."""
+        from puremacro.validation._audit_dp import _kkt
+
+        points = self.a if assets is None else np.asarray(assets)
+        if (points.ndim != 1 or not points.size or points.dtype.kind not in "fiu"
+                or not np.isfinite(points).all() or points.min() < self.a[0]
+                or points.max() > self.a[-1]):
+            raise ModelSpecError("assets must be a nonempty vector of finite points inside the grid")
+        if (not np.isfinite(savings).all() or savings.min() < self.a[0] or savings.max() > self.a[-1]
+                or not np.isfinite(consumption).all() or consumption.min() <= 0):
+            raise ModelSpecError("Euler checks require feasible savings and positive consumption")
+        gross, income = self.budget(params)
+        returns = np.broadcast_to(gross, (self.n_z,))
+        _, marginal, _ = self._u_funcs(params, float(np.max(returns * self.a[-1] + income) - self.a[0]))
+
+        def at(values):
+            if assets is None:
+                return values
+            return np.column_stack([np.interp(points, self.a, column) for column in values.T])
+
+        current = marginal(at(consumption))
+        future = marginal(consumption)
+        successor = at(savings)
+        expected = np.zeros_like(current)
+        for j in range(self.n_z):
+            marginal_return = np.interp(successor, self.a, future[:, j] * returns[j])
+            expected += self.comp.P[:, j] * marginal_return
+        if (not np.isfinite(current).all() or current.min() <= 0
+                or not np.isfinite(expected).all() or expected.min() <= 0):
+            raise ModelSpecError("Euler checks require finite positive marginal utilities and returns")
+        error = (self.comp.beta * expected - current) / current
+        if not np.isfinite(error).all():
+            raise ModelSpecError("nonfinite relative Euler residual")
+        return _kkt(error, successor, self.a)
+
     def _scalar_R(self, R, age):
         if np.ndim(R):
             raise ModelSpecError(f"life-cycle EGM needs one return on assets per age; at age {age} it "
@@ -262,9 +336,19 @@ class EGMPlan:
         return R
 
     # ------------------------------------------------------------ solving
-    def solve_household(self, params: dict, *, tol: float, max_iter: int, c0=None) -> EGMHouseholdSolution:
+    def solve_household(
+        self,
+        params: dict,
+        *,
+        tol: float,
+        max_iter: int,
+        c0=None,
+        taste_homotopy: Any = None,
+    ) -> EGMHouseholdSolution:
         if self.dname:
-            return self._solve_discrete_infinite(params, tol=tol, max_iter=max_iter)
+            return self._solve_discrete_infinite(
+                params, tol=tol, max_iter=max_iter, taste_homotopy=taste_homotopy
+            )
         R, y = self.budget(params)
         _, u_prime, u_prime_inv = self._u_funcs(params, float(np.max(R * self.a[-1] + y) - self.a[0]))
         egm = solve_egm(self.a, np.arange(self.n_z), y, self.comp.P, beta=self.comp.beta, r=R - 1.0,
@@ -331,9 +415,9 @@ class EGMPlan:
             raise ModelSpecError(f"survival must be a length-{J} array in (0, 1]")
         return surv
 
-    def solve_life_cycle(self, params: dict) -> EGMLifeCycleSolution:
+    def solve_life_cycle(self, params: dict, *, taste_homotopy: Any = None) -> EGMLifeCycleSolution:
         if self.dname:
-            return self._solve_discrete_life_cycle(params)
+            return self._solve_discrete_life_cycle(params, taste_homotopy=taste_homotopy)
         m, comp = self.comp.model, self.comp
         a, n_a, n_z, P = self.a, self.a.size, self.n_z, comp.P
         J = int(m._horizon or 0)
@@ -430,13 +514,15 @@ class EGMPlan:
             raise ModelSpecError(f"taste-shock scale must be >= 0; got {val}")
         return val
 
-    def _solve_discrete_life_cycle(self, params: dict) -> EGMLifeCycleSolution:
+    def _solve_discrete_life_cycle(self, params: dict, *, taste_homotopy: Any = None) -> EGMLifeCycleSolution:
         comp, P = self.comp, self.comp.P
         n_a, n_z, n_d = self.a.size, self.n_z, self.dvals.size
         J = int(comp.model._horizon or 0)
         surv = self._survival()
         terminal, dV = self._terminal()
-        sigma = self._taste_scale(params)
+        sigma_target = self._taste_scale(params)
+        hom_cfg = taste_homotopy if taste_homotopy is not None else getattr(comp.model, "_taste_homotopy", None)
+        schedule = _build_homotopy_schedule(sigma_target, hom_cfg)
         Rs, Ys = np.empty(J), np.empty((J, n_d, n_z))
         funcs = []
         for j in range(J):
@@ -448,45 +534,89 @@ class EGMPlan:
         probs = np.empty((J, n_d, n_a, n_z))
         V = np.empty((J, n_a, n_z))
         d_idx = np.empty((J, n_a, n_z), dtype=np.int64)
-        for j in range(J - 1, -1, -1):
-            b = comp.beta * surv[j]
-            if j == J - 1 and terminal is None:
-                W = rhs = None
-            elif j == J - 1:
-                W, rhs = b * (terminal @ P.T), b * (dV @ P.T)
-            else:
-                W = b * (V[j + 1] @ P.T)
-                rhs = b * ((Rs[j + 1] * self._marginal(funcs[j + 1], c_all[j + 1], probs[j + 1])) @ P.T)
-            cj, vj = self._dc_step(funcs[j], Rs[j], Ys[j], W, rhs)
-            V[j], probs[j], d_idx[j] = self._combine(vj, sigma)
-            c_all[j], ap_all[j] = self._by_choice(Rs[j], Ys[j], cj)
-        return self._discrete_result(EGMLifeCycleSolution, sigma, c_all, ap_all, probs, d_idx,
-                                     V=V, horizon=J, R=Rs, income=Ys)
+        for sigma in schedule:
+            for j in range(J - 1, -1, -1):
+                b = comp.beta * surv[j]
+                if j == J - 1 and terminal is None:
+                    W = rhs = None
+                elif j == J - 1:
+                    W, rhs = b * (terminal @ P.T), b * (dV @ P.T)
+                else:
+                    W = b * (V[j + 1] @ P.T)
+                    rhs = b * ((Rs[j + 1] * self._marginal(funcs[j + 1], c_all[j + 1], probs[j + 1])) @ P.T)
+                cj, vj = self._dc_step(funcs[j], Rs[j], Ys[j], W, rhs)
+                V[j], probs[j], d_idx[j] = self._combine(vj, sigma)
+                c_all[j], ap_all[j] = self._by_choice(Rs[j], Ys[j], cj)
+        res = self._discrete_result(
+            EGMLifeCycleSolution,
+            sigma_target,
+            c_all,
+            ap_all,
+            probs,
+            d_idx,
+            V=V,
+            horizon=J,
+            R=Rs,
+            income=Ys,
+            homotopy_schedule=tuple(schedule) if len(schedule) > 1 else None,
+        )
+        return res
 
-    def _solve_discrete_infinite(self, params: dict, *, tol: float, max_iter: int) -> EGMHouseholdSolution:
+    def _solve_discrete_infinite(
+        self,
+        params: dict,
+        *,
+        tol: float,
+        max_iter: int,
+        taste_homotopy: Any = None,
+    ) -> EGMHouseholdSolution:
         P, b = self.comp.P, self.comp.beta
         R, Y = self.budgets(params)
-        sigma = self._taste_scale(params)
+        sigma_target = self._taste_scale(params)
+        hom_cfg = taste_homotopy if taste_homotopy is not None else getattr(self.comp.model, "_taste_homotopy", None)
+        schedule = _build_homotopy_schedule(sigma_target, hom_cfg)
         funcs = self._dc_funcs(params, R, Y)
         c_all, v_all = self._dc_step(funcs, R, Y, None, None)
-        V, probs, d_idx = self._combine(v_all, sigma)
+        V, probs, d_idx = self._combine(v_all, schedule[0])
         sup = np.inf
-        for it in range(1, max_iter + 1):
-            W = b * (V @ P.T)
-            rhs = b * ((R * self._marginal(funcs, c_all, probs)) @ P.T)
-            c_new, v_all = self._dc_step(funcs, R, Y, W, rhs)
-            V_new, probs, d_idx = self._combine(v_all, sigma)
-            with np.errstate(invalid="ignore"):
-                dc = np.where(probs > 0, np.abs(c_new - c_all), 0.0)
-            sup = float(max(np.max(dc), np.max(np.abs(V_new - V))))
-            c_all, V = c_new, V_new
-            if sup < tol:
-                break
-        else:
-            raise RuntimeError(f"DC-EGM did not converge in {max_iter} iterations (sup-norm {sup:.3e} > tol {tol:.1e})")
+        total_iters = 0
+        n_stages = len(schedule)
+        for s_idx, sigma in enumerate(schedule):
+            stage_tol = tol if s_idx == n_stages - 1 else max(tol * 10.0, 1e-7)
+            stage_max = max_iter if s_idx == n_stages - 1 else max(50, max_iter // n_stages)
+            for it in range(1, stage_max + 1):
+                total_iters += 1
+                W = b * (V @ P.T)
+                rhs = b * ((R * self._marginal(funcs, c_all, probs)) @ P.T)
+                c_new, v_all = self._dc_step(funcs, R, Y, W, rhs)
+                V_new, probs, d_idx = self._combine(v_all, sigma)
+                with np.errstate(invalid="ignore"):
+                    dc = np.where(probs > 0, np.abs(c_new - c_all), 0.0)
+                sup = float(max(np.max(dc), np.max(np.abs(V_new - V))))
+                c_all, V = c_new, V_new
+                if sup < stage_tol:
+                    break
+            else:
+                if s_idx == n_stages - 1:
+                    raise RuntimeError(
+                        f"DC-EGM did not converge in {max_iter} iterations (sup-norm {sup:.3e} > tol {tol:.1e})"
+                    )
         c_all, ap_all = self._by_choice(R, Y, c_all)
-        return self._discrete_result(EGMHouseholdSolution, sigma, c_all, ap_all, probs, d_idx,
-                                     V=V, n_iter=it, sup_norm=sup, R=R, income=Y, egm=None)
+        return self._discrete_result(
+            EGMHouseholdSolution,
+            sigma_target,
+            c_all,
+            ap_all,
+            probs,
+            d_idx,
+            V=V,
+            n_iter=total_iters,
+            sup_norm=sup,
+            R=R,
+            income=Y,
+            egm=None,
+            homotopy_schedule=tuple(schedule) if n_stages > 1 else None,
+        )
 
     @staticmethod
     def _discrete_result(cls, sigma, c_all, ap_all, probs, d_idx, **kw):
@@ -525,15 +655,15 @@ class EGMPlan:
             dist[j + 1] = self._push(dist[j], sol, j)
         return dist
 
-    def equilibrium(self, *, tol, max_iter, xtol, max_evals):
+    def equilibrium(self, *, tol, max_iter, xtol, max_evals, taste_homotopy: Any = None):
         comp = self.comp
         (pname, (lo, hi)), = comp.model._prices.items()
-        state = {"n": 0, "c": None}
+        state: dict[str, Any] = {"n": 0, "c": None}
 
         def resid(price):
             state["n"] += 1
             params = comp.param_values({pname: price})
-            sol = self.solve_household(params, tol=tol, max_iter=max_iter, c0=state["c"])
+            sol = self.solve_household(params, tol=tol, max_iter=max_iter, c0=state["c"], taste_homotopy=taste_homotopy)
             state["c"] = sol.c
             mu = self.distribution(sol)
             aggs = comp.aggregate_values(sol, mu, params)
@@ -541,13 +671,157 @@ class EGMPlan:
 
         p_star = brentq(resid, lo, hi, xtol=xtol, maxiter=max_evals)
         params = comp.param_values({pname: p_star})
-        sol = self.solve_household(params, tol=tol, max_iter=max_iter, c0=state["c"])
+        sol = self.solve_household(params, tol=tol, max_iter=max_iter, c0=state["c"], taste_homotopy=taste_homotopy)
         mu = self.distribution(sol)
         aggs = comp.aggregate_values(sol, mu, params)
         res = float(comp._clear_fn(*aggs.values(), *params.values(), xp=np))
         eq = EquilibriumResult(price=p_star, residual=res, solution=sol, distribution=mu,
                                problem=None, n_evals=state["n"])
         return eq, params, aggs
+
+
+def solve_dcegm_homotopy(
+    model: Any,
+    *,
+    sigma_schedule: Sequence[float] | None = None,
+    tol: float = 1e-8,
+    max_iter: int = 10_000,
+    xtol: float = 1e-8,
+    max_evals: int = 150,
+) -> Any:
+    """Solve a discrete-choice ``dp.Model`` (partial or general equilibrium, life-cycle or infinite)
+    along a smooth EV1 taste-shock scale continuation schedule ``sigma_0 > ... > sigma_K``.
+
+    When ``model._prices`` are declared, warm-starts equilibrium price root-finding across
+    each homotopy stage so discrete retirement/claiming thresholds track a single smooth GE branch.
+    """
+    import copy
+
+    m_work = copy.deepcopy(model)
+    if m_work._discrete is None:
+        raise ModelSpecError("solve_dcegm_homotopy requires a model with a discrete() choice")
+
+    if sigma_schedule is None:
+        if isinstance(m_work._taste, str):
+            target_s = float(m_work._params[m_work._taste])
+        elif m_work._taste is not None:
+            target_s = float(m_work._taste)
+        else:
+            target_s = 1e-3
+        sched = _build_homotopy_schedule(target_s, True)
+    else:
+        sched = [float(s) for s in sigma_schedule]
+        if not sched or any(s < 0.0 or not np.isfinite(s) for s in sched):
+            raise ModelSpecError("sigma_schedule must be a non-empty sequence of non-negative finite floats")
+
+    if not m_work._prices:
+        target_f = sched[-1]
+        if isinstance(m_work._taste, str):
+            m_work._params[m_work._taste] = target_f
+        else:
+            m_work.taste_shocks(target_f, homotopy=sched)
+        return m_work.solve(method="egm", tol=tol, max_iter=max_iter, taste_homotopy=sched)
+
+    # General-equilibrium homotopy continuation: track equilibrium prices p^(m) across sigma_m!
+    p_names = tuple(m_work._prices.keys())
+    lo = np.array([m_work._prices[k][0] for k in p_names], dtype=float)
+    hi = np.array([m_work._prices[k][1] for k in p_names], dtype=float)
+    x_curr = 0.5 * (lo + hi)
+    last_sol = None
+
+    for idx_s, sig_val in enumerate(sched):
+        if isinstance(m_work._taste, str):
+            m_work._params[m_work._taste] = float(sig_val)
+        else:
+            m_work.taste_shocks(float(sig_val))
+
+        comp = m_work.check()
+        plan = EGMPlan(comp)
+        stage_xtol = xtol if idx_s == len(sched) - 1 else max(xtol * 10.0, 1e-5)
+
+        def _stage_res(u_vec: np.ndarray) -> np.ndarray:
+            sig_u = 1.0 / (1.0 + np.exp(-np.clip(u_vec, -36.0, 36.0)))
+            xv = lo + (hi - lo) * sig_u
+            pmap = {nm: float(xv[i]) for i, nm in enumerate(p_names)}
+            pvals = comp.param_values(pmap)
+            sl: Any
+            if comp.finite:
+                sl = plan.solve_life_cycle(pvals)
+            else:
+                sl = plan.solve_household(pvals, tol=tol, max_iter=max_iter)
+            mu = plan.distribution(sl)
+            aggs = comp.aggregate_values(sl, mu, pvals)
+            return comp.clear_residuals(aggs, pvals)
+
+        p_norm = np.clip((x_curr - lo) / (hi - lo), 1e-12, 1.0 - 1e-12)
+        u_init = np.log(p_norm / (1.0 - p_norm))
+        opt = root(
+            _stage_res,
+            u_init,
+            method="hybr",
+            options={"eps": 1e-8, "xtol": max(1e-13, float(stage_xtol)), "maxfev": max(40, int(max_evals) * len(p_names))},
+        )
+        sig_opt = 1.0 / (1.0 + np.exp(-np.clip(np.asarray(opt.x, dtype=float), -36.0, 36.0)))
+        x_curr = lo + (hi - lo) * sig_opt
+
+        if idx_s == len(sched) - 1:
+            # Build final DPSolution at converged homotopy prices
+            from puremacro.dp._results import DPSolution
+            from puremacro.dp.model import VectorEquilibriumResult
+            from puremacro.solvers.diagnostics import make_solver_diagnostic_record
+
+            pmap_f = {nm: float(x_curr[i]) for i, nm in enumerate(p_names)}
+            pvals_f = comp.param_values(pmap_f)
+            sl_f: Any
+            if comp.finite:
+                sl_f = plan.solve_life_cycle(pvals_f)
+            else:
+                sl_f = plan.solve_household(pvals_f, tol=tol, max_iter=max_iter)
+            mu_f = plan.distribution(sl_f)
+            aggs_f = comp.aggregate_values(sl_f, mu_f, pvals_f)
+            rv_f = comp.clear_residuals(aggs_f, pvals_f)
+            max_r = float(np.max(np.abs(rv_f)))
+            conv_f = bool(max_r <= max(float(xtol) * 10.0, 1e-6))
+            res_d = {f"eq_{i}": float(rv_f[i]) for i in range(len(p_names))}
+            diag = make_solver_diagnostic_record(
+                converged=conv_f,
+                iterations=len(sched),
+                stopping_reason="homotopy_tolerance_met" if conv_f else "homotopy_residual_above_tol",
+                solver_method="dcegm_scale_homotopy_hybr",
+                tolerance=float(xtol),
+                is_accurate=conv_f,
+                max_residual=max_r,
+                residual_norm=float(np.linalg.norm(rv_f)),
+                residual_type="dcegm_homotopy_market_clearing",
+                accuracy_tolerance=max(float(xtol) * 10.0, 1e-6),
+                residuals=res_d,
+                is_supported=True,
+                regime="interior",
+                evidence={"sigma_schedule": list(sched), "prices": pmap_f},
+            )
+            eq_res = VectorEquilibriumResult(
+                prices=pmap_f,
+                residuals=res_d,
+                price=float(x_curr[0]) if len(p_names) == 1 else tuple(float(v) for v in x_curr),
+                residual=max_r if len(p_names) > 1 else float(rv_f[0]),
+                solution=sl_f,
+                distribution=mu_f,
+                problem=None,
+                n_evals=int(opt.nfev) * len(sched),
+                converged=conv_f,
+                solver_diagnostics=diag,
+            )
+            last_sol = DPSolution(
+                comp,
+                sl_f,
+                params=pvals_f,
+                distribution=mu_f,
+                aggregates=aggs_f,
+                prices=pmap_f,
+                equilibrium=eq_res,
+                method="egm",
+            )
+    return last_sol
 
 
 def _upper_envelope(m_x, m_e, c_e, a, W, u):

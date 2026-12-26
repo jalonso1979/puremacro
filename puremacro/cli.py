@@ -197,8 +197,16 @@ def _load_dataframe(path_str: str) -> Any:
         return _dataframe_from_json_obj(obj, source=str(path))
     if suffix == ".parquet":
         return pd.read_parquet(path)
+    if suffix == ".npz":
+        from puremacro.runtime import store
+
+        return store.load_frame(path)
+    if suffix == ".pmz":
+        from puremacro import pocket
+
+        return pocket.load(path).frame()
     raise _CLIUsageError(
-        f"Unsupported file extension {suffix!r} for {path}; expected .csv, .tsv, .json, or .parquet."
+        f"Unsupported file extension {suffix!r} for {path}; expected .csv, .tsv, .json, .parquet, .npz, or .pmz."
     )
 
 
@@ -1640,6 +1648,482 @@ def _run_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _prepare_cli_study_data(df: Any, spec: Any, *, index_col: str | None) -> Any:
+    import pandas as pd
+
+    if spec.is_panel:
+        return df
+    if isinstance(df.index, (pd.DatetimeIndex, pd.PeriodIndex)):
+        return df
+    t_col = index_col or spec.time_col
+    if t_col is None:
+        for cand in ("date", "time", "period", "quarter", "month", "year"):
+            if cand in df.columns and cand not in {v.name for v in spec.variables}:
+                t_col = cand
+                break
+    if t_col is None or t_col not in df.columns:
+        raise _CLIUsageError(
+            "Time-series study data requires a dated index or --index-col naming the date/period column."
+        )
+    raw_t = df[t_col]
+    first_val = str(raw_t.iloc[0]) if len(raw_t) else ""
+    var_names = [v.name for v in spec.variables]
+    missing_v = [vn for vn in var_names if vn not in df.columns]
+    if missing_v:
+        raise _CLIUsageError(f"Input data missing declared variable column(s): {missing_v}")
+    out = df.loc[:, var_names].copy()
+    if "Q" in first_val.upper() and "-" not in first_val:
+        out.index = pd.PeriodIndex(raw_t.astype(str), freq=spec.frequency, name=t_col)
+    else:
+        try:
+            out.index = pd.PeriodIndex(raw_t.astype(str), freq=spec.frequency, name=t_col)
+        except Exception:
+            out.index = pd.DatetimeIndex(pd.to_datetime(raw_t), name=t_col)
+    out.attrs = dict(df.attrs)
+    return out
+
+
+def _render_study_result(result: Any, *, fmt: str, lang: str, digits: int) -> str:
+    from puremacro.reports import result_to_interactive_html
+
+    is_es = lang == "es"
+    if fmt == "json":
+        payload = json.loads(result.to_json())
+        payload["lang"] = lang
+        return _dumps_json(payload)
+    if fmt == "html":
+        title = (
+            f"Estudio PureMacro: {result.spec.name}"
+            if is_es
+            else f"PureMacro Study: {result.spec.name}"
+        )
+        method_lbl = getattr(result.spec, "method", getattr(result.spec, "model", "scenario"))
+        sub = (
+            f"Método: {method_lbl} | Identificación: {result.spec.identification} | "
+            f"Convención: {result.spec.response_convention}"
+            if is_es
+            else f"Method: {method_lbl} | Identification: {result.spec.identification} | "
+            f"Convention: {result.spec.response_convention}"
+        )
+        badge = f"SHA256:{result.manifest['record_sha256'][:12]}"
+        return result_to_interactive_html(
+            result.to_frame(),
+            title=title,
+            subtitle=sub,
+            audit_badge=badge,
+        )
+    return result.to_markdown(lang=lang)
+
+
+def _run_study_run(args: argparse.Namespace) -> int:
+    from puremacro.study import StudySpec, VariableSpec, run_study, save_study
+
+    if args.spec is not None:
+        spec_path = Path(args.spec)
+        if not spec_path.exists():
+            raise FileNotFoundError(f"StudySpec JSON file not found: {spec_path}")
+        try:
+            spec = StudySpec.from_json(spec_path)
+        except ValueError as exc:
+            raise _CLIUsageError(f"Invalid StudySpec JSON in {spec_path}: {exc}") from exc
+    else:
+        for req_flag, req_val in (
+            ("--method", args.method),
+            ("--shock", args.shock),
+            ("--frequency", args.frequency),
+            ("--identification", args.identification),
+        ):
+            if not req_val:
+                raise _CLIUsageError(f"{req_flag} is required when --spec is not provided.")
+        responses = tuple(_parse_csv_tokens(args.responses))
+        if not responses:
+            raise _CLIUsageError("--responses is required when --spec is not provided.")
+        controls = tuple(_parse_csv_tokens(args.controls))
+        instruments = tuple(_parse_csv_tokens(args.instruments))
+        ordering = tuple(_parse_csv_tokens(args.ordering))
+        all_var_names = list(dict.fromkeys([*responses, args.shock, *controls, *instruments, *ordering]))
+        default_unit = str(args.unit or "units")
+        vspecs = tuple(VariableSpec(name=vn, unit=default_unit) for vn in all_var_names)
+        try:
+            spec = StudySpec(
+                name=str(args.name or f"{args.method}_{args.shock}"),
+                method=str(args.method),
+                variables=vspecs,
+                responses=responses,
+                shock=str(args.shock),
+                frequency=str(args.frequency),
+                identification=str(args.identification),
+                lags=int(args.lags),
+                horizon=int(args.horizon),
+                shock_size=float(args.shock_size),
+                controls=controls,
+                ordering=ordering,
+                ci=float(args.ci),
+                seed=int(args.seed),
+                n_boot=int(args.n_boot),
+                instruments=instruments,
+                entity_col=args.entity_col,
+                time_col=args.time_col,
+            )
+        except ValueError as exc:
+            raise _CLIUsageError(str(exc)) from exc
+
+    raw_df = _load_dataframe(args.data)
+    df_ready = _prepare_cli_study_data(raw_df, spec, index_col=args.index_col)
+    res = run_study(df_ready, spec)
+
+    if args.save_archive is not None:
+        save_study(res, Path(args.save_archive))
+    if args.report_dir is not None:
+        res.write_report(Path(args.report_dir), lang=args.lang)
+
+    rendered = _render_study_result(res, fmt=args.format, lang=args.lang, digits=args.digits)
+    _write_or_print(rendered, output=args.output, quiet=args.quiet)
+    return 0
+
+
+def _run_study_inspect(args: argparse.Namespace) -> int:
+    from puremacro.study import load_study
+
+    arch_path = Path(args.archive)
+    if not arch_path.exists():
+        raise FileNotFoundError(f"Study archive not found: {arch_path}")
+    loaded = load_study(arch_path)
+    rendered = _render_study_result(loaded, fmt=args.format, lang=args.lang, digits=args.digits)
+    _write_or_print(rendered, output=args.output, quiet=args.quiet)
+    return 0
+
+
+def _run_study_compare(args: argparse.Namespace) -> int:
+    from puremacro.reports import result_to_interactive_html
+    from puremacro.study import compare_studies, load_study
+
+    if len(args.archives) < 2:
+        raise _CLIUsageError("study compare requires at least two .pmstudy archives.")
+    loaded = []
+    for raw_p in args.archives:
+        p = Path(raw_p)
+        if not p.exists():
+            raise FileNotFoundError(f"Study archive not found: {p}")
+        loaded.append(load_study(p))
+
+    cmp = compare_studies(*loaded, comparison_note=args.note)
+    is_es = args.lang == "es"
+    if args.format == "json":
+        rendered = _dumps_json({
+            "schema": "puremacro.study_comparison/3",
+            "lang": args.lang,
+            "comparison_note": cmp.comparison_note,
+            "studies": [s.spec.name for s in cmp.studies],
+            "table": cmp.to_frame(),
+        })
+    elif args.format == "html":
+        title = "Comparación de Estudios PureMacro" if is_es else "PureMacro Study Comparison"
+        sub = (
+            f"Estudios: {', '.join(s.spec.name for s in cmp.studies)}"
+            if is_es
+            else f"Studies: {', '.join(s.spec.name for s in cmp.studies)}"
+        )
+        rendered = result_to_interactive_html(
+            cmp.to_frame(),
+            title=title,
+            subtitle=sub,
+            audit_badge=f"VERIFIED ({len(cmp.studies)})",
+        )
+    else:
+        rendered = cmp.to_markdown(lang=args.lang)
+
+    _write_or_print(rendered, output=args.output, quiet=args.quiet)
+    return 0
+
+
+def _run_study_verify(args: argparse.Namespace) -> int:
+    import pandas as pd
+    from puremacro.reports import df_to_markdown, result_to_interactive_html
+    from puremacro.study import load_study
+
+    rows: list[dict[str, Any]] = []
+    all_ok = True
+    for raw_p in args.archives:
+        p = Path(raw_p)
+        if not p.exists():
+            all_ok = False
+            rows.append({
+                "archive": p.name,
+                "status": "FAIL",
+                "format": "-",
+                "schema_version": None,
+                "method": "-",
+                "record_sha256": "-",
+                "detail": "file not found",
+            })
+            continue
+        try:
+            res = load_study(p)
+            mf = res.manifest
+            rows.append({
+                "archive": p.name,
+                "status": "PASS",
+                "format": mf["format"],
+                "schema_version": int(mf["schema_version"]),
+                "method": getattr(res.spec, "method", getattr(res.spec, "model", "scenario")),
+                "record_sha256": mf["record_sha256"],
+                "detail": "verified",
+            })
+        except Exception as exc:
+            all_ok = False
+            rows.append({
+                "archive": p.name,
+                "status": "FAIL",
+                "format": "-",
+                "schema_version": None,
+                "method": "-",
+                "record_sha256": "-",
+                "detail": str(exc),
+            })
+
+    df_ver = pd.DataFrame(rows)
+    is_es = args.lang == "es"
+    if args.format == "json":
+        rendered = _dumps_json({
+            "schema": "puremacro.study_verify/3",
+            "lang": args.lang,
+            "passed": all_ok,
+            "n_archives": len(rows),
+            "records": rows,
+        })
+    elif args.format == "html":
+        title = "Verificación de Archivos .pmstudy" if is_es else "PureMacro .pmstudy Archive Verification"
+        badge = "PASS" if all_ok else "FAIL"
+        rendered = result_to_interactive_html(df_ver, title=title, audit_badge=badge)
+    else:
+        head = "# Verificación de archivos .pmstudy" if is_es else "# .pmstudy Archive Verification"
+        status_lbl = (
+            f"Estado global: **{'APROBADO' if all_ok else 'FALLIDO'}** ({sum(r['status'] == 'PASS' for r in rows)}/{len(rows)})"
+            if is_es
+            else f"Overall status: **{'PASS' if all_ok else 'FAIL'}** ({sum(r['status'] == 'PASS' for r in rows)}/{len(rows)})"
+        )
+        rendered = f"{head}\n\n{status_lbl}\n\n{df_to_markdown(df_ver, index=False, digits=args.digits)}\n"
+
+    _write_or_print(rendered, output=args.output, quiet=args.quiet)
+    return 0 if all_ok else 1
+
+
+def _run_monitor(args: argparse.Namespace) -> int:
+    from puremacro.macro_monitor import MacroMonitorConfig, run_macro_monitor
+
+    sources = tuple(_parse_csv_tokens(args.sources)) or None
+    variables = tuple(_parse_csv_tokens(args.variables)) or None
+    controls = tuple(_parse_csv_tokens(args.controls))
+    horizons = tuple(_parse_int_sequence(args.horizons, name="horizons")) if args.horizons else (0, 1, 2, 3, 4)
+    lp_lags = tuple(_parse_int_sequence(args.lp_lags, name="lp-lags")) if args.lp_lags else (1, 2)
+
+    cfg = MacroMonitorConfig(
+        mode=args.mode,
+        sources=sources,
+        as_of=args.as_of,
+        db_path=args.db_path,
+        max_requests=int(args.max_requests),
+        min_interval_seconds=float(args.min_interval),
+        timeout_seconds=float(args.timeout),
+        panel_builder=args.panel_builder,
+        unit_col=args.unit_col,
+        time_col=args.time_col,
+        variables=variables,
+        y=args.y,
+        x=args.x,
+        controls=controls,
+        horizons=horizons,
+        lp_lags=lp_lags,
+        run_lp_sensitivity=not args.no_lp,
+        freq=args.freq,
+        lang=args.lang,
+        fail_on_outage=bool(args.fail_on_outage),
+    )
+    report = run_macro_monitor(args.input_path, config=cfg)
+    if args.bundle_dir is not None:
+        report.write_bundle(args.bundle_dir, lang=args.lang)
+
+    if args.format == "json":
+        rendered = report.to_json()
+    elif args.format == "html":
+        rendered = report.to_html(lang=args.lang)
+    else:
+        rendered = report.to_markdown(lang=args.lang)
+
+    _write_or_print(rendered, output=args.output, quiet=args.quiet)
+    if report.overall_status == "FAILED":
+        return 1
+    if cfg.fail_on_outage and (report.has_outages or not report.passed):
+        return 1
+    return 0
+
+
+def _run_nowcast(args: argparse.Namespace) -> int:
+    import pandas as pd
+    from puremacro.fetch.realtime import VINTAGE_COLUMNS, VintagePanel, load_realtime_cartridge
+    from puremacro.nowcast import realtime_nowcast
+    from puremacro.reports import df_to_markdown, result_to_interactive_html
+
+    country = str(args.country).strip().upper()
+    panel_arg: Any = None
+    cartridge_arg: str | Path | None = None
+
+    if args.cartridge is not None and args.input is not None:
+        raise _CLIUsageError("Specify either --input or --cartridge for nowcast, not both.")
+    if args.cartridge is not None:
+        c_path = Path(args.cartridge)
+        if not c_path.exists():
+            raise FileNotFoundError(f"Cartridge file not found: {c_path}")
+        cartridge_arg = c_path
+    elif args.input is not None:
+        in_path = Path(args.input)
+        if not in_path.exists():
+            raise FileNotFoundError(f"Input file not found: {in_path}")
+        if in_path.suffix.lower() == ".pmz":
+            try:
+                panel_arg = load_realtime_cartridge(in_path)
+            except Exception:
+                df_pmz = _load_dataframe(str(in_path))
+                panel_arg = df_pmz
+        else:
+            df_in = _load_dataframe(str(in_path))
+            if {"variable", "date", "vintage", "value"} <= set(df_in.columns):
+                v_df = df_in.copy()
+                if "country" not in v_df.columns:
+                    v_df["country"] = country
+                if "provider" not in v_df.columns:
+                    v_df["provider"] = "alfred"
+                if "series_id" not in v_df.columns:
+                    v_df["series_id"] = v_df["variable"].astype(str)
+                if "units" not in v_df.columns:
+                    v_df["units"] = "level"
+                panel_arg = VintagePanel(v_df[VINTAGE_COLUMNS])
+            else:
+                t_col = args.time_col or ("date" if "date" in df_in.columns else None)
+                if t_col and t_col in df_in.columns:
+                    idx_dt = pd.DatetimeIndex(pd.to_datetime(df_in[t_col]), name=t_col)
+                    df_in = df_in.drop(columns=[t_col]).copy()
+                    df_in.index = idx_dt
+                panel_arg = df_in
+
+    res = realtime_nowcast(
+        country=country,
+        target_variable=args.target,
+        target_period=args.target_period,
+        method=args.method,
+        panel=panel_arg,
+        cartridge_path=cartridge_arg,
+        as_of=args.as_of,
+        previous_vintage=args.previous_vintage,
+        n_factors=int(args.n_factors),
+        p=int(args.lags),
+        decompose_news=not args.no_news,
+        compute_news_vs_noise=bool(args.news_vs_noise),
+    )
+
+    is_es = args.lang == "es"
+    news_dict: dict[str, Any] | None = None
+    if res.news_decomposition is not None:
+        nd = res.news_decomposition
+        news_dict = {
+            "forecast_old": float(nd.forecast_old),
+            "forecast_new": float(nd.forecast_new),
+            "revision": float(nd.revision),
+            "total_impact": float(nd.total_impact),
+            "decomposition_error": float(nd.decomposition_error),
+            "impact_releases": dict(nd.impact_releases),
+            "impact_revisions": dict(nd.impact_revisions),
+            "table": nd.to_frame(),
+        }
+
+    if args.format == "json":
+        rendered = _dumps_json({
+            "schema": "puremacro.nowcast/1",
+            "lang": args.lang,
+            "country": res.country,
+            "target_variable": res.target_variable,
+            "target_period": str(res.target_period),
+            "method": res.method,
+            "latest_vintage": str(res.latest_vintage),
+            "previous_vintage": str(res.previous_vintage) if res.previous_vintage is not None else None,
+            "nowcast": float(res.nowcast),
+            "forecast_sd": float(res.forecast_sd),
+            "ci_68": [float(res.nowcast - res.forecast_sd), float(res.nowcast + res.forecast_sd)],
+            "ci_90": [float(res.nowcast - 1.645 * res.forecast_sd), float(res.nowcast + 1.645 * res.forecast_sd)],
+            "news_decomposition": news_dict,
+            "vintage_history": res.vintage_history,
+        })
+    elif args.format == "html":
+        title = (
+            f"Pronóstico en Tiempo Real (Nowcast): {res.country} — {res.target_variable}"
+            if is_es
+            else f"Real-Time Macroeconomic Nowcast: {res.country} — {res.target_variable}"
+        )
+        sub = (
+            f"Periodo: {res.target_period} | Método: {res.method.upper()} | Vintage: {res.latest_vintage}"
+            if is_es
+            else f"Period: {res.target_period} | Method: {res.method.upper()} | Vintage: {res.latest_vintage}"
+        )
+        frame_html = (
+            res.news_decomposition.to_frame()
+            if (res.news_decomposition is not None and not res.news_decomposition.to_frame().empty)
+            else res.to_frame()
+        )
+        rendered = result_to_interactive_html(
+            frame_html,
+            title=title,
+            subtitle=sub,
+            audit_badge=f"{res.nowcast:+.3f} (±{res.forecast_sd:.3f})",
+        )
+    else:
+        head = (
+            f"# Pronóstico macroeconómico en tiempo real: {res.country} ({res.target_variable})"
+            if is_es
+            else f"# Real-Time Macroeconomic Nowcast: {res.country} ({res.target_variable})"
+        )
+        meta_line = (
+            f"Periodo objetivo: **{res.target_period}** | motor={res.method.upper()} | "
+            f"vintage={res.latest_vintage} | estimación=**{res.nowcast:+.{args.digits}f}** "
+            f"(DE={res.forecast_sd:.{args.digits}f})"
+            if is_es
+            else f"Target period: **{res.target_period}** | engine={res.method.upper()} | "
+            f"vintage={res.latest_vintage} | nowcast=**{res.nowcast:+.{args.digits}f}** "
+            f"(SD={res.forecast_sd:.{args.digits}f})"
+        )
+        lines = [
+            head,
+            "",
+            meta_line,
+            "",
+            "## Resumen" if is_es else "## Summary",
+            "",
+            df_to_markdown(res.to_frame(), index=False, digits=args.digits),
+        ]
+        if res.news_decomposition is not None:
+            nd = res.news_decomposition
+            news_head = (
+                "## Descomposición de noticias y revisiones (Bańbura–Modugno)"
+                if is_es
+                else "## Bańbura–Modugno News & Revisions Attribution"
+            )
+            nd_line = (
+                f"Anterior={nd.forecast_old:+.{args.digits}f} -> Actual={nd.forecast_new:+.{args.digits}f} | "
+                f"Revisión={nd.revision:+.{args.digits}f} | Error de identidad={nd.decomposition_error:.2e}"
+                if is_es
+                else f"Previous={nd.forecast_old:+.{args.digits}f} -> Updated={nd.forecast_new:+.{args.digits}f} | "
+                f"Revision={nd.revision:+.{args.digits}f} | Identity error={nd.decomposition_error:.2e}"
+            )
+            lines.extend(["", news_head, "", nd_line, "", df_to_markdown(nd.to_frame(), index=False, digits=args.digits)])
+        if not res.vintage_history.empty:
+            vh_head = "## Historial de vintages observados" if is_es else "## Observed Vintage History"
+            lines.extend(["", vh_head, "", df_to_markdown(res.vintage_history, index=False, digits=args.digits)])
+        rendered = "\n".join(lines) + "\n"
+
+    _write_or_print(rendered, output=args.output, quiet=args.quiet)
+    return 0
+
+
 def create_parser() -> argparse.ArgumentParser:
     """Construct the ``puremacro.cli`` argument parser with all subcommands."""
     parser = argparse.ArgumentParser(
@@ -1971,6 +2455,106 @@ def create_parser() -> argparse.ArgumentParser:
     )
     _add_common_output_args(p_rs)
     p_rs.set_defaults(_handler=_run_robust_set)
+
+    # 9. study {run, inspect, compare, verify}
+    p_st = sub.add_parser(
+        "study",
+        help="Run, inspect, compare, or verify reproducible .pmstudy v3 archives.",
+    )
+    st_sub = p_st.add_subparsers(dest="study_action", required=True, metavar="ACTION")
+
+    p_st_run = st_sub.add_parser("run", help="Run a declarative StudySpec across 14 allowlisted LP/SVAR methods.")
+    p_st_run.add_argument("--data", required=True, help="Path to CSV, TSV, JSON, Parquet, NPZ, or PMZ input dataset.")
+    p_st_run.add_argument("--spec", default=None, help="Path to declarative StudySpec JSON file.")
+    p_st_run.add_argument("--name", default=None, help="Study name when building spec from CLI flags.")
+    p_st_run.add_argument("--method", default=None, help="Allowlisted StudySpec method (e.g. lp, la_lp, panel_lp, var_cholesky).")
+    p_st_run.add_argument("--responses", action="append", default=[], help="Comma-separated response variable names.")
+    p_st_run.add_argument("--shock", default=None, help="Shock or treatment column name.")
+    p_st_run.add_argument("--controls", action="append", default=[], help="Comma-separated control variable names.")
+    p_st_run.add_argument("--instruments", action="append", default=[], help="Comma-separated excluded instrument names.")
+    p_st_run.add_argument("--ordering", action="append", default=[], help="Comma-separated endogenous ordering for SVAR methods.")
+    p_st_run.add_argument("--frequency", default=None, help="Sample frequency alias (e.g. Q, M, Y, QS, MS).")
+    p_st_run.add_argument("--identification", default=None, help="Declared identification assumption.")
+    p_st_run.add_argument("--lags", type=int, default=2, help="Fixed lag length. Default: 2.")
+    p_st_run.add_argument("--horizon", type=int, default=8, help="Maximum horizon H >= 0. Default: 8.")
+    p_st_run.add_argument("--shock-size", type=float, default=1.0, help="Non-zero shock scaling factor. Default: 1.0.")
+    p_st_run.add_argument("--unit", default="units", help="Declared unit label when building spec via CLI flags.")
+    p_st_run.add_argument("--ci", type=float, default=0.90, help="Confidence level in (0, 1). Default: 0.90.")
+    p_st_run.add_argument("--seed", type=int, default=0, help="Deterministic RNG seed. Default: 0.")
+    p_st_run.add_argument("--n-boot", type=int, default=0, help="Bootstrap/draw count (0 for analytical intervals).")
+    p_st_run.add_argument("--entity-col", default=None, help="Panel entity identifier column.")
+    p_st_run.add_argument("--time-col", default=None, help="Panel time identifier column.")
+    p_st_run.add_argument("--index-col", default=None, help="Date/period column to set as index for time-series CSVs.")
+    p_st_run.add_argument("--save-archive", default=None, help="Write lossless .pmstudy archive to this path.")
+    p_st_run.add_argument("--report-dir", default=None, help="Create full report directory containing tables and study.pmstudy.")
+    _add_common_output_args(p_st_run, formats=("json", "markdown", "html"))
+    p_st_run.set_defaults(_handler=_run_study_run)
+
+    p_st_ins = st_sub.add_parser("inspect", help="Inspect a verified .pmstudy archive without executing estimators.")
+    p_st_ins.add_argument("archive", help="Path to .pmstudy archive.")
+    _add_common_output_args(p_st_ins, formats=("json", "markdown", "html"))
+    p_st_ins.set_defaults(_handler=_run_study_inspect)
+
+    p_st_cmp = st_sub.add_parser("compare", help="Compare two or more estimand-compatible .pmstudy archives.")
+    p_st_cmp.add_argument("archives", nargs="+", help="Paths to two or more .pmstudy archives.")
+    p_st_cmp.add_argument("--note", default=None, help="Explicit comparison rationale (required when comparing ScenarioResult).")
+    _add_common_output_args(p_st_cmp, formats=("json", "markdown", "html"))
+    p_st_cmp.set_defaults(_handler=_run_study_compare)
+
+    p_st_ver = st_sub.add_parser("verify", help="Verify SHA-256 checksums, schemas, and finiteness of .pmstudy archives.")
+    p_st_ver.add_argument("archives", nargs="+", help="One or more .pmstudy archive paths to verify.")
+    _add_common_output_args(p_st_ver, formats=("json", "markdown", "html"))
+    p_st_ver.set_defaults(_handler=_run_study_verify)
+
+    # 10. monitor
+    p_mon = sub.add_parser(
+        "monitor",
+        help="Run the automated LatAm & macro connector freshness, preflight, and LP monitor.",
+    )
+    p_mon.add_argument("--mode", choices=("recorded", "cache", "live"), default="recorded", help="Execution mode. Default: recorded.")
+    p_mon.add_argument("--sources", action="append", default=[], help="Comma-separated connector source IDs (repeatable).")
+    p_mon.add_argument("--as-of", default=None, help="Reference cutoff date (YYYY-MM-DD).")
+    p_mon.add_argument("--db-path", default=None, help="Explicit SQLite cache DB path.")
+    p_mon.add_argument("--max-requests", type=int, default=5, help="Live rate-budget cap (1..5). Default: 5.")
+    p_mon.add_argument("--min-interval", type=float, default=0.5, help="Min seconds between live requests. Default: 0.5.")
+    p_mon.add_argument("--timeout", type=float, default=20.0, help="Live request timeout in seconds. Default: 20.0.")
+    p_mon.add_argument("--input", "--data", dest="input_path", default=None, help="Optional panel CSV/JSON/Parquet/PMZ path.")
+    p_mon.add_argument("--panel-builder", default=None, help="Optional panel builder identifier.")
+    p_mon.add_argument("--unit-col", default=None, help="Panel unit column name.")
+    p_mon.add_argument("--time-col", default=None, help="Panel time column name.")
+    p_mon.add_argument("--variables", action="append", default=[], help="Comma-separated monitored variables.")
+    p_mon.add_argument("--y", default=None, help="Target outcome variable for LP transmission check.")
+    p_mon.add_argument("--x", default=None, help="Shock variable for LP transmission check.")
+    p_mon.add_argument("--controls", action="append", default=[], help="Comma-separated LP control columns.")
+    p_mon.add_argument("--horizons", default=None, help="LP horizon range/list (e.g. '0..4').")
+    p_mon.add_argument("--lp-lags", default=None, help="LP lag grid (e.g. '1,2').")
+    p_mon.add_argument("--no-lp", action="store_true", help="Disable LP sensitivity stage.")
+    p_mon.add_argument("--freq", default=None, help="Frequency override.")
+    p_mon.add_argument("--bundle-dir", default=None, help="Optional directory to write monitoring dossier bundle.")
+    p_mon.add_argument("--fail-on-outage", action="store_true", help="Exit 1 when connector outages occur.")
+    _add_common_output_args(p_mon, formats=("json", "markdown", "html"))
+    p_mon.set_defaults(_handler=_run_monitor)
+
+    # 11. nowcast
+    p_nc = sub.add_parser(
+        "nowcast",
+        help="Run real-time Kalman DFM or MF-VAR macroeconomic nowcasting and Banbura-Modugno news attribution.",
+    )
+    p_nc.add_argument("--country", default="MEX", help="Country ISO3 code (e.g. MEX, BRA, CHL, USA). Default: MEX.")
+    p_nc.add_argument("--target", default=None, help="Target variable name (e.g. gdp, pib_real, GDPC1).")
+    p_nc.add_argument("--target-period", default=None, help="Reference target period.")
+    p_nc.add_argument("--method", choices=("dfm", "mfvar"), default="dfm", help="Nowcasting engine. Default: dfm.")
+    p_nc.add_argument("--input", "--panel", dest="input", default=None, help="Path to vintage/wide CSV, JSON, Parquet, NPZ, or PMZ.")
+    p_nc.add_argument("--cartridge", default=None, help="Path to offline .pmz real-time vintage cartridge.")
+    p_nc.add_argument("--time-col", default=None, help="Date column name for wide indicator tables.")
+    p_nc.add_argument("--as-of", default=None, help="Historical information cutoff date (YYYY-MM-DD).")
+    p_nc.add_argument("--previous-vintage", default=None, help="Baseline vintage date (YYYY-MM-DD) for news attribution.")
+    p_nc.add_argument("--n-factors", type=int, default=1, help="Number of dynamic factors (DFM). Default: 1.")
+    p_nc.add_argument("-p", "--lags", type=int, default=1, help="Factor/VAR lag order. Default: 1.")
+    p_nc.add_argument("--no-news", action="store_true", help="Skip Banbura-Modugno news decomposition.")
+    p_nc.add_argument("--news-vs-noise", action="store_true", help="Run Mankiw-Shapiro news-vs-noise revision test.")
+    _add_common_output_args(p_nc, formats=("json", "markdown", "html"))
+    p_nc.set_defaults(_handler=_run_nowcast)
 
     return parser
 

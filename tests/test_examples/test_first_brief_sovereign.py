@@ -100,7 +100,8 @@ def test_build_record_schema_and_recomputation(tiny_record, tmp_path):
     # coordinate; debt_grid=None adds no information to this uniform record.
     signature = inspect.signature(solve_sovereign_default)
     assert signature.parameters["debt_grid"].default is None
-    solver_kwargs = set(signature.parameters) - {"debt_grid"}
+    assert signature.parameters["backend"].default == "numpy"
+    solver_kwargs = set(signature.parameters) - {"debt_grid", "backend"}
     for name, scenario in record["scenarios"].items():
         assert scenario["overrides"] == brief.SCENARIOS[name]
         assert list(scenario["cases"]) == ["61x11", "31x11"]

@@ -420,6 +420,7 @@ class ReallocationCalibrationResult:
         lcode = _validate_lang(lang)
         econ = self.economy
         aud = self.audit
+        assert econ.sector_weights is not None and econ.home_shares is not None and econ.labor_supply is not None
         rows: list[dict[str, Any]] = []
         for c_idx, c_name in enumerate(econ.countries):
             for s_idx, s_name in enumerate(econ.sectors):
@@ -1008,6 +1009,7 @@ def make_sector_household_groups(
 
     specs: list[HouseholdGroupSpec] = []
     s0, s1 = economy.sectors
+    assert economy.sector_weights is not None
     for c_idx, cname in enumerate(economy.countries):
         base_w = economy.sector_weights[c_idx].copy()
         w0 = np.clip(np.array([base_w[0] + tilt, base_w[1] - tilt]), 1e-6, 1.0 - 1e-6)
@@ -1403,6 +1405,7 @@ def _calibrate_group_preferences(
 
     for g_idx, sp in enumerate(specs):
         c = c_to_idx[sp.country]
+        assert economy.sector_weights is not None
         sh = economy.sector_weights[c] if sp.expenditure_shares is None else sp.expenditure_shares
         shares[g_idx] = np.asarray(sh, dtype=float)
         r = default_rule if sp.rule is None else sp.rule

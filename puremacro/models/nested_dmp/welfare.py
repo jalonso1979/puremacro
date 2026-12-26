@@ -16,6 +16,7 @@ where phi_tau = phi_D for a dove, phi_H for a hawk.  This is the realised
 rate the firm observes; it then calls belief_update with that r_obs.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, replace
 
@@ -172,7 +173,7 @@ def belief_transition(
 
 
 @dataclass(frozen=True)
-class RecursiveSolution:
+class RecursiveSolution(_TabularResultMixin):
     """Stochastic steady state of the recursive (J, theta) solve over (x, pi, sigma).
 
     Carries both the solved arrays and the full set of transition objects so
@@ -468,7 +469,7 @@ def solve_recursive(
 
 
 @dataclass(frozen=True)
-class WelfareResult:
+class WelfareResult(_TabularResultMixin):
     """Ergodic-simulation summary statistics for one (params, sol) pair.
 
     All moments are computed over the post-burn portion of the simulated path,
@@ -636,7 +637,7 @@ def ergodic_welfare(
 
 
 @dataclass(frozen=True)
-class WelfareReport:
+class WelfareReport(_TabularResultMixin):
     """Welfare sweep over the lean-against-uncertainty lever phi_sigma.
 
     Reports the full welfare curve over the input grid plus the optimum and the

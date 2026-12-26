@@ -104,15 +104,19 @@ nav:
           - Global VAR (GVAR): gvar.md
           - Dependence-aware bootstrap inference: dependence_bootstrap.md
           - DSGE Estimation & Diagnostics: dsge_estimation.md
+          - Shock contributions by cycle length: dsge_band_variance.md
           - Multichain MCMC diagnostics: mcmc_diagnostics.md
           - Vectorized Tempered SMC & Marginal Likelihood: smc_inference.md
           - GDP Nowcasting: nowcast.md
           - Latin America Real-Time Nowcasting & News: nowcast_latam_news.md
           - Penalized Forecasting: forecast.md
+          - Forecast evaluation and GDP revisions: forecast_evaluation.md
+          - Uncertainty in forecast rankings: forecast_rankings.md
       - Macro-finance:
           - Returns, risk and asset-pricing tests: asset_pricing.md
           - Portfolio and investment research: investment_research.md
           - Investment research validation: investment_research_validation.md
+          - Investment research milestones: investment_research_milestones.md
           - Dynamic Nelson-Siegel yield curves: yield_curve.md
       - Publication & Reporting:
           - Manuscript Tables & Exports: reporting.md
@@ -124,8 +128,11 @@ nav:
           - Equilibrium branch continuation: equilibrium_continuation.md
           - Simulation-aware SMM: simulation_aware_smm.md
           - Identification-robust moment confidence sets: identification_robust_inference.md
+          - Moment tests with numerical error: bounded_moments.md
           - Sequence-Space HANK: models.md
           - Published one-asset HANK equilibrium: hank_equilibrium.md
+          - Consumption and identification in HANK: hank_identification.md
+          - HANK monetary sensitivities: hank_adjoint.md
           - Finite-tree aggregate-risk HANK: hank_scenario_tree.md
           - Optimized coupled HANK equilibrium: hank_optimized.md
           - Recursive HANK and two-asset equilibrium: hank_recursive.md
@@ -151,6 +158,22 @@ nav:
               - Solving complex dynamic models: dynamic_models.md
               - Model diagnostics and validation: model_validation.md
               - One model, four methods: methods_lab.md
+              - DSGE program walkthrough: dsge_language.md
+              - From Dynare to Python: dynare_migration.md
+              - Running original files: dynare_examples.md
+              - Check an IRF report: dynare_reporting.md
+              - Three fiscal response studies: dynare_irf_studies.md
+              - Investment adjustment costs: dynare_pac.md
+              - Ramsey policy under commitment: dynare_commitment.md
+              - Heterogeneous households: dynare_heterogeneity.md
+              - Growing economies: dynare_trends.md
+              - Monetary policy: dynare_policy.md
+              - Dynare in Python: dynare_native.md
+              - Port a Dynare model: dynare_port.md
+              - Nonlinear policy methods: dsge_methods.md
+              - A binding investment floor: occbin_mod.md
+              - One Bellman equation: dp_unified.md
+              - Compare solution methods: method_comparison.md
               - 1. Growth and the saving rule: course_growth.md
               - 2. Persistent productivity risk: course_stochastic.md
               - 3. Consumption and saving: course_consumption.md
@@ -166,6 +189,27 @@ nav:
               - 13. Household decisions and market clearing: dp_economy.md
               - A. From perturbation to a global policy: dsge_local_global.md
               - B. Two-asset EGM: dp_portfolio.md
+              - D. Does the welfare sign survive refinement?: dp_robustness.md
+              - E. Who gains under targeted transfers?: dp_household_types.md
+              - F. Smets–Wouters with U.S. data: dynare_comparison.md
+              - G. Monetary surprises and consumption: incidence_comparison.md
+              - H. Endogenous labor supply: dp_labor.md
+              - I. Equilibrium Jacobians: dp_jacobians.md
+              - J. Two-asset equilibrium: dp_two_asset_economy.md
+              - K. Estimation from a Dynare file: dynare_estimation_workflow.md
+              - L. Household liquidity: household_liquidity.md
+              - M. Monetary news and consumption: monetary_events.md
+              - N. Two-asset HANK transitions: two_asset_transition.md
+              - O. Pension claiming and hours: lifecycle.md
+              - P. Posterior modes and model evidence: dynare_posterior.md
+              - Q. Following the same households: household_panel.md
+              - R. Financing a pension: pension_budget.md
+              - S. Pensions in general equilibrium: pension_ge.md
+              - T. Structural forecasts: structural_posterior.md
+              - U. Cohorts during a reform: pension_transition.md
+              - V. Fitting US wealth moments: ha_estimation.md
+              - W. Continuous saving and pensions: pension_refinement.md
+              - X. Patience and business risk: business_risk.md
           - DSGE Sketchpad & Dynare: dsge_build.md
           - Inspecting and running .mod commands: dsge_mod_inspection.md
           - Choosing a DSGE workflow: dsge_workflows.md
@@ -180,6 +224,7 @@ nav:
           - DSGE Frontier (Policy, DSGE-VAR & News): dsge_phase_c.md
           - DSGE Non-linear Particle Filtering & Regime Switching: dsge_phase_d.md
           - Stacked-Time Newton-Krylov (Perfect Foresight): dsge_stacked_newton.md
+          - Welfare gradients along transitions: stacked_adjoint.md
       - Continuous Dynamic Programming & Projection Solvers:
           - Declarative dynamic programming (dp): dp.md
           - Dynamic programming in .mod files: dp_modfiles.md
@@ -227,6 +272,7 @@ nav:
           - Examples gallery: examples_gallery.md
           - Lexicon review: lexicon_review.md
           - Roadmap and API policy: 1.0_path.md
+          - Release announcements (2.0): ANNOUNCEMENTS_2_0.md
           - Local qualification & CI harness: local_ci.md
   - Documentación en Español:
       - Inicio: es/index.md
@@ -279,15 +325,19 @@ nav:
           - VAR global (GVAR): es/gvar.md
           - Inferencia bootstrap con dependencia: es/dependence_bootstrap.md
           - Estimación y diagnósticos DSGE: es/dsge_estimation.md
+          - Contribución de los choques por duración del ciclo: es/dsge_band_variance.md
           - Diagnósticos MCMC entre cadenas: es/mcmc_diagnostics.md
           - Inferencia SMC temperada y verosimilitud marginal: es/smc_inference.md
           - Nowcasting del PIB: es/nowcast.md
           - Nowcasting en tiempo real de América Latina y descomposición de noticias: es/nowcast_latam_news.md
           - Pronóstico penalizado: es/forecast.md
+          - Evaluación de pronósticos y revisiones del PIB: es/forecast_evaluation.md
+          - Incertidumbre en la clasificación de pronósticos: es/forecast_rankings.md
       - Macrofinanzas:
           - Rendimientos, riesgo y pruebas de valoración de activos: es/asset_pricing.md
           - Investigación de carteras e inversiones: es/investment_research.md
           - Validación de investigación de inversiones: es/investment_research_validation.md
+          - Hitos de investigación de inversiones: es/investment_research_milestones.md
           - Curvas de rendimientos Nelson-Siegel dinámicas: es/yield_curve.md
       - Publicación e informes:
           - Tablas y exportación de manuscritos: es/reporting.md
@@ -299,8 +349,11 @@ nav:
           - Continuación de ramas de equilibrio: es/equilibrium_continuation.md
           - SMM con incertidumbre de simulación: es/simulation_aware_smm.md
           - Conjuntos robustos a identificación débil: es/identification_robust_inference.md
+          - Pruebas de momentos con error numérico: es/bounded_moments.md
           - HANK en el espacio de secuencias: es/models.md
           - Equilibrio HANK publicado de un activo: es/hank_equilibrium.md
+          - Consumo e identificación en HANK: es/hank_identification.md
+          - Sensibilidades monetarias en HANK: es/hank_adjoint.md
           - HANK con riesgo agregado en árbol finito: es/hank_scenario_tree.md
           - Equilibrio HANK acoplado y optimizado: es/hank_optimized.md
           - HANK recursivo y equilibrio de dos activos: es/hank_recursive.md
@@ -326,6 +379,22 @@ nav:
               - Cómo resolver modelos dinámicos: es/dynamic_models.md
               - Diagnóstico y validación de modelos: es/model_validation.md
               - Un modelo, cuatro métodos: es/methods_lab.md
+              - Programa DSGE paso a paso: es/dsge_language.md
+              - De Dynare a Python: es/dynare_migration.md
+              - Archivos originales de Dynare: es/dynare_examples.md
+              - Verifique el informe de respuestas: es/dynare_reporting.md
+              - Tres estudios de respuestas fiscales: es/dynare_irf_studies.md
+              - Costos de ajuste de la inversión: es/dynare_pac.md
+              - Política de Ramsey con compromiso: es/dynare_commitment.md
+              - Hogares heterogéneos: es/dynare_heterogeneity.md
+              - Economías en crecimiento: es/dynare_trends.md
+              - Política monetaria: es/dynare_policy.md
+              - Dynare en Python: es/dynare_native.md
+              - Use un modelo de Dynare: es/dynare_port.md
+              - Métodos no lineales: es/dsge_methods.md
+              - Inversión irreversible: es/occbin_mod.md
+              - Una ecuación de Bellman: es/dp_unified.md
+              - Compare métodos de solución: es/method_comparison.md
               - 1. Crecimiento y regla de ahorro: es/course_growth.md
               - 2. Riesgo persistente de productividad: es/course_stochastic.md
               - 3. Consumo y ahorro: es/course_consumption.md
@@ -341,6 +410,27 @@ nav:
               - 13. Decisiones de los hogares y equilibrio de mercado: es/dp_economy.md
               - A. De la perturbación a la política global: es/dsge_local_global.md
               - B. EGM con dos activos: es/dp_portfolio.md
+              - D. ¿Se conserva el signo de la ganancia de bienestar?: es/dp_robustness.md
+              - E. ¿Quién gana con las transferencias focalizadas?: es/dp_household_types.md
+              - F. Smets y Wouters con datos de Estados Unidos: es/dynare_comparison.md
+              - G. Sorpresas monetarias y consumo: es/incidence_comparison.md
+              - H. Oferta laboral endógena: es/dp_labor.md
+              - I. Jacobianos de equilibrio: es/dp_jacobians.md
+              - J. Equilibrio con dos activos: es/dp_two_asset_economy.md
+              - K. Estimación desde Dynare: es/dynare_estimation_workflow.md
+              - L. Liquidez de los hogares: es/household_liquidity.md
+              - M. Noticias monetarias y consumo: es/monetary_events.md
+              - N. Transiciones HANK con dos activos: es/two_asset_transition.md
+              - O. Pensiones y horas trabajadas: es/lifecycle.md
+              - P. Moda posterior y evidencia del modelo: es/dynare_posterior.md
+              - Q. Seguimiento de los mismos hogares: es/household_panel.md
+              - R. Financiamiento de las pensiones: es/pension_budget.md
+              - S. Pensiones en equilibrio general: es/pension_ge.md
+              - T. Pronósticos estructurales: es/structural_posterior.md
+              - U. Cohortes durante la reforma: es/pension_transition.md
+              - V. Distribución de la riqueza en EE. UU.: es/ha_estimation.md
+              - W. Ahorro continuo y pensiones: es/pension_refinement.md
+              - X. Paciencia y riesgo empresarial: es/business_risk.md
           - Cuaderno de bocetos DSGE y Dynare: es/dsge_build.md
           - Inspección y ejecución de comandos .mod: es/dsge_mod_inspection.md
           - Elegir un flujo DSGE: es/dsge_workflows.md
@@ -355,6 +445,7 @@ nav:
           - DSGE Frontera (Política, DSGE-VAR y Noticias): es/dsge_phase_c.md
           - DSGE Filtrado de Partículas No Lineal y Cambio de Régimen: es/dsge_phase_d.md
           - Newton-Krylov apilado en el tiempo (previsión perfecta): es/dsge_stacked_newton.md
+          - Gradientes de bienestar en transiciones: es/stacked_adjoint.md
       - Programación dinámica continua y solucionadores de proyección:
           - Programación dinámica declarativa (dp): es/dp.md
           - Programación dinámica en archivos .mod: es/dp_modfiles.md
@@ -402,4 +493,5 @@ nav:
           - Galería de ejemplos: es/examples_gallery.md
           - Revisión de léxico: es/lexicon_review.md
           - Hoja de ruta y API: es/1.0_path.md
+          - Anuncios de lanzamiento (2.0): es/ANNOUNCEMENTS_2_0.md
           - Calificación local y CI: es/local_ci.md

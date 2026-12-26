@@ -1,5 +1,6 @@
 """Frozen-dataclass result containers for :mod:`puremacro.trade`."""
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -12,7 +13,7 @@ from puremacro.solvers.diagnostics import SolverDiagnosticRecord, make_solver_di
 
 
 @dataclass(frozen=True)
-class TradeCalibrationResult:
+class TradeCalibrationResult(_TabularResultMixin):
     """Calibrated parameters and baseline endowments for the CGE trade model.
 
     Stores the output of :func:`calibrate_trade_model`, encapsulating Input-Output
@@ -330,7 +331,7 @@ class TradeCalibrationResult:
 
 
 @dataclass(frozen=True)
-class TradeEquilibriumResult:
+class TradeEquilibriumResult(_TabularResultMixin):
     """Equilibrium solution and flow accounting of the multi-country multi-sector CGE model.
 
     Attributes
@@ -668,7 +669,7 @@ class TradeEquilibriumResult:
 
 
 @dataclass(frozen=True)
-class GearyKhamisResult:
+class GearyKhamisResult(_TabularResultMixin):
     """Multilateral Geary-Khamis Purchasing Power Parity (PPP) solution.
 
     Attributes
@@ -837,7 +838,7 @@ def _restore_xn(c: np.ndarray, xn: np.ndarray, nc: int) -> np.ndarray:
 
 
 @dataclass(frozen=True)
-class ScenarioBatchResult:
+class ScenarioBatchResult(_TabularResultMixin):
     """Container for comparative multi-scenario counterfactual evaluations.
 
     Attributes
@@ -1046,7 +1047,7 @@ class ScenarioBatchResult:
 
 
 @dataclass(frozen=True)
-class OptimalTariffResult:
+class OptimalTariffResult(_TabularResultMixin):
     """Result container for unilateral terms-of-trade optimal tariff optimization.
 
     Attributes
@@ -1143,7 +1144,7 @@ class OptimalTariffResult:
 
 
 @dataclass(frozen=True)
-class NashTariffResult:
+class NashTariffResult(_TabularResultMixin):
     """Result container for multilateral non-cooperative Nash tariff equilibrium.
 
     Attributes
@@ -1241,7 +1242,7 @@ class NashTariffResult:
 
 
 @dataclass(frozen=True)
-class WelfarePayoffMatrixResult:
+class WelfarePayoffMatrixResult(_TabularResultMixin):
     """Container for 2-player or multi-player strategic trade war normal-form payoff matrix.
 
     Attributes

@@ -2,10 +2,26 @@
 
 # Solving complex dynamic models
 
-Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try chapters 5, 6 and 12 together. Chapters 3, 7 and 9 follow a household from a saving decision to monetary transmission. Chapters 10 and 11 move from data to a counterfactual. Each notebook is self-contained. The three extensions go deeper into numerical accuracy.
+Start at chapter 1 if you are new to dynamic programming. If you use Dynare, start with the [DSGE program](dsge_language.md), then try chapters 5, 6 and 12. Chapters 3, 7 and 9 follow a household from a saving decision to monetary transmission. Chapters 10 and 11 move from data to a counterfactual. Each notebook is self-contained. Extensions A–C explore numerical accuracy. Exercises D–X use the development version.
 
 | Chapter | Investigation | Run it |
 |---|---|---|
+| [From Dynare to Python](dynare_migration.md) | Inspect the file and match 47 empirical responses to a fiscal shock. | [Notebook](tutorials/dynare_migration.ipynb) |
+| [Running original files](dynare_examples.md) | Select the procedure and identify skipped commands. | [Notebook](tutorials/dynare_examples.ipynb) |
+| [Check an IRF report](dynare_reporting.md) | Check the impact date, table and PDF. | [Notebook](tutorials/dynare_reporting.ipynb) |
+| [Three fiscal response studies](dynare_irf_studies.md) | Fit multiple fiscal targets in order. | [Notebook](tutorials/dynare_irf_studies.ipynb) |
+| [Investment adjustment costs](dynare_pac.md) | Estimate adjustment costs on observed US data. | [Notebook](tutorials/dynare_pac.ipynb) |
+| [Ramsey policy under commitment](dynare_commitment.md) | Check multipliers, responses and welfare. | [Notebook](tutorials/dynare_commitment.ipynb) |
+| [Heterogeneous households](dynare_heterogeneity.md) | Diagnose finite-horizon sequence solutions. | [Notebook](tutorials/dynare_heterogeneity.ipynb) |
+| [Growing economies](dynare_trends.md) | Stationarize capital and compare growth paths. | [Notebook](tutorials/dynare_trends.ipynb) |
+| [Monetary policy](dynare_policy.md) | Compare optimized feedback and commitment. | [Notebook](tutorials/dynare_policy.ipynb) |
+| [Dividend announcements](dynare_native.md) | Run a Dynare file in Python and recover expectations at each date. | [Notebook](tutorials/dynare_native.ipynb) |
+| [Port a Dynare model](dynare_port.md) | Inspect a .mod file and trace its steady-state replacements. | [Notebook](tutorials/dynare_port.ipynb) |
+| [Nonlinear policy methods](dsge_methods.md) | Solve the same Dynare equations by perturbation, time iteration and projection. | [Notebook](tutorials/dsge_methods.ipynb) |
+| [A binding investment floor](occbin_mod.md) | Trace a floor on investment and a policy rate with dated surprises. | [Notebook](tutorials/occbin_mod.ipynb) |
+| [One Bellman equation](dp_unified.md) | Write the objective and let three algorithms solve it. | [Notebook](tutorials/dp_unified.ipynb) |
+| [Compare solution methods](method_comparison.md) | Check timing, accuracy and convergence on a common grid. | [Notebook](tutorials/method_comparison.ipynb) |
+| [DSGE program](dsge_language.md) | Calibrate a policy rule, trace equation blocks and diagnose indeterminacy. | [DSGE notebook](tutorials/dsge_language.ipynb) |
 | [1. Growth and the saving rule](course_growth.md) | Compare two solvers with an analytical optimum. | [Notebook 1](tutorials/course_growth.ipynb) |
 | [2. Persistent productivity risk](course_stochastic.md) | Separate volatility from the frequency of bad years. | [Notebook 2](tutorials/course_stochastic.ipynb) |
 | [3. Consumption and saving](course_consumption.md) | Compare EGM with exhaustive search at a borrowing limit. | [Notebook 3](tutorials/course_consumption.ipynb) |
@@ -22,6 +38,34 @@ Start at chapter 1 if you are new to dynamic programming. If you use Dynare, try
 | [A. From perturbation to a global policy](dsge_local_global.md) | Reuse Dynare equations for global time iteration. | [Notebook A](tutorials/dsge_local_global.ipynb) |
 | [B. Two-asset EGM](dp_portfolio.md) | Evaluate portfolio Euler errors away from grid nodes. | [Notebook B](tutorials/dp_portfolio.ipynb) |
 | [C. One model, four methods](methods_lab.md) | Price the welfare cost of a minimum investment rule. | [Notebook C](tutorials/methods_lab.ipynb) |
+
+## Twenty-one research exercises in the development version
+
+Use the source checkout containing these pages for D through X. Run `python -m pip install -e . matplotlib jupyterlab` at its root in a separate virtual environment. The installation instructions below cover chapters 1–13 and A–C.
+
+| Exercise | Investigation | Run it |
+|---|---|---|
+| [D. Does the welfare sign survive refinement?](dp_robustness.md) | Vary one numerical choice at a time within the full set of solves. | [Notebook D](tutorials/dp_robustness.ipynb) |
+| [E. Who gains under targeted transfers?](dp_household_types.md) | Compare ex-ante welfare and the fraction who gain across permanent household types. | [Notebook E](tutorials/dp_household_types.ipynb) |
+| [F. Smets–Wouters with U.S. data](dynare_comparison.md) | Check historical forecasts and shock decompositions against Dynare on two panels. | [Notebook F](tutorials/dynare_comparison.ipynb) |
+| [G. Monetary surprises and consumption](incidence_comparison.md) | Estimate quarterly PCE responses, examine reported survey shares and interpret a HANK equilibrium. | [Notebook G](tutorials/incidence_comparison.ipynb) |
+| [H. Endogenous labor supply](dp_labor.md) | How does a payroll tax affect working hours, saving and the rebate? | [Notebook H](tutorials/dp_labor.ipynb) |
+| [I. Equilibrium Jacobians](dp_jacobians.md) | Separate direct effects from price and transfer adjustments. Verify derivatives by solving again. | [Notebook I](tutorials/dp_jacobians.ipynb) |
+| [J. Two-asset equilibrium](dp_two_asset_economy.md) | Solve for two prices. Check market clearing and accuracy as grids change. | [Notebook J](tutorials/dp_two_asset_economy.ipynb) |
+| [K. Estimation from a Dynare file](dynare_estimation_workflow.md) | Estimate inflation persistence and compare the likelihood with Dynare. | [Notebook K](tutorials/dynare_estimation_workflow.ipynb) |
+| [L. Household liquidity](household_liquidity.md) | Find the families that change quintile when savings enter the measure. | [Notebook L](tutorials/household_liquidity.ipynb) |
+| [M. Monetary news and consumption](monetary_events.md) | Separate announcement types and quantify uncertainty in the response of spending. | [Notebook M](tutorials/monetary_events.ipynb) |
+| [N. Two-asset HANK transitions](two_asset_transition.md) | Trace policy news through both asset markets and compare cohorts by initial liquidity. | [Notebook N](tutorials/two_asset_transition.ipynb) |
+| [O. Pension claiming and hours](lifecycle.md) | Solve jointly for saving, hours and the date of retirement. Audit incentives and financing. | [Notebook O](tutorials/lifecycle.ipynb) |
+| [P. Posterior modes and model evidence](dynare_posterior.md) | Compare a Laplace approximation with Dynare and deterministic integration on historical inflation. | [Notebook P](tutorials/dynare_posterior.ipynb) |
+| [Q. Following the same households](household_panel.md) | Follow families in the 2007–09 SCF panel and examine what predetermined balances can tell us. | [Notebook Q](tutorials/household_panel.ipynb) |
+| [R. Financing a pension](pension_budget.md) | Balance taxes and gross estates against pensions. Locate distinct roots and reject jumps. | [Notebook R](tutorials/pension_budget.ipynb) |
+| [S. Pensions in general equilibrium](pension_ge.md) | Measure how payroll taxes and factor prices change the welfare comparison. | [Notebook S](tutorials/pension_ge.ipynb) |
+| [T. Structural forecasts](structural_posterior.md) | Estimate a three-equation monetary model. Score 40 quarters of joint forecasts. | [Notebook T](tutorials/structural_posterior.ipynb) |
+| [U. Cohorts during a reform](pension_transition.md) | Track assets and prior claims to see which cohorts gain or lose. | [Notebook U](tutorials/pension_transition.ipynb) |
+| [V. Fitting US wealth moments](ha_estimation.md) | Fit two parameters to SCF and PWT targets. Evaluate the prediction for the richest 1%. | [Notebook V](tutorials/ha_estimation.ipynb) |
+| [W. Continuous saving and pensions](pension_refinement.md) | Check which cohort rankings survive a finer asset grid. | [Notebook W](tutorials/pension_refinement.ipynb) |
+| [X. Patience and business risk](business_risk.md) | Infer household composition and check the implied concentration of wealth. | [Notebook X](tutorials/business_risk.ipynb) |
 
 **First installation**. [Validate a policy from the installed wheel](model_validation.md) and learn how to interpret a failed check before expanding the grid.
 

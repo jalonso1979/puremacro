@@ -592,7 +592,7 @@ class TestDocsCodeBlocksParitySurface:
         assert hasattr(ep_res, "to_frame")
         df_frame = ep_res.to_frame()
         assert df_frame is not None
-        assert not hasattr(ep_res, "to_dataframe")
+        assert ep_res.to_dataframe().equals(df_frame)
 
         # 3. ConditionalForecastResult
         cf_res = conditional_forecast(model=m, conditions={"y": [1.0, 1.0]}, horizon=2)

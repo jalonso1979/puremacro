@@ -31,9 +31,11 @@ Every solve uses consistent producer/purchaser accounting
 from __future__ import annotations
 
 from dataclasses import replace
+import importlib.util
 import inspect
 import time
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Sequence
+import warnings
 import numpy as np
 import scipy.linalg as la
 import scipy.sparse as sp
@@ -2245,7 +2247,199 @@ _KELLER_OPTIONS = frozenset({
     "tau_start", "tau_fd_start", "tauf_start", "tauf_fd_start", "ds_init", "ds_min", "ds_max",
     "max_steps", "condensed", "eps_fd", "eps_lam", "scalar_applies_to_final_demand",
 })
-_SOLVER_OPTIONS = _KELLER_OPTIONS | {"krylov_method", "restart", "max_krylov_iter"}
+_SOLVER_OPTIONS = _KELLER_OPTIONS | {
+    "krylov_method",
+    "restart",
+    "max_krylov_iter",
+    "frisch_elasticity",
+    "recycling_params",
+}
+_RECYCLED_FISCAL_CLOSURES = ("consumption_tax", "labor_tax")
+
+
+def _resolve_accelerator_backend(backend: str) -> str:
+    """Resolve lazy GPU backend ('numpy', 'mlx', 'torch', 'auto') via importlib.util.find_spec."""
+    if backend == "numpy":
+        return "numpy"
+    if backend == "auto":
+        if importlib.util.find_spec("mlx") is not None:
+            return "mlx"
+        if importlib.util.find_spec("torch") is not None:
+            return "torch"
+        return "numpy"
+    if backend == "mlx":
+        if importlib.util.find_spec("mlx") is not None:
+            return "mlx"
+        warnings.warn(
+            "backend='mlx' requested, but MLX is not installed; falling back to NumPy.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+        return "numpy"
+    if backend == "torch":
+        if importlib.util.find_spec("torch") is not None:
+            return "torch"
+        warnings.warn(
+            "backend='torch' requested, but PyTorch is not installed; falling back to NumPy.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+        return "numpy"
+    raise NotImplementedError(
+        f"solve_trade_equilibrium supports the NumPy, MLX, and PyTorch backends only (got backend={backend!r})"
+    )
+
+
+def _evaluate_recycled_fiscal_closure(
+    x: np.ndarray,
+    calib: TradeCalibrationResult,
+    tau_a: np.ndarray,
+    taufd_a: np.ndarray,
+    *,
+    sigma: float,
+    fiscal_closure: str,
+    recycle_idx: int,
+    t0_vec: np.ndarray,
+    money_scale: float,
+    foreign_saving_units: str,
+    frisch_elasticity: float,
+) -> dict[str, Any]:
+    """Evaluate consistent-accounting blocks under consumption_tax or labor_tax recycling."""
+    from puremacro.trade._accounting import _parameters, _validate_tariff_schedule
+
+    if not np.isfinite(sigma) or sigma < 0.0:
+        raise ValueError("sigma must be finite and nonnegative")
+    if not np.isfinite(frisch_elasticity) or frisch_elasticity < 0.0:
+        raise ValueError("frisch_elasticity must be finite and nonnegative")
+    nc, ns, nfd = calib.nc, calib.ns, calib.n_final_demand
+    n = nc * ns
+    fd_tax_base, basic0, inv = _parameters(calib)
+    _validate_tariff_schedule(tau_a, (n, ns, nc), nc, ns, ns)
+    _validate_tariff_schedule(taufd_a, (n, nfd, nc), nc, ns, nfd)
+
+    v = unpack_equilibrium_vector(x, ns=ns, nc=nc, nfd=nfd)
+    p, y, r, w, T_raw, B = v.p, v.y, v.r, v.w, v.T.copy(), v.invforT
+    pv = p.ravel(order="F")
+    purchaser_inter = pv[:, None, None] * tau_a
+    if sigma == 0.0:
+        inter_cost = np.sum(calib.a * purchaser_inter, axis=0)[None]
+        Z = calib.a * y
+    else:
+        from puremacro.trade.equilibrium import _get_ces_weights
+
+        amount, weights = _get_ces_weights(calib)
+        if abs(sigma - 1.0) < 1e-8:
+            index = np.exp(np.sum(weights * np.log(purchaser_inter), axis=0))
+        else:
+            inner = np.sum(weights * purchaser_inter ** (1.0 - sigma), axis=0)
+            index = np.where(amount > 0, inner, 1.0) ** (1.0 / (1.0 - sigma))
+        inter_cost = (amount * index)[None]
+        Z = calib.a * y * (index[None] / purchaser_inter) ** sigma
+
+    unit_va = (r / calib.alpha) ** calib.alpha * (w / (1.0 - calib.alpha)) ** (1.0 - calib.alpha) / calib.beta
+    pp = (unit_va + inter_cost) / (1.0 - calib.tax)
+    labor = (1.0 - calib.alpha) * unit_va * y / w
+    capital = calib.alpha * unit_va * y / r
+
+    Q = np.sum(calib.afd * pv[:, None, None] * taufd_a, axis=0)[None]
+    Q = np.where(basic0 > 0, Q, 1.0)
+
+    l_base = np.asarray(calib.l_endow, dtype=float).ravel()
+    k_base = np.asarray(calib.k_endow, dtype=float).ravel()
+    base_world = float(np.sum(l_base) + np.sum(k_base))
+
+    # Map slot x[2*M + 2*nc + recycle_idx] smoothly around its initial guess t0_vec[recycle_idx]
+    u_slot = float(T_raw[0, 0, recycle_idx])
+    delta_u = np.clip((u_slot - float(t0_vec[recycle_idx])) / max(1.0, money_scale), -20.0, 20.0)
+
+    fd_tax_eff = fd_tax_base.copy()
+    l_eff = l_base.copy()
+    base_tax_rate = float(fd_tax_base[0, 0, recycle_idx]) if fiscal_closure == "consumption_tax" else 0.0
+    recycled_tax_rate = base_tax_rate
+    labor_tax_rev = 0.0
+
+    if fiscal_closure == "consumption_tax":
+        one_minus_tau_c = (1.0 - base_tax_rate) * float(np.exp(-delta_u))
+        recycled_tax_rate = 1.0 - one_minus_tau_c
+        fd_tax_eff[0, 0, recycle_idx] = recycled_tax_rate
+        P = Q / (1.0 - fd_tax_eff)
+    else:
+        # labor_tax
+        P = Q / (1.0 - fd_tax_eff)
+        one_minus_tau_l = float(np.exp(-delta_u))
+        recycled_tax_rate = 1.0 - one_minus_tau_l
+        if frisch_elasticity > 0.0:
+            p_cons_0 = 1.0 / max(1.0 - float(fd_tax_base[0, 0, recycle_idx]), 1e-12)
+            real_net_wage = (one_minus_tau_l * float(w[0, 0, recycle_idx])) / max(float(P[0, 0, recycle_idx]), 1e-12)
+            real_net_wage_0 = 1.0 / p_cons_0
+            l_eff[recycle_idx] = l_base[recycle_idx] * (max(real_net_wage / real_net_wage_0, 1e-12) ** frisch_elasticity)
+
+    world_now = float(np.sum(w.ravel() * l_eff + r.ravel() * k_base))
+    t_target_r = (
+        float(t0_vec[recycle_idx])
+        if foreign_saving_units == "numeraire"
+        else float(t0_vec[recycle_idx]) * (world_now / max(base_world, 1e-12))
+    )
+
+    if fiscal_closure == "consumption_tax":
+        T_eff = T_raw.copy()
+        T_eff[0, 0, recycle_idx] = t_target_r
+    else:
+        labor_tax_rev = recycled_tax_rate * float(w[0, 0, recycle_idx]) * float(l_eff[recycle_idx])
+        T_eff = T_raw.copy()
+        # Net fiscal transfer on top of gross factor income w*L_eff + r*K:
+        # (1 - tau_L)*w*L_eff + r*K + T_target == w*L_eff + r*K + (T_target - tau_L*w*L_eff)
+        T_eff[0, 0, recycle_idx] = t_target_r - labor_tax_rev
+
+    income = w * l_eff.reshape(1, 1, nc) + r * k_base.reshape(1, 1, nc) + T_eff
+    expenditure = calib.theta * income
+    expenditure[:, inv, :] -= B
+    quantity = expenditure / P
+    F = calib.afd * quantity
+    final_tax = fd_tax_eff * expenditure
+    production_tax = calib.tax * p * y
+    duties_i = (tau_a - 1.0) * pv[:, None, None] * Z
+    duties_f = (taufd_a - 1.0) * pv[:, None, None] * F
+    tariffs = duties_i.sum(axis=(0, 1)) + duties_f.sum(axis=(0, 1))
+    government = production_tax.sum(axis=1).ravel() + final_tax.sum(axis=1).ravel() + tariffs
+
+    zm = Z.reshape(n, n, order="F")
+    fm = F.reshape(n, nfd * nc, order="F")
+    producer_values = np.hstack([zm, fm]) * pv[:, None]
+    trade = producer_values[:, :n].reshape(nc, ns, nc, ns).sum(axis=(1, 3))
+    trade += producer_values[:, n:].reshape(nc, ns, nc, nfd).sum(axis=(1, 3))
+    np.fill_diagonal(trade, 0.0)
+    net_exports = trade.sum(1) - trade.sum(0)
+
+    goods = y.ravel(order="F") - zm.sum(1) - fm.sum(1)
+    prices = (pp - p).ravel(order="F")
+    labor_gap = l_eff - labor.sum(1).ravel()
+    capital_gap = k_base - capital.sum(1).ravel()
+    budget_gap = T_eff.ravel() - government
+
+    if foreign_saving_units == "numeraire":
+        balances = v.XN - np.asarray(calib.invforT).ravel()[:nc - 1]
+    else:
+        balances = v.XN - np.asarray(calib.invforT).ravel()[:nc - 1] * (world_now / max(base_world, 1e-12))
+    solver_goods = goods.copy()
+    solver_goods[0] = pv[0] - 1.0
+    residuals = np.concatenate([solver_goods, prices, labor_gap, capital_gap, balances, budget_gap])
+    physical = np.concatenate([goods, prices, labor_gap, capital_gap, net_exports - B.ravel(), budget_gap])
+    return dict(
+        p=p, pp=pp, y=y, r=r, w=w, T=T_eff, B=B, XN=v.XN, Z=zm, F=fm,
+        Q=Q, P=P, c=quantity, income=income, expenditure=expenditure,
+        final_tax=final_tax, production_tax=production_tax, labor=labor, capital=capital,
+        duties_i=duties_i, duties_f=duties_f, tariffs=tariffs, trade=trade,
+        producer_values=producer_values, ta=tau_a, tf=taufd_a, basic0=basic0, fd_tax=fd_tax_eff,
+        residuals=residuals, physical_residuals=physical, goods_gap=goods,
+        net_exports_gap=net_exports - B.ravel(), government=government,
+        foreign_saving_units=foreign_saving_units,
+        recycled_tax_rate=recycled_tax_rate,
+        baseline_tax_rate=base_tax_rate,
+        target_lump_sum_transfer=t_target_r,
+        labor_tax_revenue=labor_tax_rev,
+        effective_labor_supply=l_eff,
+    )
 
 
 def _reject_unknown_options(function: str, kwargs: dict[str, Any], allowed: frozenset[str]) -> None:
@@ -2401,16 +2595,109 @@ def solve_trade_equilibrium(
     """
     check_accounting(accounting)
     _reject_unknown_options("solve_trade_equilibrium", kwargs, _SOLVER_OPTIONS)
+    rec_params = kwargs.get("recycling_params")
+    if rec_params is not None:
+        if not isinstance(rec_params, dict):
+            raise TypeError("recycling_params must be a dict")
+        if recycle_country is None:
+            rc_val = rec_params.get("country", rec_params.get("recycle_country"))
+            if rc_val is not None:
+                recycle_country = str(rc_val)
+        if "frisch_elasticity" not in kwargs and "frisch_elasticity" in rec_params:
+            kwargs = dict(kwargs, frisch_elasticity=rec_params["frisch_elasticity"])
     check_policy_options(fiscal_closure, recycle_country, capacity_margins, capacity_country, capacity_sector)
     if foreign_saving_units not in ("numeraire", "world_income"):
         raise ValueError("foreign_saving_units must be 'numeraire' or 'world_income'")
-    if backend != "numpy":
-        raise NotImplementedError("solve_trade_equilibrium supports the NumPy backend only")
     if method == "quasi_condensed":
         raise NotImplementedError(
             "method='quasi_condensed' belongs to the flexible model; "
             "use solve_flexible_trade_equilibrium(..., method='quasi_condensed')"
         )
+    if backend != "numpy":
+        if (
+            method not in ("newton", "gpu", "auto")
+            or sigma != 0.0
+            or fiscal_closure not in ("lump_sum", "baseline", "")
+            or capacity_margins is not None
+        ):
+            raise NotImplementedError(
+                "solve_trade_equilibrium supports the NumPy backend only for this method/closure"
+            )
+        if backend == "auto":
+            import importlib.util
+
+            has_mlx = importlib.util.find_spec("mlx") is not None
+            has_torch = importlib.util.find_spec("torch") is not None
+            if has_mlx or has_torch:
+                from puremacro.trade.gpu.solver_gpu import solve_trade_equilibrium_gpu
+
+                try:
+                    return solve_trade_equilibrium_gpu(
+                        calib,
+                        tau=tau,
+                        tau_fd=tau_fd,
+                        tauf=tauf,
+                        tauf_fd=tauf_fd,
+                        x0=x0,
+                        backend="auto",
+                        max_iter=max_iter,
+                        tol=tol,
+                        base_result=base_result,
+                        foreign_saving_units=foreign_saving_units,
+                    )
+                except RuntimeError:
+                    if has_torch:
+                        return solve_trade_equilibrium_gpu(
+                            calib,
+                            tau=tau,
+                            tau_fd=tau_fd,
+                            tauf=tauf,
+                            tauf_fd=tauf_fd,
+                            x0=x0,
+                            backend="torch",
+                            max_iter=max_iter,
+                            tol=tol,
+                            base_result=base_result,
+                            foreign_saving_units=foreign_saving_units,
+                        )
+            eff_backend = "numpy"
+        else:
+            eff_backend = _resolve_accelerator_backend(backend)
+        if eff_backend == "mlx":
+            from puremacro.trade.gpu.mlx_solver import solve_trade_equilibrium_mlx
+
+            return solve_trade_equilibrium_mlx(
+                calib,
+                tau=tau,
+                tau_fd=tau_fd,
+                tauf=tauf,
+                tauf_fd=tauf_fd,
+                x0=x0,
+                max_iter=max_iter,
+                tol=tol,
+                base_result=base_result,
+                foreign_saving_units=foreign_saving_units,
+            )
+        if eff_backend == "torch":
+            from puremacro.trade.gpu.solver_gpu import solve_trade_equilibrium_gpu
+
+            return solve_trade_equilibrium_gpu(
+                calib,
+                tau=tau,
+                tau_fd=tau_fd,
+                tauf=tauf,
+                tauf_fd=tauf_fd,
+                x0=x0,
+                backend="torch",
+                max_iter=max_iter,
+                tol=tol,
+                base_result=base_result,
+                foreign_saving_units=foreign_saving_units,
+            )
+        if method in ("gpu", "auto"):
+            method = "newton"
+    elif method in ("gpu", "auto"):
+        method = "newton"
 
     tau_a, taufd_a, tauf_vec, tauf_fd_vec = _resolve_tariffs(
         calib, tau=tau, tau_fd=tau_fd, tauf=tauf, tauf_fd=tauf_fd
@@ -2430,17 +2717,68 @@ def solve_trade_equilibrium(
 
     # Scaled finite-difference steps and the postprocessing audit as the stopping test.
     fd_scale = _consistent_fd_scale(calib, len(x_init))
-    accept = _consistent_acceptor(
-        calib, tau_a, taufd_a, tauf_vec, tauf_fd_vec, tol,
-        sigma=sigma, foreign_saving_units=foreign_saving_units,
-    )
-    solver_info: dict[str, Any] = {}
+    is_recycled_fiscal = fiscal_closure in _RECYCLED_FISCAL_CLOSURES
+    frisch_elasticity = float(kwargs.get("frisch_elasticity", 0.25))
+    recycle_idx = -1
+    t0_vec = np.zeros(calib.n_countries, dtype=float)
+    money_scale = float(fd_scale[-1]) if (fd_scale is not None and len(fd_scale)) else 1.0
 
-    def obj_fun(xx: np.ndarray) -> np.ndarray:
-        return compute_equilibrium_residuals(
-            x=xx, calib=calib, tau=tau_a, tau_fd=taufd_a, tauf=tauf_vec, tauf_fd=tauf_fd_vec,
-            **model_options,
+    if is_recycled_fiscal:
+        if capacity_margins is not None:
+            raise NotImplementedError("Consistent accounting requires a separately derived capacity-cost model")
+        if method == "keller_pac":
+            raise NotImplementedError(f"method='keller_pac' does not support fiscal_closure={fiscal_closure!r}")
+        c_codes = list(calib.country_codes or ())
+        if recycle_country not in c_codes:
+            raise ValueError(
+                f"Unknown recycle_country {recycle_country!r}; expected one of {c_codes}"
+            )
+        recycle_idx = c_codes.index(str(recycle_country))
+        x_bench = build_initial_guess(calib)
+        M_cells = calib.n_countries * calib.n_sectors
+        t0_vec = x_bench[2 * M_cells + 2 * calib.n_countries : 2 * M_cells + 3 * calib.n_countries].copy()
+
+        def _eval_recycled(xx: np.ndarray) -> dict[str, Any]:
+            return _evaluate_recycled_fiscal_closure(
+                xx,
+                calib,
+                tau_a,
+                taufd_a,
+                sigma=sigma,
+                fiscal_closure=fiscal_closure,
+                recycle_idx=recycle_idx,
+                t0_vec=t0_vec,
+                money_scale=money_scale,
+                foreign_saving_units=foreign_saving_units,
+                frisch_elasticity=frisch_elasticity,
+            )
+
+        def _accept_recycled(xx: np.ndarray) -> bool:
+            blk = _eval_recycled(xx)
+            audit_vec = np.concatenate([np.ravel(blk["residuals"]), np.ravel(blk["physical_residuals"])])
+            return bool(
+                np.isfinite(audit_vec).all()
+                and float(np.max(np.abs(audit_vec))) <= tol
+                and np.all(blk["expenditure"] >= 0.0)
+            )
+
+        accept: Callable[[np.ndarray], bool] = _accept_recycled
+
+        def obj_fun(xx: np.ndarray) -> np.ndarray:
+            return _eval_recycled(xx)["residuals"]
+    else:
+        accept = _consistent_acceptor(
+            calib, tau_a, taufd_a, tauf_vec, tauf_fd_vec, tol,
+            sigma=sigma, foreign_saving_units=foreign_saving_units,
         )
+
+        def obj_fun(xx: np.ndarray) -> np.ndarray:
+            return compute_equilibrium_residuals(
+                x=xx, calib=calib, tau=tau_a, tau_fd=taufd_a, tauf=tauf_vec, tauf_fd=tauf_fd_vec,
+                **model_options,
+            )
+
+    solver_info: dict[str, Any] = {}
 
     # Evaluate once before dispatch, so an unsupported option or an invalid
     # model raises here instead of inside a solver's error handling.
@@ -2534,6 +2872,111 @@ def solve_trade_equilibrium(
         # Sparse LU, Krylov and Broyden can exhaust max_iter at a non-finite
         # iterate; say so instead of recording a plain iteration limit.
         solver_info["termination"] = "non_finite_iterate"
+
+    if is_recycled_fiscal:
+        from puremacro.trade._accounting import postprocess as _postprocess_blocks
+        from puremacro.trade._results import TradeEquilibriumResult
+
+        blk_sol = _evaluate_recycled_fiscal_closure(
+            x_sol,
+            calib,
+            tau_a,
+            taufd_a,
+            sigma=sigma,
+            fiscal_closure=fiscal_closure,
+            recycle_idx=recycle_idx,
+            t0_vec=t0_vec,
+            money_scale=money_scale,
+            foreign_saving_units=foreign_saving_units,
+            frisch_elasticity=frisch_elasticity,
+        )
+        eff_calib = (
+            replace(calib, l_endow=blk_sol["effective_labor_supply"].reshape(calib.l_endow.shape))
+            if fiscal_closure == "labor_tax"
+            else calib
+        )
+        flows = _postprocess_blocks(blk_sol, eff_calib, base_result)
+        M_cells = calib.n_countries * calib.n_sectors
+        x_canonical = np.asarray(x_sol, dtype=float).ravel().copy()
+        x_canonical[2 * M_cells + 2 * calib.n_countries : 2 * M_cells + 3 * calib.n_countries] = blk_sol["T"].ravel()
+        meta_rec: dict[str, Any] = {
+            **({"solver_termination": solver_info["termination"],
+                "solver_residual_history": list(solver_info.get("residual_history", []))}
+               if "termination" in solver_info else {}),
+            **_near_singular_metadata(calib, solver_info),
+            "fd_step": "scaled",
+            "method": method,
+            "effective_method": "newton" if method == "condensed" else method,
+            "backend": backend,
+            "tol": tol,
+            "max_iter": max_iter,
+            "solve_duration_seconds": solve_duration,
+            **model_options,
+            "fiscal_tariffs": flows["fiscal_tariffs"],
+            "bilateral_trade": flows["bilateral_trade"],
+            "tariffs_interm": flows["tariffs_interm"],
+            "tariffs_fd": flows["tariffs_fd"],
+            "data_model_vf": flows["data_model_vf"],
+            "data_tariff_vf": flows["data_tariff_vf"],
+        }
+        meta_rec.update(flows.get("accounting_metadata", {}))
+        meta_rec.update({
+            "fiscal_closure": fiscal_closure,
+            "recycle_country": recycle_country,
+            "recycled_tax_rate": float(blk_sol["recycled_tax_rate"]),
+            "baseline_tax_rate": float(blk_sol["baseline_tax_rate"]),
+            "tax_rate_change": float(blk_sol["recycled_tax_rate"] - blk_sol["baseline_tax_rate"]),
+            "target_lump_sum_transfer": float(blk_sol["target_lump_sum_transfer"]),
+            "labor_tax_revenue": float(blk_sol["labor_tax_revenue"]),
+            "effective_labor_supply": blk_sol["effective_labor_supply"].copy(),
+            "frisch_elasticity": frisch_elasticity if fiscal_closure == "labor_tax" else 0.0,
+            "raw_solver_state": np.asarray(x_sol, dtype=float).ravel().copy(),
+        })
+        phys_rec = meta_rec["physical_residuals"]
+        conv_rec = bool(
+            conv
+            and meta_rec["demand_feasible"]
+            and np.isfinite(phys_rec).all()
+            and np.max(np.abs(phys_rec)) <= tol
+            and np.isfinite(flows["max_residual"])
+            and flows["max_residual"] <= tol
+        )
+        return TradeEquilibriumResult(
+            x_sol=x_canonical,
+            p_sol=flows["p_sol"],
+            y_sol=flows["y_sol"],
+            r_sol=flows["r_sol"],
+            w_sol=flows["w_sol"],
+            T_sol=flows["T_sol"],
+            XN_sol=flows["XN_sol"],
+            intermediate_flows=flows["intermediate_flows"],
+            final_demand_flows=flows["final_demand_flows"],
+            p_fd=flows["p_fd"],
+            c_fd=flows["c_fd"],
+            gdp=flows["gdp"],
+            gdp_fc=flows["gdp_fc"],
+            imports=flows["imports"],
+            exports=flows["exports"],
+            tariffs=flows["tariffs"],
+            cpi=flows["cpi"],
+            terms_of_trade=flows["terms_of_trade"],
+            c_sol=flows["c_fd"],
+            pfd_sol=flows["p_fd"],
+            Pfd_final=flows["P_fd"],
+            qxX0_sol=flows["qxX0"],
+            qxFD0_sol=flows["qxFD0"],
+            data_model_vf=flows["data_model_vf"],
+            data_tariff_vf=flows["data_tariff_vf"],
+            converged=conv_rec,
+            iterations=iters,
+            diff=flows["diff"],
+            residual_norm=flows["residual_norm"],
+            max_residual=flows["max_residual"],
+            residuals=flows["residuals"],
+            country_codes=calib.country_codes,
+            sector_codes=calib.sector_codes,
+            metadata=meta_rec,
+        )
 
     res_dataclass = postprocess_trade_equilibrium(
         x_sol=x_sol,

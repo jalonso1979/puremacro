@@ -305,7 +305,9 @@ def calibrate_one_asset_hank(*, n_a: int = 500, n_e: int = 7, a_max: float = 150
                             r: float = .005, B: float = 5.6, eis: float = .5,
                             frisch: float = .5, rho_e: float = .966,
                             sigma_e: float = .5, mu: float = 1.2,
-                            kappa: float = .1, phi: float = 1.5) -> OneAssetHANKSteadyState:
+                            kappa: float = .1, phi: float = 1.5,
+                            initial_preferences: tuple[float, float] | None = None,
+                            ) -> OneAssetHANKSteadyState:
     """Fit beta and labor disutility to bonds ``B`` and effective labor one.
 
     Defaults reproduce the authors' ``notebooks/hank.ipynb`` calibration.
@@ -313,6 +315,10 @@ def calibrate_one_asset_hank(*, n_a: int = 500, n_e: int = 7, a_max: float = 150
     and productivity are one; skill is normalized to stationary mean one.
     Dividends and bond-interest taxes are proportional to skill. A numerical
     failure raises rather than returning an apparently calibrated equilibrium.
+
+    For parameter sweeps, initial_preferences=(beta, vphi) can start the
+    root search near a neighboring solution. Both preferences are still
+    fitted jointly and the same equilibrium checks apply.
     """
     if isinstance(n_a, bool) or int(n_a) != n_a or n_a < 10:
         raise ValueError('n_a must be an integer >= 10')
@@ -324,6 +330,14 @@ def calibrate_one_asset_hank(*, n_a: int = 500, n_e: int = 7, a_max: float = 150
     if not (a_max > B > 0 and r > -1 and eis > 0 and frisch > 0
             and abs(rho_e) < 1 and sigma_e > 0 and mu > 1 and kappa > 0 and phi > 1):
         raise ValueError('invalid HANK calibration or non-active Taylor rule')
+    start = (min(.98, .99 / (1 + r)), .8)
+    if initial_preferences is not None:
+        if (not isinstance(initial_preferences, tuple) or len(initial_preferences) != 2
+                or any(isinstance(x, bool) or not isinstance(x, (int, float, np.integer, np.floating))
+                       or not np.isfinite(x) for x in initial_preferences)
+                or not 0 < initial_preferences[0] < 1 / (1 + r) or initial_preferences[1] <= 0):
+            raise ValueError("initial_preferences must be a stationary (beta, vphi) pair")
+        start = (float(initial_preferences[0]), float(initial_preferences[1]))
     a = np.geomspace(.25, a_max + .25, n_a) - .25
     log_e, transition = rouwenhorst(n_e, rho_e, sigma_e * np.sqrt(1 - rho_e ** 2))
     pi_e = np.array([comb(n_e - 1, j) for j in range(n_e)], dtype=float) / 2 ** (n_e - 1)
@@ -341,7 +355,7 @@ def calibrate_one_asset_hank(*, n_a: int = 500, n_e: int = 7, a_max: float = 150
         h = _household_steady(a, e, transition, pp, div - tax)
         return np.array([np.sum(h[4] * h[1]) - B, np.sum(h[4] * h[3] * e[None, :]) - 1])
 
-    fit = root(evaluate, [min(.98, .99 / (1 + r)), .8], tol=1e-10)
+    fit = root(evaluate, start, tol=1e-10)
     p.update(beta=float(fit.x[0]), vphi=float(fit.x[1]))
     value, policy, c, n, d, diagnostics = _household_steady(a, e, transition, p, div - tax)
     aggregates = dict(A=float(np.sum(d * policy)), C=float(np.sum(d * c)),

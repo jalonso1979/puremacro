@@ -26,17 +26,156 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import io
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tokenize
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+_BLAS_SINGLE_THREAD_ENV: dict[str, str] = {
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "MPLBACKEND": "Agg",
+}
+
+_EVICTION_DEFAULT_DIRS: tuple[str, ...] = ("puremacro", "tests", "docs")
+_EVICTION_SKIP_DIRS: frozenset[str] = frozenset(
+    {"__pycache__", "node_modules", ".git", "dist", "build", ".ipynb_checkpoints", ".pytest_cache"}
+)
+_SF_DATALESS: int = getattr(stat, "SF_DATALESS", 0x40000000)
+WHEEL_MAX_MIB: float = 9.8
+WHEEL_MAX_BYTES: int = int(WHEEL_MAX_MIB * 1024 * 1024)  # 10,276,044 bytes (<= 9.8 MiB)
+
+
+def _is_stat_evicted(st: os.stat_result) -> bool:
+    """Return True if ``os.lstat`` metadata indicates an iCloud-evicted regular file."""
+    if getattr(st, "st_flags", 0) & _SF_DATALESS:
+        return True
+    if stat.S_ISREG(st.st_mode) and st.st_size > 0 and getattr(st, "st_blocks", 1) == 0:
+        return True
+    return False
+
+
+def scan_icloud_evicted_files(
+    repo_root: Path,
+    *,
+    check_git_packs: bool = False,
+) -> list[str]:
+    """Scan workspace paths via ``os.lstat`` (zero block reads) for iCloud-evicted files.
+
+    Scans ``puremacro/``, ``tests/``, ``docs/``, and ``tools/*.py`` by default,
+    skipping ``node_modules/`` and ``playground/dist/``. When ``check_git_packs``
+    is True, also scans ``.git/objects/pack/``.
+    """
+    root = Path(repo_root)
+    evicted: list[str] = []
+
+    for rel_dir in _EVICTION_DEFAULT_DIRS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if d not in _EVICTION_SKIP_DIRS)
+            for fname in sorted(filenames):
+                full = Path(dirpath) / fname
+                try:
+                    st = os.lstat(full)
+                except OSError:
+                    continue
+                if _is_stat_evicted(st):
+                    evicted.append(full.relative_to(root).as_posix())
+
+    tools_dir = root / "tools"
+    if tools_dir.is_dir():
+        for py_file in sorted(tools_dir.glob("*.py")):
+            try:
+                st = os.lstat(py_file)
+            except OSError:
+                continue
+            if _is_stat_evicted(st):
+                evicted.append(py_file.relative_to(root).as_posix())
+
+    if check_git_packs:
+        pack_dir = root / ".git" / "objects" / "pack"
+        if pack_dir.is_dir():
+            for entry in sorted(pack_dir.iterdir()):
+                try:
+                    st = os.lstat(entry)
+                except OSError:
+                    continue
+                if _is_stat_evicted(st):
+                    evicted.append(entry.relative_to(root).as_posix())
+
+    return sorted(set(evicted))
+
+
+def format_icloud_eviction_report(evicted: list[str], repo_root: Path) -> str:
+    """Format a fail-fast report with ``brctl download`` hydration commands."""
+    root = Path(repo_root).resolve()
+    top_dirs = sorted({rel.split("/", 1)[0] for rel in evicted})
+    lines = [
+        f"  Preflight (iCloud eviction): FAIL — {len(evicted)} evicted file(s) detected "
+        "(SF_DATALESS / st_blocks == 0)",
+    ]
+    for rel in evicted[:15]:
+        lines.append(f"    evicted: {rel}")
+    if len(evicted) > 15:
+        lines.append(f"    ... and {len(evicted) - 15} more")
+    lines.append("    Hydrate evicted files before running tests or git commands:")
+    for d in top_dirs:
+        target = root / (".git/objects/pack" if d == ".git" else d)
+        lines.append(f'      brctl download "{target}"')
+    return "\n".join(lines)
+
+
+def check_wheel_hygiene(
+    wheel_path: Path,
+    *,
+    max_bytes: int = WHEEL_MAX_BYTES,
+) -> list[str]:
+    """Validate a built wheel has 0 ``test_*.py`` files, 0 ``.png`` files, and size <= ``max_bytes`` (9.8 MiB)."""
+    whl = Path(wheel_path)
+    if not whl.is_file():
+        return [f"wheel not found: {whl}"]
+    issues: list[str] = []
+    size_bytes = whl.stat().st_size
+    if size_bytes > max_bytes:
+        issues.append(
+            f"wheel size {size_bytes / (1024 * 1024):.2f} MiB ({size_bytes} bytes) exceeds "
+            f"{max_bytes / (1024 * 1024):.2f} MiB budget ({max_bytes} bytes)"
+        )
+    try:
+        with zipfile.ZipFile(whl) as zf:
+            names = zf.namelist()
+    except zipfile.BadZipFile as exc:
+        return [f"corrupt wheel zip {whl}: {exc}"]
+
+    test_files = sorted(
+        n for n in names
+        if Path(n).name.startswith("test_") and n.endswith(".py")
+    )
+    if test_files:
+        issues.append(
+            f"wheel contains {len(test_files)} test_*.py file(s): {', '.join(test_files[:5])}"
+        )
+    png_files = sorted(n for n in names if n.lower().endswith(".png"))
+    if png_files:
+        issues.append(
+            f"wheel contains {len(png_files)} .png file(s): {', '.join(png_files[:5])}"
+        )
+    return issues
 
 
 def read_pyproject_version(path: Path) -> str:
@@ -160,6 +299,35 @@ def _summary_nodeid(summary: str) -> str:
     return summary
 
 
+def _build_gate1_pytest_command(
+    repo_root: Path,
+    *,
+    use_xdist: bool | None = None,
+) -> list[str]:
+    """Construct Gate 1's pytest command, parallelizing via xdist loadfile when installed."""
+    if use_xdist is None:
+        serial_override = os.environ.get("PUREMACRO_GATE1_SERIAL", "").strip() == "1"
+        use_xdist = (not serial_override) and (importlib.util.find_spec("xdist") is not None)
+
+    roots: list[str] = []
+    in_pkg_tests = Path(repo_root) / "puremacro" / "tests"
+    if in_pkg_tests.is_dir() and any(in_pkg_tests.rglob("test_*.py")):
+        roots.append("puremacro/tests/")
+    roots.append("tests/")
+
+    cmd = [sys.executable, "-m", "pytest"]
+    if use_xdist:
+        cmd.extend(["-n", "auto", "--dist", "loadfile", "--no-loadscope-reorder"])
+    cmd.extend([
+        *roots,
+        "-m", "not network and not slow",
+        "--tb=no", "-q",
+        "--no-header",
+        "--color=no",
+    ])
+    return cmd
+
+
 def run_pytest_collect_failures(repo_root: Path) -> set[str]:
     """Run the full suite (minus network) and return the red-nodeid set.
 
@@ -178,16 +346,10 @@ def run_pytest_collect_failures(repo_root: Path) -> set[str]:
     1800s ceiling made this gate impossible to pass and reported a green suite
     as ``FAIL``. Override with ``PUREMACRO_BASELINE_TIMEOUT_S`` on a slower box.
     """
-    cmd = [
-        sys.executable, "-m", "pytest",
-        "puremacro/tests/", "tests/",
-        "-m", "not network and not slow",
-        "--tb=no", "-q",
-        "--no-header",
-        "--color=no",
-    ]
+    cmd = _build_gate1_pytest_command(repo_root)
+    env = {**os.environ, **_BLAS_SINGLE_THREAD_ENV}
     proc = subprocess.run(
-        cmd, cwd=repo_root, capture_output=True, text=True, encoding="utf-8",
+        cmd, cwd=repo_root, env=env, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=PYTEST_BASELINE_TIMEOUT_S,
     )
     for line in reversed(proc.stdout.splitlines()):
@@ -922,8 +1084,8 @@ FLOOR_PYTHON_ENV = "PUREMACRO_FLOOR_PYTHON"
 #: mypy is run once per entry; "native" means no --platform override.
 MYPY_PLATFORMS: tuple[str, ...] = ("native", "win32")
 
-#: The CI step and tests/test_e2e_upgrade.py run exactly this command.
-MYPY_ARGS: tuple[str, ...] = ("-m", "mypy", "puremacro", "--ignore-missing-imports")
+#: The CI step runs mypy using pyproject.toml's scoped [[tool.mypy.overrides]].
+MYPY_ARGS: tuple[str, ...] = ("-m", "mypy", "puremacro")
 
 
 def _run_quiet(cmd: list[str], *, cwd: Path, timeout: float) -> subprocess.CompletedProcess | None:
@@ -1140,6 +1302,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Suppress warnings when external panel data (abdata.dta or abdata.csv) are absent.",
     )
+    parser.add_argument(
+        "--check-git-packs",
+        action="store_true",
+        help="Also scan .git/objects/pack/ during the iCloud eviction preflight check.",
+    )
+    parser.add_argument(
+        "--wheel",
+        type=Path,
+        default=None,
+        help="Optional built wheel (.whl) to validate for 0 test_*.py files, 0 .png files, and <=9.8 MiB size.",
+    )
     args = parser.parse_args(argv)
 
     print("release_check — puremacro pre-tag gate")
@@ -1147,6 +1320,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.report_only:
         print("  (report-only — no gates executed)")
         return 0
+
+    evicted = scan_icloud_evicted_files(REPO_ROOT, check_git_packs=args.check_git_packs)
+    if evicted:
+        print(format_icloud_eviction_report(evicted, REPO_ROOT))
+        return 1
+
+    if args.wheel is not None:
+        wheel_issues = check_wheel_hygiene(args.wheel)
+        if wheel_issues:
+            print(f"  Wheel hygiene ({args.wheel.name}): FAIL — " + "; ".join(wheel_issues))
+            return 1
+        print(f"  Wheel hygiene ({args.wheel.name}): PASS — 0 test_*.py, 0 .png, <=9.8 MiB")
 
     if not args.no_tests and not args.allow_skipped_oracles:
         for w in check_external_oracle_fixtures(REPO_ROOT):

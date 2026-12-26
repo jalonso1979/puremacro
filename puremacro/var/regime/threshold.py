@@ -18,6 +18,7 @@ Hubrich, K. and Teräsvirta, T. (2013). Thresholds and Smooth
     Transitions in Vector Autoregressive Models. CREATES research paper.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import Optional
@@ -26,7 +27,7 @@ import numpy as np
 
 
 @dataclass
-class TVARResult:
+class TVARResult(_TabularResultMixin):
     A_low: np.ndarray            # (n, n*p)
     intercept_low: np.ndarray    # (n,)
     Sigma_low: np.ndarray        # (n, n)

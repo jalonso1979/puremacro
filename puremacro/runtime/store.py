@@ -23,10 +23,13 @@ strings, and ``MultiIndex`` of any of the above. Object columns holding
 arbitrary Python objects are rejected loudly rather than pickled —
 ``allow_pickle`` archives are neither portable nor safe to load.
 
-The format is versioned (:data:`SCHEMA_VERSION`) and self-describing:
-:func:`describe` reads the schema without materialising the data.
-Version 2 preserves nested dict/list/tuple metadata, scalar strings, numbers,
-booleans, missing values, and Python/NumPy/pandas date and time scalars.
+The format is versioned (:data:`FORMAT_VERSION` / :data:`SCHEMA_VERSION`) and
+self-describing: :func:`describe` reads the schema without materialising the
+data. Version 3 adds lossless round-trip encoding of named :class:`pandas.MultiIndex`
+columns (and level/code-preserving row ``MultiIndex`` structures) alongside full
+single-level column index dtype fidelity, while versions 1 and 2 remain 100%
+readable. Version 2+ preserves nested dict/list/tuple metadata, scalar strings,
+numbers, booleans, missing values, and Python/NumPy/pandas date and time scalars.
 Timestamp metadata retains recognized named timezones and ``datetime.timezone``
 fixed offsets; unsupported timezone implementations are rejected before writing.
 Tuple dictionary keys are supported. Arbitrary objects, arrays and cycles
@@ -44,6 +47,7 @@ import numpy as np
 import pandas as pd
 
 __all__ = [
+    "FORMAT_VERSION",
     "SCHEMA_VERSION",
     "StoreError",
     "dumps_frame",
@@ -53,7 +57,8 @@ __all__ = [
     "describe",
 ]
 
-SCHEMA_VERSION = 2
+FORMAT_VERSION = 3
+SCHEMA_VERSION = FORMAT_VERSION
 
 # Key under which the JSON schema is stored inside the archive.
 _SCHEMA_KEY = "__puremacro_schema__"
@@ -391,20 +396,101 @@ def _numpy_dtype_for(dtype):
     return np.int64
 
 
+def _json_safe_display_name(value):
+    """Best-effort JSON-safe preview name for describe() metadata."""
+    if value is None or type(value) in (str, bool, int):
+        return value
+    if type(value) is float:
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, tuple):
+        return [_json_safe_display_name(v) for v in value]
+    return str(value)
+
+
+def _encode_index_level(idx: pd.Index, key: str, out: dict, label: str) -> dict:
+    """Encode a 1-D pd.Index (single index or one MultiIndex level) into ``out``."""
+    arr = np.asarray(idx)
+    if arr.dtype == object and not isinstance(idx.dtype, (
+        pd.PeriodDtype, pd.DatetimeTZDtype, pd.CategoricalDtype, pd.api.extensions.ExtensionDtype,
+    )):
+        flat = pd.Series(arr, dtype=object)
+        mask = np.asarray(flat.isna(), dtype=bool)
+        non_null = flat[~mask]
+        if not all(isinstance(v, str) for v in non_null):
+            return {
+                "kind": "tagged_object",
+                "items": _encode_attrs(list(idx), path=label),
+            }
+    return _encode_values(idx, key, out, label)
+
+
+def _decode_index_level(schema: dict, key: str, arrays, name) -> pd.Index:
+    """Reconstruct a 1-D pd.Index with exact dtype and ``name``."""
+    if schema.get("kind") == "tagged_object":
+        items = _decode_attrs(schema["items"])
+        if not isinstance(items, list):
+            raise StoreError("index: malformed tagged_object payload")
+        return pd.Index(items, dtype=object, name=name, tupleize_cols=False)
+    dec = _decode_values(schema, key, arrays)
+    if isinstance(dec, pd.Index):
+        return dec.rename(name)
+    if isinstance(dec, pd.Categorical):
+        return pd.CategoricalIndex(dec, name=name)
+    return pd.Index(dec.array, dtype=dec.dtype, name=name)
+
+
 def _encode_frame(df: pd.DataFrame, *, schema_version=SCHEMA_VERSION) -> tuple[dict, dict]:
     if not isinstance(df, pd.DataFrame):
         raise StoreError(f"expected a DataFrame, got {type(df).__name__}")
     if df.columns.has_duplicates:
         dupes = df.columns[df.columns.duplicated()].tolist()
         raise StoreError(f"duplicate column labels are not storable: {dupes}")
+    if type(schema_version) is not int or schema_version not in (1, 2, 3):
+        raise StoreError(f"unsupported target schema_version: {schema_version!r}")
 
     attrs = _encode_attrs(df.attrs) if schema_version >= 2 else None
 
-    arrays: dict = {}
+    if schema_version < 3:
+        # Preserve byte-for-byte v1 and v2 archive schemas so legacy cartridge
+        # baseline digests verify identically across upgrades.
+        arrays: dict = {}
+        columns = []
+        for i, name in enumerate(df.columns):
+            schema = _encode_values(df.iloc[:, i], f"c{i}", arrays, str(name))
+            schema["name"] = name
+            schema["name_type"] = type(name).__name__
+            columns.append(schema)
+
+        index = df.index
+        levels = []
+        if isinstance(index, pd.MultiIndex):
+            for j in range(index.nlevels):
+                schema = _encode_values(index.get_level_values(j), f"i{j}", arrays,
+                                        f"index level {index.names[j]!r}")
+                schema["name"] = index.names[j]
+                levels.append(schema)
+        else:
+            schema = _encode_values(index, "i0", arrays, f"index {index.name!r}")
+            schema["name"] = index.name
+            levels.append(schema)
+
+        meta = {
+            "version": schema_version,
+            "n_rows": int(len(df)),
+            "columns": columns,
+            "index": {"levels": levels, "multi": isinstance(index, pd.MultiIndex)},
+            "columns_name": df.columns.name,
+        }
+        if schema_version >= 2:
+            meta["attrs"] = attrs
+        return arrays, meta
+
+    # Schema version 3: lossless MultiIndex rows & columns + exact index dtypes.
+    arrays = {}
     columns = []
     for i, name in enumerate(df.columns):
-        schema = _encode_values(df[name], f"c{i}", arrays, str(name))
-        schema["name"] = name
+        schema = _encode_values(df.iloc[:, i], f"c{i}", arrays, str(name))
+        schema["name"] = _json_safe_display_name(name)
         schema["name_type"] = type(name).__name__
         columns.append(schema)
 
@@ -412,24 +498,53 @@ def _encode_frame(df: pd.DataFrame, *, schema_version=SCHEMA_VERSION) -> tuple[d
     levels = []
     if isinstance(index, pd.MultiIndex):
         for j in range(index.nlevels):
-            schema = _encode_values(index.get_level_values(j), f"i{j}", arrays,
-                                    f"index level {index.names[j]!r}")
-            schema["name"] = index.names[j]
+            lvl_name = index.names[j]
+            schema = _encode_index_level(
+                index.levels[j], f"i{j}", arrays, f"index level {lvl_name!r}",
+            )
+            arrays[f"ic{j}"] = np.asarray(index.codes[j], dtype=np.int64)
+            schema["has_codes"] = True
+            schema["name"] = _json_safe_display_name(lvl_name)
+            schema["name_v3"] = _encode_attrs(lvl_name, path=f"index.names[{j}]")
             levels.append(schema)
     else:
-        schema = _encode_values(index, "i0", arrays, f"index {index.name!r}")
-        schema["name"] = index.name
+        lvl_name = index.name
+        schema = _encode_index_level(index, "i0", arrays, f"index {lvl_name!r}")
+        schema["name"] = _json_safe_display_name(lvl_name)
+        schema["name_v3"] = _encode_attrs(lvl_name, path="index.name")
         levels.append(schema)
+
+    col_index = df.columns
+    col_levels = []
+    if isinstance(col_index, pd.MultiIndex):
+        for k in range(col_index.nlevels):
+            cname = col_index.names[k]
+            c_schema = _encode_index_level(
+                col_index.levels[k], f"kl{k}", arrays, f"column level {cname!r}",
+            )
+            arrays[f"kc{k}"] = np.asarray(col_index.codes[k], dtype=np.int64)
+            c_schema["has_codes"] = True
+            c_schema["name"] = _json_safe_display_name(cname)
+            c_schema["name_v3"] = _encode_attrs(cname, path=f"columns.names[{k}]")
+            col_levels.append(c_schema)
+        cols_name_preview = None
+    else:
+        cname = col_index.name
+        c_schema = _encode_index_level(col_index, "kl0", arrays, f"columns {cname!r}")
+        c_schema["name"] = _json_safe_display_name(cname)
+        c_schema["name_v3"] = _encode_attrs(cname, path="columns.name")
+        col_levels.append(c_schema)
+        cols_name_preview = _json_safe_display_name(cname)
 
     meta = {
         "version": schema_version,
         "n_rows": int(len(df)),
         "columns": columns,
         "index": {"levels": levels, "multi": isinstance(index, pd.MultiIndex)},
-        "columns_name": df.columns.name,
+        "column_index": {"levels": col_levels, "multi": isinstance(col_index, pd.MultiIndex)},
+        "columns_name": cols_name_preview,
+        "attrs": attrs,
     }
-    if schema_version >= 2:
-        meta["attrs"] = attrs
     return arrays, meta
 
 
@@ -491,20 +606,42 @@ def _decode_values(schema: dict, key: str, arrays) -> pd.Series | pd.Index:
 
 def _decode_frame(arrays, meta: dict) -> pd.DataFrame:
     version = meta.get("version")
-    if type(version) is not int or version not in (1, SCHEMA_VERSION):
+    if type(version) is not int or version not in (1, 2, SCHEMA_VERSION):
         raise StoreError(
             f"archive schema version {version} is not supported "
-            f"by this puremacro (supports 1 and {SCHEMA_VERSION})"
+            f"by this puremacro (supports 1, 2, and {SCHEMA_VERSION})"
         )
 
-    levels = [
-        pd.Index(_decode_values(s, f"i{j}", arrays), name=s["name"])
-        for j, s in enumerate(meta["index"]["levels"])
-    ]
-    if meta["index"]["multi"]:
-        index = pd.MultiIndex.from_arrays(levels, names=[s["name"] for s in meta["index"]["levels"]])
+    idx_meta = meta["index"]
+    if version >= 3:
+        if idx_meta["multi"]:
+            lvls = []
+            codes = []
+            lvl_names = []
+            has_all_codes = all(s.get("has_codes") for s in idx_meta["levels"])
+            for j, s in enumerate(idx_meta["levels"]):
+                lname = _decode_attrs(s["name_v3"]) if "name_v3" in s else s["name"]
+                lvls.append(_decode_index_level(s, f"i{j}", arrays, lname))
+                lvl_names.append(lname)
+                if has_all_codes:
+                    codes.append(np.asarray(arrays[f"ic{j}"], dtype=np.int64))
+            if has_all_codes:
+                index = pd.MultiIndex(levels=lvls, codes=codes, names=lvl_names)
+            else:
+                index = pd.MultiIndex.from_arrays(lvls, names=lvl_names)
+        else:
+            s0 = idx_meta["levels"][0]
+            lname0 = _decode_attrs(s0["name_v3"]) if "name_v3" in s0 else s0["name"]
+            index = _decode_index_level(s0, "i0", arrays, lname0)
     else:
-        index = levels[0]
+        levels = [
+            pd.Index(_decode_values(s, f"i{j}", arrays), name=s["name"])
+            for j, s in enumerate(idx_meta["levels"])
+        ]
+        if idx_meta["multi"]:
+            index = pd.MultiIndex.from_arrays(levels, names=[s["name"] for s in idx_meta["levels"]])
+        else:
+            index = levels[0]
 
     data = {}
     names = []
@@ -523,10 +660,40 @@ def _decode_frame(arrays, meta: dict) -> pd.DataFrame:
         names.append(name)
 
     df = pd.DataFrame(data, index=index, copy=False)
-    df.columns = pd.Index(names, name=meta.get("columns_name"))
+    if version >= 3 and "column_index" in meta:
+        c_meta = meta["column_index"]
+        if not isinstance(c_meta, dict) or "levels" not in c_meta or "multi" not in c_meta:
+            raise StoreError("column_index: malformed column schema")
+        if c_meta["multi"]:
+            clvls = []
+            ccodes = []
+            cnames = []
+            has_col_codes = all(cs.get("has_codes") for cs in c_meta["levels"])
+            for k, cs in enumerate(c_meta["levels"]):
+                cname = _decode_attrs(cs["name_v3"]) if "name_v3" in cs else cs["name"]
+                clvls.append(_decode_index_level(cs, f"kl{k}", arrays, cname))
+                cnames.append(cname)
+                if has_col_codes:
+                    ccodes.append(np.asarray(arrays[f"kc{k}"], dtype=np.int64))
+            if has_col_codes:
+                col_idx = pd.MultiIndex(levels=clvls, codes=ccodes, names=cnames)
+            else:
+                col_idx = pd.MultiIndex.from_arrays(clvls, names=cnames)
+        else:
+            cs0 = c_meta["levels"][0]
+            cname0 = _decode_attrs(cs0["name_v3"]) if "name_v3" in cs0 else cs0["name"]
+            col_idx = _decode_index_level(cs0, "kl0", arrays, cname0)
+        if len(col_idx) != len(meta["columns"]):
+            raise StoreError("column_index: column count mismatch against payload columns")
+        if col_idx.has_duplicates:
+            raise StoreError("column_index: duplicate column labels in archive")
+        df.columns = col_idx
+    else:
+        df.columns = pd.Index(names, name=meta.get("columns_name"))
+
     if version >= 2:
         if "attrs" not in meta:
-            raise StoreError("attrs: version-2 archive lacks metadata")
+            raise StoreError(f"attrs: version-{version} archive lacks metadata")
         attrs = _decode_attrs(meta["attrs"])
         if not isinstance(attrs, dict):
             raise StoreError("attrs: frame metadata must be a dict")

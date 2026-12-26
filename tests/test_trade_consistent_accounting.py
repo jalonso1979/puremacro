@@ -144,7 +144,6 @@ def test_single_country_single_final_use_and_zero_intermediates(sigma):
 @pytest.mark.parametrize("options", [
     {"fiscal_closure": "deficit_reduction", "recycle_country": "A"},
     {"capacity_margins": {"GOOD": .1}, "capacity_country": "A", "capacity_sector": "GOOD"},
-    {"backend": "mlx"},
     {"method": "quasi_condensed"},
 ])
 def test_unsupported_extensions_fail_explicitly(model, options):

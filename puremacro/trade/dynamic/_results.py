@@ -6,6 +6,7 @@ Every container is a ``@dataclass(frozen=True)`` built by a validating function
 :mod:`puremacro.reports`. Arrays stored here are read-only copies.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Any, Sequence
@@ -327,7 +328,7 @@ class DynamicCalibration(_ReportMixin):
 # Welfare
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
-class ConsumptionEquivalentResult(_ReportMixin):
+class ConsumptionEquivalentResult(_ReportMixin, _TabularResultMixin):
     """CRRA consumption equivalents by country relative to a stationary base.
 
     ``consumption_equivalent_ratio`` is the permanent proportional change in
@@ -395,7 +396,7 @@ class ConsumptionEquivalentResult(_ReportMixin):
 # Stability
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
-class DynamicStabilityResult(_ReportMixin):
+class DynamicStabilityResult(_ReportMixin, _TabularResultMixin):
     """Blanchard-Kahn count of the linearised sector-capital dynamics.
 
     Generalized eigenvalues of the first-order pencil built from the model's
@@ -479,7 +480,7 @@ def _cell_frame(state: dict, benchmark: dict, labels: Sequence[str]) -> pd.DataF
 
 
 @dataclass(frozen=True)
-class DynamicSteadyStateResult(_ReportMixin):
+class DynamicSteadyStateResult(_ReportMixin, _TabularResultMixin):
     """A certified stationary equilibrium of :class:`DynamicEconomy`.
 
     ``z`` is the retained vector ``[log w, log C/C0, log K/K0]``; ``state`` is
@@ -530,7 +531,7 @@ class DynamicSteadyStateResult(_ReportMixin):
 # Transition
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
-class DynamicTransitionResult(_ReportMixin):
+class DynamicTransitionResult(_ReportMixin, _TabularResultMixin):
     """A certified finite-horizon perfect-foresight transition.
 
     ``path[t]`` is the retained vector at date ``t = 0..T-1`` with ``initial``
@@ -663,7 +664,7 @@ class DynamicTransitionResult(_ReportMixin):
 # Horizon acceptance
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
-class HorizonComparisonResult(_ReportMixin):
+class HorizonComparisonResult(_ReportMixin, _TabularResultMixin):
     """Early-window, welfare and terminal comparison of two horizons.
 
     ``passed`` requires all three checks. ``status`` is ``"verified"`` under
@@ -716,7 +717,7 @@ class HorizonComparisonResult(_ReportMixin):
 
 
 @dataclass(frozen=True)
-class HorizonLadderResult(_ReportMixin):
+class HorizonLadderResult(_ReportMixin, _TabularResultMixin):
     """Solutions and comparisons produced by :func:`run_horizon_ladder`.
 
     ``accepted_horizon`` is the first horizon whose comparison with its

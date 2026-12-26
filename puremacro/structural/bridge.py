@@ -6,6 +6,7 @@ inference assumes a correctly specified, smooth, regularly identified model;
 it is not misspecification-robust or weak-identification-robust inference.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -282,7 +283,7 @@ class MomentTargets:
 
 
 @dataclass(frozen=True)
-class StructuralFitResult:
+class StructuralFitResult(_TabularResultMixin):
     """Minimum-distance fit with separate optimizer and inference status.
 
     ``success`` only describes numerical optimization. ``inference_valid``

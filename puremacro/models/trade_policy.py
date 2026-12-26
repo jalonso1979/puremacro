@@ -9,6 +9,7 @@ Reference:
     of NAFTA." The Review of Economic Studies, 82(1), 1–44.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -25,7 +26,7 @@ from puremacro.trade.caliendo_parro import CaliendoParroModel, CaliendoParroResu
 
 
 @dataclass(frozen=True)
-class TradePolicySimulationResult:
+class TradePolicySimulationResult(_TabularResultMixin):
     """Counterfactual general equilibrium result from Trade Policy Simulator.
 
     Attributes

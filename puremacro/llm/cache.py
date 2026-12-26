@@ -51,9 +51,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import warnings
-from collections.abc import Iterator, Sequence
+import zipfile
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +72,7 @@ __all__ = [
     "cache_key",
     "default_cache_path",
     "open_cache",
+    "pack_completion_cartridge",
     "prompt_sha256",
 ]
 
@@ -373,6 +376,156 @@ def _dedup_paths(primary: Path, candidates: Sequence[str | Path]) -> tuple[Path,
     return tuple(out)
 
 
+_JSON_CACHE_HEADER = "puremacro.llm.cache.v1"
+_ROW_KEYS = (
+    "key",
+    "model",
+    "prompt_sha256",
+    "max_tokens",
+    "temperature",
+    "json_mode",
+    "completion",
+    "engine",
+    "engine_model_id",
+    "created_at",
+)
+
+
+def _cache_kind(path: Path) -> str:
+    suf = path.suffix.lower()
+    if suf == ".json":
+        return "json"
+    if suf == ".pmz":
+        return "pmz"
+    return "sqlite"
+
+
+def _now_utc_text() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _normalize_row_dict(item: Mapping[str, Any]) -> dict[str, Any]:
+    if "key" not in item or "completion" not in item:
+        raise ValueError("completion cache row missing 'key' or 'completion'")
+    return {
+        "key": str(item["key"]),
+        "model": str(item.get("model") or "qwen3-4b"),
+        "prompt_sha256": str(item.get("prompt_sha256") or ""),
+        "max_tokens": int(item.get("max_tokens", 256)),
+        "temperature": float(item.get("temperature", 0.0)),
+        "json_mode": 1 if bool(item.get("json_mode", False)) else 0,
+        "completion": str(item["completion"]),
+        "engine": None if item.get("engine") in (None, "") else str(item.get("engine")),
+        "engine_model_id": (
+            None if item.get("engine_model_id") in (None, "") else str(item.get("engine_model_id"))
+        ),
+        "created_at": str(item.get("created_at") or _now_utc_text()),
+    }
+
+
+def _read_json_rows(path: Path) -> list[dict[str, Any]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    raw_rows: list[Any]
+    if isinstance(data, list):
+        raw_rows = data
+    elif isinstance(data, dict):
+        if "rows" in data and isinstance(data["rows"], list):
+            raw_rows = data["rows"]
+        elif "completions" in data and isinstance(data["completions"], list):
+            raw_rows = data["completions"]
+        elif data and all(
+            isinstance(k, str) and (isinstance(v, str) or (isinstance(v, dict) and "completion" in v))
+            for k, v in data.items()
+        ):
+            raw_rows = [
+                ({"key": k, **v} if isinstance(v, dict) else {"key": k, "completion": v})
+                for k, v in data.items()
+            ]
+        elif len(data) == 0:
+            raw_rows = []
+        else:
+            raise ValueError("file is not a valid JSON completion cache")
+    else:
+        raise ValueError("file is not a valid JSON completion cache")
+    return [_normalize_row_dict(r) for r in raw_rows if isinstance(r, Mapping)]
+
+
+def _write_json_rows(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    payload = {
+        "format": _JSON_CACHE_HEADER,
+        "rows": [_normalize_row_dict(r) for r in rows],
+    }
+    encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(encoded)
+
+
+def _read_pmz_rows(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        raise FileNotFoundError(f"no cache cartridge at {path}")
+    from puremacro import pocket
+
+    cart = pocket.load(path, verify=True)
+    df = cart["completions"] if "completions" in cart else cart.frame()
+    if "key" not in df.columns or "completion" not in df.columns:
+        raise ValueError("cartridge has no 'completions' frame with 'key' and 'completion' columns")
+    records: list[dict[str, Any]] = []
+    for rec in df.to_dict(orient="records"):
+        records.append(_normalize_row_dict(rec))
+    return records
+
+
+def _write_pmz_rows(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    import pandas as pd
+    from puremacro import pocket
+
+    norm = [_normalize_row_dict(r) for r in rows]
+    for r in norm:
+        r["completion"].encode("utf-8")
+        r["engine"] = "" if r["engine"] is None else str(r["engine"])
+        r["engine_model_id"] = "" if r["engine_model_id"] is None else str(r["engine_model_id"])
+    if norm:
+        df = pd.DataFrame(norm, columns=list(_ROW_KEYS))
+    else:
+        df = pd.DataFrame({
+            "key": pd.Series(dtype="string"),
+            "model": pd.Series(dtype="string"),
+            "prompt_sha256": pd.Series(dtype="string"),
+            "max_tokens": pd.Series(dtype="int64"),
+            "temperature": pd.Series(dtype="float64"),
+            "json_mode": pd.Series(dtype="int64"),
+            "completion": pd.Series(dtype="string"),
+            "engine": pd.Series(dtype="string"),
+            "engine_model_id": pd.Series(dtype="string"),
+            "created_at": pd.Series(dtype="string"),
+        })
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pocket.pack(
+        {"completions": df},
+        path,
+        source="puremacro.llm.CompletionCache",
+        notes="Portable Pyodide-ready LLM completion cache cartridge (no sqlite3 required)",
+    )
+
+
+def _read_all_tier_rows(path: Path) -> list[dict[str, Any]]:
+    kind = _cache_kind(path)
+    if kind == "json":
+        if not path.is_file():
+            raise FileNotFoundError(f"no cache file at {path}")
+        return _read_json_rows(path)
+    if kind == "pmz":
+        return _read_pmz_rows(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"no cache file at {path}")
+    with _connect(path, write=False) as conn:
+        cur = conn.execute(f"SELECT {_COLUMNS} FROM completions")
+        out: list[dict[str, Any]] = []
+        for row in cur.fetchall():
+            out.append(dict(zip(_ROW_KEYS, row)))
+        return out
+
+
 class CompletionCache:
     """A file of cached completions, optionally backed by read-only fallback tiers.
 
@@ -481,6 +634,25 @@ class CompletionCache:
         return self._read_error or self._reason or None
 
     def _prepare(self) -> bool:
+        kind = _cache_kind(self.path)
+        if kind == "pmz":
+            self._reason = "read-only .pmz completion cartridge"
+            self.get("")
+            return False
+        if kind == "json":
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                if self.path.exists():
+                    _read_json_rows(self.path)
+                    with open(self.path, "a", encoding="utf-8"):
+                        pass
+                else:
+                    _write_json_rows(self.path, ())
+            except (OSError, ValueError, UnicodeDecodeError) as exc:
+                self._reason = f"{type(exc).__name__}: {exc}"
+                self.get("")
+                return False
+            return True
         try:
             with _connect(self.path, write=True):
                 pass
@@ -528,44 +700,64 @@ class CompletionCache:
             return f"{text} ({type(problem).__name__}: {problem})"
         return text
 
+    def _lookup_tier(self, tier: Path, key: str) -> tuple[str | None, str]:
+        kind = _cache_kind(tier)
+        if kind == "json":
+            try:
+                for item in _read_json_rows(tier):
+                    if item["key"] == key:
+                        return item["completion"], ""
+                return None, ""
+            except (OSError, ValueError, UnicodeDecodeError) as exc:
+                return None, self._read_failure(exc, tier)
+        if kind == "pmz":
+            try:
+                for item in _read_pmz_rows(tier):
+                    if item["key"] == key:
+                        return item["completion"], ""
+                return None, ""
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, Exception) as exc:
+                return None, self._read_failure(exc, tier)
+        try:
+            with _connect(tier, write=False) as conn:
+                row = conn.execute(
+                    "SELECT completion FROM completions WHERE key = ?", (key,),
+                ).fetchone()
+            return (str(row[0]) if row is not None else None), ""
+        except _unusable() as exc:
+            return None, self._read_failure(exc, tier)
+
     def get(self, key: str) -> str | None:
         """The cached completion for ``key``, or ``None`` (also when the cache is unusable).
 
         Consults :attr:`path` first, then each path in :attr:`fallback_paths` in
-        read-only mode without creating or modifying any fallback file.
+        read-only mode without creating or modifying any fallback file. Supports
+        SQLite (``.sqlite``), pure-JSON (``.json``), and portable ``.pmz``
+        cartridges (zero ``sqlite3`` required in Pyodide).
         Sets :attr:`readable`: ``False`` when the lookup could not read the file,
         with the error in :attr:`reason`; ``True`` when it could, or found no file.
         """
-        primary_error = ""
-        try:
-            with _connect(self.path, write=False) as conn:
-                row = conn.execute(
-                    "SELECT completion FROM completions WHERE key = ?", (key,)).fetchone()
-        except _unusable() as exc:
-            primary_error = self._read_failure(exc, self.path)
-            if not self.fallback_paths:
-                self._read_error = primary_error
-                return None
-            row = None
-        if row is not None:
+        hit, primary_error = self._lookup_tier(self.path, key)
+        if hit is not None:
             self._read_error = ""
-            return row[0]
+            return hit
         if not self.fallback_paths:
             self._read_error = primary_error
             return None
         fallback_error = ""
+        any_fallback_ok = False
         for fb in self.fallback_paths:
-            try:
-                with _connect(fb, write=False) as conn:
-                    fb_row = conn.execute(
-                        "SELECT completion FROM completions WHERE key = ?", (key,)).fetchone()
-            except _unusable() as exc:
-                if not fallback_error:
-                    fallback_error = self._read_failure(exc, fb)
-                continue
-            if fb_row is not None:
+            fb_hit, fb_err = self._lookup_tier(fb, key)
+            if fb_hit is not None:
                 self._read_error = ""
-                return fb_row[0]
+                return fb_hit
+            if not fb_err:
+                any_fallback_ok = True
+            elif not fallback_error:
+                fallback_error = fb_err
+        if any_fallback_ok and primary_error and not self.path.exists():
+            self._read_error = ""
+            return None
         self._read_error = primary_error or fallback_error
         return None
 
@@ -581,6 +773,34 @@ class CompletionCache:
         """
         if not self.writable:
             self._warn_once()
+            return
+        kind = _cache_kind(self.path)
+        if kind == "json":
+            try:
+                row.completion.encode("utf-8")
+            except UnicodeEncodeError:
+                return
+            try:
+                existing = _read_json_rows(self.path) if self.path.exists() else []
+                if any(item["key"] == row.key for item in existing):
+                    return
+                existing.append({
+                    "key": row.key,
+                    "model": row.model,
+                    "prompt_sha256": row.prompt_sha256,
+                    "max_tokens": int(row.max_tokens),
+                    "temperature": float(row.temperature),
+                    "json_mode": 1 if row.json_mode else 0,
+                    "completion": row.completion,
+                    "engine": row.engine,
+                    "engine_model_id": row.engine_model_id,
+                    "created_at": _now_utc_text(),
+                })
+                _write_json_rows(self.path, existing)
+            except (OSError, ValueError) as exc:
+                self.writable = False
+                self._reason = f"{type(exc).__name__}: {exc}"
+                self._warn_once()
             return
         try:
             with _connect(self.path, write=True) as conn:
@@ -627,21 +847,81 @@ class CompletionCache:
         sqlite3.Error, OSError
             ``dest`` cannot be written; an export that did not happen is not hidden.
         """
-        return _copy_rows(self.path, Path(dest).expanduser(), model=model, since=since)
+        dst_path = Path(dest).expanduser()
+        if _cache_kind(self.path) == "sqlite" and _cache_kind(dst_path) == "sqlite":
+            return _copy_rows(self.path, dst_path, model=model, since=since)
+        cutoff = _utc_text(since) if since is not None else None
+        src_rows = _read_all_tier_rows(self.path)
+        if dst_path.exists() and self.path.exists() and os.path.samefile(self.path, dst_path):
+            return 0
+        filtered = [
+            r
+            for r in src_rows
+            if (model is None or r["model"] == model)
+            and (cutoff is None or str(r["created_at"]) >= cutoff)
+        ]
+        dst_kind = _cache_kind(dst_path)
+        if dst_kind == "sqlite":
+            with _connect(dst_path, write=True) as conn:
+                added = 0
+                for r in filtered:
+                    cur = conn.execute(
+                        f"INSERT OR IGNORE INTO completions ({_COLUMNS}) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        tuple(r[k] for k in _ROW_KEYS),
+                    )
+                    added += max(int(cur.rowcount), 0)
+                conn.commit()
+            return added
+        existing = _read_all_tier_rows(dst_path) if dst_path.exists() else []
+        seen = {r["key"] for r in existing}
+        new_rows = [r for r in filtered if r["key"] not in seen]
+        combined = [*existing, *new_rows]
+        if dst_kind == "json":
+            _write_json_rows(dst_path, combined)
+        else:
+            _write_pmz_rows(dst_path, combined)
+        return len(new_rows)
 
     def merge(self, src: str | Path) -> int:
         """Add the rows of the cache file ``src`` that this cache lacks; return the number added.
 
-        Rows whose key is already here are left as they are.
+        Rows whose key is already here are left as they are. Supports merging
+        from ``.sqlite``, ``.json``, and ``.pmz`` sources.
 
         Raises
         ------
         FileNotFoundError
             ``src`` does not exist (it is not created).
-        sqlite3.Error, OSError
+        sqlite3.Error, OSError, ValueError
             This cache cannot be written, or ``src`` is not a completion cache.
         """
-        return _copy_rows(Path(src).expanduser(), self.path)
+        src_path = Path(src).expanduser()
+        if _cache_kind(src_path) == "sqlite" and _cache_kind(self.path) == "sqlite":
+            return _copy_rows(src_path, self.path)
+        if self.path.exists() and src_path.exists() and os.path.samefile(src_path, self.path):
+            return 0
+        incoming = _read_all_tier_rows(src_path)
+        dst_kind = _cache_kind(self.path)
+        if dst_kind == "sqlite":
+            with _connect(self.path, write=True) as conn:
+                added = 0
+                for r in incoming:
+                    cur = conn.execute(
+                        f"INSERT OR IGNORE INTO completions ({_COLUMNS}) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        tuple(r[k] for k in _ROW_KEYS),
+                    )
+                    added += max(int(cur.rowcount), 0)
+                conn.commit()
+            return added
+        if dst_kind == "pmz":
+            raise OSError(f"CompletionCache at {self.path} is a read-only .pmz cartridge")
+        existing = _read_json_rows(self.path) if self.path.exists() else []
+        seen = {r["key"] for r in existing}
+        new_rows = [r for r in incoming if r["key"] not in seen]
+        _write_json_rows(self.path, [*existing, *new_rows])
+        return len(new_rows)
 
     def stats(self) -> dict[str, Any]:
         """Row counts and file size; an unusable cache reports zero rows.
@@ -654,8 +934,22 @@ class CompletionCache:
             whatever else it holds; 0 if absent), ``path`` (str), and when
             :attr:`fallback_paths` is non-empty, ``fallback_paths`` (list of str).
         """
+        def _iter_tier_keys(tier: Path) -> list[tuple[str, str]]:
+            kind = _cache_kind(tier)
+            if kind in ("json", "pmz"):
+                try:
+                    rows = _read_json_rows(tier) if kind == "json" else _read_pmz_rows(tier)
+                    return [(r["key"], r["model"]) for r in rows]
+                except Exception:
+                    return []
+            try:
+                with _connect(tier, write=False) as conn:
+                    return [(str(k), str(m)) for k, m in conn.execute("SELECT key, model FROM completions")]
+            except _unusable():
+                return []
+
         by_model: dict[str, int] = {}
-        if not self.fallback_paths:
+        if not self.fallback_paths and _cache_kind(self.path) == "sqlite":
             try:
                 with _connect(self.path, write=False) as conn:
                     counts = conn.execute(
@@ -667,14 +961,10 @@ class CompletionCache:
             seen_keys: set[str] = set()
             counts_by_model: dict[str, int] = {}
             for tier in (self.path, *self.fallback_paths):
-                try:
-                    with _connect(tier, write=False) as conn:
-                        for key, model in conn.execute("SELECT key, model FROM completions"):
-                            if key not in seen_keys:
-                                seen_keys.add(key)
-                                counts_by_model[model] = counts_by_model.get(model, 0) + 1
-                except _unusable():
-                    pass
+                for key, model in _iter_tier_keys(tier):
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        counts_by_model[model] = counts_by_model.get(model, 0) + 1
             by_model = dict(sorted(counts_by_model.items()))
         try:
             size = self.path.stat().st_size
@@ -715,4 +1005,65 @@ def open_cache(
     CompletionCache
     """
     return CompletionCache(path, fallback_paths=fallback_paths)
+
+
+def pack_completion_cartridge(
+    source: CompletionCache | Sequence[CacheRow | Mapping[str, Any]] | Mapping[str, str],
+    dest: str | Path,
+    *,
+    default_model: str = "qwen3-4b",
+) -> Path:
+    """Write a Pyodide-ready ``.pmz`` or ``.json`` completion cache without ``sqlite3``.
+
+    Parameters
+    ----------
+    source : CompletionCache, sequence of CacheRow/dict, or {key: completion} mapping
+        Completions to package.
+    dest : str or Path
+        Destination path ending in ``.pmz`` or ``.json``.
+    default_model : str, default ``"qwen3-4b"``
+        Canonical model alias recorded when ``source`` is a ``{key: completion}`` map.
+
+    Returns
+    -------
+    Path
+        Path to the written ``.pmz`` or ``.json`` cache artifact.
+    """
+    dst_path = Path(dest).expanduser().absolute()
+    kind = _cache_kind(dst_path)
+    if kind not in ("pmz", "json"):
+        raise ValueError(
+            f"pack_completion_cartridge destination must end in '.pmz' or '.json'; got {dst_path}"
+        )
+
+    rows: list[dict[str, Any]] = []
+    if isinstance(source, CompletionCache):
+        rows = _read_all_tier_rows(source.path)
+    elif isinstance(source, Mapping):
+        for k, v in source.items():
+            rows.append(_normalize_row_dict({"key": str(k), "model": default_model, "completion": str(v)}))
+    else:
+        for item in source:
+            if isinstance(item, CacheRow):
+                rows.append(_normalize_row_dict({
+                    "key": item.key,
+                    "model": item.model,
+                    "prompt_sha256": item.prompt_sha256,
+                    "max_tokens": item.max_tokens,
+                    "temperature": item.temperature,
+                    "json_mode": item.json_mode,
+                    "completion": item.completion,
+                    "engine": item.engine,
+                    "engine_model_id": item.engine_model_id,
+                }))
+            elif isinstance(item, Mapping):
+                rows.append(_normalize_row_dict(item))
+            else:
+                raise TypeError(f"Unsupported completion entry type: {type(item).__name__}")
+
+    if kind == "json":
+        _write_json_rows(dst_path, rows)
+    else:
+        _write_pmz_rows(dst_path, rows)
+    return dst_path
 

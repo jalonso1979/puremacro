@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from importlib.resources import files
 import json
 from itertools import product
 from pathlib import Path
@@ -17,7 +18,7 @@ from scipy.io import loadmat
 
 from puremacro.dsge import load_mod
 
-FIXTURES = Path(__file__).resolve().parents[2] / "tests/fixtures/dynare_live"
+FIXTURES = Path(str(files("puremacro.dsge") / "_references" / "dynare_live"))
 AXES = {"ghx": "x", "ghu": "u", "ghxx": "xx", "ghxu": "xu", "ghuu": "uu", "ghs2": "",
         "ghxxx": "xxx", "ghxxu": "xxu", "ghxuu": "xuu", "ghuuu": "uuu", "ghxss": "x", "ghuss": "u"}
 ATOL, RTOL, BURN = 1e-10, 1e-9, 500

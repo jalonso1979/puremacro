@@ -99,6 +99,16 @@ def _load_mlx() -> Any | None:
     """Import and return ``mlx.core`` on first use; None when absent or broken."""
     if not has_mlx():
         return None
+    if "mlx.core" not in sys.modules:
+        from puremacro._backend import backend_available
+
+        if not backend_available("mlx"):
+            warnings.warn(
+                "Apple MLX is installed but no Metal GPU device is available in this session; treating it as unavailable.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
     try:
         import mlx.core as mx
     except Exception as exc:  # pragma: no cover - depends on the local install

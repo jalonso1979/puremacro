@@ -2,6 +2,9 @@
 
 # Real-time data (vintages)
 
+To compare forecasts with the first and latest values in the archive, see
+[Forecast evaluation and GDP revisions](forecast_evaluation.md).
+
 A **vintage** is one published edition of a series. Statistical offices
 revise, so every reference quarter has a sequence of editions, and the
 difference between the first and the last is the revision that

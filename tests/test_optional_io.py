@@ -68,11 +68,31 @@ def test_build_all_checks_before_touching_disk_or_network(no_engines, monkeypatc
     assert not data_dir.exists()
 
 
-def test_shock_atlas_checks_before_loading(no_engines, tmp_path):
+def test_shock_atlas_checks_before_loading(no_engines, monkeypatch, tmp_path):
     from puremacro import shock_atlas
 
+    monkeypatch.setenv("PUREMACRO_CACHE_DIR", str(tmp_path / "isolated_cache"))
+    monkeypatch.delenv("PUREMACRO_SHOCK_ATLAS_PMZ", raising=False)
+
+    # Without raw .parquet/.xlsx files, Tier-1 .pmz / Tier-2 packaged shocks work without puremacro[io].
+    loaded = shock_atlas.load_all_shocks(tmp_path)
+    assert isinstance(loaded, dict) and {"RR_tax", "MR_tax", "Ramey_def"}.issubset(loaded)
+
+    # An uncached raw .parquet fallback file must raise MissingEngineError upfront instead of silently dropping.
+    pq = tmp_path / "notebooks" / "data_cache" / "ltui_usa_monthly.parquet"
+    pq.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_bytes(b"")  # exists; its content is never read
     with pytest.raises(_optional.MissingEngineError, match="load_all_shocks"):
         shock_atlas.load_all_shocks(tmp_path)
+
+    # Packing a Tier-1 .pmz cartridge satisfies LTUI without needing pyarrow even when pq exists.
+    idx = pd.date_range("2018-01-01", periods=36, freq="MS")
+    shock_atlas.pack_shock_cartridge(
+        {"LTUI": pd.Series(range(36), index=idx, dtype=float)},
+        tmp_path / "shock_atlas.pmz",
+    )
+    loaded_pmz = shock_atlas.load_all_shocks(tmp_path)
+    assert "LTUI" in loaded_pmz
 
 
 def test_climate_panel_does_not_drop_an_unreadable_macro_panel(no_engines, monkeypatch, tmp_path):

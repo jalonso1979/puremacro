@@ -13,6 +13,7 @@ using Smolyak sparse grids and Chebyshev polynomial bases:
 - Full puremacro presentation contract (.summary(), .plot(), .to_frame(), .to_markdown(), .to_latex(), .to_typst()).
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import itertools
 import math
@@ -595,7 +596,7 @@ class SmolyakBasis:
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
-class SmolyakSolution:
+class SmolyakSolution(_TabularResultMixin):
     """Frozen solution object from Smolyak sparse grid collocation.
 
     Attributes

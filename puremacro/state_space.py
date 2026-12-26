@@ -28,7 +28,7 @@ phase follows §5.2-5.3 (exact initial filtering and smoothing).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 import numpy as np
 
@@ -67,7 +67,7 @@ class StateSpaceModel:
     c: Optional[np.ndarray] = None
     d: Optional[np.ndarray] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.T = np.asarray(self.T, dtype=float)
         self.Z = np.asarray(self.Z, dtype=float)
         self.Q = np.asarray(self.Q, dtype=float)
@@ -108,6 +108,12 @@ class StateSpaceModel:
             self.d = np.asarray(self.d, dtype=float).reshape(-1)
             if self.d.shape != (n,):
                 raise ValueError(f"StateSpaceModel.d must be (n,) with n = {n}; got {self.d.shape}")
+        if TYPE_CHECKING:
+            self._a0: Any = None
+            self._P0: Any = None
+            self._S: Any = None
+            self._S_inv: Any = None
+            self._schur_info: Any = None
 
     def filter(self, y: np.ndarray, **kwargs: Any) -> dict[str, Any]:
         """Run Kalman filter on observed series y."""

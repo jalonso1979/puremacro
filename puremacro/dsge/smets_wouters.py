@@ -70,6 +70,7 @@ Variable layout (z_t, 44 variables):
   Shocks ε (7): ea, eb, eg, eqs, em, epinf, ew
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -180,7 +181,7 @@ _N_ETA = len(_ETA_NAMES)  # 8
 
 
 @dataclass(frozen=True)
-class SWResult:
+class SWResult(_TabularResultMixin):
     G: np.ndarray       # (n_tot, n_tot) transition matrix: z_t = G z_{t-1} + ...
     Impact: np.ndarray  # (n_tot, n_shk) on-impact: z_t = ... + Impact ε_t
     eu: tuple           # (1,1) = unique stable solution

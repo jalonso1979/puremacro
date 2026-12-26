@@ -9,7 +9,7 @@ name = "puremacro"
 # puremacro/__init__.py (`__version__`), the top `## X.Y.Z` heading in
 # CHANGELOG.md, `version:` in CITATION.cff, and the wheel pin in
 # playground/jupyter_lite_config.json.
-version = "7.1.1"
+version = "7.4.0"
 description = "Macroeconometrics and structural modeling on the core scientific-Python stack"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,6 +23,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
   "numpy>=1.26",
@@ -81,15 +82,16 @@ puremacro-dp = "puremacro.dp.cli:main"
 # returned panels silently missing most of their uncertainty proxies. `data` and
 # `dev` include both, so the data layer and the test suite keep them.
 io = ["pyarrow>=15", "openpyxl>=3.1"]
-# statsmodels is upper-bounded because the parity suites pin its 0.14 behaviour: 0.15.0
-# special-cases the constant column in variance_inflation_factor (1.016445 -> 1.0),
-# completes the GLMResults.bic deviance -> log-likelihood migration that 0.14 announces
-# with a FutureWarning, and shifts QuantReg residuals that were exactly 0.0 to ~1e-15.
-# 25 parity tests assert the 0.14 answers. See CHANGELOG 2.6.0 "Known issues — statsmodels
-# 0.15". This is a TEST-time bound only: statsmodels is not a runtime dependency and every
-# import of it inside puremacro/ is lazy, so the shipped wheel is unaffected.
-dev = ["pytest>=8", "pytest-xdist>=3.8", "statsmodels>=0.14,<0.15", "linearmodels>=5", "arch>=6", "mypy>=1.10", "pytest-cov>=5", "pyyaml>=6", "hypothesis>=6", "pyarrow>=15", "openpyxl>=3.1"]
+# Parity suites support both statsmodels 0.14 and 0.15 (<0.16): DiscreteResult
+# exposes both bic_llf and bic_deviance, constant-column VIF and tied-integer
+# QuantReg tests assert against closed-form analytical oracles, and continuous
+# slopes cross-check against statsmodels 0.14–0.15. This is a TEST-time bound
+# only: statsmodels is not a runtime dependency and every import of it inside
+# puremacro/ is lazy, so the shipped wheel is unaffected.
+dev = ["pytest>=8", "pytest-xdist>=3.8", "statsmodels>=0.14,<0.16", "linearmodels>=5", "arch>=6", "mypy>=1.10", "pytest-cov>=5", "pyyaml>=6", "hypothesis>=6", "pyarrow>=15", "openpyxl>=3.1"]
 narrative = ["pypdf>=4.0", "beautifulsoup4>=4.12", "pdfplumber>=0.11"]
+# Primary CPU/Apple-Silicon accelerator extra; `backend` is kept synchronized as
+# a backward-compatible alias.
 accel = [
   "numba>=0.59",
   "mlx>=0.9; sys_platform == 'darwin'",
@@ -98,6 +100,9 @@ backend = [
   "numba>=0.59",
   "mlx>=0.9; sys_platform == 'darwin'",
 ]
+torch = [
+  "torch>=2.2",         # optional puremacro.trade.gpu batched PyTorch backend
+]
 cuda = [
   "cupy-cuda12x>=13",  # NVIDIA only; pick the wheel matching your CUDA toolkit
 ]
@@ -105,6 +110,9 @@ notebooks = [
   "jupytext>=1.16",
   "nbconvert>=7",
   "ipykernel>=6",
+]
+workstation = [
+  "puremacro[io,data,narrative,accel,notebooks]",
 ]
 data = [
   "yfinance>=0.2",      # fetch.yahoo (equity / realized-vol market data)
@@ -141,6 +149,8 @@ include = ["puremacro*"]
 
 [tool.setuptools.package-data]
 "puremacro" = ["py.typed"]
+"puremacro.hfi" = ["_observed/*.csv", "_observed/*.json"]
+"puremacro.models" = ["_observed/*.csv", "_observed/*.json"]
 "puremacro.dp" = ["_examples/*.mod"]
 "puremacro.examples" = ["_study_data/*.csv", "_study_data/*.json"]
 # _references/dynare_live and the Dynare 8 moments file: byte-identical copies of
@@ -149,7 +159,7 @@ include = ["puremacro*"]
 # oracles also run from an installed wheel and in the Pyodide playground.
 "puremacro.dsge" = ["_sw07_data.csv", "_sw07_usmodel_data.csv", "_references/*.mod", "_references/*.pm", "_references/DYNARE_FIXTURES.md",
                     "_references/dynare_order3_pruned_moments.json",
-                    "_references/sw07_usmodel_mode.json",
+                    "_references/sw07_usmodel_mode.json", "_references/sw07_observed.json",
                     "_references/dynare_live/*.mod", "_references/dynare_live/*.npz",
                     "_references/dynare_live/*.csv", "_references/dynare_live/manifest.json"]
 # The benchmark datasets `puremacro.datasets` loads. Without this line the
@@ -165,11 +175,71 @@ include = ["puremacro*"]
 
 [tool.mypy]
 files = ["puremacro"]
+# Scoped third-party overrides (Q7) replace global `ignore_missing_imports = true`
+# so unresolved internal `puremacro.*` imports fail type-checking immediately while
+# optional/untyped external packages remain type-checkable in base environments.
+
+[[tool.mypy.overrides]]
+module = [
+  "IPython", "IPython.*",
+  "anthropic", "anthropic.*",
+  "arch", "arch.*",
+  "bs4", "bs4.*",
+  "cupy", "cupy.*",
+  "cycler", "cycler.*",
+  "dotenv", "dotenv.*",
+  "esda", "esda.*",
+  "fastparquet", "fastparquet.*",
+  "fredapi", "fredapi.*",
+  "huggingface_hub", "huggingface_hub.*",
+  "hypothesis", "hypothesis.*",
+  "ipykernel", "ipykernel.*",
+  "js", "js.*",
+  "jupytext", "jupytext.*",
+  "libpysal", "libpysal.*",
+  "linearmodels", "linearmodels.*",
+  "llama_cpp", "llama_cpp.*",
+  "matplotlib", "matplotlib.*",
+  "mlx", "mlx.*",
+  "mlx_lm", "mlx_lm.*",
+  "nbconvert", "nbconvert.*",
+  "numba", "numba.*",
+  "numpy", "numpy.*",
+  "openpyxl", "openpyxl.*",
+  "pandas", "pandas.*",
+  "pdfplumber", "pdfplumber.*",
+  "playwright", "playwright.*",
+  "pyarrow", "pyarrow.*",
+  "pyodide", "pyodide.*",
+  "pypdf", "pypdf.*",
+  "pytest", "pytest.*",
+  "requests", "requests.*",
+  "scipy", "scipy.*",
+  "sentence_transformers", "sentence_transformers.*",
+  "statsmodels", "statsmodels.*",
+  "torch", "torch.*",
+  "urllib3", "urllib3.*",
+  "xlrd", "xlrd.*",
+  "yaml", "yaml.*",
+  "yfinance", "yfinance.*",
+]
 ignore_missing_imports = true
-# Optional / untyped third-party deps (statsmodels, linearmodels, arch,
-# beautifulsoup4, mlx_lm, llama_cpp, yfinance, ...) are treated as Any so the
-# package stays type-checkable with only the 5 declared runtime deps installed.
-# puremacro's own code type-checks clean at mypy's default strictness (0.92.0).
+
+[[tool.mypy.overrides]]
+module = [
+  "puremacro.core.*",
+  "puremacro.solvers.*",
+  "puremacro.runtime.*",
+  "puremacro.structural.*",
+  "puremacro.stat_tests.*",
+  "puremacro.timeseries.*",
+  "puremacro.panels.*",
+]
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["puremacro.runtime.store"]
+check_untyped_defs = false
 
 [tool.coverage.run]
 source = ["puremacro"]
@@ -177,7 +247,6 @@ branch = false
 omit = [
   "puremacro/examples/*",
   "puremacro/teaching/*",
-  "puremacro/tests/*",
   "puremacro/narrative/sources/*",
 ]
 
@@ -191,7 +260,7 @@ exclude_lines = [
 
 [tool.pytest.ini_options]
 # Match the release gate's public test roots when no paths are supplied.
-testpaths = ["puremacro/tests", "tests"]
+testpaths = ["tests"]
 addopts = ["-m", "not slow and not network and not reference and not replication and not benchmark"]
 markers = [
     "network: tests requiring live network access (opt-in via `pytest -m network`)",

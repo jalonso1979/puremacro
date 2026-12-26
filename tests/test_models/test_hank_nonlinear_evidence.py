@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.reference_validation.hank_sources import hank_source
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT/"tests/fixtures/hank_nonlinear_continuation"
 
@@ -23,7 +25,7 @@ def record():
 def test_final_evidence_sources_artifacts_and_heldout_identity(record):
     assert record["completed"]
     for name, digest in record["source_sha256"].items():
-        assert sha(ROOT/name) == digest
+        assert sha(hank_source(ROOT / name, digest)) == digest
         assert sha(FIXTURE/"sources"/(name+".txt")) == digest
     for name, digest in record["artifact_sha256"].items():
         assert sha(FIXTURE/name) == digest
@@ -31,7 +33,7 @@ def test_final_evidence_sources_artifacts_and_heldout_identity(record):
     assert record["held_out_seed"] == 9917 and record["held_out_periods"] == 48
     assert record["held_out_std"] == 1e-4 and record["original_audit_tolerance"] == 1e-5
     assert record["training_seed"] == 1201 and record["training_periods"] == 160
-    held = pd.read_csv(FIXTURE/"held_out_innovations.csv").innovation.to_numpy()
+    held = pd.read_csv(FIXTURE/"held_out_innovations.csv", float_precision="round_trip").innovation.to_numpy()
     expected = np.random.default_rng(9917).normal(0, 1e-4, 48)
     np.testing.assert_allclose(held, expected, atol=1e-18, rtol=1e-14)
     if record["blas_control"].get("status") == "verified_single_thread":
@@ -62,7 +64,7 @@ def test_fixed_failure_and_corrected_equilibrium_have_distinct_accuracy_status(r
 
 
 def test_independent_root_resource_assets_mass_and_observed_state_accounts(record):
-    held = pd.read_csv(FIXTURE/"held_out_innovations.csv").innovation.to_numpy()
+    held = pd.read_csv(FIXTURE/"held_out_innovations.csv", float_precision="round_trip").innovation.to_numpy()
     p = record["calibration"]
     for case in record["cases"]:
         name = case["name"]

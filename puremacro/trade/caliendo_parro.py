@@ -9,6 +9,7 @@ Reference:
     of NAFTA." The Review of Economic Studies, 82(1), 1–44.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 import warnings
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from puremacro.reports import _df_to_latex, _df_to_markdown, _df_to_typst
 
 
 @dataclass(frozen=True)
-class CaliendoParroResult:
+class CaliendoParroResult(_TabularResultMixin):
     """Counterfactual general equilibrium result from Caliendo & Parro (2015).
 
     Attributes

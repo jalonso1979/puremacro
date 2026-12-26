@@ -25,6 +25,7 @@ binary is tight in the interior and looser in the first/last two years
 — the golden tolerances encode exactly that.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass
 
@@ -45,7 +46,7 @@ _EXTENSION = 60          # periods of ARIMA fore/backcast on each side
 
 
 @dataclass(frozen=True)
-class X11Result:
+class X11Result(_TabularResultMixin):
     """Final D-table outputs of the native X-11/ARIMA decomposition,
     aligned 1:1 with the input series (extension trimmed)."""
 

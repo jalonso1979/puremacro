@@ -15,6 +15,7 @@ age-indexed, shape (J, n_a, n_z). xp-generic (numpy/mlx/cupy); a numba per-age
 twin is deferred.
 """
 from __future__ import annotations
+from puremacro.core.results import _TabularResultMixin
 
 from dataclasses import dataclass, field
 from typing import Callable
@@ -29,7 +30,7 @@ from puremacro.vfi.returnfn import build_return_tensor
 
 
 @dataclass(frozen=True)
-class FiniteHorizonSolution:
+class FiniteHorizonSolution(_TabularResultMixin):
     """Age-indexed value and policy from a life-cycle solve (always numpy)."""
     V: np.ndarray                  # (J, n_a, n_z)
     policy_aprime: np.ndarray      # (J, n_a, n_z) int a'-indices

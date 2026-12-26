@@ -1,0 +1,480 @@
+{
+  "survey": "Federal Reserve Board, Survey of Consumer Finances, public full Stata files",
+  "csv_sha256": "bec165197f0cd4ae0345788ff7e2023dc0fdf1fa4dbc35782ac8a44367cc6e10",
+  "columns": [
+    "YY1",
+    "Y1",
+    "X42001",
+    "X3024",
+    "J3024",
+    "X3025",
+    "J3025",
+    "X3501",
+    "J3501",
+    "X3504",
+    "J3504",
+    "X6695",
+    "J6695",
+    "X8446",
+    "J8446",
+    "X3506",
+    "J3506",
+    "X3510",
+    "J3510",
+    "X3514",
+    "J3514",
+    "X3518",
+    "J3518",
+    "X3522",
+    "J3522",
+    "X3526",
+    "J3526",
+    "X3529",
+    "J3529"
+  ],
+  "rules": {
+    "unit": "One family per YY1 per year. Require Y1 = 10*YY1 + 1 through 5.",
+    "weight": "Mean of five finite positive X42001 weights per family.",
+    "food_original": "J3024=J3025=0 for food at home and its frequency.",
+    "food_annualizable": "Positive X3024 times multiplier for X3025, or both -1 for zero.",
+    "frequency_multipliers": {
+      "1": 365,
+      "2": 52,
+      "3": 26,
+      "4": 12,
+      "5": 4,
+      "6": 1,
+      "11": 2,
+      "31": 24
+    },
+    "checking_status": "J3501=0. X3501=1 holder or 5 nonholder.",
+    "checking_counts": "X3504=X6695. Holder count 1..10 with both J=0. Nonholder both X=0 and J=1.",
+    "complete_grid": "X8446=0 and J8446=1, no early grid exit.",
+    "checking_balances": "Sum X3506/3510/3514/3518/3522/3526 plus remaining total X3529 for count >=7. Each applicable X>0 or -1 (nothing) with J=0. Each unused slot X=0 with J=1.",
+    "identical_responses": "All rules in every implicate and all selected X/J items finite and identical across five, except weights.",
+    "rank": "Ascending gross checking within each wave. Split exact ties in proportion to weighted rank overlap.",
+    "diagnostics": "Retained weight relative to all surveyed families. Zero checking share relative to retained weight. Kish effective n uses fractional family weights per quintile."
+  },
+  "waves": [
+    {
+      "year": 2004,
+      "archive": "scf2004s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2004s.zip",
+      "archive_sha256": "234c2f24689c762bc4af944df131d223531ac0db862e87df316551ab14c8035c",
+      "codebook": "codebk2004.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2004.txt",
+      "codebook_sha256": "5d4a5f793db1c263162c13016302bef01776bf7b19046e86e1775580898b8370",
+      "member": "p04i6.dta",
+      "households": 4519,
+      "retained": 2422,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 582,
+          "retained": 3937,
+          "retained_weight": 0.931690772541
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 3937,
+          "retained_weight": 0.931690772541
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 16,
+          "retained": 3921,
+          "retained_weight": 0.928079134524
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 183,
+          "retained": 3738,
+          "retained_weight": 0.894823085656
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 241,
+          "retained": 3497,
+          "retained_weight": 0.852354170077
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 484,
+          "retained": 3013,
+          "retained_weight": 0.739512464702
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 591,
+          "retained": 2422,
+          "retained_weight": 0.578908638351
+        }
+      ],
+      "nonholders": 294,
+      "seven_or_more": 3,
+      "zero_food": 0,
+      "zero_checking": 329
+    },
+    {
+      "year": 2007,
+      "archive": "scf2007s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2007s.zip",
+      "archive_sha256": "7542b6feb77fcecffd60864e5bf6a6fc87f571caa596012fbcdc80f6c5aa9576",
+      "codebook": "codebk2007.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2007.txt",
+      "codebook_sha256": "38af0fcb3a316936581673a58311c89bcf35b26f51ef8e233d1db1042acee3a8",
+      "member": "p07i6.dta",
+      "households": 4417,
+      "retained": 2393,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 540,
+          "retained": 3877,
+          "retained_weight": 0.93846242373
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 3877,
+          "retained_weight": 0.93846242373
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 20,
+          "retained": 3857,
+          "retained_weight": 0.931633635543
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 198,
+          "retained": 3659,
+          "retained_weight": 0.892021188687
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 156,
+          "retained": 3503,
+          "retained_weight": 0.862694687478
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 552,
+          "retained": 2951,
+          "retained_weight": 0.727313591889
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 558,
+          "retained": 2393,
+          "retained_weight": 0.572374590336
+        }
+      ],
+      "nonholders": 273,
+      "seven_or_more": 2,
+      "zero_food": 10,
+      "zero_checking": 298
+    },
+    {
+      "year": 2010,
+      "archive": "scf2010s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2010s.zip",
+      "archive_sha256": "6b606052c345d4779fdbad509864f0e4cf99a5e79198f91c3cd76f5397df4578",
+      "codebook": "codebk2010.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2010.txt",
+      "codebook_sha256": "b07956e8ff7a09144d9b4c455569919d3c18b6ba84f09b36fdd9da3b6e2ac078",
+      "member": "p10i6.dta",
+      "households": 6482,
+      "retained": 3476,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 678,
+          "retained": 5804,
+          "retained_weight": 0.932180675595
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 5804,
+          "retained_weight": 0.932180675595
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 25,
+          "retained": 5779,
+          "retained_weight": 0.928000673675
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 268,
+          "retained": 5511,
+          "retained_weight": 0.888779446791
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 121,
+          "retained": 5390,
+          "retained_weight": 0.872170634833
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 1089,
+          "retained": 4301,
+          "retained_weight": 0.684956091249
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 825,
+          "retained": 3476,
+          "retained_weight": 0.54423208226
+        }
+      ],
+      "nonholders": 466,
+      "seven_or_more": 4,
+      "zero_food": 15,
+      "zero_checking": 527
+    },
+    {
+      "year": 2013,
+      "archive": "scf2013s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2013s.zip",
+      "archive_sha256": "4f723236077b3123097d2dbe6b9d66e2fcfa5ad7c7373f1e899e4a963660f9f4",
+      "codebook": "codebk2013.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2013.txt",
+      "codebook_sha256": "ed078366435f90af019fd71b39c6fc47eb3d072246feb7595ffb797623ccf256",
+      "member": "p13i6.dta",
+      "households": 6015,
+      "retained": 3524,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 633,
+          "retained": 5382,
+          "retained_weight": 0.933964401771
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 5382,
+          "retained_weight": 0.933964401771
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 26,
+          "retained": 5356,
+          "retained_weight": 0.928991443711
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 225,
+          "retained": 5131,
+          "retained_weight": 0.893069538413
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 71,
+          "retained": 5060,
+          "retained_weight": 0.884281067299
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 791,
+          "retained": 4269,
+          "retained_weight": 0.742510699302
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 745,
+          "retained": 3524,
+          "retained_weight": 0.600466424857
+        }
+      ],
+      "nonholders": 373,
+      "seven_or_more": 8,
+      "zero_food": 14,
+      "zero_checking": 411
+    },
+    {
+      "year": 2016,
+      "archive": "scf2016s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2016s.zip",
+      "archive_sha256": "79cff2a84b40fb1d0d4c866336cf0a21bc7bd7c5354128157814b1fe7e18d3b6",
+      "codebook": "codebk2016.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2016.txt",
+      "codebook_sha256": "bae450b629ab8b4fcbad8759ed72e7a108c92ef8c1aa0c720b8491245752f64b",
+      "member": "p16i6.dta",
+      "households": 6248,
+      "retained": 3731,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 749,
+          "retained": 5499,
+          "retained_weight": 0.916164883159
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 5499,
+          "retained_weight": 0.916164883159
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 40,
+          "retained": 5459,
+          "retained_weight": 0.909085970293
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 269,
+          "retained": 5190,
+          "retained_weight": 0.86780890003
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 123,
+          "retained": 5067,
+          "retained_weight": 0.852912742405
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 848,
+          "retained": 4219,
+          "retained_weight": 0.704393337026
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 488,
+          "retained": 3731,
+          "retained_weight": 0.613855269896
+        }
+      ],
+      "nonholders": 372,
+      "seven_or_more": 9,
+      "zero_food": 12,
+      "zero_checking": 428
+    },
+    {
+      "year": 2019,
+      "archive": "scf2019s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2019s.zip",
+      "archive_sha256": "09557c46bd5f7ab4433fa97aa980dd47a7b542485909219e6bd42570cb3d401d",
+      "codebook": "codebk2019.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2019.txt",
+      "codebook_sha256": "f4622d4e1fdfd1147441f8a126360f675ac46babb3da6dd410cb52962bfd6405",
+      "member": "p19i6.dta",
+      "households": 5777,
+      "retained": 3452,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 665,
+          "retained": 5112,
+          "retained_weight": 0.928345452203
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 5112,
+          "retained_weight": 0.928345452203
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 45,
+          "retained": 5067,
+          "retained_weight": 0.919268504266
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 284,
+          "retained": 4783,
+          "retained_weight": 0.87598102066
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 77,
+          "retained": 4706,
+          "retained_weight": 0.866540772129
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 778,
+          "retained": 3928,
+          "retained_weight": 0.718648719094
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 476,
+          "retained": 3452,
+          "retained_weight": 0.620824537003
+        }
+      ],
+      "nonholders": 290,
+      "seven_or_more": 8,
+      "zero_food": 10,
+      "zero_checking": 335
+    },
+    {
+      "year": 2022,
+      "archive": "scf2022s.zip",
+      "archive_url": "https://www.federalreserve.gov/econres/files/scf2022s.zip",
+      "archive_sha256": "409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb",
+      "codebook": "codebk2022.txt",
+      "codebook_url": "https://www.federalreserve.gov/econres/files/codebk2022.txt",
+      "codebook_sha256": "f0011275e744071a53c038238328156868442174b46e2a8507c6dc62e0245bf9",
+      "member": "p22i6.dta",
+      "households": 4595,
+      "retained": 2518,
+      "stages": [
+        {
+          "stage": "food_original",
+          "excluded": 687,
+          "retained": 3908,
+          "retained_weight": 0.913628752142
+        },
+        {
+          "stage": "food_annualizable",
+          "excluded": 0,
+          "retained": 3908,
+          "retained_weight": 0.913628752142
+        },
+        {
+          "stage": "checking_status",
+          "excluded": 86,
+          "retained": 3822,
+          "retained_weight": 0.895735626656
+        },
+        {
+          "stage": "checking_counts",
+          "excluded": 224,
+          "retained": 3598,
+          "retained_weight": 0.849484899631
+        },
+        {
+          "stage": "complete_grid",
+          "excluded": 146,
+          "retained": 3452,
+          "retained_weight": 0.820371007808
+        },
+        {
+          "stage": "checking_balances",
+          "excluded": 630,
+          "retained": 2822,
+          "retained_weight": 0.674366572155
+        },
+        {
+          "stage": "identical_responses",
+          "excluded": 304,
+          "retained": 2518,
+          "retained_weight": 0.58390861339
+        }
+      ],
+      "nonholders": 207,
+      "seven_or_more": 4,
+      "zero_food": 9,
+      "zero_checking": 261
+    }
+  ]
+}

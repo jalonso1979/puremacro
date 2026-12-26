@@ -37,8 +37,22 @@ markets1e-8. Refinement compares the first40 quarters: 1% of each finer peak,
 with a1e-6 level floor, parameter changes1e-4 and upper-grid mass1e-8.
 The failed11→15 and15→21 income refinements remain in the record. Expanding
 to21→31 states passes; asset and horizon refinement at31 states also pass.
-Full runtime was413 seconds on the shared workstation; this is not a timing
-guarantee. Ordinary tests use small fixtures, not the expensive study.
+The repeated validation after adding optional calibration starting values
+took 765 seconds locally. The nine first-40 responses in each of the 13 cases,
+calibrated parameters, author comparison checks and refinement decisions
+were unchanged. The output also records the stationary Euler KKT residual.
+
+This protocol checks upper-node mass but does not test the support of every
+household decision. The separate identification study rejects a 500 × 31
+steady state with cap 600 because one policy exceeds the last asset node.
+Use the stricter household replay before constructing consumption moments.
+See [the study](../../../tools/reference_validation/hank_identification/README.md).
+
+Older benchmarks retain their original source hashes. For the pre-warm-start
+file, `tools/reference_validation/hank_sources.py` locates the archived source,
+checks the live solver against the new study digest, and requires identical
+bytes outside the calibration routine. The current benchmark checks the live
+source directly.
 
 Regenerate the native study using normal PureMacro dependencies:
 
