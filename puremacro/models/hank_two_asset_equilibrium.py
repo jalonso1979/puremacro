@@ -164,7 +164,7 @@ def _build_two_asset_tape(hh: Any, r_b: float, r_a: float, z: float) -> _TwoAsse
         any_c = negc.any(axis=0)
         fc = np.argmax(negc, axis=0)
         c_lo = any_c & (fc == 0)
-        c_hi = ~any_c
+        c_hi = np.asarray(~any_c, dtype=bool)
         m1 = np.where(any_c & (fc > 0), fc, 1)
         m0 = m1 - 1
         x0c = a[m0]

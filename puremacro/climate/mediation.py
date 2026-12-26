@@ -36,7 +36,7 @@ def _within_year_quintile(
     df = df.sort_values([region_col, year_col])
     df["_g"] = df.groupby(region_col, observed=True)[mediator_col].pct_change()
     df["_q"] = df.groupby(year_col, observed=True)["_g"].transform(
-        lambda s: pd.qcut(s, n_bins, labels=False, duplicates="drop")
+        lambda s: pd.qcut(s, n_bins, labels=False, duplicates="drop") if s.notna().any() else s
     )
     # Warn only for years that have non-NaN growth but produced too few bins.
     # (Year zero is universally all-NaN by construction — that's expected, not a warning.)

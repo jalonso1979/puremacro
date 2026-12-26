@@ -152,6 +152,39 @@ def _build_diffuse_dsge_ssm(
     )
     q = int(q_raw)
 
+    # A double unit root with one eigenvector can split by O(sqrt(eps))
+    # under an O(eps) perturbation. Splitting its Jordan chain across the
+    # Sylvester equation would make the change of basis nearly singular.
+    # Check the isolated pair's trace and backward error before regrouping.
+    if 0 < q < m:
+        eps = np.finfo(float).eps
+        radius = 4 * math.sqrt(eps)
+        diagonal = np.diag(T_s)
+        regroup = []
+        for root in (1.0, -1.0):
+            if not (np.any(abs(diagonal[:q] - root) < radius)
+                    and np.any(abs(diagonal[q:] - root) < radius)):
+                continue
+            pair, _, count = schur(
+                T, output="real",
+                sort=lambda real, imag: imag == 0 and abs(real - root) < radius,
+            )
+            if count != 2:
+                continue
+            delta = pair[:2, :2] - root * np.eye(2)
+            rounding = 8 * m * eps * max(1.0, float(np.linalg.norm(T, ord=1)))
+            if abs(np.trace(delta)) <= rounding and scipy.linalg.svdvals(delta)[-1] <= rounding:
+                regroup.append(root)
+        if regroup:
+            T_s, Q_s, q_raw = schur(
+                T, output="real",
+                sort=lambda real, imag: (
+                    np.hypot(real, imag) >= 1.0 - unit_root_tol
+                    or (imag == 0 and any(abs(real - r) < radius for r in regroup))
+                ),
+            )
+            q = int(q_raw)
+
     if q == 0:
         RQR = R @ Q @ R.T
         P0 = scipy.linalg.solve_discrete_lyapunov(T, RQR)

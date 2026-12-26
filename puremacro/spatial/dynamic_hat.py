@@ -141,7 +141,7 @@ class DynamicSpatialHatModel:
         elif mu0_raw.shape == (n, s, n, s):
             mu0_2d = mu0_raw.reshape(ns, ns)
         elif mu0_raw.shape == (n, n):
-            mu0_2d = np.kron(mu0_raw, np.eye(s, dtype=np.float64))
+            mu0_2d = np.asarray(np.kron(mu0_raw, np.eye(s, dtype=np.float64)), dtype=np.float64)
         else:
             raise ValueError(
                 f"initial_migration_shares must have shape ({ns}, {ns}), ({n}, {s}, {n}, {s}), or ({n}, {n})."
@@ -565,7 +565,7 @@ def _solve_multisector_dynamic_spatial_hat(
     elif mu0_raw.shape == (n, s, n, s):
         mu0 = mu0_raw.reshape(ns, ns).copy()
     else:
-        mu0 = np.kron(mu0_raw, np.eye(s, dtype=np.float64))
+        mu0 = np.asarray(np.kron(mu0_raw, np.eye(s, dtype=np.float64)), dtype=np.float64)
 
     theta_raw = np.asarray(model.trade_elasticity, dtype=np.float64)
     theta_s = np.full(s, float(theta_raw), dtype=np.float64) if theta_raw.ndim == 0 else theta_raw.copy()

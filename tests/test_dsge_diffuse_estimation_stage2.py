@@ -46,6 +46,20 @@ def _five_point_fd(fn, x0: np.ndarray, h_rel: float = 1e-5) -> np.ndarray:
     return grad
 
 
+@pytest.mark.parametrize("root", [1.0, -1.0])
+def test_schur_roundoff_split_keeps_jordan_chain_but_not_distinct_roots(root):
+    # The coupled pair is similar to a Jordan block perturbed at machine
+    # precision. The same diagonal without coupling has two resolved roots.
+    shift = 1.5e-8
+    T = np.diag([root + shift, root - shift, 0.7])
+    for coupling, n_diffuse in [(0.35, 2), (0.0, 1)]:
+        T[0, 1] = coupling
+        ssm = StateSpaceModel(T=T.copy(), Z=np.eye(3), Q=np.eye(3), H=np.eye(3), R=np.eye(3))
+        _, states, basis = _build_diffuse_dsge_ssm(ssm)
+        assert len(states) == n_diffuse
+        assert np.linalg.cond(basis) < 2.0
+
+
 def test_schur_diffuse_dsge_loglike_matches_exact_state_space_oracle():
     """Verify Schur-Sylvester decoupling on a cointegrated 2-unit-root model in rotated coordinates."""
     rng = np.random.default_rng(20261225)

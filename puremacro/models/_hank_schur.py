@@ -135,10 +135,11 @@ def _heterogeneity_pencil(system: Any, state: Any) -> tuple[Any, Any, int, list[
     Rplus = (inputs_sol @ forward).reshape(n * nx, ny)
     Rz = _diag(np.linalg.solve(A, -B)) @ sparse.kron(P, sparse.eye(nz), format="csr")
     Cz = _diag(C)
-    change = sum(
-        grad.T @ sparse.csr_matrix((d, (np.arange(n), np.arange(n) * nx + j)), shape=(n, n * nx))
-        for grad, j in zip(dP, system.state_ids)
-    ).tocsr()
+    change = sparse.csr_matrix((n, n * nx), dtype=d.dtype)
+    for grad, j in zip(dP, system.state_ids):
+        weights = sparse.csr_matrix((d, (np.arange(n), np.arange(n) * nx + j)), shape=(n, n * nx))
+        change = change + grad.T @ weights
+    change = change.tocsr()
     propagate = P.T.tocsr()[keep] @ restore
 
     keys = [s + name for s in ("-", "", "+") for name in p.variables] + ["@" + name for name in p.sums]

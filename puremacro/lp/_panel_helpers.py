@@ -115,8 +115,8 @@ def two_way_fe_within(
     arr = sub.values.astype(float)
     n_rows = arr.shape[0]
 
-    entity_idx = sub.index.get_level_values(entity_level).values
-    time_idx = sub.index.get_level_values(time_level).values
+    entity_idx = sub.index.get_level_values(entity_level).to_numpy()
+    time_idx = sub.index.get_level_values(time_level).to_numpy()
 
     # Iterative demeaning by entity then by time.
     for _ in range(max_iter):

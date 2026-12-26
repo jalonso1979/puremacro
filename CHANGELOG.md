@@ -31,6 +31,9 @@ but not published; their additions are included in 6.0.1, published on
 
 ### Fixed
 
+- Keep a repeated unit root together in the exact diffuse filter when roundoff splits its Jordan block. Check the trace and backward error before regrouping so that distinct roots retain their classification.
+- Preserve missing first-year growth in climate mediation and handle string-valued panel identifiers on pandas 2.0.
+
 - Restored full backward compatibility across external `*_steadystate.m` DAG parameter-dependency tracking, residual/guard error diagnostics, and `fsolve` certification in `puremacro.dsge._steady_file` and `_steady_fsolve`, aligned DataFrame row/column labels in 2nd-order `puremacro.dsge.parity`, re-raised `MissingEngineError` on uncached `.parquet`/`.xlsx` fallbacks in `puremacro.shock_atlas`, preserved `@functools.wraps` metadata on `puremacro.narrative.sources._http` telemetry wrappers, and added a runtime Metal device check in `puremacro._backend.backend_available("mlx")` for headless macOS runners.
 
 ## 7.3.0 (2026-12-25)
