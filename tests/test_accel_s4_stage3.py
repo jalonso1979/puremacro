@@ -289,7 +289,8 @@ def test_sovereign_monotone_divide_and_conquer_kernel_parity():
 @pytest.mark.parametrize("policy_search", ["dense", "monotone"])
 def test_sovereign_arellano_short_term_cross_backend_parity(policy_search: str):
     """Short-term Arellano solver matches across numpy, numba, and mlx (if installed) to <= 1e-12."""
-    kw = dict(n_b=61, n_y=7, b_min=-0.1, b_max=0.35, policy_search=policy_search, tol=1e-10)
+    # Compare converged values, with the iteration error below the 1e-12 parity bound.
+    kw = dict(n_b=61, n_y=7, b_min=-0.1, b_max=0.35, policy_search=policy_search, tol=1e-14)
     res_np = solve_sovereign_default(**kw, backend="numpy")
     res_nb = solve_sovereign_default(**kw, backend="numba")
     assert "backend" not in res_np.metadata
@@ -323,7 +324,9 @@ def test_sovereign_arellano_long_term_and_mendoza_3d_parity():
         lt_np.metadata["debt_choice_probabilities"] - lt_nb.metadata["debt_choice_probabilities"]
     )) <= 1e-12
 
-    men_kw = dict(n_b=15, n_k=8, n_z=3, kappa_collateral=0.35, tol=1e-10)
+    # The MLX contraction is polished on the host. Resolve the CPU fixed point
+    # to comparable precision before applying the unchanged 1e-12 test.
+    men_kw = dict(n_b=15, n_k=8, n_z=3, kappa_collateral=0.35, tol=1e-14)
     men_np = solve_sudden_stop(**men_kw, backend="numpy")
     men_nb = solve_sudden_stop(**men_kw, backend="numba")
     for attr in ("policy_b", "policy_k", "policy_c"):

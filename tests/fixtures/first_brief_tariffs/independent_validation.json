@@ -13,9 +13,9 @@
   ],
   "unit": "million USD at baseline prices",
   "versions": {
-    "python": "3.11.17",
-    "numpy": "2.4.6",
-    "scipy": "1.17.1"
+    "python": "3.13.12",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1"
   },
   "tolerances": {
     "ev_musd": 1e-05,
@@ -27,13 +27,13 @@
     "tools/reference_validation/tariff_reference.py": "07b1cdb866c473de8909cc101a7f1543c4c06d40cca00d0d9704a922e15accc7",
     "tools/reference_validation/check_tariff_welfare.py": "5c40663e85d6c289c072fc86fa98a60ac49673924745b3b9d2434915701205b0",
     "puremacro/trade/_accounting.py": "109b951a257f17fe3a725ef421fdb01893829692f6e6f72478ee29b986272206",
-    "puremacro/trade/solver.py": "b5a98be8c88846a46870e0fe40e07c7124b443318194de25b43d62751e525b14",
+    "puremacro/trade/solver.py": "4917e5382b881094414f4642a1f3521db332f4c519c48a9e4bb77325b0cdb305",
     "puremacro/examples/first_brief_tariffs.py": "48e0dd9bfb579027afee9800e5d8596bc8aefb1db51642d1b57f9583b6767da4"
   },
   "native": {
     "0": {
-      "consumption_ev_musd": 6427.190468467182,
-      "ev_error_musd": 1.227817847393453e-10,
+      "consumption_ev_musd": 6427.190468392609,
+      "ev_error_musd": 1.4842953532934189e-08,
       "baseline_errors": {
         "goods": 3.291903972436934e-15,
         "zero_profit": 2.4424906541753444e-15,
@@ -45,41 +45,41 @@
         "external_balance": 7.303053997537297e-16
       },
       "counterfactual_errors": {
-        "goods": 6.731098368403741e-11,
-        "zero_profit": 1.6624475295715767e-14,
-        "labor": 8.570545635517127e-15,
-        "capital": 3.188847869177394e-14,
+        "goods": 6.539477679341851e-11,
+        "zero_profit": 1.8152141049652697e-14,
+        "labor": 8.888194591170568e-15,
+        "capital": 3.280167051503424e-14,
         "final_prices": 0.0,
-        "household_budget": 3.6157115281155985e-15,
-        "government_budget": 4.714266035686698e-15,
-        "external_balance": 9.200821082489894e-12
+        "household_budget": 3.6522338667889794e-15,
+        "government_budget": 4.806702624628944e-15,
+        "external_balance": 8.936539163781239e-12
       },
       "us_final_use_change_musd": [
-        6427.190468467182,
-        -7095.644847028042,
-        -466.69647939163764
+        6427.190468392609,
+        -7095.644847034677,
+        -466.69647939954376
       ],
       "world_final_use_change_musd": [
-        7058.135923001355,
-        -6726.59472050934,
-        -299.20938619460225
+        7058.135922967776,
+        -6726.594720453385,
+        -299.2093861827182
       ],
       "us_quantity_change_pct": [
-        0.03832284209739356,
-        -0.1416626693534373,
-        -0.2635077985123968
+        0.03832284209694947,
+        -0.14166266935355942,
+        -0.2635077985168599
       ],
       "us_price_change_pct": [
-        0.027703282954516517,
-        0.19717121838909168,
-        0.3304152100957358
+        0.02770328279568801,
+        0.19717121823019657,
+        0.33041520994046003
       ],
-      "us_nominal_income_change_pct": 0.06603674173726315,
+      "us_nominal_income_change_pct": 0.06603674157794615,
       "passed": true
     },
     "2": {
-      "consumption_ev_musd": 23497.933904880723,
-      "ev_error_musd": 1.4366378309205174e-08,
+      "consumption_ev_musd": 23497.933904874986,
+      "ev_error_musd": 2.0103470887988806e-08,
       "baseline_errors": {
         "goods": 3.43349124006863e-15,
         "zero_profit": 2.886579864025407e-15,
@@ -91,36 +91,36 @@
         "external_balance": 9.170359498826776e-16
       },
       "counterfactual_errors": {
-        "goods": 7.401748722986635e-13,
-        "zero_profit": 1.5453667451499543e-15,
-        "labor": 4.608357592304903e-16,
-        "capital": 4.881968898250399e-16,
+        "goods": 1.063923912179468e-12,
+        "zero_profit": 1.3320522126080032e-15,
+        "labor": 4.379249366951839e-16,
+        "capital": 6.348710422264691e-16,
         "final_prices": 0.0,
-        "household_budget": 4.30539325832419e-17,
-        "government_budget": 3.265505636416016e-17,
-        "external_balance": 1.0277748901959885e-13
+        "household_budget": 1.3044686462487374e-16,
+        "government_budget": 4.078377378327913e-17,
+        "external_balance": 1.4721601663853306e-13
       },
       "us_final_use_change_musd": [
-        23497.933904880723,
-        -2840.7830109643837,
-        1470.6933779401168
+        23497.933904874986,
+        -2840.783010962488,
+        1470.6933779393667
       ],
       "world_final_use_change_musd": [
-        15110.86095674359,
-        -15144.963495125623,
-        -1907.9225662716265
+        15110.860956748877,
+        -15144.96349511328,
+        -1907.9225662710298
       ],
       "us_quantity_change_pct": [
-        0.14010905932688722,
-        -0.05671548013788108,
-        0.830388038951857
+        0.14010905932686502,
+        -0.056715480137847774,
+        0.8303880389514351
       ],
       "us_price_change_pct": [
-        1.062518489465214,
-        1.1357293524706824,
-        0.3706503582596943
+        1.062518489443276,
+        1.1357293524487222,
+        0.3706503582383114
       ],
-      "us_nominal_income_change_pct": 1.2041162334528677,
+      "us_nominal_income_change_pct": 1.2041162334308853,
       "passed": true
     }
   },
@@ -129,103 +129,103 @@
       "domestic_taxes": true,
       "foreign_balances": true,
       "us_final_use_change_musd": [
-        6427.190467815393,
-        -7095.644847021466,
-        -466.69647951376936
+        6427.190467822144,
+        -7095.644847019741,
+        -466.69647951443307
       ],
       "world_final_use_change_musd": [
-        7058.135923376831,
-        -6726.594719286804,
-        -299.209386014727
+        7058.135923381759,
+        -6726.594719285929,
+        -299.2093860129313
       ],
       "world_factor_resource_change_musd": [
-        6761.056894787002,
-        -6493.6913985711935,
-        -267.3654962403914
+        6761.056894790547,
+        -6493.691398569403,
+        -267.36549623869996
       ],
-      "world_factor_resource_total_musd": -2.458227754686959e-08,
-      "maximum_factor_gap": 1.4784745872020721e-08,
+      "world_factor_resource_total_musd": -1.755723388896513e-08,
+      "maximum_factor_gap": 1.4493707567453384e-08,
       "native_scaled_errors": {
-        "baseline_p": 2.6278978992877455e-13,
-        "baseline_y": 9.011922903081604e-14,
-        "baseline_w": 2.616795669041494e-13,
-        "baseline_c": 2.8350175703550347e-13,
-        "baseline_P": 2.6013756069983067e-13,
-        "baseline_transfers": 2.639249546248601e-13,
-        "counterfactual_p": 5.435631127197074e-11,
-        "counterfactual_y": 7.317641387009868e-11,
-        "counterfactual_w": 5.432720939779756e-11,
-        "counterfactual_c": 5.92836376221073e-11,
-        "counterfactual_P": 5.435040018719302e-11,
-        "counterfactual_transfers": 5.4330176012697177e-11
+        "baseline_p": 1.099120794378905e-13,
+        "baseline_y": 3.4810985546848273e-14,
+        "baseline_w": 1.0902390101819037e-13,
+        "baseline_c": 1.1217293929949993e-13,
+        "baseline_P": 1.0712801925454882e-13,
+        "baseline_transfers": 1.0529864649269015e-13,
+        "counterfactual_p": 5.2652968611659306e-11,
+        "counterfactual_y": 7.110923953873769e-11,
+        "counterfactual_w": 5.262312807730041e-11,
+        "counterfactual_c": 5.743985542323289e-11,
+        "counterfactual_P": 5.264925396079445e-11,
+        "counterfactual_transfers": 5.263584763188479e-11
       },
-      "native_ev_error_musd": 6.516656867461279e-07,
+      "native_ev_error_musd": 5.853080438100733e-07,
       "passed": true
     },
     "no_domestic_taxes": {
       "domestic_taxes": false,
       "foreign_balances": true,
       "us_final_use_change_musd": [
-        6500.053136096536,
-        -7213.141792522572,
-        -475.59406568856974
+        6500.05313607412,
+        -7213.141792522125,
+        -475.59406569006876
       ],
       "world_final_use_change_musd": [
-        7139.329934759311,
-        -6831.4656824532985,
-        -307.86425229966375
+        7139.329934740343,
+        -6831.465682444258,
+        -307.86425229730804
       ],
       "world_factor_resource_change_musd": [
-        6868.977615004528,
-        -6580.338253334005,
-        -288.6393616639206
+        6868.97761498508,
+        -6580.338253325408,
+        -288.6393616616587
       ],
-      "world_factor_resource_total_musd": 6.6038481350005895e-09,
-      "maximum_factor_gap": 1.1175870895385742e-08,
+      "world_factor_resource_total_musd": -1.988887277093454e-09,
+      "maximum_factor_gap": 8.032657206058502e-09,
       "passed": true
     },
     "zero_foreign_balances": {
       "domestic_taxes": true,
       "foreign_balances": false,
       "us_final_use_change_musd": [
-        5892.062929618588,
-        -6410.855934920921,
-        -666.6394503678683
+        5892.062929628704,
+        -6410.855934922858,
+        -666.6394503698518
       ],
       "world_final_use_change_musd": [
-        6628.490081832634,
-        -6121.912919168323,
-        -481.8666560797294
+        6628.490081849184,
+        -6121.912919170346,
+        -481.8666560794514
       ],
       "world_factor_resource_change_musd": [
-        4480.817970418198,
-        -4096.101391471988,
-        -384.7165789598256
+        4480.817970428669,
+        -4096.101391472834,
+        -384.71657895958685
       ],
-      "world_factor_resource_total_musd": -1.3615647276310483e-08,
-      "maximum_factor_gap": 1.8510036170482635e-08,
+      "world_factor_resource_total_musd": -3.749967447674862e-09,
+      "maximum_factor_gap": 3.725290298461914e-09,
       "passed": true
     },
     "neither": {
       "domestic_taxes": false,
       "foreign_balances": false,
       "us_final_use_change_musd": [
-        5923.45762257778,
-        -6476.018401426143,
-        -688.1395705414151
+        5923.457622578695,
+        -6476.0184014271435,
+        -688.1395705416278
       ],
       "world_final_use_change_musd": [
-        6677.754773591909,
-        -6175.208778207764,
-        -502.5459953879305
+        6677.754773603645,
+        -6175.208778202143,
+        -502.5459953864455
       ],
       "world_factor_resource_change_musd": [
-        4487.214413943665,
-        -4068.405902405197,
-        -418.80851154349426
+        4487.214413954123,
+        -4068.405902399401,
+        -418.80851154243084
       ],
-      "world_factor_resource_total_musd": -5.02649299960467e-09,
-      "maximum_factor_gap": 1.594889909029007e-08,
+      "world_factor_resource_total_musd": 1.2291415885101742e-08,
+      "maximum_factor_gap": 1.4784745872020721e-08,
       "passed": true
     }
   },

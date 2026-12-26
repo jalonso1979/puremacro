@@ -34,7 +34,8 @@ def panels(result, **kwargs):
     if fig is None:
         return {}
     try:
-        return {ax.get_title(): ax.lines[0].get_data() for ax in fig.axes if ax.get_visible()}
+        loc = plt.rcParams["axes.titlelocation"]
+        return {ax.get_title(loc=loc): ax.lines[0].get_data() for ax in fig.axes if ax.get_visible()}
     finally:
         plt.close(fig)
 

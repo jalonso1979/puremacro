@@ -44,7 +44,7 @@ En **7.4.0** también puede medir los efectos de una reforma de pensiones por ge
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |
 
-Para comprobar qué versión está publicada, consulte [PyPI](https://pypi.org/project/puremacro/).
+**Guía de versiones:** Esta documentación corresponde al código de **7.4.0**. Consulte [PyPI](https://pypi.org/project/puremacro/) para comprobar qué versión está publicada.
 
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](research_reliability.md).
 

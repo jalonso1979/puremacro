@@ -49,7 +49,7 @@ Por favor, cite el proyecto e indique la versión que utilizó. [BibTeX](https:/
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-Para comprobar qué versión está publicada, consulte [PyPI](https://pypi.org/project/puremacro/).
+**Guía de versiones:** Esta documentación corresponde al código de **7.4.0**. Consulte [PyPI](https://pypi.org/project/puremacro/) para comprobar qué versión está publicada.
 
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](docs/es/research_reliability.md).
 

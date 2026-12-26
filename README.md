@@ -48,7 +48,7 @@ Please cite the project and name the version you used. [BibTeX](https://jalonso1
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
+**Version guide:** These examples use the **7.4.0** source. Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
 
 If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](docs/research_reliability.md).
 

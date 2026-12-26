@@ -45,6 +45,10 @@ MPLCONFIGDIR=/tmp/mpl XDG_CACHE_HOME=/tmp/cache python figuras_curso.py --verifi
 MPLCONFIGDIR=/tmp/mpl XDG_CACHE_HOME=/tmp/cache python -m scripts.hechos_estilizados_a1
 ```
 
+## Laboratorios para el navegador
+
+Los [laboratorios de las ocho clases](../playground/slides_labs/) usan NumPy y se pueden ejecutar en Pyodide. Cada clase tiene una versión en español y otra en inglés, desde `slide_01_es.py` hasta `slide_08_en.py`. Los programas de réplica del curso se conservan por separado.
+
 ## Licencia
 
 El código es MIT. Las diapositivas están bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.es) citando «Jorge Alonso-Ortiz, *Macroeconomía Avanzada*, ITAM». Los datos pertenecen a sus publicadores originales ([`data_curso/FUENTES.md`](data_curso/FUENTES.md)).
@@ -67,6 +71,7 @@ Official materials for Jorge Alonso-Ortiz's *Advanced Macroeconomics* course (IT
 | **Slides 8** (B2, wk. 15–16) | Non-competitive markets: sticky prices and labor-market frictions (77 pp.) | [`Slides8_EN.pdf`](https://jalonso1979.github.io/puremacro/curso/diapositivas/Slides8_EN.pdf) | `asimetria_zlb_b2.py`, `ciclos_dmp_b2.py`, `hank_puente_b2.py` (+2) | [`modelos/`](modelos/) (4) | [`outputs/slides8/`](outputs/slides8/) |
 
 - **Course webpage:** <https://jorgealonsoortiz.work/macro-avanzada/en/>
+- The [eight NumPy labs](../playground/slides_labs/) run in Pyodide. Each has an English and a Spanish edition, from `slide_01_en.py` to `slide_08_es.py`.
 - **Slides 1–8 portal:** <https://jalonso1979.github.io/puremacro/curso/en/slides/>
 - **English figure labels:** run `python -m scripts.figuras_en figuras_curso --solo fig_a1_trabajo_anual` from the course directory. Outputs are written to `graphs_en/`.
 - **Historical archive tag:** `legacy-course-2026-pre-slides-cleanup`

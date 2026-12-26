@@ -44,7 +44,7 @@ In **7.4.0** you can measure how a pension reform affects different generations,
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
+**Version guide:** These examples use the **7.4.0** source. Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
 
 If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](research_reliability.md).
 

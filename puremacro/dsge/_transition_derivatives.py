@@ -348,6 +348,17 @@ class TrajectoryJacobian:
                             c_entries = c_entries * dl_t[jj_C]
                         vals_C[t - 1] = c_entries / scales[ii_C]
 
+            # A linear equation often has identical derivatives at every
+            # date. Keep one independent row and let matvec broadcast it.
+            # A slice alone would retain the whole allocation.
+            def compact(rows: np.ndarray) -> np.ndarray:
+                if len(rows) > 1 and np.all(rows == rows[:1]):
+                    return rows[:1].copy()
+                return rows
+
+            vals_B = compact(vals_B)
+            vals_A = compact(vals_A)
+            vals_C = compact(vals_C)
             extra_bytes = (0 if vals_A_last is None else vals_A_last.nbytes) + (
                 0 if D_term_last is None else D_term_last.nbytes
             )

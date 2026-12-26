@@ -4169,7 +4169,7 @@ def _prepare_dp_household_block(
     m_hh._constraints = list(m_orig._constraints)
     m_hh._aggregates = dict(m_orig._aggregates)
     m_hh._clear = None
-    m_hh._market_clearing = []
+    m_hh._clear_eqs = []  # prices above are now inputs to the household block
 
     for x_name in inputs_list:
         if x_name not in m_hh._params:

@@ -235,7 +235,7 @@ class TestPlotEventDensity:
         rpt = self._get_report()
         empty_panel = HomogeneousFiscalPanel(events=[], countries=["USA"])
         fig = rpt.plot_event_density(empty_panel)
-        title = fig.axes[0].get_title()
+        title = fig.axes[0].get_title(loc=matplotlib.rcParams["axes.titlelocation"])
         assert "No events" in title
 
     def test_non_empty_panel_returns_figure(self):
@@ -267,7 +267,8 @@ class TestPlotEventDensity:
         ax = fig.axes[0]
         assert ax.get_xlabel() == "Quarter"
         assert ax.get_ylabel() == "Event count"
-        assert "density" in ax.get_title().lower() or "event" in ax.get_title().lower()
+        title = ax.get_title(loc=matplotlib.rcParams["axes.titlelocation"]).lower()
+        assert "density" in title or "event" in title
 
     def test_non_empty_panel_custom_figsize(self):
         """Custom figsize should be reflected in the figure dimensions."""
@@ -344,7 +345,7 @@ class TestPlotSpecOverlay:
 
         rpt = self._get_report_large()   # 100 rows
         fig = rpt.plot_spec_overlay(n=50)
-        title = fig.axes[0].get_title()
+        title = fig.axes[0].get_title(loc=matplotlib.rcParams["axes.titlelocation"])
         assert "50" in title
 
     def test_no_sampling_branch_n_gte_len(self):
@@ -354,7 +355,7 @@ class TestPlotSpecOverlay:
 
         rpt = self._get_report_small()   # 20 rows
         fig = rpt.plot_spec_overlay(n=200)
-        title = fig.axes[0].get_title()
+        title = fig.axes[0].get_title(loc=matplotlib.rcParams["axes.titlelocation"])
         assert "20" in title
 
     def test_nan_dropped_before_sampling(self):
@@ -414,7 +415,7 @@ class TestPlotSpecOverlay:
 
         rpt = self._get_report_large()
         fig = rpt.plot_spec_overlay()
-        assert "Robustness" in fig.axes[0].get_title()
+        assert "Robustness" in fig.axes[0].get_title(loc=matplotlib.rcParams["axes.titlelocation"])
 
     def test_custom_figsize(self):
         """figsize kwarg is passed through."""
