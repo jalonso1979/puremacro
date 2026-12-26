@@ -449,6 +449,11 @@ def _encode_frame(df: pd.DataFrame, *, schema_version=SCHEMA_VERSION) -> tuple[d
         raise StoreError(f"unsupported target schema_version: {schema_version!r}")
 
     attrs = _encode_attrs(df.attrs) if schema_version >= 2 else None
+    if df.attrs:
+        # Column selection can deepcopy every attribute, including timestamps
+        # that pandas cannot reconstruct with some dateutil versions. We have
+        # already encoded them once. Read the values through an attrs-free view.
+        df = pd.DataFrame(df, copy=False)
 
     if schema_version < 3:
         # Preserve byte-for-byte v1 and v2 archive schemas so legacy cartridge
