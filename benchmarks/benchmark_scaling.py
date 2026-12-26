@@ -570,6 +570,9 @@ def _cold_import_budgets() -> Workload:
         for subpkg, stmt in _COLD_IMPORT_TARGETS:
             proc = subprocess.run(
                 [sys.executable, "-c", probe_script, stmt],
+                # Each child prints one short JSON line. Avoid two 128 KiB
+                # pipe buffers on Python 3.14 in the traced parent process.
+                bufsize=0,
                 cwd=str(ROOT),
                 env=env,
                 capture_output=True,
