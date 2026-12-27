@@ -122,7 +122,8 @@ jobs:
     needs: [ ci-tier ]
     if: needs.ci-tier.outputs.run_full == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # The 7.4 numerical suite exceeded 150 minutes on Windows and Linux.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:

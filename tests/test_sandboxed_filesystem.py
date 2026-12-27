@@ -1,8 +1,8 @@
 """puremacro must import and fetch on a sandboxed filesystem (iOS / Juno).
 
-`pathlib` only swallows ENOENT / ENOTDIR / EBADF / ELOOP, so on iOS a stat of
-anything outside the app sandbox raises ``PermissionError`` instead of
-answering False. Every filesystem probe puremacro runs at import time, and the
+An iOS stat outside the app sandbox can raise ``PermissionError``.
+Python 3.14 and newer return False for this error in directory predicates.
+Earlier interpreters can propagate the exception. Every filesystem probe puremacro runs at import time, and the
 HTTP cache it writes, has to survive that.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import importlib
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -25,17 +26,24 @@ def deny_all_stats(monkeypatch):
     return _boom
 
 
-def test_pathlib_still_does_not_swallow_eperm(deny_all_stats):
-    """The premise of this module. If CPython ever starts ignoring EPERM the
-    guards become redundant — but until then they are load-bearing."""
-    with pytest.raises(PermissionError):
-        Path("/nowhere/at/all").is_dir()
+def test_pathlib_denied_directory_probe(deny_all_stats):
+    """Direct stat must fail even when the directory predicate suppresses EPERM."""
+    path = Path("/nowhere/at/all")
+    with pytest.raises(PermissionError) as caught:
+        path.stat()
+    assert caught.value.errno == errno.EPERM
+    if sys.version_info >= (3, 14):
+        assert path.is_dir() is False
+    else:
+        with pytest.raises(PermissionError):
+            path.is_dir()
 
 
-def test_x13_dir_resolution_survives_a_denied_filesystem(deny_all_stats):
+def test_x13_dir_resolution_survives_a_denied_filesystem(deny_all_stats, monkeypatch):
     """_resolve_x13_dir runs at import of puremacro.sa.x13."""
     from puremacro.sa import x13
 
+    monkeypatch.setattr(Path, "is_dir", deny_all_stats)
     assert x13._resolve_x13_dir() is None          # "no binary", not a crash
 
 

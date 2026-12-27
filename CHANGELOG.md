@@ -9,7 +9,7 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## 7.4.0 (2026-12-26)
+## 7.4.0 (2026-12-27)
 
 **Run supported Dynare files directly in Python, trace pension reforms across generations, combine identification restrictions in structural VARs and evaluate real-time nowcasts.** Try the [monetary policy experiment](https://jalonso1979.github.io/puremacro/docs/assets/dynare.html).
 
