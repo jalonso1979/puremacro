@@ -208,13 +208,9 @@ def install_fixture_patches() -> Iterator[None]:
             return {}
         return json.loads(text)
 
-    _http_mod.safe_get_bytes = _patched_bytes
-    _http_mod.safe_get_text = _patched_text
-    _http_mod.safe_get_json = _patched_json
-    # Also patch the names already imported into other modules. Each
-    # connector imports its helper directly (``from ._http import
-    # safe_get_bytes``), so we need to update the module globals where
-    # those names live.
+    # Import every target before changing the shared helpers. Otherwise a
+    # first import of _rss captures a replay stub as its "original" transport
+    # and the stub outlives the fixture in this pytest worker.
     from puremacro.narrative.sources import (
         _rss as _rss_mod,
         us_treasury as _us_treasury,
@@ -236,6 +232,8 @@ def install_fixture_patches() -> Iterator[None]:
 
     # Modules that re-imported the helpers; map module → set(name).
     targets = [
+        (_http_mod, {"safe_get_bytes": _patched_bytes, "safe_get_text": _patched_text,
+                     "safe_get_json": _patched_json}),
         (_rss_mod,           {"safe_get_bytes": _patched_bytes}),
         (_us_treasury,       {"safe_get_text": _patched_text}),
         (_us_fr,             {"safe_get_json":  _patched_json}),
@@ -245,7 +243,7 @@ def install_fixture_patches() -> Iterator[None]:
         (_news_api,          {"safe_get_json":  _patched_json}),
         # eu_ecfin imports inside the function body, so it always
         # sees the patched module-level _http (covered by the
-        # _http_mod patch above), but patch defensively anyway.
+        # _http_mod entry above), but patch defensively anyway.
         (_eu_ecfin,          {}),
         (_ramey_mod,         {"safe_get_bytes": _patched_bytes}),
         (_rr10_mod,          {"safe_get_bytes": _patched_bytes}),
@@ -264,9 +262,6 @@ def install_fixture_patches() -> Iterator[None]:
     try:
         yield
     finally:
-        _http_mod.safe_get_bytes = orig_bytes
-        _http_mod.safe_get_text = orig_text
-        _http_mod.safe_get_json = orig_json
         for mod, name, original in saved:
             setattr(mod, name, original)
 

@@ -69,6 +69,23 @@ def narrative_offline():
         yield
 
 
+def test_first_rss_import_restores_transport(monkeypatch):
+    """A fresh connector must not retain replay mode after the fixture exits."""
+    import sys
+    from puremacro.narrative import sources
+    from puremacro.narrative.sources import _http
+
+    monkeypatch.delitem(sys.modules, sources.__name__ + "._rss", raising=False)
+    monkeypatch.delattr(sources, "_rss", raising=False)
+    original = _http.safe_get_bytes
+    with install_fixture_patches():
+        from puremacro.narrative.sources import _rss
+        assert _rss.safe_get_bytes is _http.safe_get_bytes
+        assert _rss.safe_get_bytes is not original
+    assert _rss.safe_get_bytes is original
+    assert _http.safe_get_bytes is original
+
+
 def _skip_if_missing(url: str, headers: dict | None = None) -> None:
     """In replay mode, skip the test when the fixture has not been
     recorded yet. In record mode, do nothing — the patched helper will
