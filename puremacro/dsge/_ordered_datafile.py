@@ -22,8 +22,10 @@ _RESOLVE_CANDIDATE_EXTS = (".csv", ".mat", ".m", ".json", ".npz", ".xlsx", ".xls
 
 
 def _datafile_name(name):
+    # Windows paths beginning with / are rooted even without a drive.
+    # Joining them would discard the supplied observation directory.
     if (not isinstance(name, str) or not re.fullmatch(r"[\w./ -]+", name)
-            or Path(name).is_absolute() or not re.search(r"[\w-]", Path(name).stem)
+            or Path(name).anchor or not re.search(r"[\w-]", Path(name).stem)
             or Path(name).suffix.lower() not in _SUPPORTED_SUFFIXES
             or name.lower().endswith("_results.mat")):
         raise ValueError(

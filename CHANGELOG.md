@@ -31,6 +31,7 @@ but not published; their additions are included in 6.0.1, published on
 
 ### Fixed
 
+- Reject observation filenames rooted on the current Windows drive during Dynare inspection. Match the reference Kalman filter's Cholesky input in the accelerated filter and likelihood evaluation.
 - Prevent flat or decreasing intermediate value functions from producing extreme consumption near the borrowing limit on finely spaced HJB grids.
 - Compute structural VAR volume weights from the same impact matrices that users receive in the accepted draws.
 - Treat equilibrium prices as inputs when forming household sequence-space Jacobians. Store one copy of repeated derivative rows for matrix-free transition solves.

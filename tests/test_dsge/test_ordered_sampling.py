@@ -157,6 +157,17 @@ def test_reject_unimplemented_or_invalid_sampling(data, before, after):
         load_mod(program, command_mode="ordered")
 
 
+def test_observation_file_requires_an_unanchored_windows_path(monkeypatch):
+    from pathlib import PureWindowsPath
+    from puremacro.dsge import _ordered_datafile
+
+    monkeypatch.setattr(_ordered_datafile, "Path", PureWindowsPath)
+    assert _ordered_datafile._datafile_name("data/sample.csv") == "data/sample.csv"
+    for name in ("/outside.csv", "//server/share/sample.csv", "C:/outside.csv"):
+        with pytest.raises(ValueError, match="relative observation filename"):
+            _ordered_datafile._datafile_name(name)
+
+
 def test_full_filter_remains_authoritative(monkeypatch, data):
     from puremacro.dsge import _ordered_sampling as sampling
 

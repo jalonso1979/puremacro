@@ -101,7 +101,7 @@ def kalman_filter_stationary_kernel(
         if n_obs == n:
             v = y_t - (Z @ a_t) - d
             F = Z @ P_t @ Z.T + H
-            F = 0.5 * (F + F.T)
+            # Use the same lower triangle as state_space.kalman_filter.
             min_diag = F[0, 0]
             for k in range(n):
                 if F[k, k] < min_diag:
@@ -152,7 +152,7 @@ def kalman_filter_stationary_kernel(
 
             v = y_sub - (Z_sub @ a_t) - d_sub
             F = Z_sub @ P_t @ Z_sub.T + H_sub
-            F = 0.5 * (F + F.T)
+            # Use the same lower triangle as state_space.kalman_filter.
             F_chol = np.linalg.cholesky(F)
             Zt_Pt = Z_sub @ P_t.T
             P_Zt = Zt_Pt.T
@@ -220,7 +220,7 @@ def kalman_loglik_stationary_kernel(
         if n_obs == n:
             v = y_t - (Z @ a_t) - d
             F = Z @ P_t @ Z.T + H
-            F = 0.5 * (F + F.T)
+            # Use the same lower triangle as state_space.kalman_filter.
             for k in range(n):
                 if F[k, k] <= 0.0:
                     F = F + 1e-10 * eye_n
@@ -264,7 +264,7 @@ def kalman_loglik_stationary_kernel(
 
             v = y_sub - (Z_sub @ a_t) - d_sub
             F = Z_sub @ P_t @ Z_sub.T + H_sub
-            F = 0.5 * (F + F.T)
+            # Use the same lower triangle as state_space.kalman_filter.
             F_chol = np.linalg.cholesky(F)
             Zt_Pt = Z_sub @ P_t.T
             P_Zt = Zt_Pt.T
