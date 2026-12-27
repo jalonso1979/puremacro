@@ -20,7 +20,13 @@ CHARI_EVIDENCE = ROOT / "reviews/2026-12-22-dynare-direct/evidence/chari.json"
 def _run_without_subprocesses(py_code: str, cwd: Path) -> None:
     """Execute ``py_code`` in a fresh Python interpreter with a sys.addaudithook blocking all child processes."""
     harness = (
+        # CPython 3.11 on Windows may run "ver" on the first platform
+        # lookup (including pandas import). Cache only the OS identity
+        # before the audit hook. PureMacro imports and solves stay guarded.
         "import sys\n"
+        "if sys.platform == 'win32':\n"
+        "    import platform\n"
+        "    platform.machine()\n"
         "def _block_processes(event, args):\n"
         "    if event in {'subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn',\n"
         "                 'os.spawn', 'os.fork', 'os.forkpty', 'os.startfile'}:\n"

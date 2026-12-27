@@ -557,16 +557,25 @@ def test_dsge_particle_filter_order2_order3_and_smc_parity():
         "phi_pi": NormalPrior(mean=1.5, std=0.2, lb=1.05, ub=3.0),
         "rho_r": NormalPrior(mean=0.7, std=0.1, lb=0.05, ub=0.95),
     }
-    smc_np = SMCSampler(
-        m=m_dsge, data=data, varobs=["y", "pi", "r"], priors=priors,
-        n_particles=60, n_stages=6, n_steps=1, seed=303, backend="numpy",
-    ).sample()
-    smc_nb = SMCSampler(
-        m=m_dsge, data=data, varobs=["y", "pi", "r"], priors=priors,
-        n_particles=60, n_stages=6, n_steps=1, seed=303, backend="numba",
-    ).sample()
-    assert abs(smc_np.mdd - smc_nb.mdd) <= 1e-11
-    assert np.max(np.abs(smc_np.particles - smc_nb.particles)) <= 1e-11
+    # With three observables and only two shocks, the default filter relies on
+    # the numerical ridge. Compare the accumulated log evidence per observation
+    # across BLAS builds. Also test a full-rank measurement specification with
+    # the strict total-evidence bound.
+    for noise in (None, {"y": 0.1, "pi": 0.1, "r": 0.1}):
+        kwargs = dict(
+            m=m_dsge, data=data, varobs=["y", "pi", "r"], priors=priors,
+            n_particles=60, n_stages=6, n_steps=1, seed=303, measurement_error=noise,
+        )
+        smc_np = SMCSampler(**kwargs, backend="numpy").sample()
+        smc_nb = SMCSampler(**kwargs, backend="numba").sample()
+        diff = abs(smc_np.mdd - smc_nb.mdd)
+        if noise is None:
+            assert diff / len(data) <= 1e-12
+        else:
+            assert diff <= 1e-11
+        np.testing.assert_array_equal(smc_np.acceptance_rates, smc_nb.acceptance_rates)
+        np.testing.assert_allclose(smc_np.weights, smc_nb.weights, atol=1e-11, rtol=0)
+        assert np.max(np.abs(smc_np.particles - smc_nb.particles)) <= 1e-11
 
 
 # ---------------------------------------------------------------------------

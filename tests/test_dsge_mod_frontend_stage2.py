@@ -605,7 +605,13 @@ def test_zero_subprocess_and_lazy_matplotlib_contract() -> None:
                 assert node.module != "subprocess", f"Forbidden from subprocess import in {rel}"
 
     probe = (
+        # CPython 3.11 on Windows may run "ver" on the first platform
+        # lookup (including pandas import). Cache only the OS identity
+        # before the audit hook. PureMacro imports and solves stay guarded.
         "import sys\n"
+        "if sys.platform == 'win32':\n"
+        "    import platform\n"
+        "    platform.machine()\n"
         "def _guard(event, args):\n"
         "    if event in {'subprocess.Popen', 'os.system', 'os.posix_spawn', 'os.spawn', 'os.exec'}:\n"
         "        raise RuntimeError(f'Forbidden process spawn: {event}')\n"
