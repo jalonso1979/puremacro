@@ -391,7 +391,7 @@ def test_sovereign_xp_float32_contraction_with_float64_host_polish_parity(monkey
 # ---------------------------------------------------------------------------
 
 def test_dsge_kalman_filter_and_score_kernel_parity():
-    """Stationary Kalman filter (with NaNs) and analytic score kernel match references to <= 1e-12."""
+    """Stationary Kalman filter (with NaNs) and analytic score agree to floating-point precision."""
     rng = np.random.default_rng(202606)
     T_mat = np.array([[0.82, 0.08, 0.0], [0.0, 0.65, 0.12], [0.05, 0.0, 0.55]])
     R_mat = np.array([[1.0, 0.0], [0.2, 1.0], [0.0, 0.4]])
@@ -470,8 +470,11 @@ def test_dsge_kalman_filter_and_score_kernel_parity():
         dT, dZ, dR, dQ, dH, dc, dd, da0, dP0,
     )
     assert abs(ll_sref - ll_snb) <= 1e-12
-    assert np.max(np.abs(grad_ref - grad_nb)) <= 1e-12
-    assert np.max(np.abs(grad_nb - grad_py)) <= 1e-12
+    # One binary64 step at the largest score (~8654) is already 1.82e-12.
+    # Allow for BLAS reduction order, retaining 1e-12 for small components.
+    score_tol = np.maximum(1e-12, 8.0 * np.spacing(np.abs(grad_ref)))
+    for lhs, rhs in ((grad_ref, grad_nb), (grad_ref, grad_py), (grad_nb, grad_py)):
+        np.testing.assert_array_less(np.abs(lhs - rhs), score_tol)
 
 
 def test_dsge_particle_filter_order2_order3_and_smc_parity():

@@ -1399,7 +1399,10 @@ def svar_sign_narrative(
         # ARRW (2018) Theorem 3 manifold volume-element passthrough for zero_restrictions
         if zeros_norm:
             try:
-                A0_cand = np.linalg.solve(L.T, Q)
+                # Use the exact impact draw returned to callers. Reconstructing
+                # from L and Q introduces rounding that the finite-difference
+                # volume calculation can amplify.
+                A0_cand = np.linalg.inv(B0_cand).T
                 Ap_cand = B_ols @ A0_cand
                 log_v = log_arrw_volume_element(A0_cand, Ap_cand, zeros=zeros_norm, p=p)
                 vol = arrw_volume_element(A0_cand, Ap_cand, zeros=zeros_norm, p=p)

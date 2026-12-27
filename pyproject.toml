@@ -260,6 +260,8 @@ exclude_lines = [
 ]
 
 [tool.pytest.ini_options]
+# The pytest console script must also find the repository-only test helpers.
+pythonpath = ["."]
 # Match the release gate's public test roots when no paths are supplied.
 testpaths = ["tests"]
 addopts = ["-m", "not slow and not network and not reference and not replication and not benchmark"]

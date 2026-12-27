@@ -760,6 +760,14 @@ def solve_hjb_achdou(
         s_forward = s0 - c_forward
 
         c_backward = np.maximum(u_prime_inv(np.maximum(V_backward, 1e-12)), 1e-8)
+        # On a fine grid an intermediate value iterate can have a flat or
+        # decreasing segment. Inverting a clipped slope there would put an
+        # enormous exit rate in the generator and erase the next value
+        # difference in floating point. Take a finite policy step instead.
+        # A positive slope always uses the original first-order condition.
+        if not is_unconstrained and np.any(V_backward <= 0.0):
+            fallback = 2.0 * np.maximum(c_policy, np.maximum(s0, 1e-6))
+            c_backward = np.where(V_backward <= 0.0, fallback, c_backward)
         s_backward = s0 - c_backward
 
         if cake:

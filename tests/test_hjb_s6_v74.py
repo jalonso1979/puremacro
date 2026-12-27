@@ -191,6 +191,13 @@ def test_hjb_sequence_jacobian_exact_tangent_and_discrete_fake_news_parity():
         A_z=Az_q,
         tol=1e-11,
     )
+    # A small change in V alone can hide a spurious flat segment on the
+    # geometric grid. Check monotonicity and the discrete Bellman equation.
+    assert ss_ct.converged
+    assert np.all(np.diff(ss_ct.V, axis=0) > 0.0)
+    v_ct = ss_ct.V.ravel(order="F")
+    residual = rho_q * v_ct - np.log(ss_ct.c_policy).ravel(order="F") - ss_ct.A_generator @ v_ct
+    np.testing.assert_allclose(residual, 0.0, atol=1e-8)
     J_ct = hjb_sequence_jacobian(ss_ct, T=40, dt=1.0, substeps=8, inputs=("w", "r"), outputs=("C", "A"), A_z=Az_q)
     shock_w = 0.01 * (0.7 ** np.arange(40))
     irf_disc = fn_disc_w.jacobian @ shock_w
