@@ -51,7 +51,7 @@ Por favor, cite el proyecto e indique la versión que utilizó. [BibTeX](https:/
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-**Guía de versiones:** Esta documentación corresponde al código de **7.4.0**. Consulte [PyPI](https://pypi.org/project/puremacro/) para comprobar qué versión está publicada.
+**Estado comprobado el 2026-12-27:** **7.4.0** está disponible en [PyPI](https://pypi.org/project/puremacro/7.4.0/). Para reproducir los ejemplos, ejecute `python -m pip install puremacro==7.4.0`.
 
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](docs/es/research_reliability.md).
 
@@ -948,7 +948,7 @@ verificación y la orden que reconstruye el archivo, se distribuye como
 
 ## Estado
 
-El **código fuente 7.4.0** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
+**PureMacro 7.4.0** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
 en 5.2.0, junto con las adiciones y correcciones del
 [historial de cambios](CHANGELOG.md). Instale la
 [distribución disponible en PyPI](https://pypi.org/project/puremacro/). La versión 4.8.1 es la última con los estudios de investigación

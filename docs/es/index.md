@@ -44,7 +44,7 @@ En **7.4.0** también puede medir los efectos de una reforma de pensiones por ge
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |
 
-**Guía de versiones:** Esta documentación corresponde al código de **7.4.0**. Consulte [PyPI](https://pypi.org/project/puremacro/) para comprobar qué versión está publicada.
+**Estado comprobado el 2026-12-27:** **7.4.0** está disponible en [PyPI](https://pypi.org/project/puremacro/7.4.0/). Para reproducir los ejemplos, ejecute `python -m pip install puremacro==7.4.0`.
 
 ¿Le sirvió PureMacro? [Invíteme un café de US$1 por PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
 

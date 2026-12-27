@@ -44,7 +44,7 @@ In **7.4.0** you can measure how a pension reform affects different generations,
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-**Version guide:** These examples use the **7.4.0** source. Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
+**Status checked 2026-12-27:** **7.4.0** is available on [PyPI](https://pypi.org/project/puremacro/7.4.0/). To reproduce the examples, run `python -m pip install puremacro==7.4.0`.
 
 If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
 
