@@ -46,6 +46,8 @@ In **7.4.0** you can measure how a pension reform affects different generations,
 
 **Version guide:** These examples use the **7.4.0** source. Check [PyPI](https://pypi.org/project/puremacro/) for the current published version.
 
+If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
+
 If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](research_reliability.md).
 
 **New in 7.3.0.** Pure-Python native Dynare execution (`pm.dynare`), diffuse DSGE estimation, multi-state HANK & `[accel]` kernels, `puremacro-mcp` 2.0, `.pmstudy` v3, unified result protocols, and the 21-subsystem validation gallery. [Migrating from Dynare](dynare_migration.md) · [Running original files](dynare_examples.md).

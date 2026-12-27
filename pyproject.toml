@@ -55,6 +55,7 @@ dependencies = [
 ]
 
 [project.urls]
+Funding = "https://jorgealonsoortiz.work/puremacro/#coffee"
 Homepage = "https://jalonso1979.github.io/puremacro/docs/"
 Playground = "https://jalonso1979.github.io/puremacro/lab/index.html"
 Documentation = "https://jalonso1979.github.io/puremacro/docs/"

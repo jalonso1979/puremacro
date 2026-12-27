@@ -46,6 +46,8 @@ En **7.4.0** también puede medir los efectos de una reforma de pensiones por ge
 
 **Guía de versiones:** Esta documentación corresponde al código de **7.4.0**. Consulte [PyPI](https://pypi.org/project/puremacro/) para comprobar qué versión está publicada.
 
+¿Le sirvió PureMacro? [Invíteme un café de US$1 por PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
+
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](research_reliability.md).
 
 **Novedades de 7.3.0.** Ejecución nativa de Dynare en Python puro (`pm.dynare`), estimación DSGE difusa, HANK multiestado y kernels `[accel]`, `puremacro-mcp` 2.0, `.pmstudy` v3, protocolos unificados de resultados y la galería de validación de 21 subsistemas. [Migración desde Dynare](dynare_migration.md) · [Archivos originales de Dynare](dynare_examples.md).

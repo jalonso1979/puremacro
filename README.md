@@ -40,6 +40,8 @@ Please cite the project and name the version you used. [BibTeX](https://jalonso1
 
 > Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 7.4.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
 
+If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
+
 | Start with your task | First steps |
 |---|---|
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](docs/first_brief_fiscal.md), or a shock response with the [quickstart](docs/quickstart.md); then explore [data sources](docs/micro_data.md) and [research workflows](docs/research_workflows.md). |
