@@ -1,0 +1,70 @@
+{
+  "case": "All 40 stimulus dates at a stationary baseline. Full announced reform at 120 and 180 dates.",
+  "versions": {
+    "python": "3.14.6",
+    "numpy": "2.5.2",
+    "pandas": "3.0.5",
+    "scipy": "1.18.1",
+    "puremacro": "7.4.0"
+  },
+  "file_sha256": {
+    "puremacro/dp/_examples/dynamic_debt.mod": "373121b8a86a4ed3785988b6f038b65a654967f97c0bd9618fb924ed050b6f71",
+    "tools/reference_validation/sequence_debt.py": "14040706a69e0bb913308dceca836099b9fee5ad2ba2720e71705334bd9118a8",
+    "puremacro/dynamic.py": "101b3058df13e2234a04d32695d33a3b43fcd2b8f62995b02cb97bd0a902c49c",
+    "puremacro/dp/_economy_spec.py": "35b006ba3315ade602628026cc1f0942039a0de76cb504e6155411d02dbc32d5",
+    "puremacro/dp/_economy_markets.py": "ad06614e164071e73e9af6979dde7c065559b6e64e363f545be58624240a3771",
+    "puremacro/dp/economy.py": "c72718491609dbc6d860444229cf20df4b7ff5fc6316422b10e1446f1f77a1b6",
+    "puremacro/dp/economy_jacobian.py": "e54605aca6e25b263297c55d7d0c920f11e0e8af7ac701a18035504d93e66b3b",
+    "puremacro/dp/_economy_sequence.py": "7be9fc5f0724401a5bbce36f9658d1d1083e27d208dd9adbd217007887fadd42"
+  },
+  "outputs": [
+    "K",
+    "B",
+    "C",
+    "r",
+    "primary_surplus"
+  ],
+  "timing": {
+    "machine": "arm64",
+    "system": "Darwin",
+    "protocol": "Seconds for three calls after one warmup steady state, same loaded model, one BLAS thread requested. Wall time varies.",
+    "sequence_uncached": [
+      0.3471007919997646,
+      0.38709512499917764,
+      0.6163834170001792
+    ],
+    "dated_columns": [
+      3.8827307910014497,
+      3.024811250001221,
+      2.744501917000889
+    ],
+    "sequence_cached": [
+      0.000698957999702543,
+      0.001516708000053768,
+      0.0004729590000351891
+    ],
+    "median_ratio": 7.814129020631937
+  },
+  "maximum_matrix_discrepancies": {
+    "market_jacobian": 1.5543122344752192e-09,
+    "market_forcing": 1.3322676295501878e-09,
+    "direct": 3.3306690738754696e-10,
+    "feedback": 1.743446852164876e-09,
+    "jacobian": 1.743446852164876e-09,
+    "check_jacobian": 1.872479562732647e-09
+  },
+  "small_date_one_transfer": 0.0001,
+  "max_error_vs_nonlinear_change": 1.0715818574492159e-09,
+  "max_error_vs_symmetric_change": 1.0087601096454063e-09,
+  "max_error_vs_analytic_debt_derivative": 8.944733842497499e-12,
+  "announced_transfer": 0.025,
+  "initial_debt": 0.2000000000000002,
+  "first_three_closing_stocks": [
+    0.20000000000000015,
+    0.22500000000000014,
+    0.21636953624334093
+  ],
+  "first_40_max_horizon_difference": 3.4564795470259924e-10,
+  "max_market_error": 8.938654261214651e-10,
+  "max_check_error": 6.086469175881071e-10
+}

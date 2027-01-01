@@ -23,6 +23,32 @@ with the previous run. The [record](dynamic_portfolio.json) includes
 decision and fill costs and paired bootstrap intervals. The two dates can
 have different holdings. Only the cost at execution affects realized returns.
 
+## Conditional weights and macro exposures
+
+Reuse the two French archives above. Each driver validates their exact
+vintage before running. Pass both ZIP paths explicitly or use the local
+cache. The outputs contain aggregate results and source hashes.
+
+```sh
+python -m tools.reference_validation.conditional_portfolio --output /tmp/conditional.json
+python -m tools.reference_validation.macro_portfolio --output /tmp/exposures.json
+```
+
+The [weight comparison](conditional_portfolio.json) includes 40 completed
+investments per decision, covariance checks, candidate failures, paired
+intervals and three cost assumptions. The [stress comparison](macro_portfolio.json)
+checks raw-unit regressions and Bartlett standard errors, reconstructs
+residual vectors and compares optimized tail loss with an independent dual.
+Its cutoff marks archived inputs. It cannot recover real-time releases.
+
+## Public borrowing and sequence derivatives
+
+Run `python -m tools.reference_validation.sequence_debt --output /tmp/sequence.json`
+for [stationary Jacobian, timing and nonlinear comparisons](sequence_debt.json).
+Compare numerical errors and the fiscal rule before interpreting speed.
+Wall times vary with hardware and load. The [tests](../../tests/test_dp/test_economy_sequence.py)
+also exercise leads, lags, household types, hours and cache isolation.
+
 ## Fixed public debt and a gradual tax reform
 
 Run `python -m tools.reference_validation.implicit_markets --output /tmp/debt.json`.

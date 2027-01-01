@@ -1,0 +1,488 @@
+{
+  "source": "25 value-weighted US French size/BM portfolios, SF Fed USMPD, FRED CPIAUCSL",
+  "scope": "In-sample associations on revised data. No causal identification, real-time availability or forecasting claim. Academic portfolios omit internal trading.",
+  "archive_sha256": {
+    "25_Portfolios_5x5_CSV.zip": "2620276e6c6bc05e53ced0e329e4285ade808c5f27e195e4bf4615a87e1b1e81",
+    "F-F_Research_Data_Factors_CSV.zip": "f1a8f8fbe751f733e5d4382744cbf0732160a288f10af8aba400867d8fa029ba"
+  },
+  "file_sha256": {
+    "tools/reference_validation/macro_portfolio.py": "2c0f18575f7ec12a0cc254cd5513ec65e3d00f47495382510946b0a48b4fdd7c",
+    "tools/reference_validation/portfolio_selection.py": "1733ea2a7ad6051acc06967284d77db067b4953d09645a0cc42df872b4f7c460",
+    "tools/reference_validation/portfolio_selection.json": "eac19ec35c95ea0d4995597e14cf5497248c061e90fdab949af31df2451efeb6",
+    "puremacro/fetch/kenfrench_factors.py": "2503323f096895b731eadceccb2560900f8a2134a61c11b5cab1e882a6768968",
+    "puremacro/datasets/data/CPIAUCSL.csv": "2efffad3305f5adef58e84b06f268811123534805d5d7358f633cdb7e8c1aedb",
+    "puremacro/hfi/_observed/usmpd.csv": "a1d16366fe21d0c7310073d2d0a9de4de58664e2a6384c0c546e28452f9e3f9a",
+    "puremacro/hfi/_observed/usmpd_sources.json": "b38b19681fc067b7a3144b0895934f0cdc11fc15241f2bae1166ec2deb067e68",
+    "puremacro/hfi/usmpd.py": "33fa53f9d3b3674ebbbf8e0919d5071677af65fbc95fd6e3c2c07021f9779044",
+    "puremacro/asset_pricing/macro_exposure.py": "ea2eb72269c07360422f1141631bf66f8a9d8c669b3560d62dd15062acf0ff4d",
+    "puremacro/inference/hac.py": "bdb97bae8a62c87cc162f225f8526e32ac22ba383b436e00aceebe9d5aba75d6",
+    "puremacro/_linalg.py": "3918d8891bb322cef33d9f0d06d07759e3e2294d325dd4ef422f250a79fcb96d",
+    "puremacro/_tail_risk.py": "0172ffe5cc87baa1846ef44666d7a41f4f4448bbd29485a84e36e474fb64abe6",
+    "puremacro/asset_pricing/tail_risk.py": "b95285b98e315572d586499495711f43504811abece00babbf2a003387bf3a58",
+    "puremacro/asset_pricing/allocation.py": "cebef3f4b762bc284aa879f99dc426476cc8df8fb85b04bb2142829111fbf340"
+  },
+  "versions": {
+    "python": "3.14.6",
+    "puremacro": "7.4.0",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5"
+  },
+  "sample": {
+    "requested_first": "1995-01",
+    "requested_last": "2025-12",
+    "first": "1995-01",
+    "last": "2025-10",
+    "n_months": 370,
+    "missing_cpi_levels": [
+      "2025-10"
+    ],
+    "excluded_return_months": [
+      "2025-11",
+      "2025-12"
+    ],
+    "exclusion": "A missing CPI level breaks both the current and the next growth calculation. The return-month proxy uses lagged growth and its previous 12-month mean. No level or growth is filled.",
+    "combined_events": 263,
+    "unscheduled_events": 17,
+    "no_event_months": 118,
+    "event_vintage": "2026-12-18"
+  },
+  "design": {
+    "as_of": "2027-01-01",
+    "available_at": "Every row uses the joint study freeze. Original release dates are unavailable in this design.",
+    "returns": "Monthly simple decimal portfolio returns, no RF subtraction",
+    "rate": "Sum of combined-event surprise_pp on the one-year yield scale. Include unscheduled events and assign zero to months without events.",
+    "inflation": "Revised seasonally adjusted monthly CPI growth in percentage points for month t-1 less its mean over t-13 through t-2. Unannualized proxy for month t, without a survey forecast or release-vintage data.",
+    "factor_units": {
+      "rate": "pp",
+      "inflation": "pp"
+    },
+    "hac_lags": 3,
+    "tail_probability": 0.1,
+    "weight_cap": 0.2,
+    "stress_quantile": 0.9,
+    "stress": "Replace the specified factor or both with their separate sample quantiles. Assume the same dated residual vectors apply to the changed factors with uniform row probabilities. The joint setting is judgmental, with no assigned probability of occurrence.",
+    "turnover": "Purchases plus sales between two optimized targets at common prices. Risk excludes transaction costs."
+  },
+  "r_squared_summary": {
+    "minimum": 2.3311777328283156e-05,
+    "median": 0.001813342864086076,
+    "maximum": 0.013231276753942312
+  },
+  "exposures": {
+    "SMALL LoBM": {
+      "intercept": 0.006368518678532824,
+      "r_squared": 0.0061038487215959725,
+      "residual_rmse": 0.08349502253586827,
+      "rate_loading": -0.13746026476633966,
+      "inflation_loading": -0.012679107424618079,
+      "rate_hac_se": 0.1647035488524294,
+      "inflation_hac_se": 0.019331637409910816
+    },
+    "ME1 BM2": {
+      "intercept": 0.010642324519039879,
+      "r_squared": 0.006042192692318538,
+      "residual_rmse": 0.07234890631529091,
+      "rate_loading": -0.12489616879042396,
+      "inflation_loading": -0.009802213250446943,
+      "rate_hac_se": 0.12629631450442205,
+      "inflation_hac_se": 0.015227859848584775
+    },
+    "ME1 BM3": {
+      "intercept": 0.010265135953199318,
+      "r_squared": 0.0015720178451252842,
+      "residual_rmse": 0.06111849267473724,
+      "rate_loading": -0.044204270439112806,
+      "inflation_loading": -0.005690103663226246,
+      "rate_hac_se": 0.12545046203124238,
+      "inflation_hac_se": 0.013553207101241357
+    },
+    "ME1 BM4": {
+      "intercept": 0.01219882621610925,
+      "r_squared": 0.0004522831107732772,
+      "residual_rmse": 0.05950154740547598,
+      "rate_loading": -0.03515218311399927,
+      "inflation_loading": 0.00044632412944157633,
+      "rate_hac_se": 0.1370047409495115,
+      "inflation_hac_se": 0.013539356995659326
+    },
+    "SMALL HiBM": {
+      "intercept": 0.013441123604562774,
+      "r_squared": 0.001270520367748662,
+      "residual_rmse": 0.06429140818337677,
+      "rate_loading": -0.0003605682479630932,
+      "inflation_loading": 0.008170647358981799,
+      "rate_hac_se": 0.142270965132075,
+      "inflation_hac_se": 0.015380313297116331
+    },
+    "ME2 BM1": {
+      "intercept": 0.009183232232827571,
+      "r_squared": 0.007167445890809643,
+      "residual_rmse": 0.07236161099013252,
+      "rate_loading": -0.1468264743453119,
+      "inflation_loading": -0.00845360859079337,
+      "rate_hac_se": 0.13989078840199104,
+      "inflation_hac_se": 0.015567263590510512
+    },
+    "ME2 BM2": {
+      "intercept": 0.011054314799090673,
+      "r_squared": 0.0022913860821339727,
+      "residual_rmse": 0.06046544426286457,
+      "rate_loading": -0.0728603007537156,
+      "inflation_loading": -0.0030353904135879723,
+      "rate_hac_se": 0.11904361788241564,
+      "inflation_hac_se": 0.012972409835973805
+    },
+    "ME2 BM3": {
+      "intercept": 0.01052391938998137,
+      "r_squared": 0.0009113143882726327,
+      "residual_rmse": 0.05604675163943152,
+      "rate_loading": -0.04705349895577204,
+      "inflation_loading": 0.0007540284531455108,
+      "rate_hac_se": 0.12087099327868686,
+      "inflation_hac_se": 0.0122634505830562
+    },
+    "ME2 BM4": {
+      "intercept": 0.01042097414714862,
+      "r_squared": 0.0007895682715470809,
+      "residual_rmse": 0.056169540733880016,
+      "rate_loading": -0.042941847515169475,
+      "inflation_loading": -0.00036248121869492925,
+      "rate_hac_se": 0.11939429307666603,
+      "inflation_hac_se": 0.011363244723443723
+    },
+    "ME2 BM5": {
+      "intercept": 0.011346179189526084,
+      "r_squared": 8.585273111083591e-05,
+      "residual_rmse": 0.06639089293817904,
+      "rate_loading": -0.00573837582134207,
+      "inflation_loading": 0.002171036330284438,
+      "rate_hac_se": 0.15593862552197302,
+      "inflation_hac_se": 0.016429755636282024
+    },
+    "ME3 BM1": {
+      "intercept": 0.008573691284133413,
+      "r_squared": 0.009618085956140887,
+      "residual_rmse": 0.0653234037391378,
+      "rate_loading": -0.1669002816340731,
+      "inflation_loading": -0.00514541874431984,
+      "rate_hac_se": 0.12648951991468485,
+      "inflation_hac_se": 0.01537304165379197
+    },
+    "ME3 BM2": {
+      "intercept": 0.010759716708991937,
+      "r_squared": 0.00320632057004,
+      "residual_rmse": 0.05477643766505846,
+      "rate_loading": -0.07656922718604774,
+      "inflation_loading": -0.003681542750274131,
+      "rate_hac_se": 0.11333990479166943,
+      "inflation_hac_se": 0.013486597681452234
+    },
+    "ME3 BM3": {
+      "intercept": 0.009853198864495153,
+      "r_squared": 0.0031867029966382576,
+      "residual_rmse": 0.05145787367285882,
+      "rate_loading": -0.08015347772277437,
+      "inflation_loading": 0.002905020991719523,
+      "rate_hac_se": 0.10474319396946342,
+      "inflation_hac_se": 0.01175032389390379
+    },
+    "ME3 BM4": {
+      "intercept": 0.010691394064735264,
+      "r_squared": 0.0003985012462489612,
+      "residual_rmse": 0.055380482939792086,
+      "rate_loading": -0.028186511041377586,
+      "inflation_loading": -0.001042900602590693,
+      "rate_hac_se": 0.1291956253598932,
+      "inflation_hac_se": 0.012274638450763412
+    },
+    "ME3 BM5": {
+      "intercept": 0.011837135071166778,
+      "r_squared": 0.00037213803964120107,
+      "residual_rmse": 0.06315130423548851,
+      "rate_loading": -0.032251276624635415,
+      "inflation_loading": 0.001933908775856149,
+      "rate_hac_se": 0.1548714706005222,
+      "inflation_hac_se": 0.01203436603581014
+    },
+    "ME4 BM1": {
+      "intercept": 0.010546994367431598,
+      "r_squared": 0.013231276753942312,
+      "residual_rmse": 0.05829024373205665,
+      "rate_loading": -0.18499903982858287,
+      "inflation_loading": -0.0005674116257690366,
+      "rate_hac_se": 0.12000629249642492,
+      "inflation_hac_se": 0.013178718152610906
+    },
+    "ME4 BM2": {
+      "intercept": 0.01071873560949957,
+      "r_squared": 0.006646931113564625,
+      "residual_rmse": 0.05037292193691775,
+      "rate_loading": -0.10599768805441405,
+      "inflation_loading": -0.003577123016950491,
+      "rate_hac_se": 0.11339267304660045,
+      "inflation_hac_se": 0.012037122927264682
+    },
+    "ME4 BM3": {
+      "intercept": 0.010028794706383503,
+      "r_squared": 0.0010768827471093756,
+      "residual_rmse": 0.050628694399348494,
+      "rate_loading": -0.04306151469062517,
+      "inflation_loading": 0.0029586468402566916,
+      "rate_hac_se": 0.10587095032534853,
+      "inflation_hac_se": 0.01252661492625434
+    },
+    "ME4 BM4": {
+      "intercept": 0.011343191206994294,
+      "r_squared": 2.3311777328283156e-05,
+      "residual_rmse": 0.05364929019313507,
+      "rate_loading": -0.003674245467231877,
+      "inflation_loading": -0.0007242042212853286,
+      "rate_hac_se": 0.15151540381222645,
+      "inflation_hac_se": 0.01188573998269106
+    },
+    "ME4 BM5": {
+      "intercept": 0.010250650582845643,
+      "r_squared": 0.0007781615284204735,
+      "residual_rmse": 0.06158043490002577,
+      "rate_loading": -0.012405426888032364,
+      "inflation_loading": 0.006141423185029597,
+      "rate_hac_se": 0.15746390454095993,
+      "inflation_hac_se": 0.015559787370120518
+    },
+    "BIG LoBM": {
+      "intercept": 0.011269475663921077,
+      "r_squared": 0.005887092876331601,
+      "residual_rmse": 0.046035633857561625,
+      "rate_loading": -0.09578822364613576,
+      "inflation_loading": 0.004737815290485999,
+      "rate_hac_se": 0.08251839263376584,
+      "inflation_hac_se": 0.01052829005994145
+    },
+    "ME5 BM2": {
+      "intercept": 0.009731829435760706,
+      "r_squared": 0.0024327770391296966,
+      "residual_rmse": 0.04216404213567707,
+      "rate_loading": -0.057891142593107535,
+      "inflation_loading": 0.0010161302342863452,
+      "rate_hac_se": 0.07751372772362242,
+      "inflation_hac_se": 0.010316794421139747
+    },
+    "ME5 BM3": {
+      "intercept": 0.009783712485780829,
+      "r_squared": 0.001813342864086076,
+      "residual_rmse": 0.04432963098561417,
+      "rate_loading": -0.052148340460720824,
+      "inflation_loading": 0.0017924681236802646,
+      "rate_hac_se": 0.08804699133370383,
+      "inflation_hac_se": 0.010454835657381104
+    },
+    "ME5 BM4": {
+      "intercept": 0.00799432830934696,
+      "r_squared": 0.005243467426646942,
+      "residual_rmse": 0.052408418875045736,
+      "rate_loading": -0.0077730790171930105,
+      "inflation_loading": 0.01365610407468539,
+      "rate_hac_se": 0.10097551343985495,
+      "inflation_hac_se": 0.014573082536413123
+    },
+    "BIG HiBM": {
+      "intercept": 0.010844917482864133,
+      "r_squared": 0.0006296590742906893,
+      "residual_rmse": 0.06428783793662088,
+      "rate_loading": 0.04238260340533053,
+      "inflation_loading": 0.0010894524226511095,
+      "rate_hac_se": 0.1426076133186341,
+      "inflation_hac_se": 0.013992240178009017
+    }
+  },
+  "independent_ols_hac_max_abs_error": {
+    "loadings": 5.551115123125783e-17,
+    "standard_errors": 8.326672684688674e-17,
+    "intercepts": 6.938893903907228e-18,
+    "residuals": 5.551115123125783e-17,
+    "r_squared": 3.3306690738754696e-16
+  },
+  "joint_stress_pp": {
+    "rate": 0.03156902742805926,
+    "inflation": 0.31201221724294625
+  },
+  "portfolios": {
+    "equal_weight": {
+      "weights": {
+        "SMALL LoBM": 0.04,
+        "ME1 BM2": 0.04,
+        "ME1 BM3": 0.04,
+        "ME1 BM4": 0.04,
+        "SMALL HiBM": 0.04,
+        "ME2 BM1": 0.04,
+        "ME2 BM2": 0.04,
+        "ME2 BM3": 0.04,
+        "ME2 BM4": 0.04,
+        "ME2 BM5": 0.04,
+        "ME3 BM1": 0.04,
+        "ME3 BM2": 0.04,
+        "ME3 BM3": 0.04,
+        "ME3 BM4": 0.04,
+        "ME3 BM5": 0.04,
+        "ME4 BM1": 0.04,
+        "ME4 BM2": 0.04,
+        "ME4 BM3": 0.04,
+        "ME4 BM4": 0.04,
+        "ME4 BM5": 0.04,
+        "BIG LoBM": 0.04,
+        "ME5 BM2": 0.04,
+        "ME5 BM3": 0.04,
+        "ME5 BM4": 0.04,
+        "BIG HiBM": 0.04
+      },
+      "factor_loadings": {
+        "rate": -0.06251643296795084,
+        "inflation": -0.0002795399724821068
+      },
+      "risk_by_scenario": {
+        "historical": {
+          "monthly_mean": 0.010436691135135135,
+          "monthly_es_10pct": 0.0914386
+        },
+        "rate_only": {
+          "monthly_mean": 0.008413253387559853,
+          "monthly_es_10pct": 0.09388669659979214
+        },
+        "inflation_only": {
+          "monthly_mean": 0.010349527456858205,
+          "monthly_es_10pct": 0.09154554198347525
+        },
+        "joint": {
+          "monthly_mean": 0.008326089709282922,
+          "monthly_es_10pct": 0.09399426583491896
+        }
+      }
+    },
+    "historical": {
+      "weights": {
+        "SMALL LoBM": 0.0,
+        "ME1 BM2": 0.0,
+        "ME1 BM3": 0.0,
+        "ME1 BM4": 0.0,
+        "SMALL HiBM": 0.0,
+        "ME2 BM1": 0.0,
+        "ME2 BM2": 0.0,
+        "ME2 BM3": 0.0,
+        "ME2 BM4": 0.0,
+        "ME2 BM5": 0.0,
+        "ME3 BM1": 0.0,
+        "ME3 BM2": 0.0,
+        "ME3 BM3": 0.2,
+        "ME3 BM4": 0.0,
+        "ME3 BM5": 0.0,
+        "ME4 BM1": 0.0,
+        "ME4 BM2": 0.0,
+        "ME4 BM3": 0.028742223585768535,
+        "ME4 BM4": 0.07880512511678134,
+        "ME4 BM5": 0.0,
+        "BIG LoBM": 0.2,
+        "ME5 BM2": 0.2,
+        "ME5 BM3": 0.2,
+        "ME5 BM4": 0.09245265129745009,
+        "BIG HiBM": 0.0
+      },
+      "factor_loadings": {
+        "rate": -0.05944211170536655,
+        "inflation": 0.003380797040858496
+      },
+      "risk_by_scenario": {
+        "historical": {
+          "monthly_mean": 0.01009697448377647,
+          "monthly_es_10pct": 0.07636656433956952
+        },
+        "rate_only": {
+          "monthly_mean": 0.008173041736655635,
+          "monthly_es_10pct": 0.07864269275736502
+        },
+        "inflation_only": {
+          "monthly_mean": 0.011151144672649353,
+          "monthly_es_10pct": 0.07504522997215592
+        },
+        "joint": {
+          "monthly_mean": 0.009227211925528517,
+          "monthly_es_10pct": 0.07724842034270273
+        }
+      }
+    },
+    "joint": {
+      "weights": {
+        "SMALL LoBM": 0.0,
+        "ME1 BM2": 0.0,
+        "ME1 BM3": 0.0,
+        "ME1 BM4": 0.0,
+        "SMALL HiBM": 0.0,
+        "ME2 BM1": 0.0,
+        "ME2 BM2": 0.0,
+        "ME2 BM3": 0.0,
+        "ME2 BM4": 0.0,
+        "ME2 BM5": 0.0,
+        "ME3 BM1": 0.0,
+        "ME3 BM2": 0.0,
+        "ME3 BM3": 0.19696321183801663,
+        "ME3 BM4": 0.0,
+        "ME3 BM5": 0.0,
+        "ME4 BM1": 0.0,
+        "ME4 BM2": 0.0,
+        "ME4 BM3": 0.0030367881619833468,
+        "ME4 BM4": 0.0,
+        "ME4 BM5": 0.0,
+        "BIG LoBM": 0.2,
+        "ME5 BM2": 0.2,
+        "ME5 BM3": 0.2,
+        "ME5 BM4": 0.2,
+        "BIG HiBM": 0.0
+      },
+      "factor_loadings": {
+        "rate": -0.05863821225374554,
+        "inflation": 0.004821670593313518
+      },
+      "risk_by_scenario": {
+        "historical": {
+          "monthly_mean": 0.009774773723417274,
+          "monthly_es_10pct": 0.07682400657628027
+        },
+        "rate_only": {
+          "monthly_mean": 0.007876860383009854,
+          "monthly_es_10pct": 0.07907636901985551
+        },
+        "inflation_only": {
+          "monthly_mean": 0.011278224341306315,
+          "monthly_es_10pct": 0.07484338876663602
+        },
+        "joint": {
+          "monthly_mean": 0.009380311000898893,
+          "monthly_es_10pct": 0.07709575121021126
+        }
+      }
+    }
+  },
+  "historical_to_joint": {
+    "purchases": 0.10754734870254992,
+    "sales": 0.10754734870254991,
+    "gross_turnover": 0.21509469740509984,
+    "monthly_es_change_bps": {
+      "historical": 4.5744223671075055,
+      "rate_only": 4.336762624904955,
+      "inflation_only": -2.0184120551990095,
+      "joint": -1.526691324914703
+    }
+  },
+  "independent_scenario_checks": {
+    "historical": {
+      "max_abs_return_error": 0.0,
+      "dual_loss": 0.07636656433956955,
+      "absolute_dual_gap": 2.7755575615628914e-17
+    },
+    "joint": {
+      "max_abs_return_error": 5.551115123125783e-17,
+      "dual_loss": 0.0770957512102113,
+      "absolute_dual_gap": 4.163336342344337e-17
+    }
+  }
+}
