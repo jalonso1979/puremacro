@@ -237,6 +237,7 @@ class DynamicModel:
         self.companion: Path | None = None
         self._recursive: Any = None
         self.spec: Any
+        self._sequence_cache: Any = None
         self._sources: dict[Path, str] = {}
         raw = None
         if self.path.suffix.lower() == ".pm":
@@ -413,6 +414,52 @@ class DynamicModel:
 
         result = economy_jacobian(self.path, params=self.params, **options)
         self._unchanged()
+        return result
+
+    def sequence_jacobian(
+        self, *, periods: int | None = None, inputs: Sequence[str] | None = None,
+        outputs: Sequence[str] | None = None, step: float = 2e-6,
+        diagnostic_tol: float = 1e-3, strict: bool = True, cache: bool = True,
+    ):
+        """Differentiate every date around the initial stationary economy.
+
+        This intentionally ignores transition shocks and terminal changes.
+        Each intervention is announced at date zero. Both endpoints remain
+        at the initial stationary levels. Use jacobian(dates=...) for slopes
+        along an actual reform or independent nonlinear verification.
+
+        The household block uses the fake-news recursion. Diagnostics screen
+        one-sided partial slopes, market inversion and accounting. The last
+        request is cached on this loaded model. Returned tables are copies.
+        Pass cache=False to bypass both cache lookup and storage.
+        """
+        self._unchanged()
+        if self.kind != "economy":
+            raise ValueError("sequence_jacobian requires a one-asset economy")
+        if not isinstance(cache, bool) or not isinstance(strict, bool):
+            raise ValueError("cache and strict must be boolean")
+        from .dp._economy_sequence import sequence_jacobian
+        from .dp.economy_jacobian import _names
+
+        model = self.spec
+        names = list(model.inputs)
+        available = [*model.unknowns, *model._macro, *model._aggregates]
+        selected = _names(names if inputs is None else inputs, names, "inputs")
+        requested = _names(available if outputs is None else outputs, available, "outputs")
+        T = model.periods if periods is None else periods
+        key = (type(T), T, tuple(selected), tuple(requested), type(step), step,
+               type(diagnostic_tol), diagnostic_tol, strict)
+        if cache and self._sequence_cache is not None:
+            owner, options, result = self._sequence_cache
+            if model is owner and key == options:
+                return deepcopy(result)
+        result = sequence_jacobian(
+            model, periods=T, inputs=selected, outputs=requested, step=step,
+            diagnostic_tol=diagnostic_tol, strict=strict, digest=self.source_hashes["model"],
+        )
+        self._unchanged()
+        if cache:
+            self._sequence_cache = (model, key, deepcopy(result))
         return result
 
     def robustness(self, **options: Any):
