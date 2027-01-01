@@ -492,6 +492,71 @@ La [serie del emisor](https://www.ishares.com/us/products/239607/ishares-msci-au
 usa valores netos de los activos redondeados y distribuciones reinvertidas.
 Todos sobrevivieron. El ejemplo de liquidación es una verificación aparte.
 
+## ¿Conviene la misma operación a los precios de compra y venta?
+
+Cada dólar de un activo se valora al precio de referencia. Comprarlo
+cuesta `ask/mark` y venderlo rinde `bid/mark`. En el primer activo
+simulado, la compra cuesta 20 puntos básicos y la venta 10. A ambas se
+suma una comisión de 1 punto básico. El optimizador usa los costos al
+decidir y la cuenta aplica los vigentes al ejecutar la orden. Los dos
+respetan la misma [restricción presupuestaria](https://docs.mosek.com/portfolio-cookbook/transaction.html).
+
+```python
+quotes = ap.ExecutionCosts.from_quotes(
+    bid=prices * [.999, .998, .9995],
+    ask=prices * [1.002, 1.001, 1.0005],
+    mark=prices,
+)
+def after_cost(history, state):
+    order = ap.rebalance_expected_shortfall(
+        history, previous_weights=state.weights, cost_bps=state.cost_bps,
+        buy_bps=state.buy_bps, sell_bps=state.sell_bps,
+        max_cash=.10, max_weight=.60, alpha=.10,
+    )
+    return order.as_series()
+
+priced = ap.backtest_policy(
+    returns, after_cost, min_history=60, window=60, rebalance_every=20,
+    cost_bps=1., execution_costs=quotes,
+)
+ledger = priced.ledger
+np.testing.assert_allclose(ledger.cost, ledger.execution_cost + ledger.turnover/10000)
+pd.testing.assert_frame_equal(ap.replay_backtest(priced.to_json()).ledger, ledger)
+print(ledger.loc[ledger.turnover > 0, ["cost", "execution_cost", "wealth"]].head())
+```
+
+Valore las posiciones con los mismos precios usados en los rendimientos.
+Por omisión se usa el punto medio. Para proporcionar directamente los
+dos paneles de costos adicionales, use `ExecutionCosts(buy_bps, sell_bps)`.
+Si un retiro exige vender activos, se aplican los costos de venta del
+día. Un reajuste requiere ambas tasas para todos los activos en cartera
+y los que se desea comprar. Las fechas y el orden de las columnas deben
+coincidir. Una cotización no garantiza la ejecución de una orden grande.
+
+### ¿Qué cambia con precios de cierre observados?
+
+Conserve las 18 decisiones, use los [cierres mensuales](https://www.digrin.com/stocks/detail/EWA/price)
+y acumule los dividendos hasta el fin de mes. Con 10 puntos básicos por
+compra y venta, el rendimiento compuesto anual fue 8.98% con pesos
+iguales y 6.67% con mínima varianza. En el peor décimo de los meses las
+pérdidas medias fueron 6.99% y 6.22%. El intervalo pareado de 95% para
+la diferencia de pérdidas incluye el cero. Cuatro pagos pasaron al mes
+siguiente. Esperar a la fecha de pago cambió los rendimientos anuales
+en 0.16 puntos básicos como máximo.
+
+La función `ap.edge_spread(open_prices, high, low, close, window=60,
+signed=True)` aplica el estimador de [Ardia, Guidotti y Kroencke](https://doi.org/10.1016/j.jfineco.2024.103916).
+Devuelve el **diferencial completo** en decimales. Use precios diarios
+en una base común. Rezague una sesión y multiplique el valor absoluto
+por 5,000 para obtener el costo simétrico en puntos básicos por lado.
+En las tres primeras operaciones faltan datos diarios y se conservan
+10 puntos básicos. Con [precios diarios](https://stockanalysis.com/etf/ewa/history/)
+para las otras 15 decisiones, los rendimientos anuales son 8.97% y
+6.65%. En 111 de las 255 estimaciones el cuadrado estimado es negativo.
+Al truncarlo en cero, los rendimientos son 8.98% y 6.66%. Las diferencias
+ilustran el ruido de estimación. Faltan las cotizaciones históricas de
+compra y venta, los precios efectivos de ejecución y la hora del abono.
+
 ## ¿Qué efecto tendría un escenario macroeconómico adverso sobre la cartera?
 
 Estime para cada activo una regresión del rendimiento decimal sobre una
@@ -604,6 +669,37 @@ escenarios históricos. La rotación anual subió de 106% a 132%. El intervalo
 pareado de 95% para la diferencia de pérdidas incluye el cero. Los rendimientos
 mensuales incluyen días previos al anuncio. Las carteras de French están
 revisadas. El ejercicio mide una asociación retrospectiva.
+
+### ¿Qué rendimiento comienza después del anuncio?
+
+Si el dato se divulga a las 08:30, el rendimiento desde el cierre de ayer
+hasta el de hoy incluye horas previas al anuncio. Con estos rendimientos
+ilustrativos, el primer intervalo completo va del cierre de hoy al de mañana.
+
+```python
+closes = pd.date_range("2014-12-16 16:00", periods=3, tz=zone)
+session_returns = pd.DataFrame({"example": [-.03, .004]}, index=closes[1:])
+after_news = ap.post_release_returns(
+    session_returns, pd.DatetimeIndex(actual.released_at),
+    interval_starts=pd.Series(closes[:-1], index=closes[1:]), as_of=closes[-1],
+)
+np.testing.assert_allclose(after_news.returns.example, [.004])
+print(after_news.to_dataframe())
+```
+
+Indique los límites de cada sesión con zona horaria, festivos y cierres
+anticipados. Se excluye todo intervalo que comience exactamente al
+publicarse el dato. `max_delay` limita la espera hasta iniciar la
+exposición, por omisión a 24 horas. Para acumular varios intervalos
+estos deben ser contiguos. Al estimar un modelo, `after_news.ends`
+marca la primera fecha posible de disponibilidad de cada rendimiento.
+
+En las [25 carteras de French](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/tw_5_ports.html),
+la correlación entre el error del IPC y el rendimiento con pesos iguales
+en 70 anuncios de enero de 2020 a octubre de 2025 fue −0.069 para el mes
+de publicación y −0.017 para el primer intervalo completo entre cierres.
+El intervalo pareado de 95% para el cambio fue de −0.266 a +0.306. Esta
+ventana excluye la reacción inmediata del mercado.
 
 ## Indicadores técnicos
 

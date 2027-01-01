@@ -7,12 +7,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy import sparse
-from scipy.optimize import brentq, linprog
+from scipy.optimize import linprog
 
 from .._tail_risk import tail_weights
 from ._research import ResearchReport, dated_frame, finite, readonly
 from ._validate import _validate_returns
 from .allocation import _vector
+from .execution import _fill
 from .risk import _check_alpha
 from .tail_risk import _scenario_probabilities
 
@@ -65,16 +66,19 @@ def rebalance_expected_shortfall(
     max_cash: float = 1., min_cash: float = 0., max_turnover: float | None = None,
     target_return: float | None = None, wasserstein_radius: float = 0.,
     probabilities: pd.Series | None = None, check_scale: bool = True,
-    tolerance: float = 1e-7,
+    tolerance: float = 1e-7, buy_bps: Any = 0., sell_bps: Any = 0.,
 ) -> RebalanceResult:
     """Minimize one-period worst-case expected shortfall after trading fees.
 
     Supply dated simple-return scenarios in decimals and current long-only
     risky weights, with residual wealth in cash. The cash return is known at
     decision time. Each purchase and sale pays cost_bps on its risky notional.
+    Optional buy_bps and sell_bps are additional nonnegative basis points,
+    scalar or per asset in scenario order (Series align by name). Together
+    each side and the common rate must remain below 10000 bps.
     For each starting dollar the trade buys risky positions x and retains b in
-    cash. These obey sum(x) + b = 1 - fee where the fee is the rate times
-    sum(abs(x - previous_weights)). Caps and the cash band apply to shares of
+    cash. These obey sum(x) + b = 1 - fee with fees on signed trades x minus
+    previous_weights. Caps and the cash band apply to shares of
     remaining wealth. max_turnover limits the sum of absolute trades per
     starting dollar. target_return is a floor on the nominal mean net return.
 
@@ -105,6 +109,20 @@ def rebalance_expected_shortfall(
     cost = finite(cost_bps, "cost_bps", 0) / 10_000
     if cost >= 1:
         raise ValueError("cost_bps must be below 10000")
+    for label, extra in (("buy_bps", buy_bps), ("sell_bps", sell_bps)):
+        if np.asarray(extra).dtype.kind not in "iuf":
+            raise ValueError(f"{label} must be real numeric rates")
+    buy = _vector(buy_bps, names, "buy_bps") / 10_000
+    sell = _vector(sell_bps, names, "sell_bps") / 10_000
+    max_rate = cost + max(float(buy.max()), float(sell.max()))
+    if min(buy.min(), sell.min()) < 0 or max_rate >= 1:
+        raise ValueError("buy_bps and sell_bps must be nonnegative with combined rates below 10000")
+    # For signed trades v, fees equal avg @ abs(v) + skew @ v.
+    # The constant term -offset enters the target, budget and dual bound.
+    avg = cost + (buy + sell) * .5
+    skew = (buy - sell) * .5
+    offset = float(skew @ prior)
+    rates = (buy, sell) if buy.any() or sell.any() else None
     rf = finite(cash_return, "cash_return")
     if rf <= -1:
         raise ValueError("cash_return must exceed -1")
@@ -121,7 +139,7 @@ def rebalance_expected_shortfall(
     active = p > 0
     r, p = frame.to_numpy()[active], p[active]
     t, n = r.shape
-    scale = max(float(np.abs(r).max()), abs(rf), cost, premium) or 1.
+    scale = max(float(np.abs(r).max()), abs(rf), max_rate, premium) or 1.
 
     # Positions x, cash b, absolute trades d, post-fee wealth q, largest
     # exposure h, scaled loss threshold z and one excess u per scenario.
@@ -143,25 +161,26 @@ def rebalance_expected_shortfall(
     rhs.extend([prior, -prior, np.zeros(n + t)])
     # Deterministic fees and cash earnings translate the whole loss distribution.
     objective = np.zeros(size)
-    objective[delta] = cost / scale
+    objective[delta] = avg / scale
+    objective[:n] = skew / scale
     objective[cash] = -rf / scale
     if target is not None:
         mean_row = objective.copy()
-        mean_row[:n] = -(p @ (r / scale))
+        mean_row[:n] -= p @ (r / scale)
         rows.append(sparse.csr_matrix(mean_row))
-        rhs.append(np.array([-target / scale]))
+        rhs.append(np.array([(offset - target) / scale]))
     objective[peak] = premium / scale
     objective[threshold] = 1.
     objective[excess] = np.minimum(p, a) / a
     ub, bounds = sparse.vstack(rows, format="csr"), np.concatenate(rhs)
     eq = np.zeros((2, size))
     eq[0, :n + 1], eq[0, wealth] = 1., -1.
-    eq[1, wealth], eq[1, delta] = 1., cost
+    eq[1, wealth], eq[1, delta], eq[1, :n] = 1., avg, skew
     lo, hi = np.zeros(size), np.ones(size)
     lo[threshold], hi[excess] = -1., 2.
     # ||x - prior||_1 <= q + 1 bounds feasible post-cost wealth away from zero.
-    lo[wealth] = (1 - cost) / (1 + cost)
-    result = linprog(objective, A_ub=ub, b_ub=bounds, A_eq=eq, b_eq=[0., 1.],
+    lo[wealth] = (1 - max_rate) / (1 + max_rate)
+    result = linprog(objective, A_ub=ub, b_ub=bounds, A_eq=eq, b_eq=[0., 1. + offset],
                      bounds=np.column_stack((lo, hi)), method="highs",
                      options={"primal_feasibility_tolerance": 1e-9,
                               "dual_feasibility_tolerance": 1e-9})
@@ -175,17 +194,15 @@ def rebalance_expected_shortfall(
     y = np.minimum(result.ineqlin.marginals, 0.)
     z = result.eqlin.marginals
     reduced = objective - ub.T @ y - eq.T @ z
-    bound = float(bounds @ y + z[1] + np.minimum(lo * reduced, hi * reduced).sum())
+    bound = float(bounds @ y + (1. + offset) * z[1] - offset / scale
+                  + np.minimum(lo * reduced, hi * reduced).sum())
 
     def execute(weights: np.ndarray) -> RebalanceResult:
         # Reconstruct from the proposed targets alone. Artificial round trips
         # in the LP's absolute trade variables cannot pay for reported losses.
-        retained = brentq(lambda v: v + cost * np.abs(v * weights - prior).sum() - 1.,
-                          0., 1., xtol=5e-15)
+        retained, trades, fee = _fill(weights, prior, cost, rates)
         positions = retained * weights
-        trades = positions - prior
         turnover = float(np.abs(trades).sum())
-        fee = cost * turnover
         cash_weight = max(0., 1. - float(weights.sum()))
         losses = fee - r @ positions - rf * retained * cash_weight
         mean = -float(p @ losses)
@@ -215,7 +232,7 @@ def rebalance_expected_shortfall(
     if (not np.isfinite([candidate.optimality_gap, candidate.constraint_violation,
                          candidate.expected_return]).all()
             or candidate.optimality_gap > tol * scale or candidate.constraint_violation > tol):
-        slack = cost * (result.x[delta].sum() - np.abs(result.x[:n] - prior).sum())
+        slack = avg @ (result.x[delta] - np.abs(result.x[:n] - prior))
         if slack > tol * scale:
             raise RuntimeError("uncertified rebalance: the LP relaxation spends excess fees "
                                "on fictitious trades under this stress")

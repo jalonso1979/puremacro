@@ -84,6 +84,8 @@
       "DNSForecastContrastResult",
       "DNSForecastResult",
       "DNSResult",
+      "EventReturnResult",
+      "ExecutionCosts",
       "ExpectedShortfallResult",
       "FamaMacBethResult",
       "HJDistanceResult",
@@ -110,6 +112,7 @@
       "conditional_shrinkage",
       "discounted_cash_flow",
       "dividend_discount",
+      "edge_spread",
       "efficient_frontier",
       "equal_weight",
       "estimate_covariance",
@@ -130,6 +133,7 @@
       "nelson_siegel_loadings",
       "optimize_expected_shortfall",
       "optimize_portfolio",
+      "post_release_returns",
       "rebalance_expected_shortfall",
       "replay_backtest",
       "risk_summary",
@@ -174,6 +178,13 @@
     "puremacro.asset_pricing.corporate_actions": [
       "TotalReturnPanel",
       "total_return_panel"
+    ],
+    "puremacro.asset_pricing.event_returns": [
+      "EventReturnResult",
+      "post_release_returns"
+    ],
+    "puremacro.asset_pricing.execution": [
+      "ExecutionCosts"
     ],
     "puremacro.asset_pricing.factor_tests": [
       "fama_macbeth",
@@ -223,6 +234,9 @@
     "puremacro.asset_pricing.shrinkage": [
       "ConditionalShrinkageResult",
       "conditional_shrinkage"
+    ],
+    "puremacro.asset_pricing.spreads": [
+      "edge_spread"
     ],
     "puremacro.asset_pricing.tail_risk": [
       "ExpectedShortfallResult",
@@ -6161,12 +6175,14 @@
       "weights"
     ],
     "puremacro.asset_pricing.backtest.PortfolioState": [
+      "buy_bps",
       "cash_flow",
       "cash_weight",
       "cost_bps",
       "date",
       "execution_lag",
       "pending",
+      "sell_bps",
       "settled",
       "wealth",
       "weights"
@@ -6186,6 +6202,15 @@
       "eligibility",
       "returns",
       "settlements"
+    ],
+    "puremacro.asset_pricing.event_returns.EventReturnResult": [
+      "ends",
+      "returns",
+      "starts"
+    ],
+    "puremacro.asset_pricing.execution.ExecutionCosts": [
+      "buy_bps",
+      "sell_bps"
     ],
     "puremacro.asset_pricing.fundamentals.ValuationResult": [
       "cash_flows",

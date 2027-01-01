@@ -471,6 +471,67 @@ points. The [issuer series](https://www.ishares.com/us/products/239607/ishares-m
 uses rounded net asset values with reinvested distributions. Every fund
 survived. The closing-price example above is a separate accounting check.
 
+## Would the same trades make sense at the bid and ask?
+
+A dollar of an asset is valued at its mark. To buy it, pay `ask/mark`.
+Selling it yields `bid/mark`. Here the first simulated asset costs 20 basis
+points to buy and 10 to sell, plus a common 1 bp commission. The optimizer
+uses the costs known at the decision close. The ledger uses the costs when
+the order executes. Both use the same [self-financing budget](https://docs.mosek.com/portfolio-cookbook/transaction.html).
+
+```python
+quotes = ap.ExecutionCosts.from_quotes(
+    bid=prices * [.999, .998, .9995],
+    ask=prices * [1.002, 1.001, 1.0005],
+    mark=prices,
+)
+def after_cost(history, state):
+    order = ap.rebalance_expected_shortfall(
+        history, previous_weights=state.weights, cost_bps=state.cost_bps,
+        buy_bps=state.buy_bps, sell_bps=state.sell_bps,
+        max_cash=.10, max_weight=.60, alpha=.10,
+    )
+    return order.as_series()
+
+priced = ap.backtest_policy(
+    returns, after_cost, min_history=60, window=60, rebalance_every=20,
+    cost_bps=1., execution_costs=quotes,
+)
+ledger = priced.ledger
+np.testing.assert_allclose(ledger.cost, ledger.execution_cost + ledger.turnover/10000)
+pd.testing.assert_frame_equal(ap.replay_backtest(priced.to_json()).ledger, ledger)
+print(ledger.loc[ledger.turnover > 0, ["cost", "execution_cost", "wealth"]].head())
+```
+
+Supply the same price basis used for returns. The default mark is the
+midpoint. Pass `ExecutionCosts(buy_bps, sell_bps)` directly for two
+panels of incremental rates. A withdrawal that requires a sale pays that
+day's selling costs. A rebalance requires both rates for all held and
+targeted assets. Align dates and column order exactly. A posted quote
+does not guarantee enough depth to fill a large order.
+
+### What changes with observed closing prices?
+
+Keep the 18 decisions fixed. Use [monthly exchange closes](https://www.digrin.com/stocks/detail/EWA/price)
+and pool cash entitlements until month end. With 10 bp on purchases and
+sales, equal weighting earned 8.98% compounded annually, versus 6.67%
+for minimum variance. Losses in the worst tenth of months averaged
+6.99% and 6.22%. The 95% paired interval for the difference in losses
+includes zero. Four distributions crossed a month end. Delaying their
+use until payment changed annualized returns by at most 0.16 bp.
+
+For a sensitivity check, `ap.edge_spread(open_prices, high, low, close,
+window=60, signed=True)` implements [Ardia, Guidotti and Kroencke](https://doi.org/10.1016/j.jfineco.2024.103916).
+It returns a trailing **full spread** in decimals. Use daily bars on a
+common basis. Lag by one session, then multiply the absolute value by
+5,000 for a symmetric one-way cost in bp. The first three trades lack
+enough daily history and keep 10 bp. Using [daily prices](https://stockanalysis.com/etf/ewa/history/)
+for the other 15 decisions gives annual returns of 8.97% and 6.65%.
+Of 255 estimates, 111 have a negative squared estimate. Setting those
+to zero instead gives 8.98% and 6.66%. This variation illustrates
+estimation noise. Historical quotes, fills and broker credit times
+remain unobserved.
+
 ## How would a joint macroeconomic stress affect the holdings?
 
 For each asset, regress its decimal return on an intercept and observed
@@ -578,6 +639,36 @@ historical scenarios. Gross annual trading rose from 106% to 132% of wealth.
 The paired 95% interval for the loss difference includes zero. Monthly
 returns include days before the release, and the French portfolios are
 revised. The exercise measures a retrospective association.
+
+### Which return starts after publication?
+
+For an 08:30 disclosure, the change from yesterday's close to today's
+close includes hours before release. With these illustrative returns,
+the first complete interval runs from today's close to tomorrow's.
+
+```python
+closes = pd.date_range("2014-12-16 16:00", periods=3, tz=zone)
+session_returns = pd.DataFrame({"example": [-.03, .004]}, index=closes[1:])
+after_news = ap.post_release_returns(
+    session_returns, pd.DatetimeIndex(actual.released_at),
+    interval_starts=pd.Series(closes[:-1], index=closes[1:]), as_of=closes[-1],
+)
+np.testing.assert_allclose(after_news.returns.example, [.004])
+print(after_news.to_dataframe())
+```
+
+Use actual session boundaries with time zones, holidays and early closes.
+An interval starting exactly at publication is excluded. `max_delay`
+limits the wait until exposure starts. The default is 24 hours. Multiple
+intervals must be contiguous. Use `after_news.ends` for the earliest
+possible availability of the outcomes when fitting a model.
+
+For the [25 French portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/tw_5_ports.html),
+the correlation of the CPI error with their equal-weight return across
+70 releases in January 2020 through October 2025 was −0.069 for the
+publication month and −0.017 for the first complete close-to-close
+interval. The paired 95% interval for the change was −0.266 to +0.306.
+This timing excludes the immediate market reaction.
 
 ## Technical indicators
 

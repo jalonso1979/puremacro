@@ -11,6 +11,15 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- Include distinct purchase and sale costs in `rebalance_expected_shortfall`
+  and both backtest entry points. [ExecutionCosts](docs/investment_research.md)
+  accepts dated rates or bid, ask and mark prices. Replay schema v4 retains
+  these rates and supports earlier recipes.
+- Estimate effective spreads from daily bars with `edge_spread`. Measure
+  returns strictly after a release with `post_release_returns` and supplied
+  session timestamps. [Development evidence](DEVELOPMENT.md) covers the
+  original 17 country funds and 131 inflation announcements.
+
 - Write `H=by_type(hours)` once to expose population and conditional means
   to the equilibrium solver, checks and derivatives. Compare repayment
   policies with [endogenous hours](docs/dp_economy.md) using `fiscal_hours.mod`.

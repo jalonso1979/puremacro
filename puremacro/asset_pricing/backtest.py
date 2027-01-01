@@ -14,8 +14,8 @@ from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import brentq
 
+from .execution import ExecutionCosts, _fill
 from ._research import ResearchReport, dated_frame, finite, integer
 from ._validate import _validate_returns
 
@@ -59,7 +59,9 @@ class PortfolioState:
     return interval has not started yet. The earliest may execute at this
     close. No future dates, flows, prices or eligibility flags are supplied.
     If the run includes settlements, settled marks all securities converted
-    to cash through this close. All pandas objects are independent snapshots.
+    to cash through this close. When execution_costs are supplied, buy_bps
+    and sell_bps give incremental rates at the decision close. Future fill
+    costs can differ. All pandas objects are independent snapshots.
     """
 
     date: pd.Timestamp
@@ -71,6 +73,8 @@ class PortfolioState:
     execution_lag: int
     cost_bps: float
     settled: pd.Series | None = None
+    buy_bps: pd.Series | None = None
+    sell_bps: pd.Series | None = None
 
     @property
     def cash(self) -> float:
@@ -117,6 +121,8 @@ class BacktestResult(ResearchReport):
 
 
 def _schema_version(recipe):
+    if "execution_costs" in recipe:
+        return 4
     if "settlements" in recipe:
         return 3
     return 2 if "initial_weights" in recipe or "cash_flows" in recipe else 1
@@ -127,7 +133,8 @@ def backtest_portfolio(
     cost_bps: float = 0.0, cash_returns: float | pd.Series = 0.0,
     initial_wealth: float = 1.0, eligibility: pd.DataFrame | None = None,
     initial_weights: pd.Series | None = None, cash_flows: pd.Series | None = None,
-    settlements: pd.DataFrame | None = None, check_scale: bool = True,
+    settlements: pd.DataFrame | None = None,
+    execution_costs: ExecutionCosts | None = None, check_scale: bool = True,
 ) -> BacktestResult:
     """Evaluate sparse, dated target weights with self-financing cash accounting.
 
@@ -149,7 +156,13 @@ def backtest_portfolio(
 
     Proportional costs charge each risky purchase/sale (not the cash leg).
     For pretrade risky weights v and desired post-cost weights w, solve
-    q + c*sum(abs(q*w-v)) = 1. Wealth after costs is q times pretrade wealth.
+    q + fees(q*w-v) = 1. Wealth after costs is q times pretrade wealth.
+    Optional execution_costs panels add asset-specific buy and sell rates
+    to cost_bps. Use the same dates, assets and marks as returns. Orders
+    first earning return t pay rates at close t-1. Withdrawal sales after
+    that return pay rates at close t. Ledger cost includes both components.
+    execution_cost isolates the incremental charges as a fraction of
+    opening wealth.
     Targets beyond the last executable interval are retained in the recipe
     but produce no trades. External targets may contain user-created look-ahead;
     a lag alone cannot certify their information set.
@@ -167,7 +180,7 @@ def backtest_portfolio(
         returns, targets, execution_lag=execution_lag, cost_bps=cost_bps,
         cash_returns=cash_returns, initial_wealth=initial_wealth, eligibility=eligibility,
         initial_weights=initial_weights, cash_flows=cash_flows, settlements=settlements,
-        check_scale=check_scale)
+        execution_costs=execution_costs, check_scale=check_scale)
 
 
 def backtest_policy(
@@ -178,7 +191,7 @@ def backtest_policy(
     cash_returns: float | pd.Series = 0.0, initial_wealth: float = 1.0,
     initial_weights: pd.Series | None = None, cash_flows: pd.Series | None = None,
     eligibility: pd.DataFrame | None = None, settlements: pd.DataFrame | None = None,
-    check_scale: bool = True,
+    execution_costs: ExecutionCosts | None = None, check_scale: bool = True,
 ) -> BacktestResult:
     """Evaluate decisions made from trailing returns and actual portfolio state.
 
@@ -210,7 +223,8 @@ def backtest_policy(
         returns, None, policy=policy, minimum=minimum, step=step, window=window,
         execution_lag=execution_lag, cost_bps=cost_bps, cash_returns=cash_returns,
         initial_wealth=initial_wealth, eligibility=eligibility, initial_weights=initial_weights,
-        cash_flows=cash_flows, settlements=settlements, check_scale=check_scale)
+        cash_flows=cash_flows, settlements=settlements,
+        execution_costs=execution_costs, check_scale=check_scale)
 
 
 def _policy_weights(value: Any, assets: pd.Index) -> np.ndarray:
@@ -224,7 +238,7 @@ def _policy_weights(value: Any, assets: pd.Index) -> np.ndarray:
 
 def _run_backtest(
     returns, targets, *, execution_lag, cost_bps, cash_returns, initial_wealth,
-    eligibility, initial_weights, cash_flows, settlements, check_scale, policy=None,
+    eligibility, initial_weights, cash_flows, settlements, execution_costs, check_scale, policy=None,
     minimum=1, step=1, window=None,
 ) -> BacktestResult:
     r = dated_frame(returns, "returns", missing=True)
@@ -234,6 +248,11 @@ def _run_backtest(
     cost = finite(cost_bps, "cost_bps", 0) / 10_000
     if cost >= 1:
         raise ValueError("cost_bps must be below 10000")
+    costs = None
+    if execution_costs is not None:
+        if not isinstance(execution_costs, ExecutionCosts):
+            raise TypeError("execution_costs must be an ExecutionCosts instance")
+        costs = execution_costs._snapshot(r, cost)
     wealth = finite(initial_wealth, "initial_wealth", 0)
     if wealth == 0:
         raise ValueError("initial_wealth must be positive")
@@ -308,6 +327,7 @@ def _run_backtest(
     units = wealth * weights  # asset wealth, not share counts
     cash = wealth * max(0., 1 - weights.sum())
     withdrawal_turnover = np.zeros(len(r))
+    side_costs = np.zeros(len(r))
     held = np.zeros(r.shape)
     trades = np.zeros(r.shape)
     rows = []
@@ -315,11 +335,14 @@ def _run_backtest(
         before = wealth
         previous = units / before
         q = 1.0
+        fee = 0.
         if t >= lag and not np.isnan(orders[t - lag]).all():
             target = orders[t - lag]
-            q = brentq(lambda z: z + cost * np.abs(z * target - previous).sum() - 1,
-                       0.0, 1.0, xtol=5e-15)
-            trades[t] = q * target - previous
+            rates = (None if costs is None else
+                     costs._rates(t - 1, (target > 0) | (previous > 0)))
+            q, trades[t], fee = _fill(target, previous, cost, rates)
+            if rates is not None:
+                side_costs[t] = fee - cost * np.abs(trades[t]).sum()
             units = before * q * target
             cash = before * q * max(0., 1 - target.sum())
         exposure = units / (before * q)
@@ -331,7 +354,6 @@ def _run_backtest(
             raise ValueError(f"missing return for a held asset at {date}")
         held[t] = exposure
         turnover = float(np.abs(trades[t]).sum())
-        fee = cost * turnover
         # Missing unheld values contribute exactly zero, not a fabricated return.
         pnl = float(np.dot(units[units > 0], a[t, units > 0]))
         cash_pnl = cash * rf[t]
@@ -351,9 +373,13 @@ def _run_backtest(
         # risky wealth to cover any shortfall *and* fees on that sale.
         flow = float(flows[t])
         cash += flow
+        sale_rate = cost
         if cash < 0 and flow < 0:
-            sale = -cash / (1 - cost)
             risky = units.sum()
+            if costs is not None and risky > 0:
+                _, sell = costs._rates(t, units > 0)
+                sale_rate += float(sell @ (units / risky))
+            sale = -cash / (1 - sale_rate)
             if sale >= risky:
                 raise ValueError(f"withdrawal exhausts portfolio at {date}")
             sold = units * (sale / risky)
@@ -361,7 +387,8 @@ def _run_backtest(
             cash = 0.
             trades[t] -= sold / before
             withdrawal_turnover[t] = sale / before
-        sale_fee = cost * withdrawal_turnover[t]
+            side_costs[t] += (sale_rate - cost) * withdrawal_turnover[t]
+        sale_fee = sale_rate * withdrawal_turnover[t]
         wealth = float(units.sum() + cash)
         if not np.isfinite(wealth) or wealth <= 0:
             raise ValueError(f"portfolio exhausted or nonfinite after cash flow at {date}")
@@ -381,7 +408,11 @@ def _run_backtest(
                                         name="weight"),
                 float(cash / wealth), flow, pending, lag, float(cost_bps),
                 None if events is None else pd.Series(retired.copy(), index=r.columns.copy(deep=True),
-                                                      name="settled"))
+                                                      name="settled"),
+                None if costs is None else pd.Series(costs.buy_bps.iloc[t].to_numpy(copy=True),
+                                                      index=r.columns.copy(deep=True), name=date),
+                None if costs is None else pd.Series(costs.sell_bps.iloc[t].to_numpy(copy=True),
+                                                      index=r.columns.copy(deep=True), name=date))
             history = r.iloc[first:t + 1].copy()
             history.index = history.index.copy(deep=True)
             history.columns = history.columns.copy(deep=True)
@@ -406,6 +437,9 @@ def _run_backtest(
     if events is not None:
         recipe["settlements"] = events.astype(int).tolist()
         ledger["settlement_cash"] = proceeds
+    if costs is not None:
+        recipe["execution_costs"] = [_encode(costs.buy_bps), _encode(costs.sell_bps)]
+        ledger["execution_cost"] = side_costs
     encoded = _json(recipe)
     return BacktestResult(ledger, pd.DataFrame(held, index=r.index, columns=r.columns),
                           pd.DataFrame(trades, index=r.index, columns=r.columns),
@@ -434,6 +468,8 @@ def replay_backtest(record: str) -> BacktestResult:
                     if "cash_flows" in recipe else None),
         settlements=(pd.DataFrame(recipe["settlements"], index=r.index, columns=r.columns).astype(bool)
                      if "settlements" in recipe else None),
+        execution_costs=(ExecutionCosts(*map(_decode, recipe["execution_costs"]))
+                         if "execution_costs" in recipe else None),
         eligibility=pd.DataFrame(recipe["eligibility"], index=r.index, columns=r.columns).astype(bool))
 
 

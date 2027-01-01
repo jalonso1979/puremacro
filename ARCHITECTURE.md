@@ -114,10 +114,21 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   eligibility and terminal-event flags from unadjusted closes. Redemption
   proceeds enter cash after returns and before external flows. Re-entry
   after a terminal event raises, including previously queued orders.
+  `asset_pricing/execution.py` shares the signed, self-financing trade
+  calculation between order evaluation and optimization. Incremental
+  buy and sell panels activate v4. To earn the return at t the account
+  uses the t−1 quote. A withdrawal following that return uses t. A policy
+  sees only decision-date rates. `asset_pricing/spreads.py` estimates full
+  effective spreads from trailing OHLC ranges in bounded batches, with
+  incomplete windows left missing. Lagging, converting to half-spreads
+  and deciding how to handle negative estimates are explicit user choices.
   `asset_pricing/rebalance.py` chooses
   pretrade-dollar exposures and post-cost cash bounds in a sparse LP. It
   reconstructs actual fees from the proposed weights and verifies feasibility
-  and a dual bound before returning the trade.
+  and a dual bound before returning the trade. For buy and sell rates
+  `b,s` the fee on trade `v` is `((b+s)*abs(v)+(b-s)*v)/2` summed over
+  assets. Retaining the offset from initial holdings in the return floor,
+  budget and dual objective keeps the certificate in pretrade wealth units.
 - `asset_pricing/shrinkage.py` estimates a convex combination of dated
   candidate portfolios and equal weights from completed outcomes.
   `asset_pricing/macro_exposure.py` filters by joint release time, estimates
@@ -126,6 +137,9 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   `asset_pricing/releases.py` pairs each known first print with the last
   strictly earlier forecast of the same reference month. Caller-supplied
   units and publication timestamps must agree across sources.
+  `asset_pricing/event_returns.py` selects complete intervals strictly
+  after disclosure, checking both ends against explicit session boundaries
+  and the cutoff. It neither infers sessions nor shifts incomplete windows.
 - `_tail_risk.py` supplies the sparse scenario LP and fractional loss
   convention to `asset_pricing` and `portfolio`. The former adds dated
   probabilities, a Wasserstein stress option and paired resampling. The
