@@ -56,7 +56,7 @@ plt.show()
 print(runs["minimum_variance"].ledger.tail(2))
 ```
 
-The portfolio starts in cash. Target rows are complete weights or entirely NaN
+By default the portfolio starts in cash. Target rows are complete weights or entirely NaN
 (no rebalance); weights are nonnegative and sum to at most one. The residual is
 cash. Holdings drift between rebalances. Purchases and sales each pay `cost_bps`
 on the risky notional; the cash leg pays no fee. For current risky weights **v**,
@@ -78,8 +78,9 @@ engine neither invents prices nor reconstructs a survivor-free universe.
 Asset and cash returns must already use a common portfolio currency; no FX
 conversion occurs. Include dividends and other distributions in supplied total
 returns when those belong in the evaluation.
-`walk_forward_weights` restricts the history passed to the callback, but cannot
-inspect a callback's external state or certify externally supplied targets.
+Both `walk_forward_weights` and `backtest_policy` limit the history sent to
+the rule. External data accessed by the rule and targets supplied by the
+caller remain the caller's responsibility.
 
 ```python
 record = runs["minimum_variance"].to_json()
@@ -159,8 +160,9 @@ The first calculation uses equal weights as an illustrative starting point.
 Replace them with the portfolio you actually hold. With full investment, a
 turnover limit of 0.30 permits selling 15% of wealth and buying 15%. The
 second calculation tests a separate rule with the same schedule and costs
-as the earlier strategies. It omits the turnover limit because the callback
-sees return history only.
+as the earlier strategies. It omits the turnover limit because
+`walk_forward_weights` passes only return history. The next section uses
+`backtest_policy` to include the portfolio actually held.
 
 ```python
 prior = ap.equal_weight(returns.columns)
@@ -231,6 +233,121 @@ rolling 120 months, with quarterly decisions, a two-row lag, a 20% cap,
 paired draws of 12-month blocks. These are revised academic returns. Costs
 apply to switches between portfolios and omit trades within each portfolio.
 The data cannot establish what an investor could have traded in real time.
+
+## When is it worth paying to rebalance?
+
+Selling one holding and buying another incurs two fees. If the reduction in
+tail risk is small, keeping the current portfolio can be optimal. Following the
+single-period approach in [Boyd et al.](https://web.stanford.edu/~boyd/papers/cvx_portfolio.html),
+`rebalance_expected_shortfall` considers these costs when choosing the trades.
+The sparse linear program optimizes the next return interval. Running it
+every 20 days still uses a one-day objective when its inputs are daily.
+
+For each dollar before trading, let `v` be current risky positions, `x` the
+new risky positions and `b` the cash left after trading. At a proportional
+rate `c = cost_bps / 10000`, a self-financing trade satisfies
+
+```text
+turnover = sum(abs(x - v))
+fee = c * turnover
+sum(x) + b = 1 - fee
+loss = fee - returns @ x - cash_return * b
+```
+
+Minimize ES of these losses, plus `wasserstein_radius * max(x) / alpha` for
+the optional stress above. Use a cash rate known when deciding. The default
+permits holding everything in cash. Here cash must be 5–20% of **post-fee**
+wealth and each risky weight can reach 60%. The turnover budget covers
+purchases plus sales up to 50% of **pretrade** wealth. An optional
+`target_return` constrains the mean net return under the supplied probabilities.
+
+```python
+def decide(history, holdings, cost_bps):
+    return ap.rebalance_expected_shortfall(
+        history, previous_weights=holdings, cost_bps=cost_bps,
+        alpha=.10, min_cash=.05, max_cash=.20, max_weight=.60,
+        max_turnover=.50, cash_return=.0001)
+
+quote = decide(returns.iloc[:120], prior, 15)
+print(quote.to_dataframe())
+print(quote.cash_weight, quote.fee, quote.expected_shortfall)
+print(quote.max_cash_shadow_price)
+np.testing.assert_allclose((1 - quote.fee) * quote.weights - prior.to_numpy(),
+                           quote.trades, atol=1e-12)
+assert quote.optimality_gap < 1e-7
+```
+
+The example retains 20% in cash and pays about 4.79 basis points. The shadow
+price of the cash ceiling is about 0.008. Increasing the ceiling by 0.01 could
+reduce ES by roughly 0.00008 locally. The asset caps, cash bounds and optional
+turnover limit each have a shadow price. At a kink, several values can be
+valid. Solve again for a material change. The solver reconstructs fees from
+actual trades and checks the result against a lower bound from the linear
+program. Extreme stresses that make fictitious trading costs attractive can
+prevent certification and raise an error.
+
+### Decide from the account at each close
+
+`backtest_policy` passes trailing returns and a `PortfolioState` to the rule.
+The state includes holdings after returns and external cash flows, wealth,
+cash and any pending targets. Here the rule waits for pending orders and
+skips a trade when the existing portfolio ties for best. Returning `None`
+leaves previous orders intact. Sending today's weights again can cause trades
+after a further change in prices.
+
+```python
+def policy(history, state):
+    if not state.pending.empty:
+        return None
+    order = decide(history, state.weights, state.cost_bps)
+    return order.as_series() if order.trade_required else None
+
+flows = pd.Series([500., -2500.], index=returns.index[[79, 159]])
+account = ap.backtest_policy(
+    returns, policy, initial_wealth=10_000, initial_weights=.9 * prior,
+    cash_flows=flows, cash_returns=.0001, min_history=60, window=120,
+    rebalance_every=20, execution_lag=2, cost_bps=15)
+ledger = account.ledger
+print(ledger.loc[flows.index, ["wealth", "cash_flow", "withdrawal_turnover"]])
+opening = ledger.wealth.shift(1, fill_value=10_000.)
+np.testing.assert_allclose(ledger.wealth,
+                           opening * (1 + ledger.net_return) + ledger.cash_flow)
+pd.testing.assert_frame_equal(ap.replay_backtest(account.to_json()).ledger, ledger)
+```
+
+- `initial_weights` describes positions already owned, with no entry charge.
+  Deposits and withdrawals are currency amounts. Withdrawals use cash first,
+  then sell risky positions proportionally to fund the balance and fees.
+  `withdrawal_turnover` records these sales relative to opening wealth. Net
+  returns exclude external flows and include the fees. The ledger counts
+  purchases and withdrawal sales in full even when signed trades offset.
+- With the two-row lag, prices and holdings can change before execution.
+  The turnover budget and estimated fee describe the decision close. Realized
+  turnover can exceed that budget. The ledger charges the actual fee once.
+- `account.targets` records decisions by date. Replay uses those targets
+  without rerunning the policy. Supplying initial weights or flows selects
+  `puremacro.backtest.v2`. The original `v1` recipes still replay.
+
+### Did trading less reduce tail losses?
+
+Run `python -m tools.reference_validation.dynamic_portfolio` with the same
+French archives as above. Both rules target full investment, use zero
+ambiguity radius and pay 10 basis points per purchase or sale. Only the
+second rule includes fees when choosing its targets.
+
+| Quarterly rule, 1990–2025 | Annual turnover | Annual fees (bp) | Monthly ES, worst 10% |
+|---|---:|---:|---:|
+| Minimize ES before fees | 51.63% | 5.16 | 7.705% |
+| Minimize ES after fees | 39.73% | 3.97 | 7.748% |
+
+Both rules placed 144 quarterly orders. The second estimated annual fees
+of 3.75 basis points at the decision closes. Execution at the following closes
+cost 3.97. Its monthly net ES was **0.044 percentage points higher** than
+the first rule's, with a paired 95% interval from −0.004 to 0.095 points.
+The 4,999 draws of 12-month blocks resample the realized returns without
+refitting. The sample
+shows lower turnover and leaves the sign of the tail-risk difference open.
+The same data revisions and omitted internal trading costs apply here.
 
 ## Technical indicators
 

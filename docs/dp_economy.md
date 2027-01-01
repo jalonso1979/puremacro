@@ -44,7 +44,7 @@ print(economy.spec.explain())
 | `model` | Define prices in order. `mean(exp(z))` uses the invariant probabilities of the exogenous chain. |
 | `household` | Define disposable labor income by shock. The supported household has one asset, a common net return, CRRA or log utility and no labor choice. |
 | `aggregates` | Each right side is integrated over the current joint distribution. `a` is inherited wealth and `a(+1)` is today’s saving. |
-| `equilibrium` | Supply one target per unknown. The signed residual is the unknown minus its target. |
+| `equilibrium` | Write one equality per unknown. For `K=assets` the signed residual is `K-assets`. |
 | `checks` | Write independent identities as expressions that must vanish. An unsuccessful check raises an error even if the iteration converged. |
 | `transition`, `terminal` | A short vector starts at date 0. The terminal level fills remaining dates. A scalar applies through the last transition period. Unspecified terminal levels revert to baseline. |
 
@@ -182,7 +182,7 @@ yet households change consumption today. Read the column for date 3 to see
 the anticipation effect. The tax derivative is 0.5 at date 3 and 0.25 at date 4.
 
 In a one-asset `dp.Economy` file, inputs and unknowns take `(-1)` and
-`(+1)` in `model`, equilibrium right sides and `checks`. A lag before the
+`(+1)` in `model`, both sides of market equations and `checks`. A lag before the
 first date uses the initial steady state. A lead past the last date uses
 the terminal steady state. In stationary solves both refer to current levels.
 Derived aggregates and household policies have separate timing rules.
@@ -190,3 +190,63 @@ In particular, `a(+1)` in `aggregates` means the saving decision today.
 
 The household and market blocks are PureMacro extensions. Use `pm.load` for
 them. For an ordinary Dynare file, try [steady-state derivatives](equilibrium_linearization.md).
+
+## How much capital does public debt displace?
+
+Suppose households can also hold government bonds. Both assets pay the same
+return, so households still choose just one level of saving. The government
+rolls over a fixed stock `B` and pays interest before distributing the
+remaining payroll tax revenue. Household assets now include both claims.
+What part of another unit of public debt would come from additional saving?
+
+```text
+equilibrium;
+    [name='government budget'] rebate + r*B = revenue;
+    [name='tax rule'] tau - persistence*tau(-1) = (1-persistence)*target;
+    [name='capital'] assets = K + B;
+end;
+```
+
+Write both sides of each market directly. Names in square brackets are
+optional. The [Dynare syntax for equation tags](https://www.dynare.org/manual/the-model-file.html)
+also uses `name`. Here the `equilibrium` block belongs to PureMacro.
+The file sets `B=0` so the previous experiment is a special case.
+
+```python
+debt_file = files("puremacro.dp").joinpath("_examples/implicit_tax.mod")
+B = .15
+debt = pm.load(debt_file, params={"B": B})
+print(debt.structure()[["name", "line", "equation", "sign"]])
+print(debt.diagnose().summary())
+experiment = debt.solve()
+s = experiment.path
+stock = experiment.distributions.sum(axis=2) @ debt.spec.assets
+np.testing.assert_allclose(stock[:-1], s.K + B, rtol=0, atol=1e-8)
+np.testing.assert_allclose(s.rebate + s.r*B, s.tau*s.w*s.L, rtol=0, atol=1e-8)
+np.testing.assert_allclose(s.Y + .92*s.K, s.C + stock[1:] - B, rtol=0, atol=1e-8)
+print(experiment.initial.levels[["assets", "K", "r", "rebate"]])
+
+effect = debt.jacobian(parameters=["B"], outputs=["assets", "K", "C", "r"],
+                       verify=True).require()
+slope = effect.jacobian["B"]
+np.testing.assert_allclose(slope.assets - slope.K, 1., rtol=0, atol=1e-7)
+print(slope)
+```
+
+At `B=.15` initial assets are about 5.055 and physical capital is 4.905.
+The last calculation compares **stationary economies** near this debt level.
+On the 240-node grid, assets rise by about 0.928 and capital falls by 0.072
+per additional unit of debt. These are local derivatives. To study a new
+bond issue during a transition, we would need a path for issuance and a
+rule for the use of the proceeds.
+
+`structure()` matches each equation to a distinct unknown using dependencies
+through prices and household decisions. `direct` lists unknowns written in
+the equation. `dependencies` also includes indirect effects. The reported
+market error equals `sign` times the left side minus `sign` times the right
+side. Numerical scaling during the solve leaves these units intact.
+
+Try removing the budget equation and then duplicating it. The loader locates
+missing or redundant rows before solving. A complete matching only checks
+structure. Numerical dependence at the trial prices can still prevent
+a solution. Keep goods clearing as an independent check.

@@ -57,7 +57,7 @@ plt.show()
 print(runs["minimum_variance"].ledger.tail(2))
 ```
 
-La cartera comienza en efectivo. Una fila de objetivos contiene todos los pesos
+Por omisión la cartera comienza en efectivo. Cada fila de objetivos indica todos los pesos
 o solo NaN (sin rebalanceo); los pesos son no negativos y suman como máximo uno.
 El resto es efectivo. Las posiciones cambian de peso entre rebalanceos. Compras
 y ventas pagan `cost_bps` sobre el importe del activo; la contrapartida de efectivo
@@ -81,8 +81,9 @@ precios ni reconstruye un universo sin sesgo de supervivencia.
 Los rendimientos de activos y efectivo deben usar una moneda común de cartera;
 no se convierten divisas. Incluya dividendos y otras distribuciones en los
 rendimientos totales proporcionados cuando formen parte de la evaluación.
-`walk_forward_weights` restringe el historial recibido por la función, pero no
-inspecciona su estado externo ni certifica objetivos proporcionados aparte.
+Tanto `walk_forward_weights` como `backtest_policy` limitan el historial que
+recibe la regla. Los datos externos que consulte la regla y los objetivos
+proporcionados por el usuario quedan bajo la responsabilidad de este.
 
 ```python
 record = runs["minimum_variance"].to_json()
@@ -162,7 +163,9 @@ El primer cálculo parte de ponderaciones iguales. Sustitúyalas por las que
 tiene hoy. Si toda la riqueza está invertida, un límite de rotación de 0.30
 permite vender 15% y comprar 15%. El segundo cálculo evalúa otra regla con
 el calendario y los costos de las estrategias anteriores. Omite el límite de
-rotación porque la función solo recibe el historial de rendimientos.
+rotación porque `walk_forward_weights` solo entrega el historial de rendimientos.
+La siguiente sección usa `backtest_policy` para incorporar la cartera que se
+posee al decidir.
 
 ```python
 prior = ap.equal_weight(returns.columns)
@@ -237,6 +240,130 @@ y 4,999 remuestras pareadas por bloques de 12 meses. Los rendimientos de las
 carteras académicas están revisados. Se cobran operaciones entre carteras y
 se omiten las internas. Estos datos no permiten determinar qué operaciones
 podía realizar un inversionista en tiempo real.
+
+## ¿Cuándo conviene pagar por ajustar la cartera?
+
+Vender un activo para comprar otro genera dos comisiones. Si el riesgo de
+cola baja poco, puede convenir conservar la cartera. Siguiendo el enfoque de
+un periodo de [Boyd y coautores](https://web.stanford.edu/~boyd/papers/cvx_portfolio.html),
+`rebalance_expected_shortfall` incorpora estos costos al elegir las operaciones.
+El programa lineal utiliza matrices dispersas y optimiza el periodo siguiente.
+Si usa rendimientos diarios, el objetivo sigue siendo de un día aunque
+la decisión se tome cada 20 días.
+
+Por cada peso de riqueza inicial, `v` representa las posiciones en activos
+riesgosos antes de operar, `x` las nuevas posiciones y `b` el efectivo restante.
+Con una comisión proporcional `c = cost_bps / 10000`, la cartera se financia
+con sus propios recursos si cumple
+
+```text
+turnover = sum(abs(x - v))
+fee = c * turnover
+sum(x) + b = 1 - fee
+loss = fee - returns @ x - cash_return * b
+```
+
+Se minimiza la ES de estas pérdidas más `wasserstein_radius * max(x) / alpha`
+si se aplica la prueba de estrés anterior. Use una tasa de efectivo conocida
+al decidir. Por omisión toda la riqueza puede mantenerse en efectivo. Aquí el
+efectivo debe representar entre 5% y 20% de la riqueza **después de comisiones**
+y cada activo riesgoso puede alcanzar 60%. La suma de compras y ventas puede
+llegar a 50% de la riqueza **antes de operar**. La opción `target_return`
+fija un piso al rendimiento neto medio con las probabilidades proporcionadas.
+
+```python
+def decide(history, holdings, cost_bps):
+    return ap.rebalance_expected_shortfall(
+        history, previous_weights=holdings, cost_bps=cost_bps,
+        alpha=.10, min_cash=.05, max_cash=.20, max_weight=.60,
+        max_turnover=.50, cash_return=.0001)
+
+quote = decide(returns.iloc[:120], prior, 15)
+print(quote.to_dataframe())
+print(quote.cash_weight, quote.fee, quote.expected_shortfall)
+print(quote.max_cash_shadow_price)
+np.testing.assert_allclose((1 - quote.fee) * quote.weights - prior.to_numpy(),
+                           quote.trades, atol=1e-12)
+assert quote.optimality_gap < 1e-7
+```
+
+En el ejemplo se conserva 20% en efectivo y se pagan unos 4.79 puntos base.
+El precio sombra del límite superior de efectivo es aproximadamente 0.008.
+Elevarlo en 0.01 podría reducir la ES en alrededor de 0.00008 localmente.
+Cada tope por activo, los límites de efectivo y el límite opcional de rotación
+tienen precios sombra. En un punto con cambio de pendiente puede haber varios
+valores válidos. Conviene resolver de nuevo para cambios grandes. El algoritmo
+reconstruye las comisiones a partir de las operaciones y compara el resultado
+con una cota inferior del programa lineal. Un escenario extremo que favorezca
+el pago de comisiones ficticias puede impedir la verificación y generar un error.
+
+### Decidir con el saldo de la cuenta al cierre
+
+`backtest_policy` entrega a la regla los rendimientos recientes y un objeto
+`PortfolioState`. Este contiene las posiciones tras rendimientos y flujos
+externos, la riqueza, el efectivo y las órdenes pendientes. La regla espera a
+que se ejecuten las órdenes previas y conserva la cartera si empata con la
+mejor alternativa. Devolver `None` mantiene vigentes las órdenes anteriores.
+Enviar de nuevo las ponderaciones de hoy puede generar operaciones si los
+precios cambian antes de la ejecución.
+
+```python
+def policy(history, state):
+    if not state.pending.empty:
+        return None
+    order = decide(history, state.weights, state.cost_bps)
+    return order.as_series() if order.trade_required else None
+
+flows = pd.Series([500., -2500.], index=returns.index[[79, 159]])
+account = ap.backtest_policy(
+    returns, policy, initial_wealth=10_000, initial_weights=.9 * prior,
+    cash_flows=flows, cash_returns=.0001, min_history=60, window=120,
+    rebalance_every=20, execution_lag=2, cost_bps=15)
+ledger = account.ledger
+print(ledger.loc[flows.index, ["wealth", "cash_flow", "withdrawal_turnover"]])
+opening = ledger.wealth.shift(1, fill_value=10_000.)
+np.testing.assert_allclose(ledger.wealth,
+                           opening * (1 + ledger.net_return) + ledger.cash_flow)
+pd.testing.assert_frame_equal(ap.replay_backtest(account.to_json()).ledger, ledger)
+```
+
+- `initial_weights` describe posiciones que ya se poseen y no generan comisión
+  de entrada. Depósitos y retiros se expresan en unidades monetarias. Un retiro
+  usa primero el efectivo y después vende activos en proporción a sus saldos
+  para cubrir el faltante y las comisiones. `withdrawal_turnover` mide esas
+  ventas como fracción de la riqueza inicial del periodo. El rendimiento
+  neto excluye flujos externos e incluye las comisiones. La rotación suma
+  compras y ventas por retiros aunque las operaciones con signo se compensen.
+- Con dos filas de rezago pueden cambiar los precios y las posiciones antes
+  de operar. El límite de rotación y la comisión estimada corresponden al
+  cierre de la decisión. La rotación realizada puede superar ese límite.
+  El registro cobra la comisión realizada una sola vez.
+- `account.targets` registra las decisiones por fecha. Al reproducir el
+  ejercicio se usan esos objetivos sin volver a ejecutar la regla.
+  Proporcionar posiciones iniciales o flujos activa `puremacro.backtest.v2`.
+  Los registros originales `v1` siguen siendo reproducibles.
+
+### ¿Operar menos redujo las pérdidas de cola?
+
+Ejecute `python -m tools.reference_validation.dynamic_portfolio` con los mismos
+archivos de French. Ambas reglas invierten toda la riqueza, usan radio de
+ambigüedad cero y pagan 10 puntos base por compra o venta. Solo la segunda
+incorpora las comisiones al decidir las ponderaciones.
+
+| Regla trimestral, 1990–2025 | Rotación anual | Comisiones anuales (pb) | ES mensual, peor 10% |
+|---|---:|---:|---:|
+| Minimizar ES antes de comisiones | 51.63% | 5.16 | 7.705% |
+| Minimizar ES después de comisiones | 39.73% | 3.97 | 7.748% |
+
+Ambas reglas generaron 144 órdenes trimestrales. La segunda estimó comisiones
+de 3.75 puntos base al año con los precios observados al decidir. La ejecución
+en los cierres siguientes costó 3.97. Su ES mensual neta fue **0.044 puntos
+porcentuales mayor** que la de la primera regla, con un intervalo pareado
+de 95% entre −0.004 y 0.095 puntos. Las 4,999 remuestras de
+bloques de 12 meses usan los rendimientos realizados sin volver a estimar las
+reglas. La rotación fue menor y el signo de la diferencia en riesgo de cola
+sigue abierto. Se mantienen las limitaciones por revisiones de datos y costos
+internos de operación omitidos.
 
 ## Indicadores técnicos
 

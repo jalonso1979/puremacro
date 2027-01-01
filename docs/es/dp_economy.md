@@ -44,7 +44,7 @@ print(economy.spec.explain())
 | `model` | Defina precios en orden. `mean(exp(z))` usa las probabilidades invariantes de la cadena exógena. |
 | `household` | Defina el ingreso laboral disponible por estado. El hogar admite un activo, un rendimiento neto común, utilidad CRRA o logarítmica y trabajo fijo. |
 | `aggregates` | Cada lado derecho se integra sobre la distribución conjunta actual. `a` es la riqueza heredada y `a(+1)` el ahorro elegido hoy. |
-| `equilibrium` | Escriba un objetivo por incógnita. El residuo con signo es la incógnita menos su objetivo. |
+| `equilibrium` | Escriba una igualdad por incógnita. Para `K=assets` el residuo con signo es `K-assets`. |
 | `checks` | Escriba identidades independientes como expresiones que deben anularse. Una falla genera un error incluso si la iteración convergió. |
 | `transition`, `terminal` | Un vector corto empieza en la fecha 0. El nivel terminal completa las fechas restantes. Un escalar rige durante toda la transición. Sin nivel terminal explícito se vuelve al valor inicial. |
 
@@ -183,7 +183,7 @@ la fecha 3 muestra el efecto del anuncio. La derivada del impuesto es 0.5
 en la fecha 3 y 0.25 en la fecha 4.
 
 En un archivo `dp.Economy` de un activo, las entradas y las incógnitas
-admiten `(-1)` y `(+1)` en `model`, el lado derecho de las ecuaciones de
+admiten `(-1)` y `(+1)` en `model`, ambos lados de las ecuaciones de
 equilibrio y `checks`. Un rezago anterior al inicio usa el estado estacionario
 inicial. Un adelanto posterior a la última fecha usa el estado estacionario
 terminal. En equilibrio estacionario ambos toman los niveles corrientes.
@@ -193,3 +193,66 @@ reglas temporales. En particular, `a(+1)` en `aggregates` es el ahorro de hoy.
 Los bloques de hogares y mercados son extensiones de PureMacro. Use
 `pm.load` para leerlos. Con un archivo ordinario de Dynare pruebe las
 [derivadas del estado estacionario](equilibrium_linearization.md).
+
+## ¿Cuánto capital desplaza la deuda pública?
+
+Suponga que los hogares también pueden comprar bonos del gobierno. Ambos
+activos pagan la misma tasa, de modo que el hogar sigue eligiendo un solo
+nivel de ahorro. El gobierno refinancia un saldo fijo `B` y paga los
+intereses antes de repartir la recaudación restante. Los activos de los
+hogares incluyen ambos títulos. ¿Qué parte de una unidad adicional de
+deuda pública provendría de un aumento del ahorro?
+
+```text
+equilibrium;
+    [name='government budget'] rebate + r*B = revenue;
+    [name='tax rule'] tau - persistence*tau(-1) = (1-persistence)*target;
+    [name='capital'] assets = K + B;
+end;
+```
+
+Escriba ambos lados de cada ecuación. Los nombres entre corchetes son
+opcionales. La [sintaxis de Dynare para etiquetar ecuaciones](https://www.dynare.org/manual/the-model-file.html)
+también usa `name`. Aquí el bloque `equilibrium` es propio de PureMacro.
+El archivo fija `B=0` para recuperar el ejercicio anterior como caso particular.
+
+```python
+debt_file = files("puremacro.dp").joinpath("_examples/implicit_tax.mod")
+B = .15
+debt = pm.load(debt_file, params={"B": B})
+print(debt.structure()[["name", "line", "equation", "sign"]])
+print(debt.diagnose().summary())
+experiment = debt.solve()
+s = experiment.path
+stock = experiment.distributions.sum(axis=2) @ debt.spec.assets
+np.testing.assert_allclose(stock[:-1], s.K + B, rtol=0, atol=1e-8)
+np.testing.assert_allclose(s.rebate + s.r*B, s.tau*s.w*s.L, rtol=0, atol=1e-8)
+np.testing.assert_allclose(s.Y + .92*s.K, s.C + stock[1:] - B, rtol=0, atol=1e-8)
+print(experiment.initial.levels[["assets", "K", "r", "rebate"]])
+
+effect = debt.jacobian(parameters=["B"], outputs=["assets", "K", "C", "r"],
+                       verify=True).require()
+slope = effect.jacobian["B"]
+np.testing.assert_allclose(slope.assets - slope.K, 1., rtol=0, atol=1e-7)
+print(slope)
+```
+
+Con `B=.15`, los activos iniciales son aproximadamente 5.055 y el capital
+físico es 4.905. El último cálculo compara **economías estacionarias**
+cerca de ese nivel de deuda. En la malla de 240 nodos, por unidad adicional
+de deuda los activos aumentan alrededor de 0.928 y el capital disminuye 0.072.
+Son derivadas locales. Para estudiar una emisión durante la transición
+habría que especificar su trayectoria y el destino de los recursos.
+
+`structure()` asigna una incógnita distinta a cada ecuación mediante las
+dependencias que pasan por los precios y las decisiones de los hogares.
+`direct` enumera las incógnitas escritas en la ecuación. `dependencies`
+incluye también los efectos indirectos. El residuo es la diferencia entre
+el lado izquierdo y el derecho multiplicada por `sign`. El ajuste de escala
+durante el cálculo conserva esas unidades en los resultados.
+
+Pruebe a eliminar la ecuación presupuestaria y luego a duplicarla. El lector
+localiza las ecuaciones faltantes o redundantes antes de resolver. Una
+asignación completa sólo comprueba la estructura. La dependencia numérica
+a los precios tentativos aún puede impedir la solución. Conserve el
+equilibrio de bienes como verificación independiente.

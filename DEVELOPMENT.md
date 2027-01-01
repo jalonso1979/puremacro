@@ -4,7 +4,7 @@ Development notes, 1 January 2027. The priorities below are proposals.
 Keep the 7.x entry points usable while validating each addition independently.
 [Resumen en español](#prioridades-de-desarrollo).
 
-## Two additions to the library
+## Portfolio choice and general equilibrium
 
 The following features are implemented on the development branch. The
 experiments below test how useful they are. The proposed work in the next
@@ -64,15 +64,64 @@ also verify the derivative in both time directions. The household blocks
 are specific to PureMacro. Native [Dynare heterogeneity programs](docs/dynare_heterogeneity.md)
 have their own semantics and validation.
 
+### What does debt displace?
+
+The [fixed-debt economy](puremacro/dp/_examples/implicit_tax.mod) declares
+`assets = K + B` and `rebate + r*B = revenue`. Tag each equation by name and
+inspect `pm.load(path).structure()` before solving. Structural matching,
+the stationary numerical rank check and accounting checks diagnose different
+problems. [Equivalence tests](tests/test_dp/test_implicit_markets.py) compare
+the zero-debt limit with a separately specified model, including the
+derivatives. [Scaling tests](tests/test_dp/test_market_conditioning.py)
+cover ratios, very small coefficients and intermediate definitions.
+
+For `B=.15` the [refinement study](tools/reference_validation/implicit_markets.json)
+checks goods, assets, taxes and debt service at each date. The initial
+stationary response of capital to one additional unit of debt is −0.0716 on
+240 nodes and −0.0711 on 480. Independent re-solves agree with the local
+derivatives to within 7e−8 in the scaled metric. Extending the reform from
+160 to 240 periods on the finer grid reduces the terminal asset gap from
+2.89e−5 to 5.50e−6. The government refinances the same principal every date.
+These derivatives compare stationary debt levels. They cannot tell us how a
+particular deficit would affect the transition.
+
+### Does paying attention to fees change the trades?
+
+[Rebalance from actual holdings](docs/investment_research.md#when-is-it-worth-paying-to-rebalance)
+with `rebalance_expected_shortfall` and `backtest_policy`. Each policy sees
+the return history, drifted weights, cash, external flows and pending targets.
+It may skip an order. The optimizer solves a single-period problem with
+proportional costs on both legs. See the broader framework of
+[Boyd and coauthors](https://web.stanford.edu/~boyd/papers/cvx_portfolio.html).
+The [accounting tests](tests/test_asset_pricing/test_policy_ledger.py)
+cover pending orders, forced sales, changed future returns and exact replay.
+The [optimization tests](tests/test_asset_pricing/test_rebalance.py) check
+no-trade decisions, shadow prices and independent optima.
+
+The [second comparison](tools/reference_validation/dynamic_portfolio.json)
+reuses the same archive vintages and timing. Equal weights, minimum variance
+and ordinary minimum ES reproduce their scheduled returns exactly. Both
+ES policies trade at all 144 dates. Including fees in the objective lowers
+annual purchases plus sales from 51.63% to 39.73% and actual annual fees from
+5.16 to 3.97 basis points. The estimate at the decision closes was 3.75
+basis points. Drift matters between the decision and the fill.
+
+Net compound annual return rises from 11.65% to 11.74%, maximum drawdown
+increases from 50.75% to 52.14% and mean monthly loss in the worst tenth
+increases by 0.044 percentage points. The paired 95% pointwise interval for
+that loss difference runs from −0.004 to +0.095 points. Lower turnover is
+clear in this sample. The direction of the change in tail risk is uncertain.
+
 ## Proposed technical priorities
+
+The two priorities above are implemented locally. The remaining proposals
+are ordered by the next question each would answer.
 
 | Priority | Addition | First acceptance test |
 |---|---|---|
-| 1. Equilibrium equations | Allow named residual equations such as `assets = K + B` with the unknowns declared separately. Match equations to unknowns from their incidence, report redundant equations and missing markets with source locations, and let the user keep one accounting identity as a check. | Reorder the equations of the tax model and recover the same stationary levels, transition and derivatives. Deliberately omit a market and duplicate the budget equation. Catch each failure and distinguish structural rank from numerical singularity. |
-| 2. Trading decisions | Feed drifted holdings, cash and orders awaiting execution into a policy. Expose the trades, the value of relaxing each cap and the option to keep the current portfolio. Adapt existing allocation methods to the same self-financing ledger. | Reproduce a hand-calculated two-asset ledger with pending orders and a withdrawal. Under a sufficiently large trading penalty, recover the no-trade decision. Change future returns and verify earlier orders are identical. See [Boyd and coauthors](https://web.stanford.edu/~boyd/papers/cvx_portfolio.html). |
-| 3. Model selection | Test whether information known at the decision date can identify when to stay close to equal weights. Compare [conditional shrinkage](https://doi.org/10.1093/rof/rfag052) with fixed shrinkage and [1/N](https://doi.org/10.1093/rfs/hhm08). | Fit all signals and hyperparameters inside each training window. Keep a final untouched period and a record of every candidate, including failures. Measure paired tail losses, turnover, net returns and sensitivity to costs. |
-| 4. Solution methods | Reuse timed equations for nonlinear paths and [sequence-space derivatives](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf). Cache the derivatives by model and calibration. Introduce predetermined debt with explicit initial stock and terminal fiscal closure. | Compare small shocks against full nonlinear solves, reconcile assets with capital plus public debt at every date and test a longer terminal horizon. A debt equation alone cannot select a fiscal closure. |
-| 5. Connecting finance and macroeconomics | Convert macro scenarios into dated asset returns via an explicitly estimated exposure model. Pass the joint return scenarios and their probabilities to the same risk engine. | Compare an unconditional allocation with one exposed to rate and inflation surprises. Preserve units and publication dates. Keep pricing errors visible and label judgmental scenario probabilities. A model impulse response is not a forecast probability. |
+| 1. Model selection | Test whether information known at the decision date can identify when to stay close to equal weights. Compare [conditional shrinkage](https://doi.org/10.1093/rof/rfag052) with fixed shrinkage and [1/N](https://doi.org/10.1093/rfs/hhm08). | Fit all signals and hyperparameters inside each training window. Keep a final untouched period and a record of every candidate, including failures. Measure paired tail losses, turnover, net returns and sensitivity to costs. |
+| 2. Solution methods | Reuse timed equations for nonlinear paths and [sequence-space derivatives](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf). Cache the derivatives by model and calibration. Introduce predetermined debt with explicit initial stock and terminal fiscal closure. | Compare small shocks against full nonlinear solves, reconcile assets with capital plus public debt at every date and test a longer terminal horizon. A debt equation alone cannot select a fiscal closure. |
+| 3. Connecting finance and macroeconomics | Convert macro scenarios into dated asset returns via an explicitly estimated exposure model. Pass the joint return scenarios and their probabilities to the same risk engine. | Compare an unconditional allocation with one exposed to rate and inflation surprises. Preserve units and publication dates. Keep pricing errors visible and label judgmental scenario probabilities. A model impulse response is not a forecast probability. |
 
 ## What can we answer now?
 
@@ -159,9 +208,18 @@ En Dynare se puede [diferenciar el equilibrio estacionario](docs/es/equilibrium_
 En la extensión de hogares de PureMacro se puede escribir una
 [regla con rezagos](docs/es/dp_economy.md) y verificar la transición.
 
-Las siguientes mejoras técnicas propuestas son, en orden, ecuaciones de
-mercado sin despejar cada incógnita, decisiones de inversión que observen
-la cartera vigente y órdenes pendientes, contracción condicional evaluada
+Ahora se pueden escribir [ecuaciones sin despejar cada incógnita](docs/es/dp_economy.md)
+y consultar su asignación antes de resolver. Con deuda fija de 0.15, una
+unidad adicional de deuda desplaza localmente 0.0716 unidades de capital en
+la malla de 240 nodos y 0.0711 en la de 480. El ejercicio compara estados
+estacionarios con refinanciamiento del principal.
+
+La regla de inversión observa la cartera, el efectivo y las órdenes
+pendientes. Incorporar comisiones al decidir reduce la rotación anual de
+51.63% a 39.73% en la muestra. La pérdida media del peor décimo aumenta
+0.044 puntos porcentuales, con intervalo de −0.004 a 0.095 puntos.
+
+Las siguientes mejoras propuestas son, en orden, contracción condicional evaluada
 fuera de muestra, derivadas de transiciones con deuda pública y escenarios
 macroeconómicos con exposiciones estimadas. Antes de utilizar estos últimos
 hay que distinguir las magnitudes de los choques de sus probabilidades.

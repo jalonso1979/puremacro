@@ -94,7 +94,7 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
 
 ### Empirical-to-structural estimation and replication
 
-- `asset_pricing/{backtest,allocation,tail_risk,technical,fundamentals,beliefs}.py`:
+- `asset_pricing/{backtest,allocation,tail_risk,rebalance,technical,fundamentals,beliefs}.py`:
   experimental investment-research API on NumPy/SciPy/pandas. Backtests account
   for long-only holdings, cash, drift and proportional self-financing costs;
   input recipes use JSON with a checksum and no executable deserialization.
@@ -106,6 +106,13 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   lagged selection, shocks and explicit assumptions. No data subscription,
   broker, taxonomy normalization or optional solver is a hidden dependency.
   Host import-contract checks do not substitute for actual Pyodide execution.
+- Scheduled targets and policy decisions share one execution loop in
+  `asset_pricing/backtest.py`. Decision snapshots follow returns and external
+  cash flows. A recipe stores the targets, including skipped dates. Initial
+  weights and flows activate schema v2. `asset_pricing/rebalance.py` chooses
+  pretrade-dollar exposures and post-cost cash bounds in a sparse LP. It
+  reconstructs actual fees from the proposed weights and verifies feasibility
+  and a dual bound before returning the trade.
 - `_tail_risk.py` supplies the sparse scenario LP and fractional loss
   convention to `asset_pricing` and `portfolio`. The former adds dated
   probabilities, a Wasserstein stress option and paired resampling. The
@@ -115,8 +122,12 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
 - `dynamic.py` maps a supported square Dynare file to the dense equilibrium
   interface using its static equations, calibration rules and verified root.
   For one-asset household economies, `dp/_economy_spec.py` checks dated
-  references at load time. `dp/economy.py` supplies initial and terminal
-  levels during both transition and Jacobian evaluation.
+  references at load time. `dp/_economy_markets.py` matches named equations
+  to unknowns after tracing dependencies through prices and household
+  decisions. `dp/economy.py` checks numerical rank at stationary prices,
+  preconditions the iterations with current slopes and supplies endpoint
+  levels during transition and Jacobian evaluation. The reported signed
+  residuals and their derivatives keep the original equation units.
 - `trade/compensation.py`, `trade/incidence_transition.py`: explicit fiscal
   ledgers and household-level CES/CRRA welfare over a declared finite price
   path. Survey weights aggregate household welfare after evaluation. They do

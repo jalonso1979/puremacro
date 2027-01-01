@@ -11,6 +11,17 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- Write named equations on both sides of the `equilibrium` block in
+  [one-asset economies](docs/dp_economy.md). Inspect matches and source
+  lines with `pm.load(path).structure()`. A new public-debt example checks
+  assets, goods and interest payments throughout a tax reform.
+- Choose [trades after fees](docs/investment_research.md) with
+  `rebalance_expected_shortfall`. Use `backtest_policy` to act on holdings,
+  cash and pending orders. Both backtest entry points now accept initial
+  holdings and external cash flows. Earlier replay recipes remain readable.
+  Consistent summation for wide portfolios can change the last digits of
+  earlier results at the full-investment boundary.
+
 - Select and [compare portfolios](docs/investment_research.md) by expected
   shortfall with dated probabilities, trading limits and optional Wasserstein
   uncertainty. Score fixed portfolios with `method="fractional"`. The
