@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 if TYPE_CHECKING:
+    from .core import EquilibriumLinearization
     from .dsge.inspection import ModInspectionReport
 
 from ._quality import QualityReport, record
@@ -503,12 +504,80 @@ class DynamicModel:
         result = balance_pension(self.spec, **options)
         return record(self, result, "balance_pension", **options)
 
+    def _require_static_dynare(self, guess: Any, exo_values: Any = None) -> None:
+        if self.kind != "dynare" or len(self.spec.equation_names) != len(self.spec.variables):
+            raise ValueError("A square Dynare system is required for the static equations")
+        for label, values, names in (("guess", guess, self.spec.variables),
+                                     ("exo_values", exo_values, self.spec.shocks)):
+            if isinstance(values, Mapping):
+                unknown = set(values).difference(names)
+                if unknown:
+                    raise ValueError(f"Unknown names in {label}: {sorted(map(str, unknown))}")
+
     def steady_state(self, **options: Any) -> Any:
-        """Solve a stationary HA, OLG or named-market economy before its intervention."""
+        """Solve a stationary economy or verify a Dynare model's static equations.
+
+        For Dynare, return a dictionary of levels at the loaded calibration.
+        Pass guess, tol or exo_values to the static solver. No commands run.
+        """
         self._unchanged()
+        if self.kind == "dynare":
+            self._require_static_dynare(options.get("guess"), options.get("exo_values"))
+            if "params" in options:
+                raise ValueError("Use load(path, params=...) to change a file's fixed calibration")
+            levels = self.spec.steady(**options)
+            self._unchanged()
+            return levels
         if self.kind not in ("ha", "risk_ha", "olg", "economy", "two_asset_economy", "pension_ge"):
-            raise ValueError("steady_state needs an HA, OLG or named-market economy")
+            raise ValueError("steady_state needs an HA, OLG, named-market economy or Dynare model")
         return record(self, self.spec.steady_state(**options), "steady_state", **options)
+
+    def linearize_steady_state(
+        self, *, parameters: Sequence[str],
+        guess: Mapping[str, float] | Sequence[float] | None = None,
+        tol: float = 1e-10, step: float = 1e-5,
+    ) -> EquilibriumLinearization:
+        """Differentiate a square Dynare steady state at zero innovations.
+
+        Call .sensitivity() on the result for local derivatives of levels.
+        Checked central differences act on the static residuals at fixed
+        levels. Perturbing a calibration input recomputes steady_state_model
+        outputs. Other top-level parameter assignments stay fixed.
+        """
+        self._unchanged()
+        self._require_static_dynare(guess)
+        from .core import EquilibriumSystem, linearize_equilibrium
+        from .dsge.structure import model_structure
+
+        if isinstance(parameters, (str, bytes)) or not isinstance(parameters, Sequence):
+            raise ValueError("parameters must be an ordered sequence of names")
+        names = tuple(parameters)
+        # The returned system retains this callback. Keep its calibration and
+        # the expressions needed by recalibrate independent of the live file.
+        spec = deepcopy(self.spec)
+        rows = model_structure(spec, static=True).equations
+
+        def residual(levels, theta):
+            at = spec if tuple(theta) == base else spec.recalibrate(dict(zip(names, theta)))
+            return at.static_residuals(levels)
+
+        system = EquilibriumSystem(
+            residual, spec.variables, names, equation_names=tuple(row.name for row in rows),
+            label="Dynare steady state",
+        )
+        unknown = set(names) - spec.parameter_values.keys()
+        if unknown:
+            raise ValueError(f"Unknown parameters: {sorted(unknown)}")
+        outputs = set(names).intersection(spec.calibrated_parameters)
+        if outputs:
+            raise ValueError(f"Choose inputs to steady_state_model instead of its outputs {sorted(outputs)}")
+        base = tuple(spec.parameter_values[name] for name in names)
+        steady = spec.steady(guess=guess, tol=tol)
+        result = linearize_equilibrium(
+            system, [steady[name] for name in spec.variables], base, step=step, residual_tol=tol,
+        )
+        self._unchanged()
+        return result
 
     def transition(
         self, *, periods: int, paths: Mapping[str, Any], terminal: Mapping[str, float] | None = None
