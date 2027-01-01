@@ -9,7 +9,11 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
-## Unreleased
+## 7.5.0 (2027-01-01)
+
+**Choose portfolios under uncertainty, measure the cost of execution and calibrate household models directly from equilibrium equations.**
+
+### Added
 
 - Fit initial parameters and equilibrium prices together in one-asset
   [household models](docs/dp_economy.md). A `targets` block supports
@@ -85,10 +89,22 @@ but not published; their additions are included in 6.0.1, published on
 - Differentiate smooth [equilibrium equations](docs/equilibrium_linearization.md)
   with opt-in `autodiff=True`. Compute a directional response or an adjoint
   gradient of the solved state with `sensitivity_jvp` and `sensitivity_vjp`.
+
+### Fixed
+
+- Preserve fractional seconds when replaying a portfolio with a mix of
+  whole-second and subsecond timestamps.
 - Correct two [real-time nowcast](docs/nowcast.md) scores. Fixed-age growth
   now includes revisions to earlier periods through the cutoff. Bayesian
   local projections use their Student t predictive distribution for CRPS.
   Recompute affected scores and rankings when comparing to previous runs.
+
+### Known limits
+
+- The `targets` block extends PureMacro's one-asset household grammar.
+  Full numerical rank is a local identification check.
+- Execution reports need time-stamped quotes. The total cost of an
+  incomplete order remains unknown until the caller supplies a horizon.
 
 ### Internal
 
