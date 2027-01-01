@@ -6,8 +6,9 @@ These experimental routines extend
 `puremacro.asset_pricing`. They work offline with supplied data and the existing
 NumPy/SciPy/pandas stack. The older [risk and asset-pricing tests](asset_pricing.md)
 remain available. No broker, market-data subscription or new runtime dependency
-is required. The code examples use synthetic data. The monthly portfolio comparison
-below uses observed returns.
+is required. The examples combine synthetic checks with dated
+fund closures and a published inflation observation. The portfolio
+comparisons use observed returns.
 
 The [milestone plan](investment_research_milestones.md) records scope and evidence.
 The executable sources are `notebooks/investment_research.py` and
@@ -72,9 +73,8 @@ holdings, not a separately simulated zero-cost strategy.
 
 Missing returns are allowed only for assets with zero exposure. A missing held
 return, an ineligible exposure or exhausted wealth raises. A boolean `eligibility`
-frame must be known at the start of each interval. Supply actual delisting
-returns, corporate-action adjustments and timely liquidation decisions; the
-engine neither invents prices nor reconstructs a survivor-free universe.
+frame must be known at the start of each interval. Supply actual terminal
+returns and identify cash settlements as described below.
 Asset and cash returns must already use a common portfolio currency; no FX
 conversion occurs. Include dividends and other distributions in supplied total
 returns when those belong in the evaluation.
@@ -97,6 +97,48 @@ changes; it is not authentication or a code-version pin. Record the installed
 PureMacro version and environment alongside the recipe. Result attributes are
 frozen, but pandas display frames remain mutable; their edits do not alter the
 saved input recipe.
+
+## What happens when a fund closes?
+
+Start with one share each of two funds on their last trading day.
+[iShares](https://www.ishares.com/us/products/closed-funds/updates) reports
+both closing prices and final distributions. Use a single interval ending
+on the stated distribution date. BELT pays less than its last close and
+EAOK pays slightly more.
+
+```python
+event_dates = pd.to_datetime(["2026-08-12", "2026-08-17"])
+closes = pd.DataFrame({"BELT": [40.04, np.nan], "EAOK": [28.16, np.nan]}, index=event_dates)
+redemption = pd.DataFrame({"BELT": [np.nan, 39.926954], "EAOK": [np.nan, 28.166447]},
+                          index=event_dates)
+panel = ap.total_return_panel(closes, settlement_cash=redemption)
+starting = closes.iloc[0]
+closed = ap.backtest_portfolio(
+    panel.returns, targets=panel.returns * np.nan,
+    initial_wealth=starting.sum(), initial_weights=starting / starting.sum(),
+    eligibility=panel.eligibility, settlements=panel.settlements,
+)
+np.testing.assert_allclose(closed.ledger.settlement_cash, [39.926954 + 28.166447])
+pd.testing.assert_frame_equal(ap.replay_backtest(closed.to_json()).ledger, closed.ledger)
+print(closed.ledger[["net_return", "wealth", "settlement_cash"]])
+```
+
+`total_return_panel` takes unadjusted closing prices in one currency.
+Supply tables with the same dates and asset identifiers. Leave event cells
+empty on ordinary days. A two-for-one split has `splits=2` and the
+`distributions` amount is cash per **opening** share, reinvested at the
+close. The final `settlement_cash` amount replaces the closing price.
+An explicit zero records a write-off. Neither a missing price nor a
+missing distribution implies a write-off.
+
+A first quote allows exposure starting with the next interval. After a
+settlement the proceeds move to cash before withdrawals and decisions.
+`state.settled` shows the policy which securities have exited so far. An
+order that would reopen an exited position raises. There is no trading
+fee on the redemption itself. Provide proceeds net of any such charge.
+This model has no intermediate trading during a suspension, stock exchange
+ratio, or broker-specific payment delay. For an already adjusted total
+return series, pass the series directly and avoid crediting events twice.
 
 ## Allocation and honest comparison
 
@@ -417,6 +459,18 @@ minimum-variance portfolio. The sample provides no evidence of extra value
 from this volatility indicator. Reproduce with
 `python -m tools.reference_validation.conditional_portfolio`.
 
+### Does the result carry over to country funds?
+
+The [1996 country list](https://www.govinfo.gov/content/pkg/FR-1996-05-29/html/96-13388.htm)
+fixes a second universe of 17 funds. Using the same rules, both estimated
+blends chose minimum variance on all 18 quarterly decisions. From July
+2021 to December 2025 its annualized volatility was 13.59% versus 16.04%
+for equal weights. Net compound annual returns were 6.69% versus 8.99%.
+The 95% paired interval for the difference spans −6.82 to +2.07 percentage
+points. The [issuer series](https://www.ishares.com/us/products/239607/ishares-msci-australia-etf)
+uses rounded net asset values with reinvested distributions. Every fund
+survived. The closing-price example above is a separate accounting check.
+
 ## How would a joint macroeconomic stress affect the holdings?
 
 For each asset, regress its decimal return on an intercept and observed
@@ -482,6 +536,48 @@ historical loss rises by 4.57 basis points. These comparisons use the same
 sample for fitting and scoring. Run
 `python -m tools.reference_validation.macro_portfolio` to inspect the
 loadings, standard errors and both allocations.
+
+## What inflation news was available at the decision?
+
+The November 2014 US CPI figure became public in December. Match the first
+publication with the last strictly earlier forecast for that reference
+month. Both numbers come from the [Cleveland Fed chart](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting).
+Use the end of the forecast day because the source reports only a date.
+
+```python
+reference = pd.Period("2014-11", freq="M")
+zone = "America/New_York"
+actual = pd.DataFrame({
+    "reference_month": [reference], "actual": [-.256689],
+    "released_at": [pd.Timestamp("2014-12-17 08:30", tz=zone)],
+})
+forecasts = pd.DataFrame({
+    "reference_month": [reference], "forecast": [-.143693],
+    "forecast_at": [pd.Timestamp("2014-12-16 23:59:59", tz=zone)],
+})
+matched = ap.match_inflation_releases(
+    actual, forecasts, as_of=pd.Timestamp("2014-12-17 09:00", tz=zone),
+    release_unit="mom_sa_pct", forecast_unit="mom_sa_pct",
+)
+np.testing.assert_allclose(matched.surprise, [-.112996])
+print(matched)
+```
+
+The error is in percentage points of seasonally adjusted, nonannualized
+monthly inflation. Use a common time zone and verify the index and
+population. A release exactly at the cutoff is included. A forecast
+stamped at the release time is excluded. For monthly returns, align
+surprises with the **publication month** and use the later availability
+of each return and disclosure when fitting exposures.
+
+With 131 disclosures through October 2025, we fit 60 completed months at
+each decision. The stress fixes the surprise at its trailing 90th percentile.
+Over January 2020 to December 2025 the worst tenth of net monthly returns
+averaged a loss of 8.44% under stress-based selection and 8.79% using
+historical scenarios. Gross annual trading rose from 106% to 132% of wealth.
+The paired 95% interval for the loss difference includes zero. Monthly
+returns include days before the release, and the French portfolios are
+revised. The exercise measures a retrospective association.
 
 ## Technical indicators
 

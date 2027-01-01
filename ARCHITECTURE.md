@@ -109,7 +109,12 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
 - Scheduled targets and policy decisions share one execution loop in
   `asset_pricing/backtest.py`. Decision snapshots follow returns and external
   cash flows. A recipe stores the targets, including skipped dates. Initial
-  weights and flows activate schema v2. `asset_pricing/rebalance.py` chooses
+  weights and flows activate schema v2. Cash settlements activate v3.
+  `asset_pricing/corporate_actions.py` derives aligned returns, prior-quote
+  eligibility and terminal-event flags from unadjusted closes. Redemption
+  proceeds enter cash after returns and before external flows. Re-entry
+  after a terminal event raises, including previously queued orders.
+  `asset_pricing/rebalance.py` chooses
   pretrade-dollar exposures and post-cost cash bounds in a sparse LP. It
   reconstructs actual fees from the proposed weights and verifies feasibility
   and a dual bound before returning the trade.
@@ -118,6 +123,9 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   `asset_pricing/macro_exposure.py` filters by joint release time, estimates
   standardized regressions and transforms loadings and HAC errors back to
   the declared units. Scenarios keep residual vectors intact.
+  `asset_pricing/releases.py` pairs each known first print with the last
+  strictly earlier forecast of the same reference month. Caller-supplied
+  units and publication timestamps must agree across sources.
 - `_tail_risk.py` supplies the sparse scenario LP and fractional loss
   convention to `asset_pricing` and `portfolio`. The former adds dated
   probabilities, a Wasserstein stress option and paired resampling. The
@@ -138,7 +146,12 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   next-period mass gives full stationary Jacobians through a diagonal
   recursion. Time shifts use fixed endpoints. `DynamicModel` caches the
   last request per loaded specification after source-hash checks.
-  `dp/economy_jacobian.py` retains the dated nonstationary method. Stock
+  `dp/economy_jacobian.py` supports both serial and batched derivatives
+  along an announced reform. `dp/_economy_trials.py` groups price trials
+  along a separate axis. It uses baseline policies to locate candidate
+  interpolation cells, checks the perturbed brackets and propagates each
+  trial's own probability mass. Both methods check partial and joint
+  one-sided slopes and optionally compare with full nonlinear solves. Stock
   targets constrain the stationary solves and terminal path, leaving
   inherited balances free to evolve along the transition.
 - `trade/compensation.py`, `trade/incidence_transition.py`: explicit fiscal

@@ -340,3 +340,54 @@ errors. Sharp changes in the active constraints can invalidate the local
 approximation. Compare against nonlinear solutions. Use `jacobian(dates=...,
 verify=True)` for derivatives along the declared transition with additional
 joint slope checks and independent re-solves.
+
+## Should taxes rise or transfers fall after the issue?
+
+`fiscal_closures.mod` holds the announcement, debt target, initial
+distribution and adjustment speed fixed. If inherited debt exceeds its
+target by 0.025, the required correction is `0.4 × 0.025 = 0.01`.
+With `tax_share=0` everyone receives 0.01 less. With `tax_share=1`
+the payroll rate rises by `0.01/(w*L)`. Earnings determine the payment.
+Both households have fixed hours. The two types differ in patience.
+
+```python
+policy_file = files("puremacro.dp").joinpath("_examples/fiscal_closures.mod")
+for tax_share in (0, 1):
+    policy = pm.load(policy_file, params={"tax_share": tax_share})
+    solved = policy.solve()
+    print(tax_share, solved.path[["tau", "rebate", "C_impatient", "C_patient"]].head(3))
+    print(solved.type_welfare[["welfare_percent", "losers"]])
+
+study = pm.load(policy_file, params={"T": 40, "tax_share": 1})
+outcomes = ["B", "C", "C_impatient", "C_patient", "tau"]
+local = study.transition_jacobian(inputs=["stimulus"], dates=[1], outputs=outcomes)
+print(local.summary())
+h = 2e-5
+slope = local.response(pd.DataFrame({"stimulus": [1.]}, index=[1]))
+up, down = [study.transition(periods=40, paths={"stimulus": [0, .025 + sign*h]})
+            for sign in (1, -1)]
+np.testing.assert_allclose(slope, (up.path[outcomes] - down.path[outcomes]) / (2*h),
+                           atol=1e-6, rtol=0)
+print(slope.head())
+```
+
+`transition_jacobian` differentiates **the policy already in the file**.
+Here the payment is 0.025, so `h` is an increment to that payment. The
+unit input extracts a slope. Multiply it by a small change for a predicted
+level difference. Omit `dates` for every input date. Each shock is known
+from date zero. The initial distribution and terminal continuation stay
+fixed. Household policies and the distribution vary across dates and
+across price trials. Grouping trials saves time while retaining the dense
+market solve. The cost still grows rapidly with the horizon.
+
+The default diagnostics check each partial slope and the joint response
+of prices and policy. `verify=True` adds nonlinear re-solves at half step.
+Compare with `jacobian(dates=[1], ...)` for serial evaluation. Use the
+full nonlinear transition to evaluate welfare.
+
+With the 120-period calibration, the payroll rule gives the impatient
+type a consumption equivalent of 0.0279%, versus 0.0084% under uniform
+cuts. For the patient type the figures are 0.0108% and 0.0014%. A positive
+average can mask losses. Under uniform cuts about 66% of initial states
+by probability in the impatient group lose, falling to about 63% on a
+finer grid. A model with flexible hours could change the ranking.

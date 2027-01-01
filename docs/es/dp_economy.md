@@ -352,3 +352,55 @@ puede invalidar la aproximación local. Compare con soluciones no lineales.
 Use `jacobian(dates=..., verify=True)` para calcular derivadas sobre la
 transición declarada con verificaciones conjuntas de pendientes y nuevas
 soluciones independientes.
+
+## ¿Subir impuestos o bajar transferencias después de emitir deuda?
+
+En `fiscal_closures.mod` se mantienen fijos el anuncio, la meta de deuda,
+la distribución inicial y la velocidad del ajuste. Si la deuda heredada
+supera la meta en 0.025, la corrección es `0.4 × 0.025 = 0.01`.
+Con `tax_share=0` cada hogar recibe 0.01 menos. Con `tax_share=1` la
+tasa sobre la nómina sube `0.01/(w*L)`. El pago depende del ingreso laboral.
+Ambos tipos trabajan horas fijas y difieren en su paciencia.
+
+```python
+policy_file = files("puremacro.dp").joinpath("_examples/fiscal_closures.mod")
+for tax_share in (0, 1):
+    policy = pm.load(policy_file, params={"tax_share": tax_share})
+    solved = policy.solve()
+    print(tax_share, solved.path[["tau", "rebate", "C_impatient", "C_patient"]].head(3))
+    print(solved.type_welfare[["welfare_percent", "losers"]])
+
+study = pm.load(policy_file, params={"T": 40, "tax_share": 1})
+outcomes = ["B", "C", "C_impatient", "C_patient", "tau"]
+local = study.transition_jacobian(inputs=["stimulus"], dates=[1], outputs=outcomes)
+print(local.summary())
+h = 2e-5
+slope = local.response(pd.DataFrame({"stimulus": [1.]}, index=[1]))
+up, down = [study.transition(periods=40, paths={"stimulus": [0, .025 + sign*h]})
+            for sign in (1, -1)]
+np.testing.assert_allclose(slope, (up.path[outcomes] - down.path[outcomes]) / (2*h),
+                           atol=1e-6, rtol=0)
+print(slope.head())
+```
+
+`transition_jacobian` diferencia **la política declarada en el archivo**.
+El pago es 0.025 y `h` es un incremento. El cambio unitario extrae la
+pendiente. Multiplíquela por un cambio pequeño para predecir una diferencia
+en niveles. Omita `dates` para incluir todas las fechas. Cada cambio se
+conoce desde la fecha cero. Se mantienen fijas la distribución inicial y la
+continuación terminal. Las decisiones y la distribución cambian en cada
+fecha y en cada trayectoria de precios. Agrupar los cálculos ahorra tiempo.
+El sistema de mercados sigue siendo denso y el costo aumenta rápidamente
+con el horizonte.
+
+Los diagnósticos comprueban las pendientes parciales y la respuesta
+conjunta de precios y política. `verify=True` añade soluciones no lineales
+con la mitad del paso. Compare con `jacobian(dates=[1], ...)` para la
+evaluación secuencial. Use la transición no lineal para medir bienestar.
+
+En la calibración de 120 periodos, el equivalente en consumo del tipo
+impaciente es 0.0279% con impuestos y 0.0084% con recortes uniformes.
+Para el paciente es 0.0108% y 0.0014%. Una media positiva puede ocultar
+pérdidas. Con recortes pierden alrededor de 66% de los hogares impacientes
+según la distribución inicial y cerca de 63% al refinar la malla. Permitir
+ajustes de horas podría cambiar el orden de las políticas.

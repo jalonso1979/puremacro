@@ -41,7 +41,36 @@ checks raw-unit regressions and Bartlett standard errors, reconstructs
 residual vectors and compares optimized tail loss with an independent dual.
 Its cutoff marks archived inputs. It cannot recover real-time releases.
 
+## Dated funds, cash exits and first inflation publications
+
+Use a separate directory for the [17 issuer snapshots](investable_portfolio.json).
+The first command downloads missing pages. Omit `--fetch` for an offline
+run on the same inputs. Store the [closure table](https://www.ishares.com/us/products/closed-funds/updates)
+as `closed.html` in that directory. Compare snapshot hashes before drawing
+conclusions. The [settlement audit](fund_settlements.json) is separate from
+the allocation experiment.
+
+```sh
+python -m tools.reference_validation.investable_portfolio --data-dir /tmp/funds --fetch --output /tmp/funds.json
+python -m tools.reference_validation.fund_settlements --html /tmp/funds/closed.html --output /tmp/cash.json
+python -m tools.reference_validation.release_portfolio --output /tmp/releases.json
+```
+
+The [inflation study](release_portfolio.json) uses the original French ZIPs
+and a frozen extract of first publications and the last preceding forecasts.
+Pass `--nowcasts /path/to/nowcast_month.json` for a direct check against
+the [Cleveland Fed chart archive](https://www.clevelandfed.org/-/media/files/webcharts/inflationnowcasting/nowcast_month.json?sc_lang=en).
+The raw archive changes. The driver checks the selected observation pairs.
+Return windows cover the entire month containing a disclosure.
+
 ## Public borrowing and sequence derivatives
+
+Use `python -m tools.reference_validation.fiscal_closures --output /tmp/fiscal.json`
+to reproduce the [tax and transfer comparison](fiscal_closures.json).
+It compares batched and serial derivatives at all 40 dates on a changing
+path. It also checks nonlinear responses, budgets and discounted utility by
+type and repeats the longer welfare calculation on a finer grid.
+
 
 Run `python -m tools.reference_validation.sequence_debt --output /tmp/sequence.json`
 for [stationary Jacobian, timing and nonlinear comparisons](sequence_debt.json).

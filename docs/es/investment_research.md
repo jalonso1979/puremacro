@@ -6,8 +6,9 @@ Estas funciones experimentales amplían
 `puremacro.asset_pricing`. Funcionan sin conexión con datos proporcionados por el
 usuario y NumPy/SciPy/pandas. Siguen disponibles las [pruebas de riesgo y valoración
 de activos](asset_pricing.md). No requieren intermediario, suscripción de datos ni
-nuevas dependencias de ejecución. El código usa datos sintéticos. La comparación
-mensual de carteras usa rendimientos observados.
+nuevas dependencias de ejecución. Los ejemplos combinan datos sintéticos con cierres
+de fondos y una publicación de inflación. Las comparaciones de carteras
+usan rendimientos observados.
 
 El [plan de hitos](../investment_research_milestones.md) registra alcance y evidencia.
 Los cuadernos ejecutables son `notebooks/investment_research.py` y
@@ -75,9 +76,8 @@ mismas posiciones después de costes, no otra estrategia simulada sin comisiones
 Se admiten rendimientos ausentes únicamente sin exposición al activo. La ausencia
 de un rendimiento de una posición, exposición no elegible o agotamiento de riqueza
 produce un error. El marco booleano `eligibility` debe conocerse al inicio de cada
-intervalo. Deben proporcionarse rendimientos reales de exclusión de cotización,
-ajustes corporativos y decisiones oportunas de liquidación: el motor no inventa
-precios ni reconstruye un universo sin sesgo de supervivencia.
+intervalo. Proporcione el rendimiento final y señale las liquidaciones
+en efectivo como se explica a continuación.
 Los rendimientos de activos y efectivo deben usar una moneda común de cartera;
 no se convierten divisas. Incluya dividendos y otras distribuciones en los
 rendimientos totales proporcionados cuando formen parte de la evaluación.
@@ -99,6 +99,48 @@ No guarda funciones ejecutables. La huella detecta cambios
 accidentales, sin autenticar datos ni fijar la versión del código. Registre también
 la versión de PureMacro y el entorno. Los atributos del resultado son inmutables,
 pero sus tablas pandas pueden modificarse; eso no cambia las entradas guardadas.
+
+## ¿Qué pasa cuando cierra un fondo?
+
+Suponga que tiene una participación de cada fondo al último cierre.
+[iShares](https://www.ishares.com/us/products/closed-funds/updates) publica
+el precio de cierre y el pago final. El intervalo termina en la fecha
+indicada para la distribución. BELT paga menos que el último precio y EAOK
+paga un poco más.
+
+```python
+event_dates = pd.to_datetime(["2026-08-12", "2026-08-17"])
+closes = pd.DataFrame({"BELT": [40.04, np.nan], "EAOK": [28.16, np.nan]}, index=event_dates)
+redemption = pd.DataFrame({"BELT": [np.nan, 39.926954], "EAOK": [np.nan, 28.166447]},
+                          index=event_dates)
+panel = ap.total_return_panel(closes, settlement_cash=redemption)
+starting = closes.iloc[0]
+closed = ap.backtest_portfolio(
+    panel.returns, targets=panel.returns * np.nan,
+    initial_wealth=starting.sum(), initial_weights=starting / starting.sum(),
+    eligibility=panel.eligibility, settlements=panel.settlements,
+)
+np.testing.assert_allclose(closed.ledger.settlement_cash, [39.926954 + 28.166447])
+pd.testing.assert_frame_equal(ap.replay_backtest(closed.to_json()).ledger, closed.ledger)
+print(closed.ledger[["net_return", "wealth", "settlement_cash"]])
+```
+
+`total_return_panel` usa precios de cierre sin ajustar en una moneda común.
+Las tablas deben tener las mismas fechas y los mismos identificadores.
+Deje vacías las celdas sin evento. En un desdoblamiento de dos por una,
+`splits=2`. Exprese `distributions` por participación **al inicio** del
+intervalo. El importe se reinvierte al cierre. El pago `settlement_cash`
+sustituye al precio final. Un cero explícito registra una pérdida total.
+Un precio o pago ausente nunca implica una pérdida total.
+
+La primera cotización permite invertir a partir del intervalo siguiente.
+Al liquidarse un fondo, los recursos pasan a efectivo antes de los retiros
+y las decisiones. `state.settled` muestra los fondos liquidados hasta ese
+momento. Una orden que reabra la posición produce un error. Registre el
+pago neto de cargos de liquidación. El motor no añade una comisión.
+Se excluyen los canjes de títulos, las operaciones durante una suspensión
+y los retrasos de pago del intermediario. Si ya cuenta con rendimientos
+totales ajustados, úselos directamente sin volver a acreditar los pagos.
 
 ## Asignación y comparación de estrategias
 
@@ -437,6 +479,19 @@ Ledoit–Wolf. La muestra no aporta evidencia de valor adicional para este
 indicador de volatilidad. Reproduzca el cálculo con
 `python -m tools.reference_validation.conditional_portfolio`.
 
+### ¿Se repite el resultado en fondos por país?
+
+La [lista de países de 1996](https://www.govinfo.gov/content/pkg/FR-1996-05-29/html/96-13388.htm)
+fija un segundo universo de 17 fondos. Con las mismas reglas, ambas
+combinaciones estimadas eligieron mínima varianza en las 18 decisiones
+trimestrales. De julio de 2021 a diciembre de 2025 su volatilidad anualizada
+fue 13.59% frente a 16.04% con pesos iguales. Los rendimientos compuestos
+anuales netos fueron 6.69% y 8.99%. El intervalo pareado de 95% para la
+diferencia va de −6.82 a +2.07 puntos porcentuales.
+La [serie del emisor](https://www.ishares.com/us/products/239607/ishares-msci-australia-etf)
+usa valores netos de los activos redondeados y distribuciones reinvertidas.
+Todos sobrevivieron. El ejemplo de liquidación es una verificación aparte.
+
 ## ¿Qué efecto tendría un escenario macroeconómico adverso sobre la cartera?
 
 Estime para cada activo una regresión del rendimiento decimal sobre una
@@ -506,6 +561,49 @@ de comisiones, la pérdida media del peor décimo de meses bajo tensión baja
 sube 4.57. Se estima y evalúa con la misma muestra. Ejecute
 `python -m tools.reference_validation.macro_portfolio` para consultar
 las exposiciones, los errores estándar y las dos asignaciones.
+
+## ¿Qué información de inflación se conocía al decidir?
+
+El IPC de Estados Unidos de noviembre de 2014 se publicó en diciembre.
+Empareje la primera publicación con el último pronóstico anterior para el
+mismo mes de referencia. Ambas cifras provienen de la
+[Reserva Federal de Cleveland](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting).
+Use el final del día del pronóstico porque la fuente sólo informa la fecha.
+
+```python
+reference = pd.Period("2014-11", freq="M")
+zone = "America/New_York"
+actual = pd.DataFrame({
+    "reference_month": [reference], "actual": [-.256689],
+    "released_at": [pd.Timestamp("2014-12-17 08:30", tz=zone)],
+})
+forecasts = pd.DataFrame({
+    "reference_month": [reference], "forecast": [-.143693],
+    "forecast_at": [pd.Timestamp("2014-12-16 23:59:59", tz=zone)],
+})
+matched = ap.match_inflation_releases(
+    actual, forecasts, as_of=pd.Timestamp("2014-12-17 09:00", tz=zone),
+    release_unit="mom_sa_pct", forecast_unit="mom_sa_pct",
+)
+np.testing.assert_allclose(matched.surprise, [-.112996])
+print(matched)
+```
+
+El error se mide en puntos porcentuales de inflación mensual desestacionalizada
+sin anualizar. Use una zona horaria común y verifique el índice y la población.
+Se incluye una publicación justo a la hora de corte y se excluye un pronóstico
+con la misma hora que la publicación. Alinee las sorpresas con el **mes de
+publicación**. Para estimar exposiciones, tome la última fecha de disponibilidad
+entre el rendimiento y la publicación de cada mes.
+
+Con 131 publicaciones hasta octubre de 2025, usamos 60 meses completos en
+cada decisión. El escenario fija la sorpresa en el percentil 90 de esa
+ventana. De enero de 2020 a diciembre de 2025 la pérdida media del peor
+décimo de los meses fue 8.44% neto al usar el escenario y 8.79% con
+escenarios históricos. La rotación anual subió de 106% a 132%. El intervalo
+pareado de 95% para la diferencia de pérdidas incluye el cero. Los rendimientos
+mensuales incluyen días previos al anuncio. Las carteras de French están
+revisadas. El ejercicio mide una asociación retrospectiva.
 
 ## Indicadores técnicos
 

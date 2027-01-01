@@ -6,9 +6,11 @@ Keep the 7.x entry points usable while validating each addition independently.
 
 ## Portfolio choice and general equilibrium
 
-The following features are implemented on the development branch. The
-experiments below test how useful they are. The proposed work under
-[technical priorities](#proposed-technical-priorities) remains open.
+The experiments below test the additions on the development branch.
+[Latest results](#do-the-portfolio-rules-travel-to-another-market) cover a
+second fund universe, cash redemptions, fiscal transitions and inflation
+publications. [Remaining limits](#proposed-technical-priorities) guide
+future work.
 
 ### Portfolio choice under estimation risk
 
@@ -203,13 +205,100 @@ in stressed loss and a 4.57 bp increase on the historical sample. Exposure
 and tail-loss estimates use the same observations. This is a sensitivity
 calculation. The study provides little evidence for trading on these factors.
 
+### Do the portfolio rules travel to another market?
+
+Keep all 17 original country funds listed in the
+[May 1996 Federal Register](https://www.govinfo.gov/content/pkg/FR-1996-05-29/html/96-13388.htm).
+The [study](tools/reference_validation/investable_portfolio.py) checks each
+fund’s identity and inception, reinvested payouts, annual NAV performance
+and the months affected by [reverse splits](https://www.sec.gov/Archives/edgar/data/930667/000119312516737784/d231942d497.htm).
+The complete common return history starts in March 2001. A 120-month window
+and 40 completed quarterly holdings delay evaluation until July 2021.
+
+| July 2021 through December 2025 | Net annual compound return | Annual volatility | Average loss in worst 10% of months | Annual purchases + sales |
+|---|---:|---:|---:|---:|
+| Equal weights | 8.99% | 16.04% | 6.94% | 36.67% |
+| Half in each | 7.87% | 14.65% | 6.46% | 44.58% |
+| Minimum variance and both fitted blends | 6.69% | 13.59% | 6.22% | 53.25% |
+
+The [record](tools/reference_validation/investable_portfolio.json) contains
+all five rules at 0, 10 and 50 bp per purchase or sale. The table uses 10 bp
+and includes entry. Both fitted rules placed zero in equal weights at all
+18 decisions. No candidate failed. Conditional weights had at least 14.6
+effective observations. Relative to equal weighting, the 95% paired ranges
+were −6.82 to +2.07 percentage points for compound annual return and −1.55 to
++0.16 points for monthly tail loss. Just 5.4 months of probability mass make
+up this tail. These retrospective NAV returns omit bid-ask spreads, trading
+premiums and discounts, and investor taxes.
+
+All 17 funds survived. To test liquidation separately, start from one share
+at each last closing price in the [issuer's closure table](https://www.ishares.com/us/products/closed-funds/updates).
+[Cash accounting](tools/reference_validation/fund_settlements.json) reproduced
+the final payments in all 182 cases with distinct dates, including term
+maturities. Sixty payments were below the last close. Two same-day cases have
+no measurable interval. Two gaps exceeded 14 days. These dates describe
+issuer payments and leave the timing of brokerage credits unresolved.
+
+### Who gains if payroll taxes repay the debt?
+
+[One specification](puremacro/dp/_examples/fiscal_closures.mod) holds the
+initial distribution, one-time payment of 0.025 and adjustment coefficient
+of 0.40 constant. The fiscal correction is proportional to inherited debt
+above 0.20. Under transfer cuts everyone pays the same amount. Under the
+payroll rule they pay in proportion to earnings. At date two the payroll
+rate rises to 5.86% in the second case and remains at 5% in the first.
+
+| Household type | Repayment | Consumption change at payment | Ex ante welfare in permanent consumption units |
+|---|---|---:|---:|
+| Less patient (35%) | Transfer cuts | +0.185% | +0.0084% |
+| Less patient | Payroll tax | +0.206% | +0.0279% |
+| More patient (65%) | Transfer cuts | +0.026% | +0.0014% |
+| More patient | Payroll tax | +0.030% | +0.0108% |
+
+Around three quarters of the initial mass of each type prefer repayment
+through taxes in this calibration with fixed labor. The ranking of ex ante
+welfare survives a grid increase from 160 to 320 nodes and horizon extension
+from 120 to 180 periods. Conditional losses remain important. With transfer
+cuts, about 66% of the less patient group lose relative to no intervention
+on the original grid and about 63% on the finer grid.
+
+The [checks](tools/reference_validation/fiscal_closures.json) independently
+integrate spending and discounted utility by type. On a 40-date reform,
+`transition_jacobian` evaluated all 40 intervention dates in median times
+of 5.73 and 5.80 seconds versus 10.30 and 9.34 seconds for serial evaluation.
+The largest difference in output derivatives was below 1e−9. Independent
+nonlinear re-solves for dates 1 and 4 differed by up to 2.37e−5 at step
+0.0001 and 3.38e−9 at 0.00002. Speed depends on the machine and horizon.
+Welfare comes from the full nonlinear solve.
+
+### Does first-release CPI news improve allocation?
+
+Match 131 [first publications and Cleveland Fed nowcasts](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting)
+using [BLS release calendars](https://www.bls.gov/schedule/2025/home.htm).
+The last forecast day precedes the scheduled 8:30 a.m. Eastern release.
+The forecast is a model estimate. Both series are nonannualized monthly
+changes in seasonally adjusted US headline CPI. The [driver](tools/reference_validation/release_portfolio.py)
+uses the calendar month of publication and 60 completed return months per
+fit. Each decision uses the trailing 90th percentile of the forecast error
+as its stress. Trades retain the two-row lag, 20% cap and 10 bp fee.
+
+The [72 monthly returns](tools/reference_validation/release_portfolio.json)
+during 2020–2025 gave a loss in the worst tenth averaging 8.44% after
+stress-based selection, 8.79% with historical scenarios and 9.90% for
+equal weights. The stress rule traded 132% of wealth annually versus 106%
+for historical scenarios. The difference in tail loss was −0.357 percentage
+points with a paired 95% interval of −0.981 to +0.014. The estimate draws
+on only 7.2 months of tail mass. The median across windows of the median
+R² was 0.33%. French portfolio returns are revised and include days before
+each announcement. These data provide limited evidence for changing trades.
+
 ## Proposed technical priorities
 
-| Priority | Addition | First acceptance test |
-|---|---|---|
-| 1. Portfolio evaluation | Seek a separate asset universe with dated membership, corporate actions and delisting returns. Preserve the current rules. | Test the fitted share against the simpler candidate on genuinely new data. Report failures, state support, fees and paired uncertainty. |
-| 2. Fiscal transitions | Extend sequence derivatives to a changing baseline and compare debt stabilization through taxes and through transfers. | Match dated nonlinear re-solves under both closures and report consumption and welfare by household type. |
-| 3. Macro exposures | Replace the mechanical inflation proxy with dated first releases and contemporaneous expectations. | Verify forecast units, release timestamps and the exact timing of asset returns before running a chronological allocation comparison. |
+| Open issue | Evidence needed |
+|---|---|
+| Execution prices | Compare NAV results with dated exchange quotes, spreads and actual settlement availability, preserving the original roster and reporting missing observations. |
+| Labor responses | Re-estimate the two fiscal experiments with endogenous hours, checking the common initial allocation, budgets, Euler errors and welfare by type at multiple grid sizes. |
+| Announcement timing | Compare the monthly association with returns measured strictly after publication using separately documented market timestamps and a prespecified evaluation period. |
 
 ## What can we answer now?
 
@@ -319,9 +408,26 @@ y después baja a 0.21637. Las derivadas alrededor del equilibrio estacionario
 se calculan en 0.39 segundos frente a 3.02 en la comparación local de 40
 fechas. Para una senda no estacionaria se conserva el método por fechas.
 
-Las siguientes prioridades son evaluar las reglas en otro universo de
-activos, comparar cierres fiscales con impuestos o transferencias y usar
-expectativas de inflación y primeras publicaciones con fechas verificables.
+En el segundo universo, los 17 fondos por país de la lista de 1996
+sobrevivieron. En 18 decisiones, la combinación estimada eligió siempre
+mínima varianza. De julio de 2021 a diciembre de 2025 bajó la volatilidad
+frente a la cartera equiponderada de 16.04% a 13.59% y el rendimiento
+compuesto neto de 8.99% a 6.69%. Los datos son valores netos por participación.
+En una comprobación separada se conciliaron los pagos finales de 182 fondos
+con fechas distintas de cierre y distribución. Dos casos del mismo día
+quedaron fuera.
+
+Con horas fijas, cerca de tres cuartas partes de cada tipo prefieren pagar
+la deuda con impuestos a la nómina. Se conserva el orden del bienestar medio
+al refinar la malla y extender el horizonte. En la transición anunciada,
+`transition_jacobian` tarda entre 5.73 y 5.80 segundos en la prueba de 40
+fechas. Las derivadas difieren en menos de 1e−9 respecto del método secuencial.
+
+Se vincularon 131 primeras publicaciones del IPC con los pronósticos previos
+de la Reserva Federal de Cleveland. La selección bajo tensión redujo la
+pérdida media de cola de 8.79% a 8.44%, con más operaciones. El intervalo
+de 95% incluye el cero. Quedan por evaluar los precios de ejecución, la
+respuesta de las horas y los rendimientos posteriores a cada anuncio.
 
 **Preguntas empíricas.**
 

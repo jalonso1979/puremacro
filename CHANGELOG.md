@@ -11,6 +11,17 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- Use `transition_jacobian` to [differentiate an announced reform](docs/dp_economy.md)
+  in a one-asset household economy. Compare transfer cuts and payroll taxes
+  with the packaged `fiscal_closures.mod` example.
+- Construct [total returns](docs/investment_research.md) from unadjusted
+  closing prices, splits, distributions and final cash payments. Backtests
+  account for redemptions and retain them in replay schema v3. Both older
+  schemas remain supported.
+- Match first inflation publications with strictly earlier forecasts using
+  `asset_pricing.match_inflation_releases`. Compare dated stress scenarios
+  with historical allocation and review the [observed benchmarks](DEVELOPMENT.md).
+
 - [Fit a portfolio blend](docs/investment_research.md) from completed
   holding periods with `conditional_shrinkage`. Inspect the dated returns,
   kernel weights, estimated variances and effective sample size.
