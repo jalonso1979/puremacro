@@ -33,18 +33,20 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 For your own file, start with `pm.dynare.inspect("model.mod")`. PureMacro supports a subset of Dynare commands. At the original calibration, all 32 responses in this example match the saved Dynare 7.2 results to within 10⁻¹² in absolute model units.
 
+With **7.5.0** you can [select a portfolio and measure what the trades cost](investment_research.md) or [calibrate a household model](dp_economy.md) to match hours worked and the capital-output ratio. The fiscal example compares repaying debt through payroll taxes with cutting transfers.
+
 In **7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
 
 | Start with your task | First steps |
 |---|---|
-| **Cite the software** | Please cite the [project DOI](https://doi.org/10.5281/zenodo.24791177) and name the version you used. [BibTeX](assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff) |
+| **Cite the software** | Please cite the [project DOI](https://doi.org/10.5281/zenodo.24791177) and name the version you used. [BibTeX](assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.5.0/CITATION.cff) |
 | **Analyze data** | Estimate a government spending multiplier in the [fiscal brief](first_brief_fiscal.md), or a shock response with the [quickstart](quickstart.md); then explore [data sources](micro_data.md) and [research workflows](research_workflows.md). |
 | **Solve dynamic models** | [13 chapters and three extensions with runnable notebooks](dynamic_models.md) on growth, saving, Dynare, heterogeneous households, pension reform, HANK and structural estimation. [Run a Dynare file](dynare_port.md) · [Compare four methods](methods_lab.md) · [Validate a model](model_validation.md) |
 | **Simulate policy** | Declare a household model with [dynamic programming](dp.md), study [monetary transmission](monetary_transmission.md), or build a [trade counterfactual](trade_accounting.md). |
 | **Write a policy brief** | Run a [tariff experiment on public data](first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](notebooks.md) or use the [course decks (`Slides 1–8`) and replication scripts](https://github.com/jalonso1979/puremacro/tree/main/curso) (archived notebook editions below). |
 
-**Status checked 2026-12-27:** **7.4.0** is available on [PyPI](https://pypi.org/project/puremacro/7.4.0/). To reproduce the examples, run `python -m pip install puremacro==7.4.0`.
+**Version guide:** This source tree is **7.5.0**. Check [PyPI](https://pypi.org/project/puremacro/) for available distributions and verify your installed version with `python -c "import puremacro as pm; print(pm.__version__)"`.
 
 If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
 

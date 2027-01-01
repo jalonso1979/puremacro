@@ -33,18 +33,20 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 Para usar su propio archivo, empiece con `pm.dynare.inspect("modelo.mod")`. PureMacro reconoce un subconjunto de los comandos de Dynare. Para la calibración original, las 32 respuestas de este ejemplo coinciden con los resultados guardados de Dynare 7.2 con una diferencia absoluta menor de 10⁻¹².
 
+Con **7.5.0** puede [elegir una cartera y medir el costo de las órdenes ejecutadas](investment_research.md) o [calibrar un modelo de hogares](dp_economy.md) para que reproduzca las horas trabajadas y la razón capital-producto. El ejemplo fiscal compara el pago de la deuda con impuestos a la nómina o con recortes de transferencias.
+
 En **7.4.0** también puede medir los efectos de una reforma de pensiones por generación, combinar instrumentos externos y restricciones de signo en un VAR estructural y evaluar pronósticos con los datos disponibles en cada fecha.
 
 | Comience por su tarea | Primeros pasos |
 |---|---|
-| **Citar el software** | Cite el [DOI del proyecto](https://doi.org/10.5281/zenodo.24791177) e indique la versión que utilizó. [BibTeX](../assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff) |
+| **Citar el software** | Cite el [DOI del proyecto](https://doi.org/10.5281/zenodo.24791177) e indique la versión que utilizó. [BibTeX](../assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.5.0/CITATION.cff) |
 | **Analizar datos** | Estime un multiplicador del gasto público con el [informe fiscal](first_brief_fiscal.md) o una respuesta a un choque con el [inicio rápido](quickstart.md); luego explore las [fuentes de datos](micro_data.md) y los [flujos de investigación](research_workflows.md). |
 | **Resolver modelos dinámicos** | [13 capítulos y tres ampliaciones con cuadernos ejecutables](dynamic_models.md) sobre crecimiento, ahorro, Dynare, hogares heterogéneos, pensiones, HANK y estimación estructural. [Ejecute un archivo de Dynare](dynare_port.md) · [Compare cuatro métodos](methods_lab.md) · [Valide su modelo](model_validation.md) |
 | **Simular políticas** | Declare un modelo de hogares con [programación dinámica](dp.md), estudie la [transmisión monetaria](monetary_transmission.md) o construya un [contrafactual comercial](trade_accounting.md). |
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](notebooks.md) o use las [presentaciones del curso (`Slides 1–8`) y scripts de replicación](https://github.com/jalonso1979/puremacro/tree/main/curso) (ediciones archivadas de cuadernos abajo). |
 
-**Estado comprobado el 2026-12-27:** **7.4.0** está disponible en [PyPI](https://pypi.org/project/puremacro/7.4.0/). Para reproducir los ejemplos, ejecute `python -m pip install puremacro==7.4.0`.
+**Guía de versiones:** Este código corresponde a **7.5.0**. Consulte las distribuciones disponibles en [PyPI](https://pypi.org/project/puremacro/) y compruebe su versión con `python -c "import puremacro as pm; print(pm.__version__)"`.
 
 ¿Le sirvió PureMacro? [Invíteme un café de US$1 por PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
 

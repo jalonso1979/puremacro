@@ -33,13 +33,15 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 Para usar su propio archivo, empiece con `pm.dynare.inspect("modelo.mod")`. PureMacro reconoce un subconjunto de los comandos de Dynare. Para la calibración original, las 32 respuestas de este ejemplo coinciden con los resultados guardados de Dynare 7.2 con una diferencia absoluta menor de 10⁻¹².
 
+Con **7.5.0** puede [elegir una cartera y medir el costo de las órdenes ejecutadas](https://jalonso1979.github.io/puremacro/docs/es/investment_research/) o [calibrar un modelo de hogares](https://jalonso1979.github.io/puremacro/docs/es/dp_economy/) para que reproduzca las horas trabajadas y la razón capital-producto. El ejemplo fiscal compara el pago de la deuda con impuestos a la nómina o con recortes de transferencias.
+
 En **7.4.0** también puede medir los efectos de una reforma de pensiones por generación, combinar instrumentos externos y restricciones de signo en un VAR estructural y evaluar pronósticos con los datos disponibles en cada fecha.
 
 **Cómo citar PureMacro**
 
-Por favor, cite el proyecto e indique la versión que utilizó. [BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff)
+Por favor, cite el proyecto e indique la versión que utilizó. [BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.5.0/CITATION.cff)
 
-> Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (versión 7.4.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
+> Alonso Ortiz, J. (2027). *puremacro: Macroeconometrics and structural modeling in Python* (versión 7.5.0) [Software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
 
 ¿Le sirvió PureMacro? [Invíteme un café de US$1 por PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
 
@@ -51,7 +53,7 @@ Por favor, cite el proyecto e indique la versión que utilizó. [BibTeX](https:/
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-**Estado comprobado el 2026-12-27:** **7.4.0** está disponible en [PyPI](https://pypi.org/project/puremacro/7.4.0/). Para reproducir los ejemplos, ejecute `python -m pip install puremacro==7.4.0`.
+**Guía de versiones:** Este código corresponde a **7.5.0**. Consulte las distribuciones disponibles en [PyPI](https://pypi.org/project/puremacro/) y compruebe su versión con `python -c "import puremacro as pm; print(pm.__version__)"`.
 
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](docs/es/research_reliability.md).
 
@@ -948,7 +950,7 @@ verificación y la orden que reconstruye el archivo, se distribuye como
 
 ## Estado
 
-**PureMacro 7.4.0** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
+**PureMacro 7.5.0** incluye `puremacro.trade` y sus módulos MRIO, reincorporados
 en 5.2.0, junto con las adiciones y correcciones del
 [historial de cambios](CHANGELOG.md). Instale la
 [distribución disponible en PyPI](https://pypi.org/project/puremacro/). La versión 4.8.1 es la última con los estudios de investigación

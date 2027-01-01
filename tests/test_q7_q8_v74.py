@@ -133,7 +133,11 @@ def test_q7_lpt_duration_fixture_and_conftest_packing(tmp_path: Path) -> None:
 
 def test_q7_pyproject_scoped_mypy_catches_broken_internal_imports(tmp_path: Path) -> None:
     cfg = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert cfg["project"]["version"] in ("7.3.0", "7.4.0")
+    # The scoped typing contract continues across releases. Verify the
+    # actual package being tested, including patch and prerelease versions.
+    from puremacro import __version__
+
+    assert cfg["project"]["version"] == __version__
     mypy_cfg = cfg["tool"]["mypy"]
 
     # Global ignore_missing_imports MUST NOT be enabled
