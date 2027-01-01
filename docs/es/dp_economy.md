@@ -462,3 +462,71 @@ a 60.2%. La fracción del mismo grupo que pierde con recortes frente a
 la economía sin intervención cambia de 49.2% a 55.7%. En esta segunda
 comparación la mayoría depende de la malla. Son resultados del modelo
 para una elasticidad concreta de oferta laboral.
+
+## ¿Cómo calibrar las preferencias a partir de las horas y el capital?
+
+En `calibration_targets.mod` el impuesto inicial a la nómina es de 5%.
+Elegimos la desutilidad del trabajo `chi` y el factor de descuento `beta`
+para que las horas medias sean 0.4 y el capital equivalga a tres años de
+producción. Ambas metas son ilustrativas. En este modelo de un activo
+se agrega el siguiente bloque después de asignar los parámetros. Es una
+extensión de PureMacro para hogares que Dynare no interpreta.
+
+```text
+targets;
+    [solve_for='chi',lower=1,upper=30] H=Hbar;
+    [solve_for='beta',lower=.85,upper=.98] K/Y=3;
+end;
+```
+
+Los valores `chi=7` y `beta=.955` son conjeturas iniciales. Al cargar
+el archivo se ajustan simultáneamente ambos parámetros, el capital,
+el trabajo efectivo y la transferencia. El lado izquierdo admite
+expresiones agregadas, incluidas las medias por tipo. El derecho debe
+ser independiente de los parámetros por calibrar. Los límites numéricos
+son opcionales. Se requiere una meta independiente por parámetro y un
+punto inicial en el que el problema del hogar tenga solución.
+
+```python
+target_file = files("puremacro.dp").joinpath("_examples/calibration_targets.mod")
+matched = pm.load(target_file)
+fit = matched.spec.calibration
+print(fit.summary())
+print(fit.jacobian)
+assert fit.rank == 2 and fit.market_residual < 1e-8
+np.testing.assert_allclose(fit.targets.achieved, [.4, 3.], atol=1e-8)
+reform = matched.solve()
+print(reform.path[["tau", "H", "K", "Y"]].iloc[[0, -1]])
+np.testing.assert_allclose(reform.initial.levels.r, .36/3 - .08, atol=1e-8)
+assert reform.terminal.levels.H < .4
+
+fixed = pm.load(target_file, params={**fit.parameters, "Hbar": .43})
+assert not fixed.spec.calibration.fitted
+np.testing.assert_allclose(fixed.spec.calibration.targets.residual, [-.03, 0.], atol=1e-8)
+```
+
+Con 160 nodos de activos se obtiene `chi` cercano a 4.865 y `beta`
+cercano a 0.9601. La productividad marginal del capital implica una
+tasa de interés neta de 4%. Al subir el impuesto a 10%, las horas de
+largo plazo bajan a 0.3892. Las preferencias permanecen fijas durante
+la transición. Pasar todos los parámetros calibrados en `params` los
+mantiene fijos al volver a cargar el archivo o cambiar una meta. Aquí
+la diferencia entre las horas obtenidas y las deseadas es −0.03.
+
+Cada fila del jacobiano mide cómo cambia un momento al restablecerse
+el equilibrio. Las columnas corresponden a los parámetros. El rango
+numérico completo indica identificación local. No garantiza la unicidad
+global. El programa rechaza un rango insuficiente y verifica las metas
+resolviendo de nuevo el equilibrio estacionario. Con parámetros fijos
+reporta discrepancias sin verificar el rango. Las opciones `--check`
+y `--explain` sólo revisan las declaraciones y los valores iniciales.
+
+En `fiscal_targets.mod` se varía `nu` para cambiar la elasticidad de
+Frisch `1/nu` y se ajusta sólo `chi` a las horas iniciales. Conviene
+mantener ese valor al comparar las reglas de pago o reducir la dotación
+de tiempo `Tmax`.
+Con `Tmax=0.6` cerca del 11% de los hogares trabaja todo el tiempo
+disponible. Con `chi=8`, la media de horas queda por debajo de la meta
+original. Multiplique `run.hours` por `Tmax` para convertir la decisión
+del hogar a unidades de tiempo. `H` ya está en esas unidades y `at_cap`
+mide la proporción de hogares que alcanzan el límite.

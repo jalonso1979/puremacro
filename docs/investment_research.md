@@ -532,6 +532,53 @@ to zero instead gives 8.98% and 6.66%. This variation illustrates
 estimation noise. Historical quotes, fills and broker credit times
 remain unobserved.
 
+## What did the order actually cost?
+
+Compare buying the entire order at the decision midpoint with the fills
+and any shares still missing at a stated horizon. This is an accounting
+exercise in [implementation shortfall](https://www.cfainstitute.org/sites/default/files/-/media/documents/book/rf-publication/2015/rf-v2015-n4-1-pdf.pdf#page=43).
+In this constructed example the investor requests 100 shares at a midpoint
+of 10 and receives only 60. Use signed shares (positive for buys), a common
+currency and a cash commission per fill. Supply timezone-aware timestamps.
+
+```python
+clock = pd.date_range("2025-01-02 15:00", periods=6, freq="s", tz="UTC")
+orders = pd.DataFrame([["buy", "X", clock[1], 100]],
+                      columns=["order_id", "asset", "decision_at", "quantity"])
+fills = pd.DataFrame([["f1", "buy", clock[3], 60, 10.025, .30]],
+                     columns=["fill_id", "order_id", "filled_at", "quantity", "price", "commission"])
+quotes = pd.DataFrame({"asset": "X", "quoted_at": clock[[0, 2, 4]],
+                       "bid": [9.99, 10.01, 10.04], "ask": [10.01, 10.03, 10.06]})
+pending = ap.implementation_shortfall(orders, fills, quotes, max_age="2s")
+assert pd.isna(pending.totals.shortfall)
+execution = ap.implementation_shortfall(orders, fills, quotes, max_age="2s", horizon_at=clock[5])
+print(execution.fills[["fill_quote_at", "touch", "price_improvement"]])
+costs = ["timing_cost", "spread_cost", "commission", "opportunity_cost", "shortfall", "shortfall_bps"]
+print(execution.totals[costs])
+np.testing.assert_allclose(execution.totals[costs], [1.20, .30, .30, 2., 3.80, 38.])
+```
+
+The midpoint rises by two cents before execution. The 60 shares cost
+1.20 more from that move. Paying 10.025 instead of the ask of 10.03 saves
+0.30, leaving 0.30 above the fill midpoint. Add 0.30 commission. The
+40 missing shares cost another 2.00 at a horizon midpoint of 10.05.
+Total cost is 3.80, or 38 basis points of the requested 1,000. Without
+a horizon the total for this partial order remains unknown.
+
+Each event uses the last strictly earlier quote for that asset. Stale or
+missing quotes raise an error. Use `allow_exact_matches=True` only when
+the simultaneous quote was already observable. For a portfolio, divide
+total costs by the sum of absolute order values at decision midpoints.
+A negative cost means the execution beat the benchmark. This calculation
+alone cannot distinguish market impact from other price movements.
+
+For a check with observed data, 507 fills on 461 completed resting SPY
+orders in a minute of the [LOBSTER Nasdaq sample](https://php.lobsterdata.com/info/DataSamples.php)
+give −0.594 basis points before fees. Submission substitutes for the
+customer’s decision, and quotes cover one venue. Excluding cancellations
+and incomplete orders selects successful passive trades. This figure
+cannot price the country-fund backtest.
+
 ## How would a joint macroeconomic stress affect the holdings?
 
 For each asset, regress its decimal return on an intercept and observed

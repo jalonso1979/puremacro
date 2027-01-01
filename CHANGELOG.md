@@ -11,6 +11,16 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- Fit initial parameters and equilibrium prices together in one-asset
+  [household models](docs/dp_economy.md). A `targets` block supports
+  bounded `solve_for` parameters, local identification checks and
+  fixed-parameter policy comparisons. Speed up the hours decision for
+  unequal curvature parameters with safeguarded iteration.
+- Add `asset_pricing.implementation_shortfall` and `ExecutionReport`.
+  [Review fills](docs/investment_research.md) against earlier quotes,
+  attribute price improvement, commissions and delay, and mark unfilled
+  shares at an explicit horizon. [Reference studies](DEVELOPMENT.md)
+  cover displayed SPY orders, fund spreads and labor supply sensitivity.
 - Include distinct purchase and sale costs in `rebalance_expected_shortfall`
   and both backtest entry points. [ExecutionCosts](docs/investment_research.md)
   accepts dated rates or bid, ask and mark prices. Replay schema v4 retains

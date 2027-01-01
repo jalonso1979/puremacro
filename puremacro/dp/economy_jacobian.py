@@ -206,7 +206,10 @@ def economy_jacobian(
     By default vary all declared inputs at the original steady state. Supplying
     parameters selects calibration derivatives and requires source text or a
     path. Each parameter perturbation recompiles the declarations with any
-    other overrides in params held fixed. Inputs may be selected alongside them.
+    other overrides in params held fixed. With a targets block, changing
+    a non-fitted parameter recalibrates the initial steady state. Pass all
+    solve_for values explicitly in params to keep them fixed. Input changes
+    always hold calibrated parameters fixed.
 
     When dates are supplied, vary individual dated inputs on the announced path,
     holding the initial distribution and terminal continuation fixed. Dates are
@@ -253,6 +256,11 @@ def economy_jacobian(
         text, _, digest = _read_source(source)
         model = load_economy(text, params=overrides)
     parameters = _names(parameters, model.parameters, "parameters")
+    if model.calibration is not None and model.calibration.fitted:
+        fitted = model.calibration.parameters.keys() & set(parameters)
+        if fitted:
+            raise ValueError(f"cannot perturb fitted parameters {sorted(fitted)}. "
+                             "Fix all solve_for values in params or vary the target")
     if inputs is None:
         inputs = [] if parameters else list(model.inputs)
     inputs = _names(inputs, model.inputs, "inputs")

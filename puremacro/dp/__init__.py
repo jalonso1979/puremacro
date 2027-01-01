@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from puremacro.dp._results import DPSolution
     from puremacro.dp.economy import (
         Economy,
+        EconomyCalibration,
         EconomySteadyState,
         EconomyTransition,
         load_economy,
@@ -86,7 +87,7 @@ __all__ = [
     "PortfolioRefinement", "audit_portfolio", "refine_portfolio",
     "TwoAssetEconomy", "TwoAssetEquilibrium", "load_two_asset_economy",
     "TwoAssetJacobian", "TwoAssetTransition",
-    "EconomyJacobian", "economy_jacobian",
+    "EconomyJacobian", "economy_jacobian", "EconomyCalibration",
     "RobustnessStudy", "Economy", "EconomySteadyState", "EconomyTransition", "load_economy", "solve_economy",
     "HAModel", "HASteadyState", "HATransition", "load_ha", "solve_ha",
     "EquilibriumSet", "StationaryEquilibrium", "enumerate_equilibria", "refine_decision", "explain_mod", "load_mod", "solve_mod",
@@ -141,6 +142,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "audit_portfolio": (".portfolio", "audit_portfolio"),
     "refine_portfolio": (".portfolio", "refine_portfolio"),
     "Economy": (".economy", "Economy"),
+    "EconomyCalibration": ("._economy_calibration", "EconomyCalibration"),
     "EconomySteadyState": (".economy", "EconomySteadyState"),
     "EconomyTransition": (".economy", "EconomyTransition"),
     "load_economy": (".economy", "load_economy"),

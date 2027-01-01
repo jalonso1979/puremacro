@@ -122,6 +122,13 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   effective spreads from trailing OHLC ranges in bounded batches, with
   incomplete windows left missing. Lagging, converting to half-spreads
   and deciding how to handle negative estimates are explicit user choices.
+  `asset_pricing/shortfall.py` audits observed orders separately from
+  modeled rates. It matches UTC events backward within each asset, defaults
+  to strictly earlier quotes and requires a maximum quote age. Signed fill
+  cost relative to the decision midpoint splits into midpoint movement,
+  execution versus the contemporaneous midpoint and commission. A missing
+  mark for unfilled shares propagates through total shortfall. The denominator
+  sums gross decision notionals across orders.
   `asset_pricing/rebalance.py` chooses
   pretrade-dollar exposures and post-cost cash bounds in a sparse LP. It
   reconstructs actual fees from the proposed weights and verifies feasibility
@@ -155,6 +162,16 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   by calibrated shares yields conditional means on the same dates, including
   in the serial, batched and sequence Jacobians. The type-specific names
   participate in the usual collision checks and market matching.
+  In a one-asset economy `dp/_economy_calibration.py` handles the optional
+  `targets` block. It reuses the checked expression parser and stationary
+  household solver. Bounded Newton steps move prices and parameters jointly,
+  rebuilding dependent assignments at each parameter trial. A Schur
+  complement eliminates market prices from the local moment Jacobian.
+  Numerical rank uses a singular value cutoff of `1e-8 * max(1, s_max)`
+  after scaling parameters and target levels by their magnitudes floored
+  at one. A separate stationary solve verifies the fit. Passing every
+  `solve_for` value in `params` instead measures discrepancies at those
+  fixed values. Transition paths always hold preferences fixed.
   `dp/_economy_markets.py` matches named equations
   to unknowns after tracing dependencies through prices and household
   decisions. `dp/economy.py` checks numerical rank at stationary prices,

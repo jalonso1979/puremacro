@@ -22,7 +22,11 @@ def load(
     kind: str = "auto",
     defines: Mapping[str, int | float | bool] | None = None,
 ) -> DynamicModel:
-    """Read a PureMacro DP, HA, OLG or Dynare file without running its commands.
+    """Read a PureMacro DP, HA, OLG or Dynare file.
+
+    For one-asset economies declaring targets, loading also calibrates
+    the initial stationary economy. Inspect spec.calibration for the fit.
+    Commands such as solve, transition and estimation are not executed.
 
     Use a .pm recursive companion or a .mod source with a matching .pm for
     local/global comparisons. A standalone Dynare model supports local solves.

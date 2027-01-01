@@ -557,6 +557,56 @@ Al truncarlo en cero, los rendimientos son 8.98% y 6.66%. Las diferencias
 ilustran el ruido de estimación. Faltan las cotizaciones históricas de
 compra y venta, los precios efectivos de ejecución y la hora del abono.
 
+## ¿Cuánto costó ejecutar la orden?
+
+Comparemos la compra de toda la orden al precio medio de la decisión con
+las operaciones ejecutadas y las acciones pendientes al final del plazo.
+Es un ejercicio de [costo de ejecución](https://www.cfainstitute.org/sites/default/files/-/media/documents/book/rf-publication/2015/rf-v2015-n4-1-pdf.pdf#page=43).
+En este ejemplo construido, el inversionista pide 100 acciones a un precio
+medio de 10 y recibe sólo 60. Use cantidades con signo (positivo para las
+compras), una moneda común y el importe de la comisión por operación.
+Las fechas y horas deben incluir la zona horaria.
+
+```python
+clock = pd.date_range("2025-01-02 15:00", periods=6, freq="s", tz="UTC")
+orders = pd.DataFrame([["buy", "X", clock[1], 100]],
+                      columns=["order_id", "asset", "decision_at", "quantity"])
+fills = pd.DataFrame([["f1", "buy", clock[3], 60, 10.025, .30]],
+                     columns=["fill_id", "order_id", "filled_at", "quantity", "price", "commission"])
+quotes = pd.DataFrame({"asset": "X", "quoted_at": clock[[0, 2, 4]],
+                       "bid": [9.99, 10.01, 10.04], "ask": [10.01, 10.03, 10.06]})
+pending = ap.implementation_shortfall(orders, fills, quotes, max_age="2s")
+assert pd.isna(pending.totals.shortfall)
+execution = ap.implementation_shortfall(orders, fills, quotes, max_age="2s", horizon_at=clock[5])
+print(execution.fills[["fill_quote_at", "touch", "price_improvement"]])
+costs = ["timing_cost", "spread_cost", "commission", "opportunity_cost", "shortfall", "shortfall_bps"]
+print(execution.totals[costs])
+np.testing.assert_allclose(execution.totals[costs], [1.20, .30, .30, 2., 3.80, 38.])
+```
+
+El precio medio sube dos centavos antes de la operación. En las
+60 acciones esto representa 1.20. Pagar 10.025 en vez del precio de
+venta anunciado de 10.03 ahorra 0.30 y deja un costo de 0.30 sobre
+el precio medio de ejecución. La comisión suma 0.30. Las 40 acciones
+pendientes cuestan otros 2.00 a un precio medio final de 10.05. El
+total es 3.80, o 38 puntos base sobre los 1,000 solicitados. Sin un
+plazo final el costo total de esta orden parcial queda sin determinar.
+
+Cada evento usa la última cotización estrictamente anterior del mismo
+activo. Si falta o es demasiado antigua, el programa avisa con un error.
+Use `allow_exact_matches=True` sólo si la cotización simultánea ya era
+observable. Para la cartera, el denominador es la suma de los valores
+absolutos de las órdenes a los precios medios de decisión. Un costo
+negativo indica que se obtuvo un precio mejor que la referencia. Este
+cálculo por sí solo no aísla el efecto de la orden sobre el precio.
+
+En un minuto de la [muestra de Nasdaq de LOBSTER](https://php.lobsterdata.com/info/DataSamples.php),
+507 operaciones de 461 órdenes pasivas completadas de SPY arrojan
+−0.594 puntos base antes de comisiones. La hora de envío aproxima la de
+decisión y las cotizaciones provienen de una sola bolsa. Excluir órdenes
+canceladas o incompletas selecciona operaciones pasivas exitosas. Esta
+cifra no permite estimar el costo de negociar los fondos por país.
+
 ## ¿Qué efecto tendría un escenario macroeconómico adverso sobre la cartera?
 
 Estime para cada activo una regresión del rendimiento decimal sobre una

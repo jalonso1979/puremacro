@@ -26,6 +26,7 @@ _BLOCKS = (
     "model",
     "aggregates",
     "equilibrium",
+    "targets",
     "checks",
     "transition",
     "terminal",
@@ -349,10 +350,11 @@ def _build(blocks, numbers, options, lines):
     return model
 
 
-def read_economy(source, params):
+def read_economy(source, params, *, validate_only=False):
     text, label, _ = _read_source(source)
     declared: set[str] = set()
     overrides = dict(params or {})
+    assignments = {}
     values: dict[str, float] = {}
     numbers = _Numbers(values)
     blocks: dict[str, dict[str, str]] = {}
@@ -368,7 +370,7 @@ def read_economy(source, params):
                     raise ModelSpecError("unexpected end")
                 current = None
             elif current is not None:
-                if current == "equilibrium":
+                if current in {"equilibrium", "targets"}:
                     # The two sides need not contain a bare unknown. Keep
                     # every row until its incidence can be resolved.
                     key, value = str(len(blocks[current])), s
@@ -415,12 +417,33 @@ def read_economy(source, params):
                 name, expr = _assignment(s)
                 if name in values or name not in declared:
                     raise ModelSpecError(f"undeclared or repeated parameter {name!r}")
+                assignments[name] = expr
                 values[name] = _number(overrides.get(name, numbers.evaluate(expr)), name)
         if current is not None:
             raise ModelSpecError(f"unclosed block {current}")
         if set(overrides) - declared or declared - values.keys():
             raise ModelSpecError("unknown override or uncalibrated parameter")
-        return _build(blocks, numbers, options or {}, lines)
+
+        def build(calibration):
+            # Re-evaluate assignments in source order, including derived
+            # parameters, type shares, grids, inputs and transition paths.
+            updated = {}
+            trial = _Numbers(updated)
+            for name, expr in assignments.items():
+                value = calibration[name] if name in calibration else trial.evaluate(expr)
+                updated[name] = _number(value, name)
+            return _build(blocks, trial, dict(options or {}), lines)
+
+        model = _build(blocks, numbers, dict(options or {}), lines)
+        if "targets" not in blocks:
+            return model
+        from ._economy_calibration import calibrate, parse_targets
+
+        line = lines["targets", None]
+        targets = parse_targets(model, blocks["targets"], lines, assignments, overrides)
+        if validate_only:
+            return model
+        return calibrate(model, targets, overrides, build)
     except (TypeError, ValueError, ArithmeticError, RecursionError) as exc:
         if isinstance(exc, _EquationError):
             line = exc.line

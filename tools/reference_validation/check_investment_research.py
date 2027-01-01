@@ -53,6 +53,7 @@ def main() -> None:
         if abs(choice.risk_contributions.sum() - choice.expected_shortfall) > 1e-12:
             raise AssertionError("tail loss contributions are inconsistent")
         results.append({
+            "shortfall_bps": float(namespace["execution"].totals.shortfall_bps),
             "quoted_sha256": namespace["priced"].input_sha256,
             "after_release": float(namespace["after_news"].returns.example.iloc[0]),
             "settlement_cash": float(namespace["closed"].ledger.settlement_cash.iloc[0]),
@@ -72,7 +73,7 @@ def main() -> None:
             "policy_residual": float(namespace["account"].ledger.accounting_residual.max()),
             "tail_portfolio_sha256": namespace["trial"].input_sha256,
         })
-    for field in ("quoted_sha256", "after_release", "settlement_cash", "first_release_surprise", "input_sha256", "terminal_wealth", "valuation_per_share", "max_test_pvalue",
+    for field in ("shortfall_bps", "quoted_sha256", "after_release", "settlement_cash", "first_release_surprise", "input_sha256", "terminal_wealth", "valuation_per_share", "max_test_pvalue",
                   "tail_allocation", "stressed_es", "tail_portfolio_sha256",
                   "policy_sha256", "policy_residual", "conditional_sha256", "macro_stress_weights"):
         if results[0][field] != results[1][field]:
@@ -88,7 +89,7 @@ def main() -> None:
         "module_sha256": {name: hashlib.sha256((package / name).read_bytes()).hexdigest()
                           for name in ("__init__.py", "_research.py", "backtest.py", "allocation.py",
                                        "corporate_actions.py", "releases.py",
-                                       "execution.py", "spreads.py", "event_returns.py",
+                                       "execution.py", "shortfall.py", "spreads.py", "event_returns.py",
                                        "technical.py", "fundamentals.py", "beliefs.py",
                                        "shrinkage.py", "macro_exposure.py", "../inference/hac.py",
                                        "tail_risk.py", "rebalance.py", "risk.py", "../_tail_risk.py")},

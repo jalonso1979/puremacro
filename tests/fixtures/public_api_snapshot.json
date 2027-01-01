@@ -86,6 +86,7 @@
       "DNSResult",
       "EventReturnResult",
       "ExecutionCosts",
+      "ExecutionReport",
       "ExpectedShortfallResult",
       "FamaMacBethResult",
       "HJDistanceResult",
@@ -128,6 +129,7 @@
       "fundamental_ratios",
       "fundamentals_asof",
       "hj_distance",
+      "implementation_shortfall",
       "match_inflation_releases",
       "momentum_weights",
       "nelson_siegel_loadings",
@@ -230,6 +232,10 @@
     "puremacro.asset_pricing.sdf": [
       "hj_distance",
       "sdf_gmm"
+    ],
+    "puremacro.asset_pricing.shortfall": [
+      "ExecutionReport",
+      "implementation_shortfall"
     ],
     "puremacro.asset_pricing.shrinkage": [
       "ConditionalShrinkageResult",
@@ -577,6 +583,7 @@
       "DPSimulation",
       "DPSolution",
       "Economy",
+      "EconomyCalibration",
       "EconomyJacobian",
       "EconomySteadyState",
       "EconomyTransition",
@@ -6264,6 +6271,11 @@
       "weight_shadow_prices",
       "weights"
     ],
+    "puremacro.asset_pricing.shortfall.ExecutionReport": [
+      "fills",
+      "orders",
+      "totals"
+    ],
     "puremacro.asset_pricing.shrinkage.ConditionalShrinkageResult": [
       "candidate_variance",
       "candidate_weights",
@@ -6858,6 +6870,16 @@
       "treat_time",
       "unit"
     ],
+    "puremacro.dp._economy_calibration.EconomyCalibration": [
+      "condition",
+      "fitted",
+      "iterations",
+      "jacobian",
+      "market_residual",
+      "parameters",
+      "rank",
+      "targets"
+    ],
     "puremacro.dp._egm.EGMHouseholdSolution": [
       "R",
       "V",
@@ -6962,6 +6984,7 @@
       "_net_wage",
       "_targets",
       "assets",
+      "calibration",
       "efficiency",
       "egm_max_iter",
       "egm_tol",

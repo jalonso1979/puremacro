@@ -447,3 +447,66 @@ Doubling the asset grid from 160 to 320 points changes that 59.6% to
 intervention moves from 49.2% to 55.7%. A majority claim for this second
 comparison depends on the grid. These are model implications for a
 specific labor supply elasticity.
+
+## What if we know hours and capital intensity but not preferences?
+
+In `calibration_targets.mod` the initial payroll tax is 5%. Choose the
+disutility of labor `chi` and discount factor `beta` to match mean hours
+of 0.4 and a capital stock worth three years of output. Both targets are
+illustrative. In this one-asset model, add these lines after the parameter
+assignments. They extend the PureMacro household syntax. Dynare itself
+does not read this block.
+
+```text
+targets;
+    [solve_for='chi',lower=1,upper=30] H=Hbar;
+    [solve_for='beta',lower=.85,upper=.98] K/Y=3;
+end;
+```
+
+The assigned values `chi=7` and `beta=.955` are starting guesses. At
+load time the solver moves both parameters, capital, effective labor
+and the rebate together. The left side can use aggregate expressions
+including type means. The right side must be fixed independently of the
+fitted parameters. Bounds are optional numeric constants. Request one
+independent target per parameter and start at a feasible household problem.
+
+```python
+target_file = files("puremacro.dp").joinpath("_examples/calibration_targets.mod")
+matched = pm.load(target_file)
+fit = matched.spec.calibration
+print(fit.summary())
+print(fit.jacobian)
+assert fit.rank == 2 and fit.market_residual < 1e-8
+np.testing.assert_allclose(fit.targets.achieved, [.4, 3.], atol=1e-8)
+reform = matched.solve()
+print(reform.path[["tau", "H", "K", "Y"]].iloc[[0, -1]])
+np.testing.assert_allclose(reform.initial.levels.r, .36/3 - .08, atol=1e-8)
+assert reform.terminal.levels.H < .4
+
+fixed = pm.load(target_file, params={**fit.parameters, "Hbar": .43})
+assert not fixed.spec.calibration.fitted
+np.testing.assert_allclose(fixed.spec.calibration.targets.residual, [-.03, 0.], atol=1e-8)
+```
+
+With 160 asset nodes the fit gives `chi` near 4.865 and `beta` near
+0.9601. The firm’s marginal product implies a net interest rate of 4%.
+Raising the tax to 10% reduces long-run hours to about 0.3892. The
+transition keeps the original preferences. Passing all fitted parameters
+back in `params` freezes them even when loading a new file or changing a
+target. Here the reported hours discrepancy is −0.03.
+
+Each Jacobian row gives the change in one achieved moment after markets
+clear again. Columns correspond to parameters. Full numerical rank is
+a local check. It cannot establish global uniqueness. The solver rejects
+deficient rank and verifies the fit with a separate stationary solve.
+A fixed run reports discrepancies without a rank test. The CLI flags
+`--check` and `--explain` only inspect the declarations and initial guesses.
+
+In `fiscal_targets.mod`, vary `nu` to change the Frisch elasticity
+`1/nu` and fit only `chi` to initial hours. Keep that estimate fixed
+when comparing repayment rules or lowering the time endowment `Tmax`.
+At `Tmax=0.6` about 11% of households work at the limit. With `chi=8`,
+mean hours fall below the original target. Multiply `run.hours` by `Tmax`
+to convert the household policy to time units. `H` is already in those
+units and `at_cap` is the share of households at the limit.

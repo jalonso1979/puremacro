@@ -28,18 +28,35 @@ def _allocation(resources, wage, gamma, chi, nu):
         ))
         n = np.minimum(1., scale / c)
     else:
-        # Bisect hours instead of consumption, with one monotone residual
-        # even if the no-work budget is negative or the time cap binds.
-        lo = np.maximum(0., -resources / wage)
-        hi = np.ones_like(lo)
-        for _ in range(49):
-            mid = (lo + hi) / 2
-            c = np.maximum(resources + wage * mid, 0.)
-            lower = chi * mid**nu * c**gamma < wage
-            lo = np.where(lower, mid, lo)
-            hi = np.where(lower, hi, mid)
-        n = np.where(chi * full**gamma <= wage, 1., (lo + hi) / 2)
-        c = resources + wage * n
+        # Divide consumption and earnings w*n by their common level at B=0.
+        # The smaller quantity is exp(t), the larger is exp(t)+d. The log
+        # FOC t+k*log(exp(t)+d)=0 is increasing and convex. Starting Newton
+        # from an upper bound keeps iterates above the root, even for B<0.
+        scale = np.exp(((1 + nu) * np.log(wage) - np.log(chi)) / (gamma + nu))
+        d = np.abs(resources) / scale
+        k = np.where(resources >= 0, gamma / nu, nu / gamma)
+        t = -k * np.log(np.maximum(1., d))
+        for _ in range(16):
+            y = np.exp(t)
+            gap = t + k * np.log(y + d)
+            if np.max(abs(gap)) < 1.e-13:
+                # Avoid subtraction when the household needs to work to consume.
+                small = scale * y
+                n = np.minimum(1., (small + np.maximum(-resources, 0.)) / wage)
+                c = np.minimum(full, small + np.maximum(resources, 0.))
+                break
+            t -= gap * (y + d) / ((1 + k) * y + d)
+        else:
+            # Extreme exponent ratios can leave the log residual at its
+            # roundoff floor. Fall back to the bracket in feasible hours.
+            lo = np.maximum(0., -resources / wage)
+            hi = np.ones_like(lo)
+            for _ in range(49):
+                mid = (lo + hi) / 2
+                cost = chi * mid**nu * np.maximum(resources + wage * mid, 0.)**gamma
+                lo, hi = np.where(cost < wage, mid, lo), np.where(cost < wage, hi, mid)
+            n = np.where(chi * full**gamma <= wage, 1., (lo + hi) / 2)
+            c = resources + wage * n
     if not np.isfinite(c).all() or not np.isfinite(n).all() or np.any(c <= 1.e-10):
         raise ValueError("unresolved static consumption and hours")
     return c, n

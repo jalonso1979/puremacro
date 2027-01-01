@@ -29,6 +29,7 @@ from .releases import match_inflation_releases
 from .corporate_actions import TotalReturnPanel, total_return_panel
 from .spreads import edge_spread
 from .execution import ExecutionCosts
+from .shortfall import ExecutionReport, implementation_shortfall
 from .backtest import (BacktestResult, PortfolioState, backtest_portfolio,
                        backtest_policy, walk_forward_weights, replay_backtest)
 from .allocation import (CovarianceResult, PortfolioAllocationResult, estimate_covariance,
@@ -89,6 +90,7 @@ __all__ = [
     "match_inflation_releases",
     "TotalReturnPanel", "total_return_panel",
     "ExecutionCosts", "edge_spread",
+    "ExecutionReport", "implementation_shortfall",
     "BacktestResult",
     "PortfolioState", "backtest_policy",
     "backtest_portfolio",

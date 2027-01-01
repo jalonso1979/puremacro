@@ -18,6 +18,7 @@ from puremacro.vfi.distribution import lottery_push
 from puremacro.vfi.egm import egm_step, solve_egm
 
 from .._quality import SolutionQuality, solve_spec
+from ._economy_calibration import EconomyCalibration
 from ._economy_spec import _number, read_economy
 from ._expr import ModelSpecError
 from .ha import _audit, _invariant
@@ -311,6 +312,7 @@ class Economy:
     labor: tuple[float, float] | None = None
     _net_wage: Any = field(default=None, repr=False)
     stock_targets: Mapping[str, str] = field(default_factory=dict)
+    calibration: EconomyCalibration | None = field(default=None, kw_only=True, compare=False)
 
     def jacobian(self, **options):
         """Differentiate w.r.t. inputs. Use pm.load for file parameter derivatives."""
@@ -407,6 +409,8 @@ class Economy:
         if self.labor:
             chi, nu = self.labor
             description += f"Endogenous hours in [0,1], chi={chi:g}, inverse Frisch={nu:g}\n"
+        if self.calibration is not None:
+            description += self.calibration.summary() + "\n"
         for stock, target in self.stock_targets.items():
             description += f"Opening stock {stock}(-1), stationary target {stock} = {target}\n"
         return (
@@ -907,7 +911,10 @@ class Economy:
 
 
 def load_economy(source: str | Path, *, params: Mapping[str, Any] | None = None) -> Economy:
-    """Read named markets, aggregate rules, independent checks and optional paths."""
+    """Read named markets, checks and paths. An optional targets block fits
+    parameters jointly with the initial stationary markets. Pass all target
+    parameters in params to fix them and report discrepancies without refitting.
+    """
     return read_economy(source, params)
 
 
