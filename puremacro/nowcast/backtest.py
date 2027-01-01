@@ -35,7 +35,7 @@ Key guarantees
 5. **Multi-edition probabilistic scoring & comparison**: Evaluates issued predictive
    distributions against ``"first"``, ``"fixed"`` (``revision_months`` +
    ``archive_end``), and ``"latest"`` target editions via WIS
-   (:func:`~puremacro.forecast.quantiles.score_quantiles`), CRPS, Gaussian/ensemble
+   (:func:`~puremacro.forecast.quantiles.score_quantiles`), CRPS, Gaussian/Student-t/ensemble
    log score, PIT calibration (:func:`~puremacro.nowcast.evaluation.pit_uniformity_test`
    and :func:`~puremacro.forecast.density.berkowitz_test`), simultaneous rankings
    (:func:`~puremacro.forecast.ranking.forecast_rankings`), Hansen-Lunde-Nason (2011)
@@ -51,6 +51,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy.special import beta, stdtr
 from scipy.stats import norm, t as student_t
 
 from puremacro.core.results import _TabularResultMixin
@@ -510,9 +511,13 @@ class _StepPrediction:
     quantiles: pd.Series
     pit_cdf: Callable[[float], float]
     log_pdf: Callable[[float], float]
-    ensemble: np.ndarray | None = None
+    crps: Callable[[float], float]
     dfm_result: DynamicFactorModelResult | None = None
     wide_panel: pd.DataFrame | None = None
+
+
+def _gaussian_crps(y: float, mu: float, sd: float) -> float:
+    return float(crps_gaussian(np.array([y]), np.array([mu]), np.array([sd]))[0])
 
 
 def _gaussian_step_prediction(
@@ -533,7 +538,7 @@ def _gaussian_step_prediction(
         quantiles=q_ser,
         pit_cdf=lambda y_val: float(norm.cdf(y_val, loc=mu, scale=sd_safe)),
         log_pdf=lambda y_val: float(norm.logpdf(y_val, loc=mu, scale=sd_safe)),
-        ensemble=None,
+        crps=lambda y_val: _gaussian_crps(y_val, mu, sd_safe),
         dfm_result=dfm_result,
         wide_panel=wide_panel,
     )
@@ -553,6 +558,23 @@ def _student_t_step_prediction(
         np.asarray(quantile_levels, dtype=float), df=df_safe, loc=mu, scale=scale_safe
     )
     q_ser = pd.Series(q_vals, index=pd.Index(quantile_levels, dtype=float))
+
+    # CRPS = E|X-y| - E|X-X'|/2 for independent location-scale t draws.
+    # Integrate the t density's first moment and pairwise distance once
+    # per forecast. The scale parameter differs from its standard deviation.
+    b = beta(0.5, df_safe / 2.0)
+    factor = 2.0 * np.sqrt(df_safe) / ((df_safe - 1.0) * b)
+    half_distance = factor * beta(0.5, df_safe - 0.5) / b
+
+    def _crps(y: float) -> float:
+        error = y - mu
+        z = error / scale_safe
+        tail = np.exp(-0.5 * (df_safe - 1.0) * np.log1p(z * z / df_safe))
+        return float(
+            error * (2.0 * stdtr(df_safe, z) - 1.0)
+            + scale_safe * (factor * tail - half_distance)
+        )
+
     return _StepPrediction(
         mean=mu,
         sd=sd_val,
@@ -563,7 +585,7 @@ def _student_t_step_prediction(
         log_pdf=lambda y_val: float(
             student_t.logpdf(y_val, df=df_safe, loc=mu, scale=scale_safe)
         ),
-        ensemble=None,
+        crps=_crps,
     )
 
 
@@ -593,7 +615,7 @@ def _ensemble_step_prediction(
         quantiles=q_ser,
         pit_cdf=_emp_pit,
         log_pdf=_kde_or_gauss_logpdf,
-        ensemble=d.copy(),
+        crps=lambda y_val: float(crps_ensemble(np.array([y_val]), d[None, :], fair=True)[0]),
     )
 
 
@@ -1136,6 +1158,7 @@ def _run_custom_callable_step(
             quantiles=ser.astype(float),
             pit_cdf=lambda y_val: float(norm.cdf(y_val, loc=med, scale=sd_approx)),
             log_pdf=lambda y_val: float(norm.logpdf(y_val, loc=med, scale=sd_approx)),
+            crps=lambda y_val: _gaussian_crps(y_val, med, sd_approx),
         )
     val = float(out)
     return _gaussian_step_prediction(val, 1e-6, quantile_levels)
@@ -1244,9 +1267,10 @@ def _compute_target_editions(
                 rec["fixed_vintage"] = pd.NaT
                 rec["fixed"] = np.nan
             else:
-                v_fix = pd.Timestamp(v_fix_raw)
-                s_fix = _series_at_vintage(v_fix)
-                rec["fixed_vintage"] = v_fix
+                # Other dates can be revised after the raw target's last
+                # release, changing growth rates and seasonal adjustments.
+                s_fix = _series_at_vintage(rec["fixed_cutoff"])
+                rec["fixed_vintage"] = pd.Timestamp(v_fix_raw)
                 rec["fixed"] = float(s_fix.at[ref_date]) if ref_date in s_fix.index else np.nan
         records.append(rec)
 
@@ -1707,6 +1731,9 @@ def backtest_realtime_nowcast(
     revision_months : int, optional
         Nonnegative calendar months after first release defining the ``'fixed'``
         evaluation edition (censoring targets whose anniversary exceeds ``archive_end``).
+        Month-end releases advance to month-end. The transformation uses all
+        target history known through ``fixed_cutoff``, inclusive. ``fixed_vintage``
+        records the last raw release for that reference date by the cutoff.
     archive_end : date-like, optional
         Known coverage end date of the archive for ``revision_months`` censoring.
     compute_news : bool, default True
@@ -2072,18 +2099,6 @@ def backtest_realtime_nowcast(
             q_ser = pred.quantiles
             med_pred = float(q_ser.loc[0.5])
 
-            if pred.ensemble is not None:
-                ens_2d = pred.ensemble[None, :]
-                crps_first = float(crps_ensemble(np.array([first_val]), ens_2d, fair=True)[0])
-                crps_latest = float(crps_ensemble(np.array([latest_val]), ens_2d, fair=True)[0])
-            else:
-                crps_first = float(
-                    crps_gaussian(np.array([first_val]), np.array([pred.mean]), np.array([pred.sd]))[0]
-                )
-                crps_latest = float(
-                    crps_gaussian(np.array([latest_val]), np.array([pred.mean]), np.array([pred.sd]))[0]
-                )
-
             row_dict: dict[str, Any] = {
                 "model": m_name,
                 "origin": origin,
@@ -2102,8 +2117,8 @@ def backtest_realtime_nowcast(
                 "revision": latest_val - first_val,
                 "error_first": first_val - med_pred,
                 "error_latest": latest_val - med_pred,
-                "crps_first": crps_first,
-                "crps_latest": crps_latest,
+                "crps_first": pred.crps(first_val),
+                "crps_latest": pred.crps(latest_val),
                 "log_score_first": float(pred.log_pdf(first_val)),
                 "log_score_latest": float(pred.log_pdf(latest_val)),
                 "pit_first": float(np.clip(pred.pit_cdf(first_val), 1e-7, 1.0 - 1e-7)),
@@ -2127,16 +2142,7 @@ def backtest_realtime_nowcast(
                     fix_val = float(valid_targets.at[target_period, "fixed"])
                     row_dict["fixed"] = fix_val
                     row_dict["error_fixed"] = fix_val - med_pred
-                    if pred.ensemble is not None:
-                        row_dict["crps_fixed"] = float(
-                            crps_ensemble(np.array([fix_val]), pred.ensemble[None, :], fair=True)[0]
-                        )
-                    else:
-                        row_dict["crps_fixed"] = float(
-                            crps_gaussian(
-                                np.array([fix_val]), np.array([pred.mean]), np.array([pred.sd])
-                            )[0]
-                        )
+                    row_dict["crps_fixed"] = pred.crps(fix_val)
                     row_dict["log_score_fixed"] = float(pred.log_pdf(fix_val))
                     row_dict["pit_fixed"] = float(
                         np.clip(pred.pit_cdf(fix_val), 1e-7, 1.0 - 1e-7)
