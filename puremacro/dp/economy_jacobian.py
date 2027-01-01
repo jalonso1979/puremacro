@@ -199,6 +199,7 @@ def economy_jacobian(
     diagnostic_tol: float = 1e-3,
     verify: bool = False,
     strict: bool = True,
+    method: str = "serial",
 ) -> EconomyJacobian:
     """Differentiate a stationary equilibrium or the declared transition.
 
@@ -211,6 +212,11 @@ def economy_jacobian(
     holding the initial distribution and terminal continuation fixed. Dates are
     zero-based. A future change is known at date zero. All output dates are
     returned. Calibration derivatives are stationary only.
+
+    method="batched" groups dated perturbations, using each date's actual
+    household policies to locate nearby interpolation cells. It recomputes
+    all household decisions and distributions at each perturbed price path.
+    The default serial method processes one path at a time.
 
     Central differences of re-evaluated blocks use step * max(1, abs(level)).
     Solve F_x dx/du = -F_u and apply the chain rule to all selected outputs.
@@ -260,6 +266,10 @@ def economy_jacobian(
         raise ValueError("select at least one output")
 
     dated = dates is not None
+    if not isinstance(method, str) or method not in ("serial", "batched"):
+        raise ValueError("method must be serial or batched")
+    if method == "batched" and not dated:
+        raise ValueError("batched derivatives require a declared transition and dates")
     stocks = {} if dated else model.stock_targets
     checks.extend(f"stock({k})" for k in stocks)
     if dated:
@@ -353,13 +363,23 @@ def economy_jacobian(
     verified = np.empty((len(output_index), p)) if verify else None
     # A loose baseline residual divided by half a step can resemble a kink.
     tight_center = evaluate(0, 0., resolve=True) if verify else None
+    trials = None
+    if method == "batched":
+        from ._economy_trials import TransitionTrials
+
+        trials = TransitionTrials(model, base, schedule, input_index, outputs)
+        for cols, plus, minus in trials.pairs(np.arange(m + p), scales):
+            columns[:, cols] = (plus - minus) / (2 * scales[cols])
+            for i, j in enumerate(cols):
+                partial_gaps[j] = _slope_gap(plus[:, i], center, minus[:, i], scales[j])
     for j, delta in enumerate(scales):
         label = unknown_index[j] if j < m else input_index[j-m]
         try:
-            plus = evaluate(j, delta)
-            minus = evaluate(j, -delta)
-            columns[:, j] = (plus - minus) / (2 * delta)
-            partial_gaps[j] = _slope_gap(plus, center, minus, delta)
+            if trials is None:
+                plus = evaluate(j, delta)
+                minus = evaluate(j, -delta)
+                columns[:, j] = (plus - minus) / (2 * delta)
+                partial_gaps[j] = _slope_gap(plus, center, minus, delta)
             if verified is not None and j >= m:
                 high = evaluate(j, delta / 2, resolve=True)
                 low = evaluate(j, -delta / 2, resolve=True)
@@ -373,25 +393,35 @@ def economy_jacobian(
     # Coordinate slopes alone can miss a joint kink. Central deviations
     # may cancel even after nonlinear verification. Follow the implicit
     # response and compare the left and right derivatives independently.
-    for k, direction in enumerate(dx.T):
-        j = m + k
-        delta = scales[j] / max(1., float(np.max(abs(direction) * scales[j] / scales[:m])))
-        try:
-            # The market derivative vanishes on a smooth equilibrium path,
-            # but curvature can be large. Retry at half the joint step once.
-            for h in (delta, delta / 2):
-                if u[k] + h == u[k] or u[k] - h == u[k]:
-                    raise ValueError("joint perturbation too small to change the intervention")
-                high = evaluate(j, h, direction=direction)
-                low = evaluate(j, -h, direction=direction)
-                joint_gaps[j] = _slope_gap(high, center, low, h)
-                joint_steps[j] = h
-                if joint_gaps[j] <= diagnostic_tol:
-                    break
-        except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
-            raise ValueError(
-                f"cannot differentiate {input_index[k]!r} jointly at step {h:g}: {exc}"
-            ) from exc
+    joint_steps[m:] = scales[m:] / np.maximum(
+        1., np.max(abs(dx) * scales[m:] / scales[:m, None], axis=0)
+    )
+    # Market curvature can be large. Retry only unresolved slopes at half step.
+    pending = np.arange(m, m + p)
+    for attempt in range(2):
+        if attempt:
+            pending = pending[joint_gaps[pending] > diagnostic_tol]
+            if not len(pending):
+                break
+            joint_steps[pending] *= .5
+        values, steps = u[pending-m], joint_steps[pending]
+        if np.any(values + steps == values) or np.any(values - steps == values):
+            raise ValueError("joint perturbation too small to change the intervention")
+        if trials is not None:
+            for cols, high, low in trials.pairs(pending, joint_steps, directions=dx):
+                for i, j in enumerate(cols):
+                    joint_gaps[j] = _slope_gap(high[:, i], center, low[:, i], joint_steps[j])
+        else:
+            for j in pending:
+                k, h = j - m, joint_steps[j]
+                try:
+                    high = evaluate(j, h, direction=dx[:, k])
+                    low = evaluate(j, -h, direction=dx[:, k])
+                    joint_gaps[j] = _slope_gap(high, center, low, h)
+                except (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError) as exc:
+                    raise ValueError(
+                        f"cannot differentiate {input_index[k]!r} jointly at step {h:g}: {exc}"
+                    ) from exc
     gaps = np.maximum.reduce([partial_gaps, joint_gaps, solve_gaps])
     diagnostics = pd.DataFrame(
         {"step": scales, "partial_gap": partial_gaps, "slope_gap": gaps},

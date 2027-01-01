@@ -461,10 +461,10 @@ class Economy:
             trial = _AggregateValues(env, env.endpoints, fixed=env)
             try:
                 trial[name] = center + h
-                self._definitions(trial, len(center))
+                self._definitions(trial, center.shape)
                 above = row(trial)
                 trial[name] = center - h
-                self._definitions(trial, len(center))
+                self._definitions(trial, center.shape)
                 below = row(trial)
                 with np.errstate(all="ignore"):
                     diff = (above - below) / (2 * h)
@@ -478,32 +478,34 @@ class Economy:
             diagonal.append(slope)
         return np.column_stack(diagonal).ravel()
 
-    def _definitions(self, env, n):
+    def _definitions(self, env, shape):
         dist = markov_stationary_gth(self.P)
 
         def by_shock(fn):
             scope = _AggregateValues(
-                {k: v[:, None] for k, v in env.items()}, env.endpoints, fixed=env.fixed
+                {k: v[..., None] for k, v in env.items()}, env.endpoints, fixed=env.fixed
             )
             scope["z"] = self.efficiency[None, :]
-            return np.broadcast_to(fn(scope), (n, len(dist)))
+            return np.broadcast_to(fn(scope), (*shape, len(dist)))
 
         for name, (mean, fn) in self._macro.items():
-            env[name] = by_shock(fn) @ dist if mean else np.broadcast_to(fn(env), (n,))
+            env[name] = by_shock(fn) @ dist if mean else np.broadcast_to(fn(env), shape)
 
     def _prices(self, unknowns, inputs, *, endpoints=None):
-        n = len(unknowns)
+        # Axis zero is always time. The optional second axis separates
+        # simultaneous price trials, including their lag and lead references.
+        shape = unknowns.shape[:-1]
         env = _AggregateValues(
-            {k: np.broadcast_to(v, (n,)) for k, v in {**self.parameters, **inputs}.items()},
+            {k: np.broadcast_to(v, shape) for k, v in {**self.parameters, **inputs}.items()},
             endpoints,
         )
-        env.update(zip(self.unknowns, unknowns.T))
-        self._definitions(env, n)
-        scope = {k: v[:, None, None] for k, v in env.items()}
+        env.update(zip(self.unknowns, np.moveaxis(unknowns, -1, 0)))
+        self._definitions(env, shape)
+        scope = {k: v[..., None, None] for k, v in env.items()}
         scope["z"] = self.efficiency[None, None, :]
         scope.update(self._indicators(3))
-        income = np.broadcast_to(self._income(scope), (n, max(1, len(self.types)), len(self.efficiency)))
-        resources = income + env["r"][:, None, None] * self.assets[0]
+        income = np.broadcast_to(self._income(scope), (*shape, max(1, len(self.types)), len(self.efficiency)))
+        resources = income + env["r"][..., None, None] * self.assets[0]
         if self.labor:
             wage = np.broadcast_to(self._net_wage(scope), income.shape)
             if np.any(wage <= 0):

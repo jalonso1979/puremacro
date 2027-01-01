@@ -416,6 +416,28 @@ class DynamicModel:
         self._unchanged()
         return result
 
+    def transition_jacobian(
+        self, *, inputs: Sequence[str] | None = None, outputs: Sequence[str] | None = None,
+        dates: Sequence[int] | None = None, step: float = 2e-6,
+        diagnostic_tol: float = 1e-3, strict: bool = True, verify: bool = False,
+    ):
+        """Differentiate the announced reform at selected dates, by default all.
+
+        Each change is known at date zero. The original distribution and
+        terminal continuation are fixed. Evaluate batches of perturbed paths
+        with date-specific prices, policies and distributions. Check one-sided
+        slopes both separately and along the equilibrium price response.
+        verify=True additionally re-solves each intervention at half step.
+        Use jacobian(dates=...) for the independent serial implementation.
+        """
+        self._unchanged()
+        if self.kind != "economy" or not self.spec.periods:
+            raise ValueError("transition_jacobian requires a one-asset economy with a declared transition")
+        return self.jacobian(
+            inputs=inputs, outputs=outputs, dates=range(self.spec.periods) if dates is None else dates,
+            step=step, diagnostic_tol=diagnostic_tol, strict=strict, verify=verify, method="batched",
+        )
+
     def sequence_jacobian(
         self, *, periods: int | None = None, inputs: Sequence[str] | None = None,
         outputs: Sequence[str] | None = None, step: float = 2e-6,
