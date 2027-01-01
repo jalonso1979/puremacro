@@ -116,7 +116,7 @@ def _moments(targets, env):
 
 
 def _slopes(evaluate, point, residual, lower, upper, *, central):
-    """Take feasible differences, including one-sided slopes at bounds."""
+    """Use feasible differences for iteration and a local derivative at the fit."""
     jac = np.empty((len(residual), len(point)))
     for j, x in enumerate(point):
         h = 1e-6 * max(1., abs(x))
@@ -140,8 +140,42 @@ def _slopes(evaluate, point, residual, lower, upper, *, central):
         if not sides:
             raise ValueError(f"no feasible calibration slope for coordinate {j+1}. Check bounds")
         da, fa = sides[0]
-        db, fb = sides[-1] if len(sides) == 2 else (0., residual)
-        jac[:, j] = (fa - fb) / (da - db)
+        if not central:
+            jac[:, j] = (fa - residual) / da
+            continue
+        if len(sides) == 2:
+            db, fb = sides[1]
+            # A midpoint slope across a kink can be nonzero even though
+            # one whole side of the target is constant. Smooth curvature
+            # gives a discrepancy that shrinks when the steps are halved.
+            first, second = (fa - residual) / da, (fb - residual) / db
+            gap = abs(first - second)
+            scale = np.maximum(abs(first), abs(second))
+            noise = 64 * np.finfo(float).eps / min(abs(da), abs(db))
+            suspect = gap > np.maximum(1e-3 * scale, noise)
+            if np.any(suspect):
+                half = []
+                for step in (da, db):
+                    trial = point.copy()
+                    trial[j] += step / 2
+                    half.append((evaluate(trial)[0] - residual) / (trial[j] - x))
+                if np.any(suspect & (abs(half[0] - half[1]) > .75 * gap)):
+                    raise ValueError(f"unresolved one-sided calibration slopes at coordinate {j+1}")
+        # At a bound a first-order secant can falsely identify a flat
+        # target. Use a second point on the feasible side for a quadratic
+        # interpolant, also avoiding cancellation at a nearly active bound.
+        if len(sides) == 1 or abs(sides[1][0]) < .25 * abs(da):
+            trial = point.copy()
+            trial[j] += da / 2
+            db = trial[j] - x
+            if db == 0 or db == da:
+                raise ValueError(f"insufficient resolution at calibration bound {j+1}")
+            fb = evaluate(trial)[0]
+        if abs(da + db) < 1e-8 * abs(da):
+            jac[:, j] = (fa - fb) / (da - db)
+        else:
+            first, second = (fa - residual) / da, (fb - residual) / db
+            jac[:, j] = (da * second - db * first) / (da - db)
     if not np.isfinite(jac).all():
         raise ValueError("nonfinite joint calibration Jacobian")
     return jac
@@ -200,8 +234,17 @@ def calibrate(initial, targets, overrides, build):
                         <= initial.tol * .1)
                 jac = _slopes(evaluate, point, residual, lower, upper, central=done)
                 if done:
+                    # Use the same market units for identification as for
+                    # the Newton step. Moment slopes remain in model units.
+                    jac[:n] /= scales[:n, None]
                     total, rank, condition = _identification(
                         jac, n, np.maximum(1., np.abs(point[n:])), target_scale)
+                    # A small moment residual can still imply a large move
+                    # beyond a parameter bound when the moment is insensitive.
+                    implied = point[n:] + np.linalg.solve(jac, -residual/scales)[n:]
+                    allowance = initial.tol * np.maximum(1., abs(point[n:]))
+                    if np.any((implied < lower[n:] - allowance) | (implied > upper[n:] + allowance)):
+                        raise ValueError("target correction exceeds calibration bounds")
                     slopes = pd.DataFrame(total, index=index, columns=keys)
                     # Retain the price solution as the starting point for all
                     # subsequent stationary solves with the fitted preferences.
