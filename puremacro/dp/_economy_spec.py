@@ -101,6 +101,18 @@ def _equation(text, scope, parameters, *, dated=(), target=None):
     return evaluate
 
 
+def _conditional_mean(fn, kind, weight):
+    # Retrieve the permanent type directly, so even labels like Inf cannot
+    # be confused with mathematical tokens when the expression is compiled.
+    def evaluate(values):
+        return values[kind] * fn(values) / weight
+
+    # The type indicator and its probability are fixed at this calibration.
+    evaluate._node = fn._node
+    evaluate._uses_timing = fn._uses_timing
+    return evaluate
+
+
 def _types(block, numbers):
     """Permanent population weights and discount factors, in declaration order."""
     if block is None:
@@ -241,10 +253,26 @@ def _build(blocks, numbers, options, lines):
     net_wage = equation("household", "net_wage", individual) if labor else None
     if labor:
         individual |= {"hours", "net_wage", "transfer"}
-    totals = {
-        k: equation("aggregates", k, individual | {"a", "a(+1)", "income", "c"})
-        for k in blocks["aggregates"]
-    }
+    # Expand conditional means at compile time so they share the same market
+    # dependencies, timing checks and derivative paths as written aggregates.
+    totals = {}
+    fields = individual | {"a", "a(+1)", "income", "c"}
+    for key, text in blocks["aggregates"].items():
+        grouped = re.fullmatch(r"by_type\s*\((.*)\)", text, flags=re.DOTALL)
+        if grouped is None:
+            totals[key] = equation("aggregates", key, fields)
+            continue
+        line = lines["aggregates", key]
+        if not types:
+            raise _EquationError(line, f"aggregates.{key}: by_type requires a types block")
+        expr = grouped[1]
+        totals[key] = equation("aggregates", key, fields, expr)
+        for kind, (weight, _) in types.items():
+            column = f"{key}_{kind}"
+            if column in names:
+                raise _EquationError(line, f"aggregates.{key}: repeated by_type name {column}")
+            names.add(column)
+            totals[column] = _conditional_mean(totals[key], kind, weight)
     allowed.update(totals)
 
     def market_side(text, target):

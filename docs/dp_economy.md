@@ -390,4 +390,60 @@ type a consumption equivalent of 0.0279%, versus 0.0084% under uniform
 cuts. For the patient type the figures are 0.0108% and 0.0014%. A positive
 average can mask losses. Under uniform cuts about 66% of initial states
 by probability in the impatient group lose, falling to about 63% on a
-finer grid. A model with flexible hours could change the ranking.
+finer grid.
+
+## Who works less when the payroll tax rises?
+
+In `fiscal_hours.mod`, each household chooses saving and hours between
+zero and one. Working `h` costs `8*h^3/3` in utility, an illustrative
+calibration with Frisch elasticity 0.5. Earnings depend on productivity.
+The firm hires efficiency units `L`, so count hours and effective labor
+separately. Three lines in the `aggregates` block do that for both groups.
+
+```text
+aggregates;
+    C = by_type(c);
+    H = by_type(hours);
+    labor = by_type(hours*exp(z));
+end;
+```
+
+`by_type` is a PureMacro extension to the household grammar. It generates
+the overall mean `H` and the conditional means `H_impatient` and `H_patient`
+using the names and shares in `types`. Use the same names in equilibrium
+equations, accounting checks and Jacobian requests. The suffixes apply to
+the entire expression. For a group’s contribution, multiply its conditional
+mean by its population share.
+
+```python
+hours_file = files("puremacro.dp").joinpath("_examples/fiscal_hours.mod")
+hours_runs = [pm.load(hours_file, params={"tax_share": s}).solve() for s in (0, 1)]
+for run in hours_runs:
+    p = run.path
+    np.testing.assert_allclose(p.H, .35*p.H_impatient + .65*p.H_patient, atol=1e-10)
+    np.testing.assert_allclose(p.L, p.labor, atol=1e-8)
+    print(p[["tau", "H", "H_impatient", "H_patient", "L"]].head(3))
+    print(run.type_welfare[["welfare_percent", "losers"]])
+
+cuts, tax = hours_runs
+np.testing.assert_allclose(cuts.initial.distribution, tax.initial.distribution, atol=1e-10)
+for i, group in enumerate(cuts.type_welfare.index):
+    mass = cuts.initial.distribution[i]
+    prefer_cuts = cuts.cev_percent[i] - tax.cev_percent[i] > cuts.welfare_threshold_percent
+    print(group, mass[prefer_cuts].sum() / mass.sum())
+```
+
+At date 2 the tax rate rises from 5% to 6.678% under payroll repayment.
+Mean hours fall 0.630% relative to the initial level. With transfer cuts
+they rise 0.052%. Both types prefer the tax before learning their initial
+wealth and productivity. Yet 59.6% of the less patient group prefer cuts
+once they know their state. Compare the two policies in the same state,
+as in the last loop. Count differences up to 0.0001 percentage points
+as unresolved. The `losers` column instead compares each policy
+with the unreformed economy.
+
+Doubling the asset grid from 160 to 320 points changes that 59.6% to
+60.2%. The share of the same group losing under cuts relative to no
+intervention moves from 49.2% to 55.7%. A majority claim for this second
+comparison depends on the grid. These are model implications for a
+specific labor supply elasticity.

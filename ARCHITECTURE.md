@@ -135,7 +135,13 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
 - `dynamic.py` maps a supported square Dynare file to the dense equilibrium
   interface using its static equations, calibration rules and verified root.
   For one-asset household economies, `dp/_economy_spec.py` checks dated
-  references at load time. `dp/_economy_markets.py` matches named equations
+  references at load time. In `aggregates`, `X=by_type(expr)` binds
+  the expression once, then integrates the same function for the population
+  and each permanent type. Type masks use exact declaration names. Dividing
+  by calibrated shares yields conditional means on the same dates, including
+  in the serial, batched and sequence Jacobians. The type-specific names
+  participate in the usual collision checks and market matching.
+  `dp/_economy_markets.py` matches named equations
   to unknowns after tracing dependencies through prices and household
   decisions. `dp/economy.py` checks numerical rank at stationary prices,
   preconditions the iterations with current slopes and supplies endpoint

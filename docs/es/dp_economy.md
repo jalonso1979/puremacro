@@ -402,5 +402,63 @@ En la calibración de 120 periodos, el equivalente en consumo del tipo
 impaciente es 0.0279% con impuestos y 0.0084% con recortes uniformes.
 Para el paciente es 0.0108% y 0.0014%. Una media positiva puede ocultar
 pérdidas. Con recortes pierden alrededor de 66% de los hogares impacientes
-según la distribución inicial y cerca de 63% al refinar la malla. Permitir
-ajustes de horas podría cambiar el orden de las políticas.
+según la distribución inicial y cerca de 63% al refinar la malla.
+
+## ¿Quién trabaja menos cuando sube el impuesto a la nómina?
+
+En `fiscal_hours.mod` cada hogar elige el ahorro y las horas entre cero
+y uno. Trabajar `h` cuesta `8*h^3/3` en utilidad. Esta calibración
+ilustrativa implica una elasticidad de Frisch de 0.5. El ingreso laboral
+depende de la productividad. La empresa contrata unidades de eficiencia
+`L`. Para distinguir entre horas y trabajo efectivo por grupo bastan
+tres líneas del bloque `aggregates`.
+
+```text
+aggregates;
+    C = by_type(c);
+    H = by_type(hours);
+    labor = by_type(hours*exp(z));
+end;
+```
+
+`by_type` es una extensión de PureMacro para los modelos de hogares.
+Genera el promedio poblacional `H` y las medias condicionales
+`H_impatient` y `H_patient` con los nombres y las proporciones de `types`.
+Las ecuaciones de equilibrio, las comprobaciones contables y los
+jacobianos admiten esos mismos nombres. Los sufijos se aplican a toda
+la expresión. Para obtener la contribución de un grupo, multiplique su
+media por su proporción en la población.
+
+```python
+hours_file = files("puremacro.dp").joinpath("_examples/fiscal_hours.mod")
+hours_runs = [pm.load(hours_file, params={"tax_share": s}).solve() for s in (0, 1)]
+for run in hours_runs:
+    p = run.path
+    np.testing.assert_allclose(p.H, .35*p.H_impatient + .65*p.H_patient, atol=1e-10)
+    np.testing.assert_allclose(p.L, p.labor, atol=1e-8)
+    print(p[["tau", "H", "H_impatient", "H_patient", "L"]].head(3))
+    print(run.type_welfare[["welfare_percent", "losers"]])
+
+cuts, tax = hours_runs
+np.testing.assert_allclose(cuts.initial.distribution, tax.initial.distribution, atol=1e-10)
+for i, group in enumerate(cuts.type_welfare.index):
+    mass = cuts.initial.distribution[i]
+    prefer_cuts = cuts.cev_percent[i] - tax.cev_percent[i] > cuts.welfare_threshold_percent
+    print(group, mass[prefer_cuts].sum() / mass.sum())
+```
+
+En la fecha 2 la tasa pasa de 5% a 6.678% cuando el impuesto financia
+el pago. Las horas medias bajan 0.630% respecto al nivel inicial. Con
+recortes de transferencias suben 0.052%. Antes de conocer su riqueza
+y productividad iniciales, ambos tipos prefieren el impuesto. Una vez
+que conocen su situación, el 59.6% del grupo menos paciente prefiere
+los recortes. El último ciclo compara las dos políticas en el mismo
+estado. Las diferencias de hasta 0.0001 puntos porcentuales se consideran
+indeterminadas. La columna `losers` compara cada política con la economía sin
+reforma.
+
+Al pasar de 160 a 320 puntos en la malla de activos, el 59.6% cambia
+a 60.2%. La fracción del mismo grupo que pierde con recortes frente a
+la economía sin intervención cambia de 49.2% a 55.7%. En esta segunda
+comparación la mayoría depende de la malla. Son resultados del modelo
+para una elasticidad concreta de oferta laboral.
