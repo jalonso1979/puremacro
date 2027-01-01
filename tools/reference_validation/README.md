@@ -16,6 +16,22 @@ checks the decision dates, budget, position caps, accounting and an
 independent sorted-tail calculation. It keeps only aggregate statistics,
 software versions and checksums.
 
+Run `python -m tools.reference_validation.dynamic_portfolio --output /tmp/dynamic.json`
+with the same two archives. The driver checks the archive hashes, reconstructs
+holdings and costs, verifies exact replay and compares scheduled strategies
+with the previous run. The [record](dynamic_portfolio.json) includes
+decision and fill costs and paired bootstrap intervals. The two dates can
+have different holdings. Only the cost at execution affects realized returns.
+
+## Fixed public debt and a gradual tax reform
+
+Run `python -m tools.reference_validation.implicit_markets --output /tmp/debt.json`.
+The [reference](implicit_markets.json) uses two grids and two horizons.
+The checks integrate wealth from the distribution and compare the tax
+path with its closed form. The stationary derivatives include comparisons
+with full re-solves and the differentiated capital and treasury identities.
+This is an internal numerical consistency check for the packaged example.
+
 ## Consumption and identification
 
 The [HANK experiment](hank_identification/README.md) includes an offline
