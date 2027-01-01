@@ -1,0 +1,59 @@
+{
+  "sources": {
+    "sample": "https://php.lobsterdata.com/info/sample/LOBSTER_SampleFile_SPY_2012-06-21_30.zip",
+    "archive_sha256": "b71c9717cc94f41cb6e0259fa784aae5b6d1ca20d81101f615f0965168bec8be",
+    "description": "https://php.lobsterdata.com/info/DataSamples.php",
+    "fields": "https://php.lobsterdata.com/info/DataStructure.php",
+    "file_sha256": {
+      "visible_orders.py": "5d6ef704c878b1bfef7aa4fbc4781b44f76247a48b25287e317d4cb595569523",
+      "shortfall.py": "43ebbd78ae171a70413ee0b149e20957bacc1572ef3fff692e41eed4684acde3"
+    }
+  },
+  "design": {
+    "venue": "Nasdaq TotalView-ITCH via LOBSTER, SPY on 2012-06-21. Venue quotes only.",
+    "clock": "First minute after 09:30 ET supplies prior snapshots. Include visible submissions and fills in [09:31:00, 09:32:00) ET.",
+    "orders": "Resting side. Use message type 1 as a proxy for decision time. Match type 4 by order ID. Exclude any type 2/3 reduction or deletion, then orders incomplete at cutoff, then quote failures. Ignore hidden executions.",
+    "matching": "Use last strictly earlier top of book, maximum snapshot age one second. Exclude missing, crossed, locked or empty quotes and ambiguous same-time price changes. Deeper updates may repeat the same top.",
+    "checks": "Compare matched timestamps with a sequential scan. Check each fill, order and total using integer arithmetic in units of $0.00005.",
+    "costs": "Multiply signed shares by the difference between fill price and submission midpoint. Split this into midpoint movement and execution versus fill midpoint. Quoted cost is the hypothetical cost of crossing the spread. Gross bps use total absolute submission midpoint notional.",
+    "limits": "Selected completed displayed orders in a single minute. Excludes unfilled opportunity costs. No customer timestamps, consolidated quotes, fees or rebates. Pass zero commission solely to compute pre-fee figures. No inference for the 17 country funds."
+  },
+  "sample": {
+    "messages": 23495,
+    "visible_fills_without_window_submission": 60,
+    "hidden_fills": 10,
+    "submissions": 11694,
+    "visible_fills_with_window_submission": 589,
+    "partly_filled_orders": 42,
+    "included_orders": 461,
+    "included_fills": 507,
+    "included_multiple_fills": 34,
+    "included_buy_orders": 190,
+    "included_sell_orders": 271,
+    "included_shares": 220410
+  },
+  "excluded_orders": {
+    "cancelled_or_reduced": 10928,
+    "incomplete_at_cutoff": 289,
+    "missing_invalid_or_stale": 0,
+    "ambiguous_same_time_quote": 16
+  },
+  "checks": {
+    "max_prior_snapshot_age_ns": 306403817,
+    "max_fill_error_usd": 6.486544634753955e-11,
+    "max_aggregate_error_usd": 3.725290298461914e-09
+  },
+  "gross_usd": {
+    "decision_notional": 29909364.84,
+    "timing_cost": -645.695,
+    "spread_cost": -1129.755,
+    "execution_cost": -1775.45,
+    "quoted_cost": 1129.755
+  },
+  "gross_bps": {
+    "timing_cost": -0.21588388902744754,
+    "spread_cost": -0.37772617574583045,
+    "execution_cost": -0.5936100647732779,
+    "quoted_cost": 0.37772617574583045
+  }
+}

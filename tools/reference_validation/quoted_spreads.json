@@ -1,0 +1,289 @@
+{
+  "sources": {
+    "raw_input_pins": "execution_portfolio.json",
+    "per_fund": {
+      "EWA": {
+        "issuer": "https://www.ishares.com/us/products/239607/ishares-msci-australia-etf",
+        "issuer_sha256": "430a61faddc54cb49ce18207610828ff5ed87b5b91825e3046aeafc6979d1863",
+        "daily_sha256": "32e77bc99db073a67cbff08e8a03d5eb2c8eeab2c4bf834a256b297501dc95e0",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWO": {
+        "issuer": "https://www.ishares.com/us/products/239609/ishares-msci-austria-etf",
+        "issuer_sha256": "cd6b61ff6a821d28a68bc483ef20cb40ec98a1d2488e750e2a746732531394ba",
+        "daily_sha256": "04e00b4bd3ad5330e7cab5aadc563031b0414079a0b7b743be2c8d76ae4e0a86",
+        "positive_ex_dates": []
+      },
+      "EWK": {
+        "issuer": "https://www.ishares.com/us/products/239610/ishares-msci-belgium-etf",
+        "issuer_sha256": "7c0f0926619dcdbcbdb30d2722368765567cfb1fa7d135dc03aa7d5f6f5d69ee",
+        "daily_sha256": "62ac866900ff6c6fbefb0fe8e8e6faa645b1b0ccc528215f4917d979203d33e9",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWC": {
+        "issuer": "https://www.ishares.com/us/products/239615/ishares-msci-canada-etf",
+        "issuer_sha256": "ceeba8e1e5e32993d8ee2008822c7e846fbe9ae68af0ff51434734a79eb123d2",
+        "daily_sha256": "d699b5c54bf947ef6f8192fe92178ac19a512ea5e1bfdfc35a0c2e645b108ebf",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWQ": {
+        "issuer": "https://www.ishares.com/us/products/239648/ishares-msci-france-etf",
+        "issuer_sha256": "995ba9b37e96db526f2c93dfbda543cf4228e25a9378c2debaa50a15120dbb2a",
+        "daily_sha256": "4852c2c1517b7d527a6cc1b36939b0ac5041c82cca1dc293416ef4560c79d1e6",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWG": {
+        "issuer": "https://www.ishares.com/us/products/239650/ishares-msci-germany-etf",
+        "issuer_sha256": "56091c74165e571d1796acacba9cb187369a5bc944638427d3e22eeff9597124",
+        "daily_sha256": "fc3c10a31ba7c80f04b8756e90735984300ddb546790be056cd0e8b1e55ec6d8",
+        "positive_ex_dates": []
+      },
+      "EWH": {
+        "issuer": "https://www.ishares.com/us/products/239657/ishares-msci-hong-kong-etf",
+        "issuer_sha256": "f12b867f2f7f0352cf443e99b0dba76a32e245abc2cc405562a36be55a47a2d1",
+        "daily_sha256": "1734cfad7c0ef9c03b679442dee375d958b0fdc244b5ca087f0a6cdf1d11f5be",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWI": {
+        "issuer": "https://www.ishares.com/us/products/239664/ishares-msci-italy-etf",
+        "issuer_sha256": "c901e788472ba036b23102521dd70c6c961173ec505f22fc1062d66fd74662d8",
+        "daily_sha256": "a75c31532ec4e13d7c702ebd820059b13ac1129948c714fee96a32efd9a3c5d9",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWJ": {
+        "issuer": "https://www.ishares.com/us/products/239665/ishares-msci-japan-etf",
+        "issuer_sha256": "aedcb57e547331d31b2a5d375bf7a9bd7fce824cd598226c8cc366c61355f330",
+        "daily_sha256": "b0ec5aecff1aaf3c129557585ccb4ad373e015928fb90b9be23f65eb0bbffc8e",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWM": {
+        "issuer": "https://www.ishares.com/us/products/239669/ishares-msci-malaysia-etf",
+        "issuer_sha256": "901fd88152904b0fd01805ebe549c4a231d221f5f6346de24ec54303dbccb59e",
+        "daily_sha256": "63b2c11665542d55905dc92aca47458430f4cdef488bc71c8ed0112c7c331110",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWW": {
+        "issuer": "https://www.ishares.com/us/products/239670/ishares-msci-mexico-etf",
+        "issuer_sha256": "4ebd545cf78659b72dc90c49ae9fe698f34589f13a34135168ff27abec4fcba6",
+        "daily_sha256": "8c61e43a916e45a8c5139506ee6fe493f8c9ebb63134c9f442e842781143d732",
+        "positive_ex_dates": [
+          "2026-12-15",
+          "2026-12-30"
+        ]
+      },
+      "EWN": {
+        "issuer": "https://www.ishares.com/us/products/239671/ishares-msci-netherlands-etf",
+        "issuer_sha256": "dfa417a0b83c997d0b93bb20c90b5bf6d12c75857eb418ffde828d9b80a47493",
+        "daily_sha256": "c813e59fb6ac9c4bc9d8fa8a731a5a2d3ccc0d91bf407a63bd2dcfc965b5c340",
+        "positive_ex_dates": []
+      },
+      "EWS": {
+        "issuer": "https://www.ishares.com/us/products/239678/ishares-msci-singapore-etf",
+        "issuer_sha256": "5d87d5bd0d5d037659fef72967197e9363a8e6f0e87cc387c7975b3510ffd69d",
+        "daily_sha256": "315749c44de0962731086d4ac71abe965dfdb1889a95391eb49e870f7ae18985",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWP": {
+        "issuer": "https://www.ishares.com/us/products/239683/ishares-msci-spain-etf",
+        "issuer_sha256": "92a05db39b98a0abb34877ad24a871912c77bed3abcdb291cdbcd5ca43d05429",
+        "daily_sha256": "7c6899797b00a568bbef95433b7297e6080e261b13c060ed783ac38d1962bb12",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWD": {
+        "issuer": "https://www.ishares.com/us/products/239684/ishares-msci-sweden-etf",
+        "issuer_sha256": "3ca25614dcb16011958c669bcf2def45ac0cee686565338c33c590ed9d50eed7",
+        "daily_sha256": "50b94ef60ae4745d483089fdf8146f757edf5f8d9550ff875a41463fd3253918",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      },
+      "EWL": {
+        "issuer": "https://www.ishares.com/us/products/239685/ishares-msci-switzerland-etf",
+        "issuer_sha256": "552434b843049ba20d64534d1adb70ba16a0b7fe7e008614305f7b8724964585",
+        "daily_sha256": "b1fa0c7211b16e5fb95f5ee9d88d67f473701c886ea6ff99bb670621fb4942bc",
+        "positive_ex_dates": []
+      },
+      "EWU": {
+        "issuer": "https://www.ishares.com/us/products/239690/ishares-msci-united-kingdom-etf",
+        "issuer_sha256": "d8072c8f2a6cf68e4632aac2a6fe9d1da6ac53171e3bae9a9a4cf992e6d4ddc8",
+        "daily_sha256": "935a764a3da58e119236b79e0e1344dd3766d795685b8b1474c2abcf6040520c",
+        "positive_ex_dates": [
+          "2026-12-15"
+        ]
+      }
+    },
+    "daily_template": "https://api.stockanalysis.com/api/symbol/e/{ticker}/history?range=5Y",
+    "quote_method": "https://www.law.cornell.edu/cfr/text/17/270.6c-11",
+    "calendar": "https://www.nyse.com/trade/hours-calendars",
+    "reference": "https://doi.org/10.1016/j.jfineco.2024.103916",
+    "oracle": "https://github.com/eguidotti/bidask",
+    "bidask": "2.1.5",
+    "file_sha256": {
+      "tools/reference_validation/quoted_spreads.py": "756cd7eef35ef38bf368952c6ef2df9c5bc621e6712be64b9959a75cb01ad3af",
+      "tools/reference_validation/execution_portfolio.json": "4a7902655943a9fdfbafb840f6a0d22009f59b06c780fd52ac6fccecaa625e9c",
+      "tools/reference_validation/execution_portfolio.py": "1da3bc4f561762fd1dac38456b6bffe8d5bde7f1b0dd97cd3f44035b5a2adc83",
+      "tools/reference_validation/investable_portfolio.py": "33e2c38a0a3af22f1f551d3e7341ef3b11ba92aeb5b4c774e3ead5d844d7c4b4",
+      "puremacro/asset_pricing/spreads.py": "51a5a222448568baf1c7963209544db1a85679974fec215fde3877c1698e1c95"
+    }
+  },
+  "design": {
+    "start": "2026-12-02",
+    "end": "2026-12-31",
+    "calendar_days": 30,
+    "sessions": [
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-09",
+      "2026-12-10",
+      "2026-12-11",
+      "2026-12-14",
+      "2026-12-15",
+      "2026-12-16",
+      "2026-12-17",
+      "2026-12-18",
+      "2026-12-21",
+      "2026-12-22",
+      "2026-12-23",
+      "2026-12-24",
+      "2026-12-28",
+      "2026-12-29",
+      "2026-12-30",
+      "2026-12-31"
+    ],
+    "funds": 17,
+    "quoted": "Issuer median full NBBO spread divided by midpoint, sampled every ten seconds, rounded to 1 bp.",
+    "effective": "Signed EDGE estimate of full effective spread using 21 daily OHLC bars. Magnitudes take absolute values. Negative signs flag negative estimates of squared spread.",
+    "sensitivity": "Chosen after inspecting raw estimates. Multiply each OHLC bar by adjusted close / close. Check absolute factor changes above 0.0001 against positive issuer ex-dates.",
+    "limits": "One retrospective cross-section. Different quantities, aggregation and sampling. Rank correlations are descriptive. No trade-level quotes or fills on these funds. Never used for 2021-25 orders."
+  },
+  "checks": {
+    "oracle_max_error_bps": {
+      "raw": 1.4210854715202004e-14,
+      "adjusted": 1.4210854715202004e-14
+    },
+    "positive_distributions": 14
+  },
+  "median_quoted_full_bps": 4.0,
+  "raw": {
+    "negative_estimates": 14,
+    "median_signed_bps": -47.93183612374861,
+    "median_magnitude_bps": 48.275657999670756,
+    "spearman_magnitude_vs_quote": -0.02762912250555985
+  },
+  "adjusted": {
+    "negative_estimates": 13,
+    "median_signed_bps": -42.36544326926347,
+    "median_magnitude_bps": 44.55838393255641,
+    "spearman_magnitude_vs_quote": 0.035164337734348905
+  },
+  "per_fund": {
+    "EWA": {
+      "median_quoted_full_bps": 4,
+      "signed_edge_full_bps": -81.83665331816256,
+      "adjusted_signed_edge_full_bps": -71.41035606730088
+    },
+    "EWO": {
+      "median_quoted_full_bps": 26,
+      "signed_edge_full_bps": -49.581392004659634,
+      "adjusted_signed_edge_full_bps": -49.579651813313596
+    },
+    "EWK": {
+      "median_quoted_full_bps": 11,
+      "signed_edge_full_bps": -53.408813418885785,
+      "adjusted_signed_edge_full_bps": -46.38453455281684
+    },
+    "EWC": {
+      "median_quoted_full_bps": 2,
+      "signed_edge_full_bps": -42.50595889876692,
+      "adjusted_signed_edge_full_bps": -36.29998863953531
+    },
+    "EWQ": {
+      "median_quoted_full_bps": 2,
+      "signed_edge_full_bps": -43.11071848878994,
+      "adjusted_signed_edge_full_bps": -36.5026906397895
+    },
+    "EWG": {
+      "median_quoted_full_bps": 2,
+      "signed_edge_full_bps": -48.275657999670756,
+      "adjusted_signed_edge_full_bps": -48.275657999670756
+    },
+    "EWH": {
+      "median_quoted_full_bps": 5,
+      "signed_edge_full_bps": -49.803208045089946,
+      "adjusted_signed_edge_full_bps": -45.9508846631531
+    },
+    "EWI": {
+      "median_quoted_full_bps": 2,
+      "signed_edge_full_bps": -55.81655999306415,
+      "adjusted_signed_edge_full_bps": -49.958657456176766
+    },
+    "EWJ": {
+      "median_quoted_full_bps": 1,
+      "signed_edge_full_bps": -45.92894715766826,
+      "adjusted_signed_edge_full_bps": -42.36544326926347
+    },
+    "EWM": {
+      "median_quoted_full_bps": 4,
+      "signed_edge_full_bps": -35.35941377153801,
+      "adjusted_signed_edge_full_bps": 20.598053101122957
+    },
+    "EWW": {
+      "median_quoted_full_bps": 6,
+      "signed_edge_full_bps": 55.162911636093696,
+      "adjusted_signed_edge_full_bps": 68.90283278009153
+    },
+    "EWN": {
+      "median_quoted_full_bps": 13,
+      "signed_edge_full_bps": 25.565151647092172,
+      "adjusted_signed_edge_full_bps": 25.565151647092172
+    },
+    "EWS": {
+      "median_quoted_full_bps": 4,
+      "signed_edge_full_bps": -47.93183612374861,
+      "adjusted_signed_edge_full_bps": -19.219107401052074
+    },
+    "EWP": {
+      "median_quoted_full_bps": 10,
+      "signed_edge_full_bps": 24.03865419783624,
+      "adjusted_signed_edge_full_bps": 39.05100136317634
+    },
+    "EWD": {
+      "median_quoted_full_bps": 8,
+      "signed_edge_full_bps": -55.45260817393755,
+      "adjusted_signed_edge_full_bps": -44.55838393255641
+    },
+    "EWL": {
+      "median_quoted_full_bps": 2,
+      "signed_edge_full_bps": -28.372646668216866,
+      "adjusted_signed_edge_full_bps": -28.372646668216866
+    },
+    "EWU": {
+      "median_quoted_full_bps": 2,
+      "signed_edge_full_bps": -58.30616631684684,
+      "adjusted_signed_edge_full_bps": -50.85506937985387
+    }
+  }
+}

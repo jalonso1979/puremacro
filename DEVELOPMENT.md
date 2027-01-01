@@ -7,8 +7,8 @@ Keep the 7.x entry points usable while validating each addition independently.
 ## Portfolio choice and general equilibrium
 
 The experiments below test the additions on the development branch.
-[Latest results](#what-does-it-cost-to-implement-these-trades) cover
-execution prices, endogenous hours and post-publication returns. [Remaining limits](#proposed-technical-priorities) guide
+[Latest results](#does-the-repayment-ranking-survive-recalibration) cover
+moment calibration, the distribution of gains from repayment and execution costs. [Remaining limits](#proposed-technical-priorities) guide
 future work.
 
 ### Portfolio choice under estimation risk
@@ -377,12 +377,91 @@ returns for the month gave −0.070. The horizons differ and the returns
 are revised. These results provide little support for trading on this
 association.
 
+### Does the repayment ranking survive recalibration?
+
+Start with the [two-target model](puremacro/dp/_examples/calibration_targets.mod).
+Fit the disutility of work and the discount factor jointly with capital,
+effective labor and the rebate. At 160 nodes, initial mean hours of 0.4
+and a capital-output ratio of 3 imply `chi=4.86525` and `beta=0.960112`.
+The local moment Jacobian has rank two after allowing prices to adjust.
+Raising the payroll tax from 5% to 10% reduces stationary hours to 0.3892.
+[The guide](docs/dp_economy.md) shows how to fix parameters and report
+any discrepancies with new targets.
+
+For the [two-type fiscal model](puremacro/dp/_examples/fiscal_targets.mod),
+choose `chi` at each Frisch elasticity to match the same population mean
+of 0.508841 hours at 160 asset nodes. Announce a transfer of 0.025 at date
+zero and pay it at date one. Vary the repayment instrument with preferences
+fixed. Report tax minus transfer-cut welfare in percentage points of
+consumption equivalent. Positive differences favor payroll taxes.
+
+| Frisch elasticity | Fitted `chi` | Less patient, ex ante | More patient, ex ante | Less patient preferring cuts given their state |
+|---:|---:|---:|---:|---:|
+| 0.25 | 31.2941 | +0.01538 | +0.01384 | 25.00% |
+| 0.50 | 8.0000 | +0.00402 | +0.01261 | 60.22% |
+| 1.00 | 3.9832 | −0.00638 | +0.01241 | 63.47% |
+
+The table uses 320 nodes and 120 periods. Keeping fitted values fixed
+during refinement moves initial hours by less than 0.0003. The signs
+also hold at 160 nodes with 120 and 180 periods. This exercise changes
+the initial distribution. The transfer ranges from 2.64% to 2.69% of
+initial output across the original calibrations.
+
+Why can a majority prefer cuts while the ex ante comparison favors taxes?
+At elasticity 0.5, 12.88% of the less patient start with zero assets.
+They contribute +0.00611 percentage points to the ex ante gap. The rest
+contribute −0.00208. Splitting the same gap by productivity instead,
+the low-productivity contribution falls from +0.02188 to +0.00900 as
+elasticity rises from 0.25 to 1. The middle contribution changes from
++0.00238 to −0.00677. The high contribution stays near −0.009.
+These are alternative decompositions of one welfare difference.
+
+The [replication record](tools/reference_validation/fiscal_targets.json)
+retains all 26 attempted paths. At elasticity 0.5 with `chi=8`, a time
+limit of 0.8 leaves the solution unchanged within numerical precision.
+At 0.6 the transfer-cut path fails the 0.01 Euler tolerance at 160 nodes
+(0.0105 for the patient type at date one). Withhold that comparison.
+The maximum error falls to 0.00569 at 320 and 0.00237 at 640. At 640,
+11.30% work at the limit initially and taxes lead by 0.00786 and 0.01374
+points for the two types. The parameters are illustrative. The exercise
+does not identify a labor elasticity from data.
+
+### Can a daily spread estimate stand in for an observed fill?
+
+For [17 country funds](tools/reference_validation/quoted_spreads.json),
+compare the 30-day median quoted spread reported by each issuer with
+the EDGE estimate from 21 trading days, December 2–31, 2026. The
+[issuer disclosure](https://www.ishares.com/us/products/239607/ishares-msci-australia-etf)
+uses the [national best bid and offer](https://www.sec.gov/investment/exchange-traded-funds-small-entity-compliance-guide).
+The median across funds was 4 bp. The median magnitude of daily-bar
+estimates was 48.28 bp with 14 negative estimates of the squared spread.
+Adjusting bars for distributions after inspecting the raw results gives
+44.56 bp and 13 negative estimates. These figures describe different
+quantities. None of the December data enter the 2021–25 allocation test.
+
+A separate [order-level check](tools/reference_validation/visible_orders.json)
+uses the [LOBSTER Nasdaq sample](https://php.lobsterdata.com/info/DataSamples.php)
+for SPY on June 21, 2012. The first minute supplies quotes. Of 11,694
+visible submissions from 09:31 to 09:32 New York time, 10,928 were
+reduced or deleted, 289 more were incomplete and 16 had ambiguous quotes
+at a shared timestamp. The remaining 461 resting orders contain 507
+fills. An independent scan matched every strictly earlier quote and an
+integer calculation reproduced aggregate costs to within a cent.
+
+From displayed submission to execution, signed midpoint movement was
+−0.216 bp. Execution relative to the venue midpoint was −0.378 bp.
+Combined gross cost was −0.594 bp on $29.91 million of requested value
+for the selected orders. Customer decision times, fees, rebates and
+consolidated quotes are unavailable. The selection excludes unfilled
+opportunity costs. [The guide](docs/investment_research.md) illustrates
+a partial fill with a stated horizon and commission separately.
+
 ## Proposed technical priorities
 
 | Open issue | Evidence needed |
 |---|---|
-| Quoted and realized costs | Compare order-time and fill-time spreads with time-stamped broker fills, cash credits and commissions on the same securities. |
-| Policy incidence | Vary labor supply elasticity and time constraints. Track how initial assets and productivity explain the split between ex ante and conditional preferences. |
+| Portfolio execution | Link actual decisions to broker fills, cancellations, commissions and credits on the same securities. Compare predicted and realized costs out of sample. |
+| Policy incidence | Compare transfers of the same fraction of output. Use measured hours and a second distributional moment to discipline the labor parameters. |
 | Announcement response | Use independently time-stamped intraday quotes around publication. Keep the same calendar and distinguish immediate moves from later returns. |
 
 ## What can we answer now?
@@ -533,6 +612,31 @@ IPC con el rendimiento de las 25 carteras con pesos iguales pasó de
 −0.069 en el mes de publicación a −0.017 en el primer intervalo completo
 entre cierres posterior al anuncio. El intervalo de la diferencia incluye
 el cero. La medición deja fuera la reacción inmediata.
+
+En el [modelo con metas](docs/es/dp_economy.md) se calibran los
+parámetros junto con los precios. En el ejercicio fiscal fijamos las
+horas medias iniciales en 0.508841 con 160 nodos. Al refinar a 320,
+la ventaja del impuesto sobre los recortes para el grupo menos paciente
+pasa de +0.01538 a +0.00402 y −0.00638 puntos porcentuales de consumo
+equivalente al variar la elasticidad de Frisch de 0.25 a 0.5 y 1.
+Para el grupo más paciente siempre es positiva. Con elasticidad de 0.5,
+el 60.22% de los menos pacientes prefiere recortes una vez que conoce
+su situación. Quienes parten sin activos contribuyen +0.00611 puntos
+a la diferencia ex ante y los demás −0.00208. Con un límite de tiempo
+de 0.6, [la trayectoria de recortes](tools/reference_validation/fiscal_targets.json)
+no cumple la tolerancia de Euler con 160 nodos. Ambas reglas la cumplen
+con 320 y 640. Las elasticidades son ilustrativas.
+
+El [ejercicio de ejecución](docs/es/investment_research.md) separa la
+variación del precio medio, el costo respecto de ese precio, la comisión
+y el costo de las acciones pendientes. En 17 fondos, la mediana de los
+diferenciales publicados fue de 4 puntos base. Con 21 días de precios,
+14 estimaciones de EDGE tuvieron signo negativo. En otro ejercicio,
+507 operaciones de 461 órdenes pasivas de SPY completadas en un minuto
+costaron −0.594 puntos base antes de comisiones. Sólo observamos la
+hora de envío a Nasdaq. Faltan la decisión del cliente y las comisiones.
+El resultado excluye órdenes incompletas y no permite inferir el costo
+de operar los fondos.
 
 **Preguntas empíricas.**
 

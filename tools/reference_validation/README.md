@@ -89,6 +89,22 @@ use separate purchase and sale variables in a dense LP and solve the
 piecewise-linear trade equation by enumerating its breakpoints. Run them
 with `python -m pytest -m reference tests/test_asset_pricing/test_execution_oracles.py`.
 
+For the [17-fund quote comparison](quoted_spreads.json) reuse the pinned
+files above and `bidask==2.1.5`. Compare December 2026 issuer disclosures
+with 21 daily bars, separately for raw and distribution-adjusted prices.
+For the [resting order audit](visible_orders.json) obtain the
+[SPY 30-level ZIP](https://php.lobsterdata.com/info/sample/LOBSTER_SampleFile_SPY_2012-06-21_30.zip)
+from [LOBSTER](https://php.lobsterdata.com/info/DataSamples.php). Leave
+the archive intact. The driver checks the source hash and compares each
+matched quote to a sequential scan of the [message and book records](https://php.lobsterdata.com/info/DataStructure.php).
+It uses integer arithmetic for an independent cost calculation. No trade
+records are redistributed. Neither study estimates fills for past fund orders.
+
+```sh
+python -m tools.reference_validation.quoted_spreads --nav-dir /tmp/funds --price-dir /tmp/prices --output /tmp/quotes.json
+python -m tools.reference_validation.visible_orders --archive /tmp/LOBSTER_SampleFile_SPY_2012-06-21_30.zip --output /tmp/visible.json
+```
+
 The [announcement check](announcement_returns.json) takes the paired
 inflation observations from `release_portfolio.json` and the dated
 [French portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/tw_5_ports.html)
@@ -112,6 +128,15 @@ the distributions, household budgets, labor and saving optimality,
 government accounts and state-specific consumption equivalents. A shorter
 40-period exercise checks the response of 21 outputs to the date-one
 payment against two nonlinear re-solves.
+
+Run `python -m tools.reference_validation.fiscal_targets --output /tmp/targets.json`
+for [elasticities, time constraints and incidence](fiscal_targets.json).
+Calibrate hours at 160 nodes. Freeze preferences across rules, grids and
+horizons. The driver checks labor choice against bisection and verifies
+that contributions by initial productivity and assets add up to the
+difference in each type’s ex ante welfare. Compare only complete pairs.
+The binding time limit requires a finer grid for the transfer-cut path.
+Execution times depend on load.
 
 Run `python -m tools.reference_validation.sequence_debt --output /tmp/sequence.json`
 for [stationary Jacobian, timing and nonlinear comparisons](sequence_debt.json).
