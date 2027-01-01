@@ -1,0 +1,528 @@
+{
+  "cohort": {
+    "roster_1996_05_29": "https://www.govinfo.gov/content/pkg/FR-1996-05-29/html/96-13388.htm",
+    "roster_sha256": "ac437f5e08cc891562271ed92a00b6e2491ce276e40956ed6cd8200890fa4181",
+    "inception_1996_03_12": "https://www.sec.gov/Archives/edgar/data/930667/000119312504160994/d497.htm",
+    "funds": {
+      "EWA": {
+        "country": "Australia",
+        "issuer_url": "https://www.ishares.com/us/products/239607/ishares-msci-australia-etf",
+        "raw_sha256": "430a61faddc54cb49ce18207610828ff5ed87b5b91825e3046aeafc6979d1863",
+        "growth_sha256": "15ae4ec0902f6d2f29b583982d8a691c4d8f2e54536a0a69be81ba9a487e9f8d",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 45,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 0.5632437759707509
+      },
+      "EWO": {
+        "country": "Austria",
+        "issuer_url": "https://www.ishares.com/us/products/239609/ishares-msci-austria-etf",
+        "raw_sha256": "cd6b61ff6a821d28a68bc483ef20cb40ec98a1d2488e750e2a746732531394ba",
+        "growth_sha256": "3928f79db6cefbdec11f76e8e9cf1c4778ca6a8c5559258b11e56c0abdd2769f",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 41,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.929482015873285
+      },
+      "EWK": {
+        "country": "Belgium",
+        "issuer_url": "https://www.ishares.com/us/products/239610/ishares-msci-belgium-etf",
+        "raw_sha256": "7c0f0926619dcdbcbdb30d2722368765567cfb1fa7d135dc03aa7d5f6f5d69ee",
+        "growth_sha256": "179c218fbfab019bc29a15f0c89f0ad5b61d85602d89df7ce1177f4653f80cf5",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 43,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.9129205987702957
+      },
+      "EWC": {
+        "country": "Canada",
+        "issuer_url": "https://www.ishares.com/us/products/239615/ishares-msci-canada-etf",
+        "raw_sha256": "ceeba8e1e5e32993d8ee2008822c7e846fbe9ae68af0ff51434734a79eb123d2",
+        "growth_sha256": "c8ba2c3c19828c4db33fbc511e4f428d8cfc5c6a7517be00c88b7d8a84cffabf",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 2.2686696491069913
+      },
+      "EWQ": {
+        "country": "France",
+        "issuer_url": "https://www.ishares.com/us/products/239648/ishares-msci-france-etf",
+        "raw_sha256": "995ba9b37e96db526f2c93dfbda543cf4228e25a9378c2debaa50a15120dbb2a",
+        "growth_sha256": "f0c2581ab7baa4f5dae70c18b912e62f5f8aa2e32489ccf89cdd06490a1e028b",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 2.2675992989787397
+      },
+      "EWG": {
+        "country": "Germany",
+        "issuer_url": "https://www.ishares.com/us/products/239650/ishares-msci-germany-etf",
+        "raw_sha256": "56091c74165e571d1796acacba9cb187369a5bc944638427d3e22eeff9597124",
+        "growth_sha256": "0aa517e6a266d42bfa12b9a899317ac894952b82d800b17fe916666f1e7c163b",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 34,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.4938988571766565
+      },
+      "EWH": {
+        "country": "Hong Kong",
+        "issuer_url": "https://www.ishares.com/us/products/239657/ishares-msci-hong-kong-etf",
+        "raw_sha256": "f12b867f2f7f0352cf443e99b0dba76a32e245abc2cc405562a36be55a47a2d1",
+        "growth_sha256": "e7e046da4c6285a0049e8749cb1732cb77681d0aad87fced75a8a97c92107702",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 46,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 2.363611094177145
+      },
+      "EWI": {
+        "country": "Italy",
+        "issuer_url": "https://www.ishares.com/us/products/239664/ishares-msci-italy-etf",
+        "raw_sha256": "c901e788472ba036b23102521dd70c6c961173ec505f22fc1062d66fd74662d8",
+        "growth_sha256": "4ef80209b08e3d378ecf371ee378682a1e9dd38b5d969373f2e8c6009882d3bb",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 43,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.245223678639773
+      },
+      "EWJ": {
+        "country": "Japan",
+        "issuer_url": "https://www.ishares.com/us/products/239665/ishares-msci-japan-etf",
+        "raw_sha256": "aedcb57e547331d31b2a5d375bf7a9bd7fce824cd598226c8cc366c61355f330",
+        "growth_sha256": "88673a737a67af98f3a3f11ecc720eaf8e7c5d7f01a104e4a13c588362fdbd46",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 41,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.3529383378435393
+      },
+      "EWM": {
+        "country": "Malaysia",
+        "issuer_url": "https://www.ishares.com/us/products/239669/ishares-msci-malaysia-etf",
+        "raw_sha256": "901fd88152904b0fd01805ebe549c4a231d221f5f6346de24ec54303dbccb59e",
+        "growth_sha256": "0027809ff38dbeefd3e3116dc3b8bb848f015efe6aceef234d3de10aa95af010",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.4195959789636836
+      },
+      "EWW": {
+        "country": "Mexico",
+        "issuer_url": "https://www.ishares.com/us/products/239670/ishares-msci-mexico-etf",
+        "raw_sha256": "4ebd545cf78659b72dc90c49ae9fe698f34589f13a34135168ff27abec4fcba6",
+        "growth_sha256": "6f7d0bf521a1762c8a9186648e3150b7177a03714475d8d02655c9f696fae34e",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 48,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 0.7309513938891232
+      },
+      "EWN": {
+        "country": "Netherlands",
+        "issuer_url": "https://www.ishares.com/us/products/239671/ishares-msci-netherlands-etf",
+        "raw_sha256": "dfa417a0b83c997d0b93bb20c90b5bf6d12c75857eb418ffde828d9b80a47493",
+        "growth_sha256": "6f427a392d4534d371090b1597d817fb20922440b1b3261db507b10405dfd1c1",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 0.9454031687666786
+      },
+      "EWS": {
+        "country": "Singapore",
+        "issuer_url": "https://www.ishares.com/us/products/239678/ishares-msci-singapore-etf",
+        "raw_sha256": "5d87d5bd0d5d037659fef72967197e9363a8e6f0e87cc387c7975b3510ffd69d",
+        "growth_sha256": "7096006badf801d54ec7a66f29a6ab3d0eca7d05e9e9051e38612c1ccced0bf1",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 1.4551200602930248
+      },
+      "EWP": {
+        "country": "Spain",
+        "issuer_url": "https://www.ishares.com/us/products/239683/ishares-msci-spain-etf",
+        "raw_sha256": "92a05db39b98a0abb34877ad24a871912c77bed3abcdb291cdbcd5ca43d05429",
+        "growth_sha256": "b64e0fcb9e0b3954c70e99c9fb2bd3cfca7dbf064cfc10ef7aa200934eee5ed3",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 4.291266188797271
+      },
+      "EWD": {
+        "country": "Sweden",
+        "issuer_url": "https://www.ishares.com/us/products/239684/ishares-msci-sweden-etf",
+        "raw_sha256": "3ca25614dcb16011958c669bcf2def45ac0cee686565338c33c590ed9d50eed7",
+        "growth_sha256": "9ba524d5c9c40b359442e96e1458d5cbbae21886a2240efe2221e6ac75c24b27",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 39,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 0.9963272711982496
+      },
+      "EWL": {
+        "country": "Switzerland",
+        "issuer_url": "https://www.ishares.com/us/products/239685/ishares-msci-switzerland-etf",
+        "raw_sha256": "552434b843049ba20d64534d1adb70ba16a0b7fe7e008614305f7b8724964585",
+        "growth_sha256": "c3807e334e775c5ec9a340fc9e6744999fcaf8589e780443e01fc5d6c05a6907",
+        "first_chart_row": "19960229",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 31,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 2.0907429385086385
+      },
+      "EWU": {
+        "country": "United Kingdom",
+        "issuer_url": "https://www.ishares.com/us/products/239690/ishares-msci-united-kingdom-etf",
+        "raw_sha256": "d8072c8f2a6cf68e4632aac2a6fe9d1da6ac53171e3bae9a9a4cf992e6d4ddc8",
+        "growth_sha256": "f35bd4d77bb0061ce55c11050e75b991b27167b4f9b3f37027468656e81bcca9",
+        "first_chart_row": "20010228",
+        "last_chart_row": "20261130",
+        "positive_distribution_rows": 44,
+        "annual_nav_checks": 5,
+        "maximum_annual_nav_error_bps": 2.0297922621853592
+      }
+    },
+    "eligibility": "The May 1996 country list fixes eligibility for all 17 original funds throughout the study. No subsequent additions, exclusions or index backfills.",
+    "observed_fund_terminations": 0,
+    "terminal_policy": "No cohort fund terminated during this window. Stop on missing history or an early final observation. Require documented final cash or successor proceeds before extending this fixed-cohort design.",
+    "corporate_actions": "Issuer USD fund growth incorporates reinvested distributions and fund expenses. No extra dividend or split adjustment. Cross-check calendar NAV returns against 0.5 bp monthly rounding bounds and flag mechanical 2016 reverse-split jumps.",
+    "split_notice": "https://www.sec.gov/Archives/edgar/data/930667/000119312516737784/d231942d497.htm",
+    "reverse_split_2016_11_07_one_for": {
+      "EWI": 2,
+      "EWJ": 4,
+      "EWM": 4,
+      "EWS": 2,
+      "EWU": 2
+    }
+  },
+  "scope": "Separate retrospective fund universe. All 17 survived. Rounded NAV performance does not measure tradable closing prices, spreads, tax, or fractional-share cash. No exchange-wide survivorship or realized delisting test.",
+  "versions": {
+    "python": "3.14.6",
+    "puremacro": "7.4.0",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5"
+  },
+  "file_sha256": {
+    "tools/reference_validation/investable_portfolio.py": "33e2c38a0a3af22f1f551d3e7341ef3b11ba92aeb5b4c774e3ead5d844d7c4b4",
+    "tools/reference_validation/conditional_portfolio.py": "7dbeab0e13c2cb61e5647239d7572b0972039afe87bcc41b00262a06dfd9e52f",
+    "tools/reference_validation/portfolio_selection.py": "1733ea2a7ad6051acc06967284d77db067b4953d09645a0cc42df872b4f7c460",
+    "puremacro/asset_pricing/allocation.py": "cebef3f4b762bc284aa879f99dc426476cc8df8fb85b04bb2142829111fbf340",
+    "puremacro/asset_pricing/backtest.py": "716b583dd830fa060bcf486b0270de3440f70a61472b185c23afb75e2dfb3510",
+    "puremacro/asset_pricing/shrinkage.py": "bd7c6a04689a9dd68253560d7fd10a8615ffa5bdf4b0d7bf52309a9654fe6caa"
+  },
+  "candidate_errors": [],
+  "design": {
+    "rules": [
+      "equal_weight",
+      "ledoit_wolf_min_variance",
+      "fixed_half",
+      "unconditional_shrinkage",
+      "conditional_shrinkage"
+    ],
+    "first_return": "2001-03",
+    "first_training_decision": "2011-02",
+    "first_training_outcome_end": "2011-06",
+    "last_training_outcome_before_first_decision": "2021-03",
+    "first_scored_decision": "2021-05",
+    "first_scored_return": "2021-07",
+    "last_scored_return": "2025-12",
+    "months": 54,
+    "decisions": 18,
+    "ledoit_wolf_months": 120,
+    "rebalance_months": 3,
+    "execution_lag_rows": 2,
+    "max_weight": 0.2,
+    "fixed_equal_share": 0.5,
+    "timing": "Use data through the decision close. Trade at next month-end NAV and earn the following month. Cash receives zero before the first order.",
+    "completed_training_quarters": 40,
+    "state": "Trailing sample volatility of cross-sectional mean monthly returns",
+    "state_months": 12,
+    "gaussian_bandwidth_in_training_sd": 1.0,
+    "fees_bps_each_side": [
+      0.0,
+      10.0,
+      50.0
+    ],
+    "primary_cost_bps": 10.0,
+    "entry": "Initial purchase charged. Annual turnover sums purchases and sales.",
+    "tail_probability": 0.1,
+    "tail_mass_months": 5.4,
+    "paired_bootstrap": {
+      "block_months": 12,
+      "draws": 4999,
+      "seed": 1234,
+      "scope": "Pointwise 95% circular block percentiles on net returns at the primary fee. No refitting. Few independent blocks."
+    }
+  },
+  "results_by_fee_bps": {
+    "0": {
+      "equal_weight": {
+        "net_cagr": 0.0902901514130019,
+        "net_annual_variance": 0.025727026972997995,
+        "net_monthly_es_10pct": 0.06939113824227008,
+        "net_max_drawdown": 0.26992885236727626,
+        "annual_gross_turnover": 0.3669062196843906,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.1446839974621683
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.06745233064441902,
+        "net_annual_variance": 0.018478127714624124,
+        "net_monthly_es_10pct": 0.0621988705620462,
+        "net_max_drawdown": 0.2231972645527216,
+        "annual_gross_turnover": 0.5327526162156911,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.31053039399346893
+      },
+      "fixed_half": {
+        "net_cagr": 0.07914122725740191,
+        "net_annual_variance": 0.02146300462845531,
+        "net_monthly_es_10pct": 0.06461572302595574,
+        "net_max_drawdown": 0.24557701008780564,
+        "annual_gross_turnover": 0.446081226454938,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.22385900423271585
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.06745233064441924,
+        "net_annual_variance": 0.018478127714624128,
+        "net_monthly_es_10pct": 0.06219887056204618,
+        "net_max_drawdown": 0.22319726455272149,
+        "annual_gross_turnover": 0.5327526162156911,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.3105303939934689
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.06745233064441924,
+        "net_annual_variance": 0.018478127714624128,
+        "net_monthly_es_10pct": 0.06219887056204618,
+        "net_max_drawdown": 0.22319726455272149,
+        "annual_gross_turnover": 0.5327526162156911,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.3105303939934689
+      }
+    },
+    "10": {
+      "equal_weight": {
+        "net_cagr": 0.08989031053393304,
+        "net_annual_variance": 0.025728306338401407,
+        "net_monthly_es_10pct": 0.06940288758863249,
+        "net_max_drawdown": 0.2700452014088669,
+        "annual_gross_turnover": 0.36668221022496067,
+        "annual_trading_cost_bps": 3.6668221022496064,
+        "annual_turnover_excluding_entry": 0.14468198822473863
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.06688391813608985,
+        "net_annual_variance": 0.018482062486518038,
+        "net_monthly_es_10pct": 0.06222900983169482,
+        "net_max_drawdown": 0.22347782233912716,
+        "annual_gross_turnover": 0.5325095010200438,
+        "annual_trading_cost_bps": 5.325095010200438,
+        "annual_turnover_excluding_entry": 0.3105092790198217
+      },
+      "fixed_half": {
+        "net_cagr": 0.07866007631367355,
+        "net_annual_variance": 0.021464818984035412,
+        "net_monthly_es_10pct": 0.06463878139975193,
+        "net_max_drawdown": 0.24579622364269238,
+        "annual_gross_turnover": 0.44584557847311806,
+        "annual_trading_cost_bps": 4.458455784731181,
+        "annual_turnover_excluding_entry": 0.22384535647289608
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.06688391813609007,
+        "net_annual_variance": 0.018482062486518062,
+        "net_monthly_es_10pct": 0.06222900983169486,
+        "net_max_drawdown": 0.22347782233912727,
+        "annual_gross_turnover": 0.5325095010200438,
+        "annual_trading_cost_bps": 5.325095010200437,
+        "annual_turnover_excluding_entry": 0.3105092790198217
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.06688391813609007,
+        "net_annual_variance": 0.018482062486518062,
+        "net_monthly_es_10pct": 0.06222900983169486,
+        "net_max_drawdown": 0.22347782233912727,
+        "annual_gross_turnover": 0.5325095010200438,
+        "annual_trading_cost_bps": 5.325095010200437,
+        "annual_turnover_excluding_entry": 0.3105092790198217
+      }
+    },
+    "50": {
+      "equal_weight": {
+        "net_cagr": 0.0882947928429394,
+        "net_annual_variance": 0.025737796354521697,
+        "net_monthly_es_10pct": 0.06944987115538594,
+        "net_max_drawdown": 0.2705102772445075,
+        "annual_gross_turnover": 0.3657920673755087,
+        "annual_trading_cost_bps": 18.289603368775435,
+        "annual_turnover_excluding_entry": 0.1446754283484219
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.06461575975851863,
+        "net_annual_variance": 0.018502283715722264,
+        "net_monthly_es_10pct": 0.06234943809313742,
+        "net_max_drawdown": 0.22459770156687286,
+        "annual_gross_turnover": 0.5315417778170931,
+        "annual_trading_cost_bps": 26.57708889085465,
+        "annual_turnover_excluding_entry": 0.31042513879000627
+      },
+      "fixed_half": {
+        "net_cagr": 0.07674013033640126,
+        "net_annual_variance": 0.02147643766103975,
+        "net_monthly_es_10pct": 0.06473092033089604,
+        "net_max_drawdown": 0.24667171212873695,
+        "annual_gross_turnover": 0.4449076072787882,
+        "annual_trading_cost_bps": 22.245380363939418,
+        "annual_turnover_excluding_entry": 0.2237909682517014
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.06461575975851863,
+        "net_annual_variance": 0.018502283715722295,
+        "net_monthly_es_10pct": 0.06234943809313745,
+        "net_max_drawdown": 0.2245977015668732,
+        "annual_gross_turnover": 0.5315417778170931,
+        "annual_trading_cost_bps": 26.577088890854654,
+        "annual_turnover_excluding_entry": 0.3104251387900063
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.06461575975851863,
+        "net_annual_variance": 0.018502283715722295,
+        "net_monthly_es_10pct": 0.06234943809313745,
+        "net_max_drawdown": 0.2245977015668732,
+        "annual_gross_turnover": 0.5315417778170931,
+        "annual_trading_cost_bps": 26.577088890854654,
+        "annual_turnover_excluding_entry": 0.3104251387900063
+      }
+    }
+  },
+  "backtest_input_sha256": {
+    "0": {
+      "equal_weight": "5cca7868f9ce1efcd07ef57bc7bdc7b87ebabdd799923c517147ee56ace6b053",
+      "ledoit_wolf_min_variance": "5ca87771640a5d50912e0175b2161cc6da557b11dab8c363710c5da027177179",
+      "fixed_half": "fc968fe0af2304392483d3d4b47fb9c66c9cb415dfb65f39a60e67daec7b4be8",
+      "unconditional_shrinkage": "4c875341676263fecb614f7da484ddc8b6e1a748ba1f8644fd2f859ceb7e48ec",
+      "conditional_shrinkage": "4c875341676263fecb614f7da484ddc8b6e1a748ba1f8644fd2f859ceb7e48ec"
+    },
+    "10": {
+      "equal_weight": "e96229fc2f8e38f2dc6713599f1c461902874581e56a83647e5fbee5b4a67890",
+      "ledoit_wolf_min_variance": "ca3afba5dbf7429af4fcc25faa0a6d3520656a648925391c138ebbae0ad71f95",
+      "fixed_half": "80599aaa900ecaa0d89fc48cb98e3382c6a37a249720ed4d131585e67e65ecf3",
+      "unconditional_shrinkage": "cf893b7e49df716ac47a2a50e2afbf1f6ec6eaf0cbcea5571449a87190d10d7e",
+      "conditional_shrinkage": "cf893b7e49df716ac47a2a50e2afbf1f6ec6eaf0cbcea5571449a87190d10d7e"
+    },
+    "50": {
+      "equal_weight": "fce2a98833533eafdd40dcff9047ae00ce73ec5646b7d50b74ba5f6c0813b695",
+      "ledoit_wolf_min_variance": "30c41c59aed2f53b69bcfa09e4e3d9ebb2df630f90d61e892cc52164f960375a",
+      "fixed_half": "bbbab01cbc3947e6f596ab5b542af65bd9b72e598bebdaf1216a1dea993ebabe",
+      "unconditional_shrinkage": "5ebaa2325038be9027c5fd8cf04bf41632532c11a1e6f8d84919af208bdc199c",
+      "conditional_shrinkage": "5ebaa2325038be9027c5fd8cf04bf41632532c11a1e6f8d84919af208bdc199c"
+    }
+  },
+  "conditional_minus_benchmark": {
+    "equal_weight": {
+      "net_annual_variance": {
+        "lower": -0.012045681222976275,
+        "upper": -0.0028777373095456083,
+        "difference": -0.0072462438518833445
+      },
+      "net_monthly_es_10pct": {
+        "lower": -0.015499082768917039,
+        "upper": 0.0015929336431139795,
+        "difference": -0.007173877756937626
+      },
+      "net_cagr": {
+        "lower": -0.06823535040597499,
+        "upper": 0.020692170443366846,
+        "difference": -0.023006392397842967
+      }
+    },
+    "ledoit_wolf_min_variance": {
+      "net_annual_variance": {
+        "lower": -5.290906601729257e-18,
+        "upper": 4.85722573273506e-17,
+        "difference": 2.42861286636753e-17
+      },
+      "net_monthly_es_10pct": {
+        "lower": -6.938893903907228e-17,
+        "upper": 1.249000902703301e-16,
+        "difference": 4.163336342344337e-17
+      },
+      "net_cagr": {
+        "lower": -1.0408340855860843e-16,
+        "upper": 5.551115123125783e-16,
+        "difference": 2.220446049250313e-16
+      }
+    },
+    "fixed_half": {
+      "net_annual_variance": {
+        "lower": -0.005037875677075502,
+        "upper": -0.0010670213888431261,
+        "difference": -0.00298275649751735
+      },
+      "net_monthly_es_10pct": {
+        "lower": -0.007780828635286452,
+        "upper": 0.00227601669176164,
+        "difference": -0.0024097715680570717
+      },
+      "net_cagr": {
+        "lower": -0.034020666809489834,
+        "upper": 0.01026695768002337,
+        "difference": -0.011776158177583484
+      }
+    },
+    "unconditional_shrinkage": {
+      "net_annual_variance": {
+        "lower": 0.0,
+        "upper": 0.0,
+        "difference": 0.0
+      },
+      "net_monthly_es_10pct": {
+        "lower": 0.0,
+        "upper": 0.0,
+        "difference": 0.0
+      },
+      "net_cagr": {
+        "lower": 0.0,
+        "upper": 0.0,
+        "difference": 0.0
+      }
+    }
+  },
+  "fit_diagnostics": {
+    "conditional_shrinkage": {
+      "mean_equal_weight_share": 0.0,
+      "zero_equal_weight_share_count": 18,
+      "full_equal_weight_share_count": 0,
+      "minimum_variance_slope_at_zero_share": 0.0013718428950933031,
+      "minimum_unconstrained_share": -2.289239578204822,
+      "maximum_unconstrained_share": -1.4220251722633095,
+      "mean_effective_quarters": 30.155943640979306,
+      "minimum_effective_quarters": 14.600349244146447,
+      "degenerate_fits": 0
+    },
+    "unconditional_shrinkage": {
+      "mean_equal_weight_share": 0.0,
+      "zero_equal_weight_share_count": 18,
+      "full_equal_weight_share_count": 0,
+      "minimum_variance_slope_at_zero_share": 0.0014790256443661543,
+      "minimum_unconstrained_share": -1.9308985586834018,
+      "maximum_unconstrained_share": -1.55131808228222,
+      "mean_effective_quarters": 39.99999999999999,
+      "minimum_effective_quarters": 39.99999999999999,
+      "degenerate_fits": 0
+    }
+  }
+}
