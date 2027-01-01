@@ -25,6 +25,29 @@ from ._labor import _LaborAudit, labor_errors, labor_step, stationary_labor
 from .modfile import _count
 
 
+class _AggregateValues(dict):
+    """Evaluate dated references without adding temporary names to the model."""
+
+    def __init__(self, values, endpoints):
+        super().__init__(values)
+        self.endpoints = endpoints
+
+    def shifted(self, name, lead):
+        values = self[name]
+        if self.endpoints is None:
+            # In a stationary trial the date does not change the trial level.
+            return values
+        initial, final = self.endpoints
+        # Only axis zero is time. In a mean() expression the second axis
+        # broadcasts over the idiosyncratic shock grid.
+        result = np.empty_like(values)
+        if lead == -1:
+            result[0], result[1:] = initial[name], values[:-1]
+        else:
+            result[-1], result[:-1] = final[name], values[1:]
+        return result
+
+
 @dataclass(frozen=True)
 class EconomySteadyState(SolutionQuality):
     """Equilibrium levels and signed market and accounting residuals.
@@ -243,6 +266,9 @@ class Economy:
     determines prices for each trial vector. Aggregates are mass-weighted
     household expressions. Each equilibrium row sets one unknown equal to
     a target. Independent checks are enforced only after market clearing.
+    Inputs and unknowns admit one lead or lag in model equations, targets
+    and checks. Values outside the announced path use the corresponding
+    initial and terminal steady states.
     In a types block each name maps to (population share, discount factor).
     Assets, risk aversion, prices and the Markov chain are shared across types.
     """
@@ -389,14 +415,17 @@ class Economy:
             )
         return schedule, end
 
-    def _prices(self, unknowns, inputs):
+    def _prices(self, unknowns, inputs, *, endpoints=None):
         n = len(unknowns)
         dist = markov_stationary_gth(self.P)
-        env = {k: np.broadcast_to(v, (n,)) for k, v in {**self.parameters, **inputs}.items()}
+        env = _AggregateValues(
+            {k: np.broadcast_to(v, (n,)) for k, v in {**self.parameters, **inputs}.items()},
+            endpoints,
+        )
         env.update(zip(self.unknowns, unknowns.T))
 
         def by_shock(fn):
-            scope = {k: v[:, None] for k, v in env.items()}
+            scope = _AggregateValues({k: v[:, None] for k, v in env.items()}, endpoints)
             scope["z"] = self.efficiency[None, :]
             return np.broadcast_to(fn(scope), (n, len(dist)))
 
@@ -635,7 +664,7 @@ class Economy:
         households = self._households()
         shape = (len(households), len(a), len(z))
         terminal_c = self._typed(final.consumption)
-        env, y = self._prices(x, schedule)
+        env, y = self._prices(x, schedule, endpoints=(initial.levels, final.levels))
         wage = None
         if self.labor:
             y, wage = y
@@ -685,9 +714,12 @@ class Economy:
 
         start = initial.levels[list(self.unknowns)].to_numpy()
         guess = np.tile(start, (T, 1))
-        if self.labor:
-            # With flexible hours, wages, labor and rebates can all jump
-            # at impact. Anchor future dates at the terminal equilibrium.
+        timed = any(getattr(fn, "_uses_timing", False) for fn in self._targets.values())
+        timed |= any(getattr(fn, "_uses_timing", False) for _, fn in self._macro.values())
+        if self.labor or timed:
+            # With flexible labor or intertemporal market rules, a permanent
+            # change can move prices and quantities together. Start future
+            # dates at their joint terminal levels. The solve frees all dates.
             guess[1:] = final.levels[list(self.unknowns)].to_numpy()
         (data, mu), it = _broyden(evaluate, guess, self.tol * 0.1, self.max_iter)
         path, markets, checks, audit = self._report(data, final)

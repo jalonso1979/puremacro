@@ -54,17 +54,37 @@ def _number(value, name):
     return float(arr)
 
 
-def _equation(text, scope):
+class _EquationError(ModelSpecError):
+    """Carry a deferred compilation error back to the original statement."""
+
+    def __init__(self, line, message):
+        super().__init__(message)
+        self.line = line
+
+
+def _equation(text, scope, parameters, *, dated=(), target=None):
     """Compile identifiers as positional slots only after checking names and timing."""
-    node = _expr.parse(text, variables=("a", "z", "c"))
-    inputs: list[str] = []
+    # The shared parser expands diff(x) to x - x(-1). Mark all time-varying
+    # names so an unsupported lag cannot silently become x - x.
+    node = _expr.parse(text, variables=scope - parameters.keys())
+    inputs: list[tuple[str, int]] = []
+    if isinstance(node, _expr.Var) and node.name == target and abs(node.lead) == 1:
+        raise ModelSpecError(
+            f"unsupported identity {target} = {text}. This leaves the stationary level undetermined"
+        )
 
     def resolve(name, lead):
-        if lead and (name, lead) != ("a", 1):
-            raise ModelSpecError(f"unsupported timing in {text!r}")
-        key = "a(+1)" if lead else name
-        if key not in scope:
-            raise ModelSpecError(f"{key!r} not available in {text!r}")
+        if (name, lead) == ("a", 1) and "a(+1)" in scope:
+            # This is a household policy at t, never a shifted aggregate series.
+            name, lead = "a(+1)", 0
+        if lead and (name not in dated or abs(lead) != 1):
+            raise ModelSpecError(
+                f"unsupported timing {name}({lead:+d}) in {text!r}. "
+                "Use (-1) or (+1) on inputs or unknowns in model, equilibrium or checks"
+            )
+        if name not in scope:
+            raise ModelSpecError(f"{name!r} not available in {text!r}")
+        key = name, lead
         if key not in inputs:
             inputs.append(key)
         return f"x{inputs.index(key)}"
@@ -74,13 +94,15 @@ def _equation(text, scope):
 
     def evaluate(values):
         try:
-            result = np.asarray(fn(*(values[k] for k in inputs)))
+            args = (values.shifted(k, lead) if lead else values[k] for k, lead in inputs)
+            result = np.asarray(fn(*args))
             if not np.isrealobj(result) or not np.isfinite(result).all():
                 raise ArithmeticError
             return result.astype(float, copy=False)
         except (ArithmeticError, ValueError, TypeError) as exc:
             raise ValueError(f"cannot evaluate {text!r} at these prices") from exc
 
+    evaluate._uses_timing = any(lead for _, lead in inputs)
     return evaluate
 
 
@@ -163,7 +185,7 @@ def _household(hh, numbers, types):
     return assets, z, P, gamma, labor
 
 
-def _build(blocks, numbers, options):
+def _build(blocks, numbers, options, lines):
     from .economy import Economy
 
     for required in ("unknowns", "household", "model", "aggregates", "equilibrium", "checks"):
@@ -198,29 +220,42 @@ def _build(blocks, numbers, options):
     hh = blocks["household"]
     types = _types(blocks.get("types"), numbers)
     a, z, P, gamma, labor = _household(hh, numbers, types)
-    allowed = set(params) | set(inputs) | set(guess)
+    dated = set(inputs) | set(guess)
+    allowed = set(params) | dated
+
+    def equation(block, key, scope, expr=None):
+        text = blocks[block][key] if expr is None else expr
+        try:
+            return _equation(
+                text, scope, params,
+                dated=dated if block in ("model", "equilibrium", "checks") else (),
+                target=key if block == "equilibrium" else None,
+            )
+        except ModelSpecError as exc:
+            raise _EquationError(lines[block, key], f"{block}.{key}: {exc}") from exc
+
     macro = {}
     for name, text in blocks["model"].items():
         mean = re.fullmatch(r"mean\s*\((.*)\)", text, flags=re.DOTALL)
         if mean:
-            macro[name] = (True, _equation(mean[1], allowed | {"z"}))
+            macro[name] = (True, equation("model", name, allowed | {"z"}, mean[1]))
         else:
-            macro[name] = (False, _equation(text, allowed))
+            macro[name] = (False, equation("model", name, allowed))
         allowed.add(name)
     individual = allowed | set(types) | {"z"}
     # With endogenous labor the exogenous endowment is the transfer.
     # Labor income is added at the household's actual hours in _clear.
-    income = _equation(hh["transfer" if labor else "income"], individual)
-    net_wage = _equation(hh["net_wage"], individual) if labor else None
+    income = equation("household", "transfer" if labor else "income", individual)
+    net_wage = equation("household", "net_wage", individual) if labor else None
     if labor:
         individual |= {"hours", "net_wage", "transfer"}
     totals = {
-        k: _equation(v, individual | {"a", "a(+1)", "income", "c"})
-        for k, v in blocks["aggregates"].items()
+        k: equation("aggregates", k, individual | {"a", "a(+1)", "income", "c"})
+        for k in blocks["aggregates"]
     }
     allowed.update(totals)
-    markets = {k: _equation(blocks["equilibrium"][k], allowed) for k in guess}
-    checks = {k: _equation(v, allowed) for k, v in blocks["checks"].items()}
+    markets = {k: equation("equilibrium", k, allowed) for k in guess}
+    checks = {k: equation("checks", k, allowed) for k in blocks["checks"]}
     if options.pop("method", "egm") != "egm" or set(options) - _OPTIONS:
         raise ModelSpecError(f"use egm with options from {sorted(_OPTIONS)}")
     for k, x in options.items():
@@ -276,6 +311,7 @@ def read_economy(source, params):
     values: dict[str, float] = {}
     numbers = _Numbers(values)
     blocks: dict[str, dict[str, str]] = {}
+    lines = {}
     current = None
     options = None
     line = 1
@@ -307,6 +343,7 @@ def read_economy(source, params):
                 if key in blocks[current]:
                     raise ModelSpecError(f"duplicate {key!r} in {current}")
                 blocks[current][key] = value
+                lines[current, key] = line
             elif s in _BLOCKS:
                 if s in blocks:
                     raise ModelSpecError(f"duplicate {s} block")
@@ -333,6 +370,8 @@ def read_economy(source, params):
             raise ModelSpecError(f"unclosed block {current}")
         if set(overrides) - declared or declared - values.keys():
             raise ModelSpecError("unknown override or uncalibrated parameter")
-        return _build(blocks, numbers, options or {})
+        return _build(blocks, numbers, options or {}, lines)
     except (TypeError, ValueError, ArithmeticError, RecursionError) as exc:
+        if isinstance(exc, _EquationError):
+            line = exc.line
         raise ModelSpecError(f"{label}:{line}: {exc}") from exc
