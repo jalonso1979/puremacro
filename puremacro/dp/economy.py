@@ -28,12 +28,17 @@ from .modfile import _count
 class _AggregateValues(dict):
     """Evaluate dated references without adding temporary names to the model."""
 
-    def __init__(self, values, endpoints):
+    def __init__(self, values, endpoints, *, fixed=None):
         super().__init__(values)
         self.endpoints = endpoints
+        self.fixed = fixed
 
     def shifted(self, name, lead):
         values = self[name]
+        if self.fixed is not None:
+            # Freeze lead and lag references when probing the current slope,
+            # including the extra singleton shock axis inside mean().
+            return self.fixed.shifted(name, lead).reshape(values.shape)
         if self.endpoints is None:
             # In a stationary trial the date does not change the trial level.
             return values
@@ -219,13 +224,15 @@ def _equivalent(gamma, gain, base):
     return result
 
 
-def _broyden(evaluate, initial, tol, max_iter):
-    """Solve x - target(x) = 0, using rank-one inverse updates and backtracking."""
+def _broyden(evaluate, initial, tol, max_iter, market_diagonal):
+    """Solve the matched residual system with inverse updates and backtracking."""
     x = initial.ravel().copy()
-    residual, data = evaluate(initial)
+    raw, data = evaluate(initial)
+    diagonal = market_diagonal(data[0][0])
+    residual = raw / diagonal
     inverse = np.eye(len(x))
     for it in range(max_iter + 1):
-        norm = float(np.max(abs(residual)))
+        norm = float(max(np.max(abs(raw)), np.max(abs(residual))))
         if norm <= tol:
             return data, it
         if it == max_iter:
@@ -234,7 +241,8 @@ def _broyden(evaluate, initial, tol, max_iter):
             for scale in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125):
                 step = scale * direction
                 try:
-                    trial, out = evaluate((x + step).reshape(initial.shape))
+                    raw_trial, out = evaluate((x + step).reshape(initial.shape))
+                    trial = raw_trial / diagonal
                 except (ValueError, FloatingPointError):
                     continue
                 if np.linalg.norm(trial) < np.linalg.norm(residual):
@@ -254,7 +262,7 @@ def _broyden(evaluate, initial, tol, max_iter):
         else:
             inverse = np.eye(len(x))
         x += step
-        residual, data = trial, out
+        raw, residual, data = raw_trial, trial, out
     raise RuntimeError(f"transition did not converge in {max_iter} steps (market error {norm:.3g})")
 
 
@@ -264,9 +272,9 @@ class Economy:
 
     Unknowns name a vector of current aggregate variables. The model block
     determines prices for each trial vector. Aggregates are mass-weighted
-    household expressions. Each equilibrium row sets one unknown equal to
-    a target. Independent checks are enforced only after market clearing.
-    Inputs and unknowns admit one lead or lag in model equations, targets
+    household expressions. Equilibrium rows are matched to unknowns using
+    structural incidence. Independent checks run only after market clearing.
+    Inputs and unknowns admit one lead or lag in model equations, markets
     and checks. Values outside the announced path use the corresponding
     initial and terminal steady states.
     In a types block each name maps to (population share, discount factor).
@@ -370,6 +378,23 @@ class Economy:
             mask = (np.arange(len(self.types)) == i).astype(float)
             yield name, mask.reshape((1, -1) + (1,) * (ndim - 2))
 
+    def market_structure(self) -> pd.DataFrame:
+        """Describe market rows in unknown order without solving the model.
+
+        direct lists unknowns appearing on either side, including dated
+        references. dependencies also follows definitions and the household
+        solution. sign multiplies left minus right in the residual vector.
+        The structural rank in attrs counts matched rows. Numerical rank
+        is checked separately at the stationary trial prices.
+        """
+        columns = ("name", "line", "equation", "direct", "dependencies", "sign")
+        table = pd.DataFrame(
+            [{k: getattr(row, k) for k in columns} for row in self._targets.values()],
+            index=pd.Index(self.unknowns, name="unknown"),
+        )
+        table.attrs["structural_rank"] = len(table)
+        return table
+
     def explain(self) -> str:
         """Show the economic coupling without running a solver."""
         description = "".join(
@@ -383,7 +408,8 @@ class Economy:
             f"{description}Saving by EGM on {len(self.assets)} asset and {len(self.efficiency)} shock states\n"
             f"Inputs: {', '.join(self.inputs)}\nPrices and quantities: {', '.join(self._macro)}\n"
             f"Household aggregates: {', '.join(self._aggregates)}\n"
-            f"Markets:\n{self._equations}\nIndependent checks: {', '.join(self._checks)}\n"
+            f"Markets (structural rank {len(self._targets)}/{len(self.unknowns)}):\n"
+            f"{self._equations}\nIndependent checks: {', '.join(self._checks)}\n"
             f"Transition periods: {self.periods}"
         )
 
@@ -415,26 +441,63 @@ class Economy:
             )
         return schedule, end
 
-    def _prices(self, unknowns, inputs, *, endpoints=None):
-        n = len(unknowns)
+    def _market_diagonal(self, env):
+        """Precondition each signed equation in units of its matched unknown.
+
+        Recompute definitions, fixing the household moments and all leads and
+        lags. A ratio, a change of units or a reversed equality can change
+        both the size and sign of the initial Broyden step. The original
+        residuals remain available for diagnostics and differentiation.
+        """
+        diagonal = []
+        for name, row in self._targets.items():
+            center = env[name]
+            h = 1e-5 * np.maximum(1.0, abs(center))
+            trial = _AggregateValues(env, env.endpoints, fixed=env)
+            try:
+                trial[name] = center + h
+                self._definitions(trial, len(center))
+                above = row(trial)
+                trial[name] = center - h
+                self._definitions(trial, len(center))
+                below = row(trial)
+                with np.errstate(all="ignore"):
+                    diff = (above - below) / (2 * h)
+                # Retain unit scale for purely indirect household effects
+                # and avoid introducing roundoff in a unit-coefficient row.
+                use = np.isfinite(diff) & (diff != 0) & (abs(diff - 1) > 1e-8)
+                slope = np.where(use, diff, 1.)
+            except (ArithmeticError, ValueError):
+                # The first trial can be at the edge of a valid domain.
+                slope = np.ones_like(center, dtype=float)
+            diagonal.append(slope)
+        return np.column_stack(diagonal).ravel()
+
+    def _definitions(self, env, n):
         dist = markov_stationary_gth(self.P)
-        env = _AggregateValues(
-            {k: np.broadcast_to(v, (n,)) for k, v in {**self.parameters, **inputs}.items()},
-            endpoints,
-        )
-        env.update(zip(self.unknowns, unknowns.T))
 
         def by_shock(fn):
-            scope = _AggregateValues({k: v[:, None] for k, v in env.items()}, endpoints)
+            scope = _AggregateValues(
+                {k: v[:, None] for k, v in env.items()}, env.endpoints, fixed=env.fixed
+            )
             scope["z"] = self.efficiency[None, :]
             return np.broadcast_to(fn(scope), (n, len(dist)))
 
         for name, (mean, fn) in self._macro.items():
             env[name] = by_shock(fn) @ dist if mean else np.broadcast_to(fn(env), (n,))
+
+    def _prices(self, unknowns, inputs, *, endpoints=None):
+        n = len(unknowns)
+        env = _AggregateValues(
+            {k: np.broadcast_to(v, (n,)) for k, v in {**self.parameters, **inputs}.items()},
+            endpoints,
+        )
+        env.update(zip(self.unknowns, unknowns.T))
+        self._definitions(env, n)
         scope = {k: v[:, None, None] for k, v in env.items()}
         scope["z"] = self.efficiency[None, None, :]
         scope.update(self._indicators(3))
-        income = np.broadcast_to(self._income(scope), (n, max(1, len(self.types)), len(dist)))
+        income = np.broadcast_to(self._income(scope), (n, max(1, len(self.types)), len(self.efficiency)))
         resources = income + env["r"][:, None, None] * self.assets[0]
         if self.labor:
             wage = np.broadcast_to(self._net_wage(scope), income.shape)
@@ -460,7 +523,7 @@ class Economy:
         scope["a(+1)"] = s
         for name, fn in self._aggregates.items():
             env[name] = np.sum(mu * fn(scope), axis=(1, 2, 3))
-        errors = np.column_stack([env[k] - fn(env) for k, fn in self._targets.items()])
+        errors = np.column_stack([row(env) for row in self._targets.values()])
         if not np.isfinite(errors).all():
             raise ValueError("nonfinite market residual")
         return errors.ravel(), (env, errors, mu, c, s, hours, wage, income)
@@ -573,6 +636,7 @@ class Economy:
         # starting guess. Backtrack on the actual equilibrium residuals.
         x = np.array(list(self.unknowns.values()))
         f, data, error = evaluate(x)
+        diagonal = self._market_diagonal(data[0])
         for iteration in range(self.max_iter + 1):
             jac = np.empty((len(x), len(x)))
             for j in range(len(x)):
@@ -586,20 +650,26 @@ class Economy:
                     trial[j] = x[j] + h
                     shifted = evaluate(trial)[0]
                 jac[:, j] = (shifted - f) / h
-            if np.linalg.matrix_rank(jac) < len(x):
-                raise RuntimeError("rank-deficient stationary markets. Check redundant equations")
-            if max(abs(f)) <= self.tol * 0.1:
+            jac /= diagonal[:, None]
+            rank = np.linalg.matrix_rank(jac)
+            if rank < len(x):
+                raise RuntimeError(
+                    f"rank-deficient stationary markets. Numerical rank {rank}/{len(x)} at "
+                    f"the trial prices despite full structural rank. Check redundant equations "
+                    f"and calibration.\n{self._equations}"
+                )
+            if max(max(abs(f)), max(abs(f / diagonal))) <= self.tol * 0.1:
                 break
             if iteration == self.max_iter:
                 raise RuntimeError(f"stationary markets failed to clear (error {max(abs(f)):.3g})")
-            step = np.linalg.solve(jac, -f)
+            step = np.linalg.solve(jac, -f / diagonal)
             for i in range(16):
                 trial = x + step / (2**i)
                 try:
                     candidate = evaluate(trial)
                 except (RuntimeError, ValueError):
                     continue
-                if np.linalg.norm(candidate[0]) < np.linalg.norm(f):
+                if np.linalg.norm(candidate[0] / diagonal) < np.linalg.norm(f / diagonal):
                     f, data, error = candidate
                     x = trial
                     break
@@ -721,7 +791,9 @@ class Economy:
             # change can move prices and quantities together. Start future
             # dates at their joint terminal levels. The solve frees all dates.
             guess[1:] = final.levels[list(self.unknowns)].to_numpy()
-        (data, mu), it = _broyden(evaluate, guess, self.tol * 0.1, self.max_iter)
+        (data, mu), it = _broyden(
+            evaluate, guess, self.tol * 0.1, self.max_iter, self._market_diagonal
+        )
         path, markets, checks, audit = self._report(data, final)
         self._check_mass(mu[-1:])
         difference = mu[-1] - self._typed(final.distribution)

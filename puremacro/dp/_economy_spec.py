@@ -11,6 +11,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 from . import _expr
+from ._economy_markets import _EquationError, compile_markets
 from ._expr import ModelSpecError
 from ._ha_spec import _match
 from .modfile import _IDENT, _assignment, _count, _Numbers, _read_source, _statements
@@ -54,14 +55,6 @@ def _number(value, name):
     return float(arr)
 
 
-class _EquationError(ModelSpecError):
-    """Carry a deferred compilation error back to the original statement."""
-
-    def __init__(self, line, message):
-        super().__init__(message)
-        self.line = line
-
-
 def _equation(text, scope, parameters, *, dated=(), target=None):
     """Compile identifiers as positional slots only after checking names and timing."""
     # The shared parser expands diff(x) to x - x(-1). Mark all time-varying
@@ -102,6 +95,7 @@ def _equation(text, scope, parameters, *, dated=(), target=None):
         except (ArithmeticError, ValueError, TypeError) as exc:
             raise ValueError(f"cannot evaluate {text!r} at these prices") from exc
 
+    evaluate._node = node
     evaluate._uses_timing = any(lead for _, lead in inputs)
     return evaluate
 
@@ -188,7 +182,7 @@ def _household(hh, numbers, types):
 def _build(blocks, numbers, options, lines):
     from .economy import Economy
 
-    for required in ("unknowns", "household", "model", "aggregates", "equilibrium", "checks"):
+    for required in ("unknowns", "household", "model", "aggregates", "checks"):
         if not blocks.get(required):
             raise ModelSpecError(f"missing or empty {required} block")
     params = numbers.parameters
@@ -207,8 +201,6 @@ def _build(blocks, numbers, options, lines):
         if names.intersection(group):
             raise ModelSpecError(f"reserved or repeated name {sorted(names.intersection(group))}")
         names.update(group)
-    if set(blocks["unknowns"]) != set(blocks["equilibrium"]):
-        raise ModelSpecError("each unknown needs exactly one matching equilibrium equation")
     if "r" not in blocks["model"] or "r" in params:
         raise ModelSpecError("model must define the net return r")
     inputs, guess = (
@@ -228,8 +220,7 @@ def _build(blocks, numbers, options, lines):
         try:
             return _equation(
                 text, scope, params,
-                dated=dated if block in ("model", "equilibrium", "checks") else (),
-                target=key if block == "equilibrium" else None,
+                dated=dated if block in ("model", "checks") else (),
             )
         except ModelSpecError as exc:
             raise _EquationError(lines[block, key], f"{block}.{key}: {exc}") from exc
@@ -254,7 +245,13 @@ def _build(blocks, numbers, options, lines):
         for k in blocks["aggregates"]
     }
     allowed.update(totals)
-    markets = {k: equation("equilibrium", k, allowed) for k in guess}
+
+    def market_side(text, target):
+        return _equation(text, allowed, params, dated=dated, target=target)
+
+    markets = compile_markets(
+        blocks.get("equilibrium", {}), lines, guess, macro, income, net_wage, totals, market_side
+    )
     checks = {k: equation("checks", k, allowed) for k in blocks["checks"]}
     if options.pop("method", "egm") != "egm" or set(options) - _OPTIONS:
         raise ModelSpecError(f"use egm with options from {sorted(_OPTIONS)}")
@@ -292,7 +289,10 @@ def _build(blocks, numbers, options, lines):
         horizon,
         wrap(paths),
         wrap(end),
-        "\n".join(k + " = " + v for k, v in blocks["equilibrium"].items()),
+        "\n".join(
+            f"{row.name} (line {row.line}, matched to {key}): {row.equation}"
+            for key, row in markets.items()
+        ),
         types=wrap(types),
         labor=labor,
         _net_wage=net_wage,
@@ -323,7 +323,11 @@ def read_economy(source, params):
                     raise ModelSpecError("unexpected end")
                 current = None
             elif current is not None:
-                if current == "household" and re.match(r"(choose|maximize)\s", s):
+                if current == "equilibrium":
+                    # The two sides need not contain a bare unknown. Keep
+                    # every row until its incidence can be resolved.
+                    key, value = str(len(blocks[current])), s
+                elif current == "household" and re.match(r"(choose|maximize)\s", s):
                     key, value = s.split(None, 1)
                 elif current == "household" and re.match(r"(state|exogenous)\s", s):
                     kind, equation = s.split(None, 1)
@@ -349,6 +353,7 @@ def read_economy(source, params):
                     raise ModelSpecError(f"duplicate {s} block")
                 current = s
                 blocks[current] = {}
+                lines[current, None] = line
             elif re.match(r"solve\s*\(", s):
                 _, args, kw = numbers.call(s, "solve")
                 if args or options is not None:

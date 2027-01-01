@@ -426,10 +426,18 @@ class DynamicModel:
         return result
 
     def structure(self, *, static: bool = False, all_dates: bool = False):
-        """Inspect the dynamic system or its steady-state replacement equations."""
+        """Inspect matched household markets or a Dynare system before solving.
+
+        For one-asset economies return a table indexed by the matched unknown.
+        The static and all_dates options apply only to Dynare systems.
+        """
         self._unchanged()
+        if self.kind == "economy":
+            if static or all_dates:
+                raise ValueError("static and all_dates require a Dynare model")
+            return self.spec.market_structure()
         if self.kind != "dynare":
-            raise ValueError("structure requires a Dynare model")
+            raise ValueError("structure requires a Dynare model or a one-asset economy")
         from .dsge.structure import model_structure
 
         return model_structure(self.spec, static=static, all_dates=all_dates)
