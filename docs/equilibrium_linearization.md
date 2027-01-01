@@ -28,9 +28,8 @@ print(result.to_frame())  # derivatives: capital=0, price=1
 
 Optional callbacks `state_jacobian(x, theta)` and
 `parameter_jacobian(x, theta)` are checked against centered residual
-differences. Without callbacks, residual differences supply both matrices:
-these are **numerical derivatives**, even though the implicit-function step
-solves a linear system.
+differences. By default, missing Jacobians come from these **numerical
+derivatives**. Set `autodiff=True` to differentiate both blocks automatically.
 
 `lin.jvp(v)` and `lin.vjp(w)` apply \(F_x\) and \(F_x^T\).
 `lin.solve(rhs)` and `lin.solve(rhs, transpose=True)` reuse one LU
@@ -38,6 +37,56 @@ factorization. These operations form dense matrices. The retained equations
 are available through `lin.system.evaluate(x, theta)`.
 Generic callbacks must be pure and remain caller-owned; the adapters below
 snapshot their numerical inputs.
+
+## How does saving affect steady-state consumption?
+
+In a Solow economy with full depreciation, output per worker is
+\(y=A k^\alpha\), steady-state capital is \(k=s y\), and consumption
+is \(c=(1-s)y\). Raising the saving rate reduces the share consumed
+but raises steady-state output. Which effect dominates?
+
+```python
+import numpy as np
+from puremacro.core import EquilibriumSystem, linearize_equilibrium
+
+def growth(x, p):
+    k, c = x
+    s, a, alpha = p
+    y = a * k**alpha
+    return np.stack((k - s*y, c - (1-s)*y))
+
+system = EquilibriumSystem(growth, ("capital", "consumption"),
+                           ("saving", "technology", "alpha"))
+s, a, alpha = .25, 1., .36
+k = (s*a)**(1/(1-alpha))
+c = (1-s)*a*k**alpha
+lin = linearize_equilibrium(system, [k, c], [s, a, alpha], autodiff=True)
+assert lin.status == "regular", lin.reasons
+dk, dc = lin.sensitivity_jvp([.01, 0., 0.])
+gradient = lin.sensitivity_vjp([0., 1.])
+assert np.isclose(dc, .01*gradient[0])
+print(dc, gradient)
+```
+
+At a saving rate of 25%, an extra percentage point raises steady-state
+consumption by approximately 0.00315 units per worker to first order.
+The marginal effect is zero at \(s=\alpha\) and negative above it.
+This calculation compares nearby steady states and leaves the transition open.
+
+For \(D=-F_x^{-1}F_\theta\), `sensitivity_jvp(v)` computes \(Dv\) and
+`sensitivity_vjp(w)` computes \(D^T w\) in physical units. Each uses a
+single solve with the shared LU factors, without building the full
+`sensitivity().jacobian`. The second call above gives consumption derivatives
+with respect to all three parameters. Add any direct parameter effect of an
+objective separately. Both products raise `ValueError` if diagnostics fail.
+
+`autodiff=True` requires a smooth residual built from operations that preserve
+dual numbers, such as arithmetic, `np.exp`, `np.log` and `np.stack`. Avoid
+casts to float inside the equations and omit both explicit Jacobian callbacks.
+Both derivative sources read `forward_autodiff`. The implementation evaluates
+the equations in batches of forward directions and checks the result against
+ordinary evaluations and independent centered differences. Regime and
+conditioning checks still apply. Unsupported operations raise an exception.
 
 ## Growth-model projection
 

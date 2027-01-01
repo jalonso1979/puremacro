@@ -374,6 +374,11 @@
       "name": "branch_id",
       "kind": "KEYWORD_ONLY",
       "default": "None"
+    },
+    {
+      "name": "autodiff",
+      "kind": "KEYWORD_ONLY",
+      "default": "False"
     }
   ],
   "puremacro.core.continuation.ContinuationAttempt": [
@@ -4099,6 +4104,30 @@
       "name": "max_workspace_bytes",
       "kind": "KEYWORD_ONLY",
       "default": "268435456"
+    }
+  ],
+  "puremacro.core.equilibrium.EquilibriumLinearization.sensitivity_jvp": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "direction",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    }
+  ],
+  "puremacro.core.equilibrium.EquilibriumLinearization.sensitivity_vjp": [
+    {
+      "name": "self",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
+    },
+    {
+      "name": "cotangent",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "default": null
     }
   ]
 }
