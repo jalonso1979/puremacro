@@ -3,6 +3,19 @@
 These tools compare actual external inputs with puremacro. Ordinary tests use
 small frozen fixtures and do not require MATLAB or network access.
 
+## Portfolio choice
+
+Run `python -m tools.reference_validation.portfolio_selection` from the
+development checkout. It reads a closed PureMacro cache or the two ZIPs
+named in the [reference run](portfolio_selection.json) via
+`--portfolios-zip` and `--factors-zip`. See the [experiment design](../../DEVELOPMENT.md#portfolio-choice-under-estimation-risk).
+The recorded package version is the development base. Match the archive,
+source and driver hashes before comparing results. Floating point differences
+can change the chosen optimum when multiple portfolios tie. The script
+checks the decision dates, budget, position caps, accounting and an
+independent sorted-tail calculation. It keeps only aggregate statistics,
+software versions and checksums.
+
 ## Consumption and identification
 
 The [HANK experiment](hank_identification/README.md) includes an offline

@@ -2,6 +2,10 @@
 
 # Practitioner & Hobbyist Portfolio Analysis & Macro Allocation (`puremacro.portfolio`)
 
+For weighted scenarios, turnover limits and distributional uncertainty, use
+[expected shortfall selection](investment_research.md#which-holdings-account-for-the-worst-losses).
+The scenario version of `min_cvar` shares its solver and fractional tail convention.
+
 `puremacro.portfolio` provides a pure-NumPy/SciPy quantitative portfolio optimization,
 macro-quadrant tactical asset allocation, multi-factor attribution, realistic
 rebalancing backtester, and Monte Carlo retirement/wealth glidepath engine:

@@ -1,0 +1,115 @@
+{
+  "source": "Kenneth French data library, monthly value-weighted US size/BM portfolios and FF3 RF",
+  "scope": "Retrospective academic portfolios, no point-in-time availability guarantee",
+  "script_sha256": "1733ea2a7ad6051acc06967284d77db067b4953d09645a0cc42df872b4f7c460",
+  "module_sha256": {
+    "_tail_risk.py": "0172ffe5cc87baa1846ef44666d7a41f4f4448bbd29485a84e36e474fb64abe6",
+    "asset_pricing/tail_risk.py": "1392b7061d71c7dfe82b6294058abbaa56f04d2f7faa1e777647d2f5a068d7cb",
+    "asset_pricing/allocation.py": "cebef3f4b762bc284aa879f99dc426476cc8df8fb85b04bb2142829111fbf340",
+    "asset_pricing/backtest.py": "af3269ba52abd188dfa3429b4cf83f15a0d538bd34b758d9020ca5dab524285e",
+    "asset_pricing/risk.py": "46781a9ef495d4224029f80887a859281cfef38b100ca37be93808f527b1c8dd",
+    "fetch/kenfrench_factors.py": "2503323f096895b731eadceccb2560900f8a2134a61c11b5cab1e882a6768968"
+  },
+  "archive_sha256": {
+    "25_Portfolios_5x5_CSV.zip": "2620276e6c6bc05e53ced0e329e4285ade808c5f27e195e4bf4615a87e1b1e81",
+    "F-F_Research_Data_Factors_CSV.zip": "f1a8f8fbe751f733e5d4382744cbf0732160a288f10af8aba400867d8fa029ba"
+  },
+  "versions": {
+    "python": "3.14.6",
+    "puremacro": "7.4.0",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5"
+  },
+  "design": {
+    "history_start": "1979-12",
+    "score_start": "1990-01",
+    "score_end": "2025-12",
+    "rolling_months": 120,
+    "execution_lag_rows": 2,
+    "rebalance_months": 3,
+    "max_target_weight": 0.2,
+    "cost_bps_per_purchase_or_sale": 10.0,
+    "tail_probability": 0.1,
+    "illustrative_wasserstein_radius": 0.001,
+    "turnover": "Purchases plus sales divided by pretrade wealth, including entry"
+  },
+  "results": {
+    "equal_weight": {
+      "months": 432,
+      "decisions": 144,
+      "net_cagr": 0.11303397455970177,
+      "net_max_drawdown": 0.5377542728113189,
+      "net_monthly_es_10pct": 0.08832826997282606,
+      "annual_gross_turnover": 0.16088245896397713,
+      "annual_trading_cost_bps": 1.6088245896397713,
+      "backtest_input_sha256": "8ee5305c68b4132491e4dd3251655506a9f77866cd117ae63488341d5ed3f897"
+    },
+    "ledoit_wolf_min_variance": {
+      "months": 432,
+      "decisions": 144,
+      "net_cagr": 0.11532466243144679,
+      "net_max_drawdown": 0.5393669704301705,
+      "net_monthly_es_10pct": 0.07701253288393256,
+      "annual_gross_turnover": 0.4662148081917306,
+      "annual_trading_cost_bps": 4.662148081917306,
+      "backtest_input_sha256": "a0a5c0732a0a5b3cda06d25912a1b60aca01e7b339f749aedd5dc077b97df263"
+    },
+    "nominal_es": {
+      "months": 432,
+      "decisions": 144,
+      "net_cagr": 0.11652744391368519,
+      "net_max_drawdown": 0.5074966357578818,
+      "net_monthly_es_10pct": 0.07704548052758953,
+      "annual_gross_turnover": 0.516262205826541,
+      "annual_trading_cost_bps": 5.162622058265411,
+      "backtest_input_sha256": "dc2114fed4e33e439a1e8c6b6a92735b628cdfb9d3b697d70f41c8c8914128ce"
+    },
+    "wasserstein_es": {
+      "months": 432,
+      "decisions": 144,
+      "net_cagr": 0.11649275755057809,
+      "net_max_drawdown": 0.5173205576018739,
+      "net_monthly_es_10pct": 0.07718132969090395,
+      "annual_gross_turnover": 0.5335075287208946,
+      "annual_trading_cost_bps": 5.335075287208946,
+      "backtest_input_sha256": "8a8c2cc6db713a15cae08925c460fdfab76e8de15658fdbe36c01ec4085d2a9b"
+    }
+  },
+  "paired_es": {
+    "benchmark": "ledoit_wolf_min_variance",
+    "block_length": 12,
+    "n_boot": 4999,
+    "confidence": 0.95,
+    "seed": 1234,
+    "pointwise_percentiles": {
+      "equal_weight": {
+        "expected_shortfall": 0.08832826997282603,
+        "benchmark_es": 0.07701253288393257,
+        "difference": 0.011315737088893454,
+        "lower": 0.008586104493632306,
+        "upper": 0.014128504283434274,
+        "n_obs": 432,
+        "tail_mass_rows": 43.2
+      },
+      "nominal_es": {
+        "expected_shortfall": 0.07704548052758951,
+        "benchmark_es": 0.07701253288393257,
+        "difference": 3.2947643656938697e-05,
+        "lower": -0.0018067843126588162,
+        "upper": 0.0015627619041944222,
+        "n_obs": 432,
+        "tail_mass_rows": 43.2
+      },
+      "wasserstein_es": {
+        "expected_shortfall": 0.07718132969090395,
+        "benchmark_es": 0.07701253288393257,
+        "difference": 0.00016879680697137744,
+        "lower": -0.0015592331864021478,
+        "upper": 0.001564388950141696,
+        "n_obs": 432,
+        "tail_mass_rows": 43.2
+      }
+    }
+  }
+}

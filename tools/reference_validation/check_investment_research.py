@@ -49,6 +49,9 @@ def main() -> None:
         ledger = namespace["runs"]["minimum_variance"].ledger
         if ledger.accounting_residual.max() >= 2e-14:
             raise AssertionError("guide accounting residual exceeded its tolerance")
+        choice = namespace["choice"]
+        if abs(choice.risk_contributions.sum() - choice.expected_shortfall) > 1e-12:
+            raise AssertionError("tail loss contributions are inconsistent")
         results.append({
             "locale": locale, "blocks": len(blocks),
             "guide_sha256": hashlib.sha256(page.read_bytes()).hexdigest(),
@@ -57,8 +60,12 @@ def main() -> None:
             "terminal_wealth": namespace["wealth"].iloc[-1].to_dict(),
             "valuation_per_share": namespace["valuation"].value_per_share,
             "max_test_pvalue": namespace["comparison"].global_pvalue,
+            "tail_allocation": choice.as_series().to_dict(),
+            "stressed_es": choice.robust_expected_shortfall,
+            "tail_portfolio_sha256": namespace["trial"].input_sha256,
         })
-    for field in ("input_sha256", "terminal_wealth", "valuation_per_share", "max_test_pvalue"):
+    for field in ("input_sha256", "terminal_wealth", "valuation_per_share", "max_test_pvalue",
+                  "tail_allocation", "stressed_es", "tail_portfolio_sha256"):
         if results[0][field] != results[1][field]:
             raise AssertionError(f"English/Spanish mismatch: {field}")
     package = Path(ap.__file__).parent
@@ -71,7 +78,8 @@ def main() -> None:
         "import_path": puremacro.__file__,
         "module_sha256": {name: hashlib.sha256((package / name).read_bytes()).hexdigest()
                           for name in ("__init__.py", "_research.py", "backtest.py", "allocation.py",
-                                       "technical.py", "fundamentals.py", "beliefs.py")},
+                                       "technical.py", "fundamentals.py", "beliefs.py",
+                                       "tail_risk.py", "risk.py", "../_tail_risk.py")},
         "wheel_sha256": hashlib.sha256(args.wheel.read_bytes()).hexdigest() if args.wheel else None,
         "results": results,
     }

@@ -2,12 +2,12 @@
 
 # Investigación de carteras y análisis técnico y fundamental
 
-Estas incorporaciones experimentales de **6.1.0, aún no publicada**, amplían
+Estas funciones experimentales amplían
 `puremacro.asset_pricing`. Funcionan sin conexión con datos proporcionados por el
 usuario y NumPy/SciPy/pandas. Siguen disponibles las [pruebas de riesgo y valoración
 de activos](asset_pricing.md). No requieren intermediario, suscripción de datos ni
-nuevas dependencias de ejecución. Los ejemplos usan datos sintéticos; sus
-rendimientos no acreditan rentabilidad de inversión.
+nuevas dependencias de ejecución. El código usa datos sintéticos. La comparación
+mensual de carteras usa rendimientos observados.
 
 El [plan de hitos](../investment_research_milestones.md) registra alcance y evidencia.
 Los cuadernos ejecutables son `notebooks/investment_research.py` y
@@ -151,6 +151,92 @@ débil apropiada son supuestos, no garantías comprobadas. Incluya todas las
 configuraciones exploradas en la muestra de evaluación. No se corrigen búsquedas
 omitidas, cambios de régimen ni costes ausentes. La división ilustrativa es
 sintética, no una confirmación empírica independiente.
+
+## ¿Qué posiciones explican las mayores pérdidas?
+
+Las ponderaciones de una cartera de ahorro cambian con los rendimientos.
+Dadas las posiciones de hoy, ¿qué operaciones reducirían la pérdida media
+en el peor décimo de los escenarios? ¿Cuánto aporta cada activo a esa pérdida?
+
+El primer cálculo parte de ponderaciones iguales. Sustitúyalas por las que
+tiene hoy. Si toda la riqueza está invertida, un límite de rotación de 0.30
+permite vender 15% y comprar 15%. El segundo cálculo evalúa otra regla con
+el calendario y los costos de las estrategias anteriores. Omite el límite de
+rotación porque la función solo recibe el historial de rendimientos.
+
+```python
+prior = ap.equal_weight(returns.columns)
+choice = ap.optimize_expected_shortfall(
+    returns.iloc[:120], alpha=.10, max_weight=.60,
+    previous_weights=prior, max_turnover=.30, wasserstein_radius=.0005)
+print(choice.to_dataframe())
+print(choice.expected_shortfall, choice.robust_expected_shortfall)
+np.testing.assert_allclose(choice.risk_contributions.sum(), choice.expected_shortfall)
+assert choice.turnover <= .30 + 1e-9
+
+def select(history):
+    return ap.optimize_expected_shortfall(
+        history, alpha=.10, max_weight=.70, wasserstein_radius=.0005).as_series()
+
+orders = ap.walk_forward_weights(
+    returns, select, min_history=60, window=120, rebalance_every=20)
+trial = ap.backtest_portfolio(returns, orders, execution_lag=2, cost_bps=15)
+scored = net.assign(robust=trial.ledger.net_return).iloc[150:]
+print(ap.compare_expected_shortfall(
+    scored[["robust", "minimum_variance"]], scored.equal_weight,
+    alpha=.10, block_length=10, n_boot=499, seed=7))
+```
+
+- Use una tabla fechada de **rendimientos totales simples en decimales** por
+  periodo. Los límites por activo pueden darse en una Serie con sus nombres.
+  `probabilities` acepta una Serie por fecha con masas no negativas que sumen
+  uno. Por omisión cada fila recibe el mismo peso.
+- La pérdida esperada en la cola (ES o CVaR) promedia exactamente la masa
+  `alpha` de las mayores pérdidas y reparte proporcionalmente los empates en
+  el corte. Una contribución negativa compensa pérdidas en esos escenarios.
+  Para una cartera fija use `ap.expected_shortfall(r, alpha=.10, method="fractional")`.
+  El método histórico predeterminado incluye todas las filas en su cuantil
+  interpolado. Véase [Rockafellar y Uryasev](https://sites.math.washington.edu/~rtr/papers/rtr187-CVaR2.pdf).
+- Con `wasserstein_radius=0` se acepta la distribución observada. Un radio
+  positivo permite cambiarla. Con distancia de Wasserstein de orden uno y
+  costo de transporte L1, la ES del peor caso añade
+  `radius * max(weight) / alpha`. Reducir en 0.005 el rendimiento del activo
+  de mayor peso en el peor 10% de la masa cuesta 0.0005 en esta métrica.
+  La fórmula supone soporte irrestricto y permite pérdidas superiores al 100%
+  bajo estrés. Fije el radio antes de la evaluación para estudiar sensibilidad.
+  El radio carece de garantía estadística. Véase
+  [Kuhn, Shafiee y Wiesemann, §8](https://optimization-online.org/wp-content/uploads/2024/11/DRO-1.pdf#page=168).
+- `target_return` restringe la media de los escenarios originales. La función
+  objetivo suma `turnover_penalty * turnover` a la ES del peor caso. El registro
+  cobra por separado las operaciones realizadas. El algoritmo verifica la
+  factibilidad y calcula una cota inferior con los multiplicadores del programa
+  lineal. Una solución inviable o sin verificar genera un error.
+- Un valor negativo de `difference` indica una ES realizada menor que la de
+  referencia. Se remuestrean los mismos bloques de fechas para todas las
+  estrategias y se calcula la cola de cada una. Los percentiles puntuales
+  describen la variación de las series netas observadas bajo estacionariedad
+  y dependencia débil. Pocos datos en la cola, cambios estructurales y el
+  ajuste sobre la muestra de evaluación limitan su interpretación.
+
+### Una comparación con rendimientos mensuales observados
+
+Con las [25 carteras estadounidenses por tamaño y valor en libros sobre valor de mercado](https://mba.tuck.dartmouth.edu/pages/faculty/Ken.French/Data_Library/tw_5_ports.html),
+la pérdida mensual media en el peor 10% fue **8.83%** con pesos iguales,
+**7.70%** con mínima varianza de Ledoit y Wolf, **7.70%** con ES por escenarios
+y **7.72%** con ES robusta. La rotación anual fue 53.35% para la ES robusta
+y 46.62% para la mínima varianza. La diferencia de pérdidas fue de 0.017 puntos
+porcentuales, con un intervalo de remuestreo pareado de 95% entre −0.156 y
+0.156 puntos. Hay poca evidencia para preferir la regla más compleja.
+
+Ejecute `python -m tools.reference_validation.portfolio_selection` desde la
+raíz del repositorio. El programa lee dos archivos de French en la caché
+local o recibe las rutas de ambos ZIP. Evalúa enero de 1990 a diciembre de
+2025 con ventanas móviles de 120 meses, decisiones trimestrales, rezago de
+dos filas, tope de 20%, 10 puntos base por compra o venta, radio fijo de 0.001
+y 4,999 remuestras pareadas por bloques de 12 meses. Los rendimientos de las
+carteras académicas están revisados. Se cobran operaciones entre carteras y
+se omiten las internas. Estos datos no permiten determinar qué operaciones
+podía realizar un inversionista en tiempo real.
 
 ## Indicadores técnicos
 

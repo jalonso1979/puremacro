@@ -2,12 +2,12 @@
 
 # Portfolio, technical and fundamental research
 
-These experimental additions to **unreleased 6.1.0** extend
+These experimental routines extend
 `puremacro.asset_pricing`. They work offline with supplied data and the existing
 NumPy/SciPy/pandas stack. The older [risk and asset-pricing tests](asset_pricing.md)
 remain available. No broker, market-data subscription or new runtime dependency
-is required. The examples below use synthetic data; their returns do not establish
-investment performance.
+is required. The code examples use synthetic data. The monthly portfolio comparison
+below uses observed returns.
 
 The [milestone plan](investment_research_milestones.md) records scope and evidence.
 The executable sources are `notebooks/investment_research.py` and
@@ -148,6 +148,89 @@ dependence are assumptions, not tested guarantees. Include every configuration
 searched on the evaluation sample. Omitted tuning attempts, regime shifts and
 unrecorded costs are not corrected by this procedure. The illustrative split is
 synthetic, not an independent empirical confirmation.
+
+## Which holdings account for the worst losses?
+
+A savings portfolio has grown away from its original equal weights. Given
+current weights, which trades would reduce the average loss in the worst
+tenth of return scenarios? How much can each holding contribute to that loss?
+
+The first calculation uses equal weights as an illustrative starting point.
+Replace them with the portfolio you actually hold. With full investment, a
+turnover limit of 0.30 permits selling 15% of wealth and buying 15%. The
+second calculation tests a separate rule with the same schedule and costs
+as the earlier strategies. It omits the turnover limit because the callback
+sees return history only.
+
+```python
+prior = ap.equal_weight(returns.columns)
+choice = ap.optimize_expected_shortfall(
+    returns.iloc[:120], alpha=.10, max_weight=.60,
+    previous_weights=prior, max_turnover=.30, wasserstein_radius=.0005)
+print(choice.to_dataframe())
+print(choice.expected_shortfall, choice.robust_expected_shortfall)
+np.testing.assert_allclose(choice.risk_contributions.sum(), choice.expected_shortfall)
+assert choice.turnover <= .30 + 1e-9
+
+def select(history):
+    return ap.optimize_expected_shortfall(
+        history, alpha=.10, max_weight=.70, wasserstein_radius=.0005).as_series()
+
+orders = ap.walk_forward_weights(
+    returns, select, min_history=60, window=120, rebalance_every=20)
+trial = ap.backtest_portfolio(returns, orders, execution_lag=2, cost_bps=15)
+scored = net.assign(robust=trial.ledger.net_return).iloc[150:]
+print(ap.compare_expected_shortfall(
+    scored[["robust", "minimum_variance"]], scored.equal_weight,
+    alpha=.10, block_length=10, n_boot=499, seed=7))
+```
+
+- Use a dated table of one-period **simple total returns in decimals**.
+  A column cap can be a Series indexed by asset. A date-indexed
+  `probabilities` Series can assign more weight to some scenarios. Supply
+  nonnegative masses summing to one. By default every row has equal mass.
+- Expected shortfall (ES or CVaR) averages exactly `alpha` mass of the largest
+  losses. At a tie the boundary mass is split proportionally. Negative
+  contributions hedge losses in these scenarios. For a fixed portfolio use
+  `ap.expected_shortfall(r, alpha=.10, method="fractional")`. The default
+  historical method still includes all rows at its interpolated cutoff.
+  See [Rockafellar and Uryasev](https://sites.math.washington.edu/~rtr/papers/rtr187-CVaR2.pdf).
+- `wasserstein_radius=0` trusts the supplied distribution. A positive radius
+  allows the distribution to change. With Wasserstein distance of order one
+  and L1 transport costs, worst-case ES adds `radius * max(weight) / alpha`.
+  Moving the worst 10% of mass down by 0.005 in the largest holding costs
+  0.0005 in this metric. This formula assumes unrestricted return support,
+  which permits losses beyond 100% under stress. Choose a radius for a
+  sensitivity exercise before evaluation. It carries no reliability guarantee.
+  See [Kuhn, Shafiee and Wiesemann, §8](https://optimization-online.org/wp-content/uploads/2024/11/DRO-1.pdf#page=168).
+- `target_return` constrains the ordinary scenario mean. The objective adds
+  `turnover_penalty * turnover` to worst-case ES. The ledger separately charges
+  realized trades. The solver checks feasibility and recomputes a lower bound
+  using LP multipliers. Infeasibility or failed checks raise an error.
+- A negative `difference` means smaller realized ES than the benchmark.
+  Resample the same blocks of dates for every strategy, then find each
+  strategy's own worst returns. The pointwise percentiles describe variation
+  in the observed net series under weak dependence and stationarity. Short
+  tails, structural shifts and tuning on the evaluation sample limit their use.
+
+### A comparison with observed monthly returns
+
+On the [25 US size and book-to-market portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/Ken.French/Data_Library/tw_5_ports.html),
+monthly losses in the worst 10% averaged **8.83%** for equal weights,
+**7.70%** for Ledoit–Wolf minimum variance, **7.70%** for scenario ES and
+**7.72%** for robust ES. Robust ES traded 53.35% of wealth per year versus
+46.62% for minimum variance. Their loss difference was 0.017 percentage
+points with a paired 95% bootstrap range of −0.156 to 0.156 points. This
+sample gives little reason to prefer the more complex rule.
+
+Reproduce with `python -m tools.reference_validation.portfolio_selection`
+from the source checkout. The script reads two cached French archives or
+explicit ZIP paths. It scores January 1990 through December 2025 after a
+rolling 120 months, with quarterly decisions, a two-row lag, a 20% cap,
+10 basis points per purchase or sale, a fixed radius of 0.001 and 4,999
+paired draws of 12-month blocks. These are revised academic returns. Costs
+apply to switches between portfolios and omit trades within each portfolio.
+The data cannot establish what an investor could have traded in real time.
 
 ## Technical indicators
 
