@@ -356,20 +356,22 @@ class MicroFrame:
         return est, float(np.sqrt(within + (1 + 1 / m) * between)), m
 
 
-def _ultimate_cluster_var(u: np.ndarray, strata, psu) -> float:
-    """Σ_h n_h/(n_h-1) Σ_i (t_hi - mean t_h)², t_hi = PSU totals of ``u``.
+def _ultimate_cluster_cov(u: np.ndarray, strata, psu) -> np.ndarray:
+    """Joint covariance from weighted influence rows, including singleton strata."""
+    totals = pd.DataFrame(u).groupby([np.asarray(strata), np.asarray(psu)], sort=False).sum()
+    groups = totals.groupby(level=0)
+    n = groups.transform("size").to_numpy()
+    values = totals.to_numpy()
+    dev = values - groups.transform("mean").to_numpy()
+    lonely = n == 1
+    dev[lonely] = values[lonely] - values.mean(axis=0)
+    factor = np.where(lonely, 1.0, n / np.maximum(n - 1, 1))
+    return dev.T @ (factor[:, None] * dev)
 
-    Single-PSU strata are centred on the grand mean of PSU totals.
-    """
-    t = pd.DataFrame({"h": strata, "i": psu, "u": u}).groupby(
-        ["h", "i"], sort=False)["u"].sum()
-    n_h = t.groupby(level=0).transform("size").to_numpy()
-    mean_h = t.groupby(level=0).transform("mean").to_numpy()
-    tv = t.to_numpy()
-    lonely = n_h == 1
-    dev = np.where(lonely, tv - tv.mean(), tv - mean_h)
-    factor = np.where(lonely, 1.0, n_h / np.maximum(n_h - 1, 1))
-    return float(np.sum(factor * dev ** 2))
+
+def _ultimate_cluster_var(u: np.ndarray, strata, psu) -> float:
+    """Scalar version of the joint ultimate-cluster estimator."""
+    return float(_ultimate_cluster_cov(u[:, None], strata, psu)[0, 0])
 
 
 def _linearised(kind, x, w, dom, strata, psu) -> tuple[float, float]:

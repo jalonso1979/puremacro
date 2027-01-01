@@ -1749,10 +1749,12 @@
       "METHODS",
       "MicroFrame",
       "SurveyDesign",
+      "SurveyTimeSeriesPanel",
       "fetch_acs_pums",
       "fetch_cps_basic",
       "fetch_enigh",
       "fetch_scf",
+      "repeated_cross_section_panel",
       "replicate_variance",
       "rubin_combine"
     ],
@@ -1780,6 +1782,10 @@
       "enigh_url",
       "fetch_enigh",
       "read_table"
+    ],
+    "puremacro.fetch.micro.panel": [
+      "SurveyTimeSeriesPanel",
+      "repeated_cross_section_panel"
     ],
     "puremacro.fetch.micro.scf": [
       "assemble",
@@ -9291,6 +9297,19 @@
       "strata",
       "variance_implicate",
       "weight"
+    ],
+    "puremacro.fetch.micro.panel.SurveyTimeSeriesPanel": [
+      "_shares",
+      "categories",
+      "column",
+      "covariance",
+      "designs",
+      "implicates",
+      "n",
+      "sources",
+      "unit",
+      "vintages",
+      "waves"
     ],
     "puremacro.fetch.qna_vintages.QNAVintagePanel": [
       "df",
