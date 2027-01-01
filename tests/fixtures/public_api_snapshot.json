@@ -96,6 +96,7 @@
       "SDFResult",
       "StrategyComparisonResult",
       "TimeSeriesTestResult",
+      "TotalReturnPanel",
       "VaRBacktestResult",
       "ValuationResult",
       "annualize_return",
@@ -124,6 +125,7 @@
       "fundamental_ratios",
       "fundamentals_asof",
       "hj_distance",
+      "match_inflation_releases",
       "momentum_weights",
       "nelson_siegel_loadings",
       "optimize_expected_shortfall",
@@ -137,6 +139,7 @@
       "technical_indicators",
       "time_series_test",
       "to_returns",
+      "total_return_panel",
       "valuation_sensitivity",
       "value_at_risk",
       "var_backtest",
@@ -168,6 +171,10 @@
     "puremacro.asset_pricing.ccapm": [
       "ccapm"
     ],
+    "puremacro.asset_pricing.corporate_actions": [
+      "TotalReturnPanel",
+      "total_return_panel"
+    ],
     "puremacro.asset_pricing.factor_tests": [
       "fama_macbeth",
       "time_series_test"
@@ -192,6 +199,9 @@
     "puremacro.asset_pricing.rebalance": [
       "RebalanceResult",
       "rebalance_expected_shortfall"
+    ],
+    "puremacro.asset_pricing.releases": [
+      "match_inflation_releases"
     ],
     "puremacro.asset_pricing.returns": [
       "annualize_return",
@@ -6157,6 +6167,7 @@
       "date",
       "execution_lag",
       "pending",
+      "settled",
       "wealth",
       "weights"
     ],
@@ -6170,6 +6181,11 @@
       "profits",
       "shocks",
       "specification_json"
+    ],
+    "puremacro.asset_pricing.corporate_actions.TotalReturnPanel": [
+      "eligibility",
+      "returns",
+      "settlements"
     ],
     "puremacro.asset_pricing.fundamentals.ValuationResult": [
       "cash_flows",

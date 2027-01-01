@@ -24,6 +24,8 @@ from .factor_tests import fama_macbeth, time_series_test
 from .sdf import hj_distance, sdf_gmm
 from .ccapm import ccapm
 from .macro_data import fred_consumption_growth, fred_risk_free
+from .releases import match_inflation_releases
+from .corporate_actions import TotalReturnPanel, total_return_panel
 from .backtest import (BacktestResult, PortfolioState, backtest_portfolio,
                        backtest_policy, walk_forward_weights, replay_backtest)
 from .allocation import (CovarianceResult, PortfolioAllocationResult, estimate_covariance,
@@ -80,6 +82,8 @@ __all__ = [
     "CCAPMResult",
     "fred_consumption_growth",
     "fred_risk_free",
+    "match_inflation_releases",
+    "TotalReturnPanel", "total_return_panel",
     "BacktestResult",
     "PortfolioState", "backtest_policy",
     "backtest_portfolio",

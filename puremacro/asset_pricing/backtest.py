@@ -58,7 +58,8 @@ class PortfolioState:
     Pending rows are previous decisions, indexed by order date, whose first
     return interval has not started yet. The earliest may execute at this
     close. No future dates, flows, prices or eligibility flags are supplied.
-    All pandas objects are independent snapshots.
+    If the run includes settlements, settled marks all securities converted
+    to cash through this close. All pandas objects are independent snapshots.
     """
 
     date: pd.Timestamp
@@ -69,6 +70,7 @@ class PortfolioState:
     pending: pd.DataFrame
     execution_lag: int
     cost_bps: float
+    settled: pd.Series | None = None
 
     @property
     def cash(self) -> float:
@@ -102,7 +104,7 @@ class BacktestResult(ResearchReport):
 
     def to_json(self) -> str:
         recipe = json.loads(self._recipe_json)
-        version = 2 if "initial_weights" in recipe or "cash_flows" in recipe else 1
+        version = _schema_version(recipe)
         return _json({"schema": f"puremacro.backtest.v{version}",
                       "input_sha256": self.input_sha256, "recipe": recipe})
 
@@ -114,12 +116,18 @@ class BacktestResult(ResearchReport):
         return _finish(fig, ax, given, show)
 
 
+def _schema_version(recipe):
+    if "settlements" in recipe:
+        return 3
+    return 2 if "initial_weights" in recipe or "cash_flows" in recipe else 1
+
+
 def backtest_portfolio(
     returns: pd.DataFrame, targets: pd.DataFrame, *, execution_lag: int = 2,
     cost_bps: float = 0.0, cash_returns: float | pd.Series = 0.0,
     initial_wealth: float = 1.0, eligibility: pd.DataFrame | None = None,
     initial_weights: pd.Series | None = None, cash_flows: pd.Series | None = None,
-    check_scale: bool = True,
+    settlements: pd.DataFrame | None = None, check_scale: bool = True,
 ) -> BacktestResult:
     """Evaluate sparse, dated target weights with self-financing cash accounting.
 
@@ -131,8 +139,13 @@ def backtest_portfolio(
 
     ``eligibility`` has the same index/columns as returns and contains booleans
     known at the start of each interval. An ineligible held/targeted asset is
-    an error: there is no invented liquidation price. The caller must supply
-    actual delisting returns and timely liquidation decisions.
+    an error. Supply actual terminal returns and mark their dates in the
+    optional boolean settlements frame. After that interval's return the
+    entire position becomes cash before any external flow or policy decision.
+    This is a net cash redemption, with no additional turnover or trading fee.
+    All later returns for this security must be absent. Orders for exposure
+    after settlement raise, including orders submitted before the event.
+    The ledger records settlement_cash in currency units when supplied.
 
     Proportional costs charge each risky purchase/sale (not the cash leg).
     For pretrade risky weights v and desired post-cost weights w, solve
@@ -153,7 +166,8 @@ def backtest_portfolio(
     return _run_backtest(
         returns, targets, execution_lag=execution_lag, cost_bps=cost_bps,
         cash_returns=cash_returns, initial_wealth=initial_wealth, eligibility=eligibility,
-        initial_weights=initial_weights, cash_flows=cash_flows, check_scale=check_scale)
+        initial_weights=initial_weights, cash_flows=cash_flows, settlements=settlements,
+        check_scale=check_scale)
 
 
 def backtest_policy(
@@ -163,7 +177,8 @@ def backtest_policy(
     execution_lag: int = 2, cost_bps: float = 0.0,
     cash_returns: float | pd.Series = 0.0, initial_wealth: float = 1.0,
     initial_weights: pd.Series | None = None, cash_flows: pd.Series | None = None,
-    eligibility: pd.DataFrame | None = None, check_scale: bool = True,
+    eligibility: pd.DataFrame | None = None, settlements: pd.DataFrame | None = None,
+    check_scale: bool = True,
 ) -> BacktestResult:
     """Evaluate decisions made from trailing returns and actual portfolio state.
 
@@ -195,7 +210,7 @@ def backtest_policy(
         returns, None, policy=policy, minimum=minimum, step=step, window=window,
         execution_lag=execution_lag, cost_bps=cost_bps, cash_returns=cash_returns,
         initial_wealth=initial_wealth, eligibility=eligibility, initial_weights=initial_weights,
-        cash_flows=cash_flows, check_scale=check_scale)
+        cash_flows=cash_flows, settlements=settlements, check_scale=check_scale)
 
 
 def _policy_weights(value: Any, assets: pd.Index) -> np.ndarray:
@@ -209,7 +224,7 @@ def _policy_weights(value: Any, assets: pd.Index) -> np.ndarray:
 
 def _run_backtest(
     returns, targets, *, execution_lag, cost_bps, cash_returns, initial_wealth,
-    eligibility, initial_weights, cash_flows, check_scale, policy=None,
+    eligibility, initial_weights, cash_flows, settlements, check_scale, policy=None,
     minimum=1, step=1, window=None,
 ) -> BacktestResult:
     r = dated_frame(returns, "returns", missing=True)
@@ -255,14 +270,23 @@ def _run_backtest(
         rf = np.full(len(r), finite(cash_returns, "cash_returns"))
     if not np.isfinite(rf).all() or np.any(rf <= -1):
         raise ValueError("cash_returns must be finite and above -1")
-    if eligibility is None:
-        allowed = np.ones(r.shape, dtype=bool)
-    else:
-        if (not eligibility.index.equals(r.index) or not eligibility.columns.equals(r.columns)
-                or not all(pd.api.types.is_bool_dtype(d) for d in eligibility.dtypes)
-                or eligibility.isna().any().any()):
-            raise ValueError("eligibility must be an exactly aligned boolean DataFrame")
-        allowed = eligibility.to_numpy(dtype=bool, copy=True)
+    def mask(frame, name):
+        if (not isinstance(frame, pd.DataFrame) or not frame.index.equals(r.index)
+                or not frame.columns.equals(r.columns)
+                or not all(pd.api.types.is_bool_dtype(d) for d in frame.dtypes)
+                or frame.isna().any().any()):
+            raise ValueError(f"{name} must be an exactly aligned boolean DataFrame")
+        return frame.to_numpy(dtype=bool, copy=True)
+
+    allowed = np.ones(r.shape, dtype=bool) if eligibility is None else mask(eligibility, "eligibility")
+    events = None if settlements is None else mask(settlements, "settlements")
+    if events is not None:
+        if (events.sum(axis=0) > 1).any() or not np.isfinite(a[events]).all():
+            raise ValueError("each settlement needs a unique finite terminal return")
+        if (np.logical_or.accumulate(events, axis=0)[:-1] & np.isfinite(a[1:])).any():
+            raise ValueError("returns after settlement are invalid")
+    retired = np.zeros(r.shape[1], dtype=bool)
+    proceeds = np.zeros(len(r))
     flows = np.zeros(len(r))
     if cash_flows is not None:
         if (not isinstance(cash_flows, pd.Series)
@@ -299,6 +323,8 @@ def _run_backtest(
             units = before * q * target
             cash = before * q * max(0., 1 - target.sum())
         exposure = units / (before * q)
+        if events is not None and np.any((units > 0) & retired):
+            raise ValueError(f"order creates exposure after settlement at {date}")
         if np.any((units > 0) & ~allowed[t]):
             raise ValueError(f"ineligible exposure at {date}; supply a timely liquidation decision")
         if np.any((units > 0) & ~np.isfinite(a[t])):
@@ -312,6 +338,11 @@ def _run_backtest(
         gross = (pnl + cash_pnl) / (before * q)
         units = np.where(units > 0, units * (1 + np.nan_to_num(a[t], nan=0.0)), 0.0)
         cash += cash_pnl
+        if events is not None and events[t].any():
+            proceeds[t] = units[events[t]].sum()
+            cash += proceeds[t]
+            units[events[t]] = 0.
+            retired |= events[t]
         earned = float(units.sum() + cash)
         if not np.isfinite(earned) or earned <= 0:
             raise ValueError(f"portfolio exhausted or nonfinite at {date}")
@@ -348,7 +379,9 @@ def _run_backtest(
             state = PortfolioState(
                 date, wealth, pd.Series(units / wealth, index=r.columns.copy(deep=True),
                                         name="weight"),
-                float(cash / wealth), flow, pending, lag, float(cost_bps))
+                float(cash / wealth), flow, pending, lag, float(cost_bps),
+                None if events is None else pd.Series(retired.copy(), index=r.columns.copy(deep=True),
+                                                      name="settled"))
             history = r.iloc[first:t + 1].copy()
             history.index = history.index.copy(deep=True)
             history.columns = history.columns.copy(deep=True)
@@ -370,6 +403,9 @@ def _run_backtest(
         recipe["initial_weights"] = start.tolist()
     if cash_flows is not None:
         recipe["cash_flows"] = flows.tolist()
+    if events is not None:
+        recipe["settlements"] = events.astype(int).tolist()
+        ledger["settlement_cash"] = proceeds
     encoded = _json(recipe)
     return BacktestResult(ledger, pd.DataFrame(held, index=r.index, columns=r.columns),
                           pd.DataFrame(trades, index=r.index, columns=r.columns),
@@ -384,8 +420,7 @@ def replay_backtest(record: str) -> BacktestResult:
     """
     obj = json.loads(record)
     recipe = obj.get("recipe", {})
-    extended = "initial_weights" in recipe or "cash_flows" in recipe
-    if obj.get("schema") != ("puremacro.backtest.v2" if extended else "puremacro.backtest.v1"):
+    if obj.get("schema") != f"puremacro.backtest.v{_schema_version(recipe)}":
         raise ValueError("unsupported backtest schema")
     if hashlib.sha256(_json(recipe).encode()).hexdigest() != obj.get("input_sha256"):
         raise ValueError("backtest input checksum mismatch")
@@ -397,6 +432,8 @@ def replay_backtest(record: str) -> BacktestResult:
                          if "initial_weights" in recipe else None),
         cash_flows=(pd.Series(recipe["cash_flows"], index=r.index)
                     if "cash_flows" in recipe else None),
+        settlements=(pd.DataFrame(recipe["settlements"], index=r.index, columns=r.columns).astype(bool)
+                     if "settlements" in recipe else None),
         eligibility=pd.DataFrame(recipe["eligibility"], index=r.index, columns=r.columns).astype(bool))
 
 
