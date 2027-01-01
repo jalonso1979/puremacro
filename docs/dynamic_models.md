@@ -4,6 +4,8 @@
 
 Start at chapter 1 if you are new to dynamic programming. If you use Dynare, start with the [DSGE program](dsge_language.md), then try chapters 5, 6 and 12. Chapters 3, 7 and 9 follow a household from a saving decision to monetary transmission. Chapters 10 and 11 move from data to a counterfactual. Each notebook is self-contained. Extensions A–C explore numerical accuracy. Exercises D–X use the development version.
 
+In the development version, [solve a Dynare steady state and differentiate it](equilibrium_linearization.md) or [write a lagged tax rule in a household economy](dp_economy.md).
+
 | Chapter | Investigation | Run it |
 |---|---|---|
 | [From Dynare to Python](dynare_migration.md) | Inspect the file and match 47 empirical responses to a fiscal shock. | [Notebook](tutorials/dynare_migration.ipynb) |

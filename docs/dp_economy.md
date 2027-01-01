@@ -145,3 +145,48 @@ for col in ["K", "C", "Y", "r", "w"]:
 ```
 
 The finer grid gives about +0.4844% and 84.36% gaining. The asset grid and horizon both changed, so vary each separately to attribute the difference. A ten-period horizon works for the neutral reform but fails the original reform’s terminal check. Neither this example nor its slider identifies an optimal real-world tax. Labor supply is fixed, the treasury balances every period and the idiosyncratic shock process is invariant.
+
+## What if the tax adjusts gradually?
+
+Suppose the government announces a 12% target and closes half of the
+remaining gap each period. In the development version, declare `target` in
+`inputs`, move `tau` to `unknowns` and add the adjustment equation. The
+packaged file also defines persistence, the announcement and both endpoints.
+
+```text
+equilibrium;
+    K=assets;
+    rebate=revenue;
+    tau=(1-persistence)*target+persistence*tau(-1);
+end;
+```
+
+```python
+rule = files("puremacro.dp").joinpath("_examples/smoothed_tax.mod")
+reform = pm.load(rule).solve()
+print(reform.path[["target", "tau", "K", "C", "rebate"]].head())
+np.testing.assert_allclose(reform.path.tau.iloc[:3], [.085, .1025, .11125], atol=1e-8)
+assert reform.markets.abs().max().max() < 1e-8
+assert reform.checks.abs().max().max() < 1e-8
+
+local = pm.load(rule, params={"T": 6, "reform_tax": .05})
+change = local.jacobian(inputs=["target"], outputs=["tau", "C"],
+                        dates=[0, 3], verify=True).require()
+print(change.jacobian)
+```
+
+Starting from 5%, the rate reaches 8.5% on impact and 10.25% one period
+later. The second experiment isolates small, temporary changes around an
+unchanged 5% target. A change announced for date 3 leaves today's tax fixed,
+yet households change consumption today. Read the column for date 3 to see
+the anticipation effect. The tax derivative is 0.5 at date 3 and 0.25 at date 4.
+
+In a one-asset `dp.Economy` file, inputs and unknowns take `(-1)` and
+`(+1)` in `model`, equilibrium right sides and `checks`. A lag before the
+first date uses the initial steady state. A lead past the last date uses
+the terminal steady state. In stationary solves both refer to current levels.
+Derived aggregates and household policies have separate timing rules.
+In particular, `a(+1)` in `aggregates` means the saving decision today.
+
+The household and market blocks are PureMacro extensions. Use `pm.load` for
+them. For an ordinary Dynare file, try [steady-state derivatives](equilibrium_linearization.md).

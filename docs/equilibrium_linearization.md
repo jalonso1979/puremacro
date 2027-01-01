@@ -88,6 +88,47 @@ the equations in batches of forward directions and checks the result against
 ordinary evaluations and independent centered differences. Regime and
 conditioning checks still apply. Unsupported operations raise an exception.
 
+## How does patience change capital in a Dynare file?
+
+In the packaged growth model, the Euler equation determines saving along
+a transition. Its `[static]` replacement imposes `k = alpha*beta*y` in the
+steady state. With full depreciation and zero innovations, the solution is
+`k = (alpha*beta)^(1/(1-alpha))`. This gives an independent check on the
+response to the discount factor.
+
+```python
+from importlib.resources import files
+import numpy as np
+import puremacro as pm
+
+growth = pm.load(files("puremacro.dsge").joinpath("_references/tagged_growth.mod"))
+levels = growth.steady_state()
+lin = growth.linearize_steady_state(parameters=["alpha", "beta"])
+response = lin.sensitivity()
+assert response.valid, response.reasons
+print(response.to_frame())
+dk = response.to_frame().loc["k", "beta"]
+np.testing.assert_allclose(dk, levels["k"] / (.95 * (1 - .33)), rtol=1e-7)
+```
+
+At the supplied calibration capital is 0.17706 and its derivative with
+respect to beta is 0.27818. Increasing beta from 0.95 to 0.96 therefore
+raises capital by about 0.00278 to first order. The derivative is local to
+the equilibrium branch reached from the initial guess.
+
+For a supported square Dynare model, `steady_state()` returns verified
+levels as a dictionary. It accepts `guess`, `tol` and `exo_values`.
+`linearize_steady_state` uses **zero innovations**, central differences
+of the static equations and an implicit linear solve. Use independent
+calibration inputs as parameters. Assignments inside `steady_state_model`
+are recomputed on perturbation. Other top-level assignments stay fixed.
+Inspect `lin.status` before using the sensitivities. Neither call executes
+the command stream. Use `pm.dynare(path)` for that purpose.
+
+For the [Dynare timing conventions](https://www.dynare.org/manual/the-model-file.html)
+and an example with heterogeneous households, see the
+[gradual payroll tax](dp_economy.md#what-if-the-tax-adjusts-gradually).
+
 ## Growth-model projection
 
 ```python

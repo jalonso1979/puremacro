@@ -11,6 +11,18 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- Select and [compare portfolios](docs/investment_research.md) by expected
+  shortfall with dated probabilities, trading limits and optional Wasserstein
+  uncertainty. Score fixed portfolios with `method="fractional"`. The
+  `portfolio` scenario reports now use exactly the requested tail mass,
+  including fractions at the cutoff, and reject invalid probabilities.
+  Failed scenario `min_cvar` solves now raise instead of silently substituting
+  minimum variance. Recompute historical tail comparisons that used this API.
+- For supported square Dynare files, [solve and differentiate the steady
+  state](docs/equilibrium_linearization.md) through `pm.load`. In PureMacro
+  [one-asset household economies](docs/dp_economy.md), use one lead or lag
+  of an input or unknown in model equations, market targets and checks.
+
 - Estimate category shares and joint design covariance across survey waves
   with [`repeated_cross_section_panel`](docs/micro_data.md). Use contrasts for
   sums and differences or transfer one wave to structural moment fitting.

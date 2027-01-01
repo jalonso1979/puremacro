@@ -4,6 +4,76 @@ Development notes, 1 January 2027. The priorities below are proposals.
 Keep the 7.x entry points usable while validating each addition independently.
 [Resumen en español](#prioridades-de-desarrollo).
 
+## Two additions to the library
+
+The following features are implemented on the development branch. The
+experiments below test how useful they are. The proposed work in the next
+table remains open.
+
+### Portfolio choice under estimation risk
+
+Start from a dated return panel and a set of eligible assets. Use
+[`optimize_expected_shortfall`](docs/investment_research.md#which-holdings-account-for-the-worst-losses)
+to ask how much tail loss can be reduced for a given trading budget, which
+holdings contribute to that loss and how the allocation changes under a
+distributional stress. Use `compare_expected_shortfall` on the resulting
+net returns. Existing [Black–Litterman, HRP and risk parity](docs/portfolio_and_macro_allocation.md)
+methods supply additional candidates for future comparisons.
+
+The [reproducible comparison](tools/reference_validation/portfolio_selection.py)
+uses the [25 French size and book-to-market portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/Ken.French/Data_Library/tw_5_ports.html)
+and the risk-free series from the three-factor file. It evaluates 144 quarterly
+decisions over 432 months from January 1990 through December 2025. Each
+decision uses the last 120 monthly observations. A decision after the November
+close trades at the December close and first earns the January return. The
+maximum position is 20% and purchases and sales each cost 10 basis points.
+The first purchase is charged. The robust radius is an illustrative 0.001
+per month. No radius search was performed.
+
+| Allocation | Net compound annual return | Worst 10% mean monthly loss | Maximum drawdown | Annual purchases + sales |
+|---|---:|---:|---:|---:|
+| Equal weights | 11.30% | 8.83% | 53.78% | 16.09% |
+| Ledoit–Wolf minimum variance | 11.53% | 7.70% | 53.94% | 46.62% |
+| Minimum ES | 11.65% | 7.70% | 50.75% | 51.63% |
+| Wasserstein minimum ES | 11.65% | 7.72% | 51.73% | 53.35% |
+
+Minimum variance remains a demanding benchmark. Relative to it, the
+pointwise 95% ranges for the difference in mean tail loss in percentage
+points were [−0.181, 0.156] for minimum ES and [−0.156, 0.156] for robust
+ES. Both include zero. These 4,999 paired resamples of 12-month blocks
+hold each net return series fixed. The comparison uses retrospective,
+revised academic portfolios and omits trading within them. A real-time
+strategy would need dated eligibility, distributions and delistings.
+The [run record](tools/reference_validation/portfolio_selection.json)
+includes both archive hashes. Only summary statistics are stored.
+
+### General equilibrium from equations
+
+With an ordinary square [Dynare specification](docs/equilibrium_linearization.md),
+`pm.load(path).steady_state()` verifies a static root. The same model can
+differentiate that root with respect to calibration inputs. The tagged
+growth example checks the response of capital to patience against a
+closed form and independent re-solves. This route is useful for comparative
+statics without simulating data or executing an estimation command.
+
+In a [one-asset household economy](docs/dp_economy.md#what-if-the-tax-adjusts-gradually),
+enter the policy equation itself, including `tau(-1)`. Compare the resulting
+tax, capital, consumption and welfare with an independently constructed
+exogenous tax path. The [timing tests](tests/test_dp/test_economy_timing.py)
+also verify the derivative in both time directions. The household blocks
+are specific to PureMacro. Native [Dynare heterogeneity programs](docs/dynare_heterogeneity.md)
+have their own semantics and validation.
+
+## Proposed technical priorities
+
+| Priority | Addition | First acceptance test |
+|---|---|---|
+| 1. Equilibrium equations | Allow named residual equations such as `assets = K + B` with the unknowns declared separately. Match equations to unknowns from their incidence, report redundant equations and missing markets with source locations, and let the user keep one accounting identity as a check. | Reorder the equations of the tax model and recover the same stationary levels, transition and derivatives. Deliberately omit a market and duplicate the budget equation. Catch each failure and distinguish structural rank from numerical singularity. |
+| 2. Trading decisions | Feed drifted holdings, cash and orders awaiting execution into a policy. Expose the trades, the value of relaxing each cap and the option to keep the current portfolio. Adapt existing allocation methods to the same self-financing ledger. | Reproduce a hand-calculated two-asset ledger with pending orders and a withdrawal. Under a sufficiently large trading penalty, recover the no-trade decision. Change future returns and verify earlier orders are identical. See [Boyd and coauthors](https://web.stanford.edu/~boyd/papers/cvx_portfolio.html). |
+| 3. Model selection | Test whether information known at the decision date can identify when to stay close to equal weights. Compare [conditional shrinkage](https://doi.org/10.1093/rof/rfag052) with fixed shrinkage and [1/N](https://doi.org/10.1093/rfs/hhm08). | Fit all signals and hyperparameters inside each training window. Keep a final untouched period and a record of every candidate, including failures. Measure paired tail losses, turnover, net returns and sensitivity to costs. |
+| 4. Solution methods | Reuse timed equations for nonlinear paths and [sequence-space derivatives](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf). Cache the derivatives by model and calibration. Introduce predetermined debt with explicit initial stock and terminal fiscal closure. | Compare small shocks against full nonlinear solves, reconcile assets with capital plus public debt at every date and test a longer terminal horizon. A debt equation alone cannot select a fiscal closure. |
+| 5. Connecting finance and macroeconomics | Convert macro scenarios into dated asset returns via an explicitly estimated exposure model. Pass the joint return scenarios and their probabilities to the same risk engine. | Compare an unconditional allocation with one exposed to rate and inflation surprises. Preserve units and publication dates. Keep pricing errors visible and label judgmental scenario probabilities. A model impulse response is not a forecast probability. |
+
 ## What can we answer now?
 
 - **How much can a fixed budget pay each eligible family?** The
@@ -50,7 +120,7 @@ The choice of threshold matters greatly. These illustrative screens measure
 overlap between balance-sheet criteria. They cannot establish who faces a
 borrowing constraint or whose spending would respond most to a transfer.
 
-## Proposed order of work
+## Proposed order of empirical work
 
 | Priority | Economic question and first experiment | Evidence required before drawing conclusions |
 |---|---|---|
@@ -75,6 +145,28 @@ borrowing constraint or whose spending would respond most to a transfer.
    execution separate.
 
 ## Prioridades de desarrollo
+
+**Herramientas de la biblioteca.** La [selección de carteras](docs/es/investment_research.md)
+ya permite ponderar escenarios, limitar la rotación y atribuir las pérdidas
+de cola a cada posición. En las 25 carteras de French durante 1990–2025, la
+pérdida mensual media en el peor décimo fue 8.83% con pesos iguales, 7.70%
+con mínima varianza, 7.70% con ES ordinaria y 7.72% con ES robusta. Las
+dos últimas operaron más que la de mínima varianza y sus diferencias de
+pérdida frente a ella son compatibles con cero en el remuestreo. Las series
+revisadas y los costos parciales limitan la interpretación.
+
+En Dynare se puede [diferenciar el equilibrio estacionario](docs/es/equilibrium_linearization.md).
+En la extensión de hogares de PureMacro se puede escribir una
+[regla con rezagos](docs/es/dp_economy.md) y verificar la transición.
+
+Las siguientes mejoras técnicas propuestas son, en orden, ecuaciones de
+mercado sin despejar cada incógnita, decisiones de inversión que observen
+la cartera vigente y órdenes pendientes, contracción condicional evaluada
+fuera de muestra, derivadas de transiciones con deuda pública y escenarios
+macroeconómicos con exposiciones estimadas. Antes de utilizar estos últimos
+hay que distinguir las magnitudes de los choques de sus probabilidades.
+
+**Preguntas empíricas.**
 
 1. **Liquidez.** ¿A cuántas familias con poca liquidez dejaría fuera una regla
    basada en el patrimonio neto? Con el umbral de un mes, el 41.13% de todas las familias de la SCF de

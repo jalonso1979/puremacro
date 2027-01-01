@@ -94,7 +94,7 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
 
 ### Empirical-to-structural estimation and replication
 
-- `asset_pricing/{backtest,allocation,technical,fundamentals,beliefs}.py`:
+- `asset_pricing/{backtest,allocation,tail_risk,technical,fundamentals,beliefs}.py`:
   experimental investment-research API on NumPy/SciPy/pandas. Backtests account
   for long-only holdings, cash, drift and proportional self-financing costs;
   input recipes use JSON with a checksum and no executable deserialization.
@@ -106,6 +106,17 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   lagged selection, shocks and explicit assumptions. No data subscription,
   broker, taxonomy normalization or optional solver is a hidden dependency.
   Host import-contract checks do not substitute for actual Pyodide execution.
+- `_tail_risk.py` supplies the sparse scenario LP and fractional loss
+  convention to `asset_pricing` and `portfolio`. The former adds dated
+  probabilities, a Wasserstein stress option and paired resampling. The
+  legacy scenario allocator uses the same solver with uniform probabilities
+  and keeps its position bounds. The historical quantile estimator retains
+  its default convention. [Selection guide](docs/investment_research.md)
+- `dynamic.py` maps a supported square Dynare file to the dense equilibrium
+  interface using its static equations, calibration rules and verified root.
+  For one-asset household economies, `dp/_economy_spec.py` checks dated
+  references at load time. `dp/economy.py` supplies initial and terminal
+  levels during both transition and Jacobian evaluation.
 - `trade/compensation.py`, `trade/incidence_transition.py`: explicit fiscal
   ledgers and household-level CES/CRRA welfare over a declared finite price
   path. Survey weights aggregate household welfare after evaluation. They do

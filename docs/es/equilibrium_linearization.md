@@ -94,6 +94,47 @@ direcciones y contrasta los resultados con la evaluación ordinaria y con
 diferencias centrales independientes. Se mantienen las pruebas de cambio de
 régimen y de condicionamiento. Las operaciones no admitidas lanzan una excepción.
 
+## ¿Cómo cambia el capital con la paciencia en un archivo de Dynare?
+
+En el modelo de crecimiento incluido, la ecuación de Euler determina el
+ahorro durante la transición. Su reemplazo `[static]` impone
+`k = alpha*beta*y` en el estado estacionario. Con depreciación completa e
+innovaciones nulas, la solución es `k = (alpha*beta)^(1/(1-alpha))`. Esto
+permite verificar por separado la respuesta al factor de descuento.
+
+```python
+from importlib.resources import files
+import numpy as np
+import puremacro as pm
+
+growth = pm.load(files("puremacro.dsge").joinpath("_references/tagged_growth.mod"))
+levels = growth.steady_state()
+lin = growth.linearize_steady_state(parameters=["alpha", "beta"])
+response = lin.sensitivity()
+assert response.valid, response.reasons
+print(response.to_frame())
+dk = response.to_frame().loc["k", "beta"]
+np.testing.assert_allclose(dk, levels["k"] / (.95 * (1 - .33)), rtol=1e-7)
+```
+
+Con la calibración del archivo el capital es 0.17706 y su derivada respecto
+a beta es 0.27818. Subir beta de 0.95 a 0.96 aumenta el capital en unas
+0.00278 unidades en la aproximación de primer orden. La derivada es local
+a la rama del equilibrio alcanzada desde la conjetura inicial.
+
+En un modelo cuadrado compatible de Dynare, `steady_state()` devuelve
+un diccionario de niveles verificados. Acepta `guess`, `tol` y `exo_values`.
+`linearize_steady_state` usa **innovaciones nulas**, diferencias centrales
+de las ecuaciones estáticas y la solución de un sistema lineal implícito.
+Elija parámetros de calibración independientes. Al perturbarlos se calculan
+de nuevo las asignaciones de `steady_state_model`. Las demás asignaciones
+de nivel superior se mantienen fijas. Revise `lin.status` antes de usar las
+sensibilidades. Para ejecutar la secuencia de comandos use `pm.dynare(path)`.
+
+Consulte las [convenciones temporales de Dynare](https://www.dynare.org/manual/the-model-file.html)
+y el ejemplo de [ajuste gradual del impuesto](dp_economy.md#que-ocurre-si-el-impuesto-se-ajusta-gradualmente)
+con hogares heterogéneos.
+
 ## Proyección del modelo de crecimiento
 
 ```python

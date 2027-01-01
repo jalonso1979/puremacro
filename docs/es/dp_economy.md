@@ -145,3 +145,51 @@ for col in ["K", "C", "Y", "r", "w"]:
 ```
 
 La malla fina da cerca de +0.4844% y un 84.36% de beneficiados. Cambiaron tanto la malla como el horizonte. Varíe cada uno por separado para atribuir la diferencia. Diez periodos bastan para la reforma neutral, pero fallan la prueba terminal de la reforma original. Ni este ejemplo ni su control interactivo identifican un impuesto óptimo para una economía real. El trabajo es fijo, el presupuesto se equilibra cada periodo y el proceso de choques individuales es invariante.
+
+## ¿Qué ocurre si el impuesto se ajusta gradualmente?
+
+Suponga que el gobierno anuncia una meta de 12% y cierra la mitad de la
+brecha cada periodo. En la versión de desarrollo declare `target` en
+`inputs`, pase `tau` a `unknowns` y agregue la ecuación de ajuste. El archivo
+incluido también define la persistencia, el anuncio y ambos extremos.
+
+```text
+equilibrium;
+    K=assets;
+    rebate=revenue;
+    tau=(1-persistence)*target+persistence*tau(-1);
+end;
+```
+
+```python
+rule = files("puremacro.dp").joinpath("_examples/smoothed_tax.mod")
+reform = pm.load(rule).solve()
+print(reform.path[["target", "tau", "K", "C", "rebate"]].head())
+np.testing.assert_allclose(reform.path.tau.iloc[:3], [.085, .1025, .11125], atol=1e-8)
+assert reform.markets.abs().max().max() < 1e-8
+assert reform.checks.abs().max().max() < 1e-8
+
+local = pm.load(rule, params={"T": 6, "reform_tax": .05})
+change = local.jacobian(inputs=["target"], outputs=["tau", "C"],
+                        dates=[0, 3], verify=True).require()
+print(change.jacobian)
+```
+
+Partiendo de 5%, la tasa llega a 8.5% al impacto y a 10.25% un periodo
+después. El segundo ejercicio aísla cambios pequeños y temporales alrededor
+de una meta constante de 5%. Un cambio anunciado para la fecha 3 deja fijo
+el impuesto de hoy, pero los hogares ya modifican su consumo. La columna de
+la fecha 3 muestra el efecto del anuncio. La derivada del impuesto es 0.5
+en la fecha 3 y 0.25 en la fecha 4.
+
+En un archivo `dp.Economy` de un activo, las entradas y las incógnitas
+admiten `(-1)` y `(+1)` en `model`, el lado derecho de las ecuaciones de
+equilibrio y `checks`. Un rezago anterior al inicio usa el estado estacionario
+inicial. Un adelanto posterior a la última fecha usa el estado estacionario
+terminal. En equilibrio estacionario ambos toman los niveles corrientes.
+Los agregados derivados y las políticas de los hogares tienen sus propias
+reglas temporales. En particular, `a(+1)` en `aggregates` es el ahorro de hoy.
+
+Los bloques de hogares y mercados son extensiones de PureMacro. Use
+`pm.load` para leerlos. Con un archivo ordinario de Dynare pruebe las
+[derivadas del estado estacionario](equilibrium_linearization.md).
