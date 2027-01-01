@@ -83,6 +83,7 @@
       "DNSForecastContrastResult",
       "DNSForecastResult",
       "DNSResult",
+      "ExpectedShortfallResult",
       "FamaMacBethResult",
       "HJDistanceResult",
       "PortfolioAllocationResult",
@@ -96,6 +97,7 @@
       "annualize_volatility",
       "backtest_portfolio",
       "ccapm",
+      "compare_expected_shortfall",
       "compare_strategies",
       "compound",
       "discounted_cash_flow",
@@ -116,6 +118,7 @@
       "hj_distance",
       "momentum_weights",
       "nelson_siegel_loadings",
+      "optimize_expected_shortfall",
       "optimize_portfolio",
       "replay_backtest",
       "risk_summary",
@@ -186,6 +189,11 @@
     "puremacro.asset_pricing.sdf": [
       "hj_distance",
       "sdf_gmm"
+    ],
+    "puremacro.asset_pricing.tail_risk": [
+      "ExpectedShortfallResult",
+      "compare_expected_shortfall",
+      "optimize_expected_shortfall"
     ],
     "puremacro.asset_pricing.technical": [
       "StrategyComparisonResult",
@@ -6142,6 +6150,20 @@
       "terminal_growth",
       "terminal_pv",
       "value_per_share"
+    ],
+    "puremacro.asset_pricing.tail_risk.ExpectedShortfallResult": [
+      "alpha",
+      "constraint_violation",
+      "expected_return",
+      "expected_shortfall",
+      "names",
+      "objective",
+      "optimality_gap",
+      "risk_contributions",
+      "robust_expected_shortfall",
+      "turnover",
+      "wasserstein_radius",
+      "weights"
     ],
     "puremacro.asset_pricing.technical.StrategyComparisonResult": [
       "adjusted_pvalue",

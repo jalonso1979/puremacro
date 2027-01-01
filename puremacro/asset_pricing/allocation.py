@@ -101,7 +101,7 @@ def equal_weight(assets: Sequence[str]) -> pd.Series:
 def _vector(value: Any, names: tuple[str, ...], label: str) -> np.ndarray:
     if isinstance(value, pd.Series):
         if value.index.has_duplicates or set(value.index) != set(names):
-            raise ValueError(f"{label} labels must match covariance assets")
+            raise ValueError(f"{label} labels must match portfolio assets")
         value = value.reindex(names).to_numpy()
     out = np.asarray(value, dtype=float)
     if out.ndim == 0:
