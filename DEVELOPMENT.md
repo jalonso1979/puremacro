@@ -7,9 +7,8 @@ Keep the 7.x entry points usable while validating each addition independently.
 ## Portfolio choice and general equilibrium
 
 The experiments below test the additions on the development branch.
-[Latest results](#do-the-portfolio-rules-travel-to-another-market) cover a
-second fund universe, cash redemptions, fiscal transitions and inflation
-publications. [Remaining limits](#proposed-technical-priorities) guide
+[Latest results](#what-does-it-cost-to-implement-these-trades) cover
+execution prices, endogenous hours and post-publication returns. [Remaining limits](#proposed-technical-priorities) guide
 future work.
 
 ### Portfolio choice under estimation risk
@@ -292,13 +291,99 @@ on only 7.2 months of tail mass. The median across windows of the median
 R² was 0.33%. French portfolio returns are revised and include days before
 each announcement. These data provide limited evidence for changing trades.
 
+### What does it cost to implement these trades?
+
+Keep the 18 quarterly decisions fixed. Compare [closing prices](tools/reference_validation/execution_portfolio.json)
+with the earlier NAV experiment. The 935 month-end observations cover all
+17 funds from entry through December 2025. Another daily source confirms 833
+of the closes within $0.001. The first two execution dates lack this check.
+Pool distributions to month end. Charge 10 basis points per purchase or sale
+including entry. A separate calculation in fund shares checks every trade.
+
+| July 2021 to December 2025 | NAV compound annual return | Close compound annual return | Average loss in worst tenth of months at closes |
+|---|---:|---:|---:|
+| Equal weights | 8.99% | 8.98% | 6.99% |
+| Half in each | 7.87% | 7.85% | 6.49% |
+| Minimum variance and both fitted blends | 6.69% | 6.67% | 6.22% |
+
+At closing prices the difference in tail loss between minimum variance and
+equal weights was −0.771 percentage points, with a paired 95% interval from
+−1.652 to +0.163. Only 5.4 months of mass determine the tail. The return
+differences from NAV also include rounding and reinvestment timing. The
+largest absolute discrepancy from an issuer calendar-year market return was
+31.83 bp under monthly pooling. Daily ex-date reinvestment reduced this to
+6.64 bp in the four years with daily coverage.
+
+Four December 2021 entitlements became payable on January 5, after the
+indicative January 4 settlement. Restricting those receivables until
+payment changed annualized returns by at most 0.152 bp. The schedule uses
+[standard settlement lags](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/new-t1-settlement-cycle-what-investors-need-know-investor-bulletin).
+Actual broker credits remain unknown.
+
+[ExecutionCosts](docs/investment_research.md) also accepts dated bid and ask
+quotes or separate rates per asset. The optimizer can use the rates known
+when placing an order. The ledger applies the rates at execution. We lack
+historical quotes at the actual closes, so a [separate sensitivity check](tools/reference_validation/spread_portfolio.json)
+uses the [EDGE estimator](https://doi.org/10.1016/j.jfineco.2024.103916)
+on the prior 60 daily bars. All 255 estimates agreed with the
+[authors’ implementation](https://github.com/eguidotti/bidask) within 1e−12.
+The first three quarters retain the 10 bp assumption. Charging half the
+absolute estimate gives 8.97% versus 6.65% compounded annually. Setting the
+111 negative signed estimates to zero gives 8.98% versus 6.66%.
+Such frequent negative squared estimates make individual costs uncertain.
+
+### Does endogenous labor change the comparison?
+
+[Allow households to choose hours](puremacro/dp/_examples/fiscal_hours.mod)
+with disutility `8*h^3/3` and a unit time endowment. The payroll tax affects
+both labor supply and the tax base. `H=by_type(hours)` generates both
+conditional means and the population mean for markets, checks and derivatives.
+
+| At 160 asset nodes, 120 periods | Transfer cuts | Payroll tax |
+|---|---:|---:|
+| Tax rate at date 2 | 5.000% | 6.678% |
+| Mean hours relative to initial at date 2 | +0.052% | −0.630% |
+| Effective labor relative to initial at date 2 | +0.030% | −0.634% |
+| Less patient, ex ante consumption equivalent | +0.01417% | +0.01833% |
+| More patient, ex ante consumption equivalent | +0.00314% | +0.01549% |
+
+Both types still prefer the tax before observing the initial state.
+Given their states, 59.6% of the less patient prefer cuts, rising to
+60.2% on the finer grid. In the fixed-hours case most of this group
+preferred the tax. Separately, the fraction losing from cuts relative to
+no reform ranges from 49.2% to 55.7% across the two grids.
+
+[Check the eight solves](tools/reference_validation/fiscal_hours.json)
+with 160 and 320 nodes and 120 and 180 periods. The maximum Euler error
+fell from 2.78e−4 to 8.96e−5 as the grid doubled. Increasing the horizon
+changed the first 40 reported levels by less than 4e−10. For a 40-period
+reform the largest slope error for the date-one payment across 21 outputs
+was below 2.3e−9 against nonlinear central differences. The labor elasticity
+is an illustrative calibration.
+
+### Is the CPI association still there after the announcement?
+
+[Match 131 announcements](tools/reference_validation/announcement_returns.json)
+to the same 25 French portfolios. The first eligible return runs from
+the first scheduled New York close strictly after publication through
+the next close. The calendar includes 23 early closes and two Good Friday
+announcements. This window excludes the immediate response.
+
+For the 70 releases in the January 2020 to October 2025 evaluation period,
+the equal-weight correlation with the CPI error was −0.069 for the
+publication month versus −0.017 for the subsequent interval. The paired
+95% range for the difference was −0.266 to +0.306. Compounding daily
+returns for the month gave −0.070. The horizons differ and the returns
+are revised. These results provide little support for trading on this
+association.
+
 ## Proposed technical priorities
 
 | Open issue | Evidence needed |
 |---|---|
-| Execution prices | Compare NAV results with dated exchange quotes, spreads and actual settlement availability, preserving the original roster and reporting missing observations. |
-| Labor responses | Re-estimate the two fiscal experiments with endogenous hours, checking the common initial allocation, budgets, Euler errors and welfare by type at multiple grid sizes. |
-| Announcement timing | Compare the monthly association with returns measured strictly after publication using separately documented market timestamps and a prespecified evaluation period. |
+| Quoted and realized costs | Compare order-time and fill-time spreads with time-stamped broker fills, cash credits and commissions on the same securities. |
+| Policy incidence | Vary labor supply elasticity and time constraints. Track how initial assets and productivity explain the split between ex ante and conditional preferences. |
+| Announcement response | Use independently time-stamped intraday quotes around publication. Keep the same calendar and distinguish immediate moves from later returns. |
 
 ## What can we answer now?
 
@@ -426,8 +511,28 @@ fechas. Las derivadas difieren en menos de 1e−9 respecto del método secuencia
 Se vincularon 131 primeras publicaciones del IPC con los pronósticos previos
 de la Reserva Federal de Cleveland. La selección bajo tensión redujo la
 pérdida media de cola de 8.79% a 8.44%, con más operaciones. El intervalo
-de 95% incluye el cero. Quedan por evaluar los precios de ejecución, la
-respuesta de las horas y los rendimientos posteriores a cada anuncio.
+de 95% incluye el cero.
+
+Con las mismas 18 decisiones y precios de cierre, el rendimiento compuesto
+anual fue 8.98% con pesos iguales y 6.67% con mínima varianza. Retener los
+cuatro pagos pendientes hasta su fecha de pago cambió el rendimiento anual
+a lo sumo 0.152 puntos básicos. El estimador EDGE produjo 111 cuadrados
+negativos en 255 casos. Las sensibilidades con costos estimados dejan el
+orden de los rendimientos sin cambios. Siguen faltando las cotizaciones
+históricas de compra y venta y los comprobantes de liquidación.
+
+Con horas endógenas, `H=by_type(hours)` calcula medias por tipo y para
+toda la población. En la fecha 2 las horas bajan 0.630% con el impuesto
+y suben 0.052% con recortes. Ambos tipos prefieren el impuesto antes de
+conocer su estado inicial. Al conocerlo, entre 59.6% y 60.2% del grupo
+menos paciente prefiere los recortes según la malla. La elasticidad de
+Frisch se fijó en 0.5 para el ejercicio.
+
+En 70 anuncios de 2020 a octubre de 2025, la correlación del error del
+IPC con el rendimiento de las 25 carteras con pesos iguales pasó de
+−0.069 en el mes de publicación a −0.017 en el primer intervalo completo
+entre cierres posterior al anuncio. El intervalo de la diferencia incluye
+el cero. La medición deja fuera la reacción inmediata.
 
 **Preguntas empíricas.**
 

@@ -58,6 +58,8 @@ def test_withdrawal_sells_at_close_after_drift_and_before_new_order():
 
 def test_policy_cannot_see_or_change_fill_rates():
     r = _data([[0, 0]]*3)
+    # Exercise mutable NumPy labels even when the default strings use Arrow.
+    r.columns = pd.Index(["A", "B"], dtype=object)
     costs = ap.ExecutionCosts(_data([[5, 5], [40, 15], [0, 0]]), r)
     def policy(history, state):
         assert state.buy_bps.name == state.sell_bps.name == state.date
@@ -66,7 +68,7 @@ def test_policy_cannot_see_or_change_fill_rates():
         state.sell_bps.iloc[:] = 100.
         for series in (state.buy_bps, state.sell_bps):
             names = series.index.values
-            if not isinstance(names, np.ndarray) or names.flags.writeable:
+            if names.flags.writeable:
                 names[0] = "modified"
         assert list(history) == ["A", "B"]
         return pd.Series([1., 0.], index=r.columns) if len(history) == 1 else None

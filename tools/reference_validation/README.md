@@ -63,6 +63,40 @@ the [Cleveland Fed chart archive](https://www.clevelandfed.org/-/media/files/web
 The raw archive changes. The driver checks the selected observation pairs.
 Return windows cover the entire month containing a disclosure.
 
+## Execution prices and post-announcement returns
+
+The [exchange-close replay](execution_portfolio.json) uses the same
+`/tmp/funds` issuer files as the country NAV study. Download missing
+[Digrin](https://www.digrin.com/stocks/detail/EWA/price) and
+[Stock Analysis](https://stockanalysis.com/etf/ewa/history/) snapshots
+into a separate directory with `--fetch`. Omit that flag for offline
+replication. Daily history rolls forward, so check the reported source
+hashes and calendar. A fresh download can fall short of the start date.
+
+```sh
+python -m tools.reference_validation.execution_portfolio --nav-dir /tmp/funds --price-dir /tmp/prices --fetch --output /tmp/close.json
+python -m tools.reference_validation.spread_portfolio --nav-dir /tmp/funds --price-dir /tmp/prices --output /tmp/spread.json
+python -m tools.reference_validation.announcement_returns --daily-zip /tmp/25_Portfolios_5x5_Daily_CSV.zip --monthly-zip /tmp/25_Portfolios_5x5_CSV.zip --output /tmp/after.json
+```
+
+The [spread check](spread_portfolio.json) requires `bidask==2.1.5` only
+in the validation environment. Compare each 60-session window against
+[the authors’ code](https://github.com/eguidotti/bidask). The last bar
+precedes the fill day. For the first three rebalances keep the original
+10 bp assumption. Actual quotes, fills and brokerage cash credits are
+unavailable. [Independent checks](../../tests/test_asset_pricing/test_execution_oracles.py)
+use separate purchase and sale variables in a dense LP and solve the
+piecewise-linear trade equation by enumerating its breakpoints. Run them
+with `python -m pytest -m reference tests/test_asset_pricing/test_execution_oracles.py`.
+
+The [announcement check](announcement_returns.json) takes the paired
+inflation observations from `release_portfolio.json` and the dated
+[French portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/tw_5_ports.html)
+from the October 2026 archives. Use `--audit-calendar` with
+`exchange-calendars==4.13.5` to regenerate and check the XNYS schedule.
+The first full interval starts at a scheduled close after disclosure.
+A daily dataset cannot recover intraday price reactions.
+
 ## Public borrowing and sequence derivatives
 
 Use `python -m tools.reference_validation.fiscal_closures --output /tmp/fiscal.json`
@@ -71,6 +105,13 @@ It compares batched and serial derivatives at all 40 dates on a changing
 path. It also checks nonlinear responses, budgets and discounted utility by
 type and repeats the longer welfare calculation on a finer grid.
 
+Run `python -m tools.reference_validation.fiscal_hours --output /tmp/hours.json`
+for [the same financing rules with a labor choice](fiscal_hours.json).
+At both grid sizes and horizons the driver reconstructs type means from
+the distributions, household budgets, labor and saving optimality,
+government accounts and state-specific consumption equivalents. A shorter
+40-period exercise checks the response of 21 outputs to the date-one
+payment against two nonlinear re-solves.
 
 Run `python -m tools.reference_validation.sequence_debt --output /tmp/sequence.json`
 for [stationary Jacobian, timing and nonlinear comparisons](sequence_debt.json).

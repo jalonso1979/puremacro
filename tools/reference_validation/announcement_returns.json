@@ -1,0 +1,134 @@
+{
+  "sources": {
+    "driver_sha256": "8496c0c6ce7938396bbf205da9a01e85dda91b94f401ba2fab680e917d5684f6",
+    "helper_sha256": "52eca7721958fd14e5e16cf849d7ac559d4e23dd2f55f43e998c57472aaf066b",
+    "releases": "release_portfolio.json",
+    "pairs_sha256": "236c0932cb8bb758898c1497f2f50887927f91a7eddabc1e371d81033f90b4e4",
+    "daily": "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/25_Portfolios_5x5_Daily_CSV.zip",
+    "daily_sha256": "996b27339a8b9285b69398e7651ecaf5b47fa2942c17a50d01ef6861ffe2105c",
+    "monthly": "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/25_Portfolios_5x5_CSV.zip",
+    "monthly_sha256": "2620276e6c6bc05e53ced0e329e4285ade808c5f27e195e4bf4615a87e1b1e81",
+    "portfolio_definition": "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/tw_5_ports.html",
+    "daily_returns": "https://www.crsp.org/crsp_pdf/crsp-us-stock-indexes-databases-data-descriptions-guide-crspaccess/#page=74",
+    "market_hours": "https://www.nyse.com/trade/hours-calendars",
+    "calendar": "exchange-calendars 4.13.5, XNYS. Scheduled market closes, not tick observations.",
+    "xnys_closes_sha256": "c9f93fb7cabdbe64d35fd6f8605d2bc440e9fb2f8fe8c1cfa508c36e11593e84",
+    "early_closes": [
+      "2014-11-28",
+      "2014-12-24",
+      "2015-11-27",
+      "2015-12-24",
+      "2016-11-25",
+      "2017-07-03",
+      "2017-11-24",
+      "2018-07-03",
+      "2018-11-23",
+      "2018-12-24",
+      "2019-07-03",
+      "2019-11-29",
+      "2019-12-24",
+      "2020-11-27",
+      "2020-12-24",
+      "2021-11-26",
+      "2022-11-25",
+      "2023-07-03",
+      "2023-11-24",
+      "2024-07-03",
+      "2024-11-29",
+      "2024-12-24",
+      "2025-07-03"
+    ]
+  },
+  "design": {
+    "time_zone": "America/New_York",
+    "periods": "Development 2014-12 to 2019-12. Fixed evaluation 2020-01 to 2025-10. Separate regressions.",
+    "interval": "From first XNYS close strictly after scheduled CPI release to following close. Excludes the release session and misses the immediate reaction.",
+    "control": "Published release-month return includes trading before the announcement. Different horizons. Compare correlations as well as slopes.",
+    "sensitivity": "After checking alignment, also compound daily rows by calendar month. These and published monthly returns need not coincide.",
+    "assets": "Same 25 value-weighted size / book-to-market portfolios. Equal split starts each measurement interval with 1/25 per portfolio.",
+    "limits": "Revised research returns. Daily CRSP valuations may use closing quotes. No tick-level timing, tradability, identification or forecasting claim.",
+    "errors": "First monthly SA headline CPI less last strictly prior Cleveland Fed nowcast, pp.",
+    "hac_lags": 3,
+    "block_length": 6,
+    "draws": 4999,
+    "seed": 1234,
+    "intervals": "Pointwise circular block bootstrap for paired correlation difference within each period. Assumes local stationarity."
+  },
+  "study": {
+    "sessions": 2766,
+    "observations": 131,
+    "monthly_check_abs_bp": {
+      "median": 1.1878818675864489,
+      "p95": 7.5098268987517685,
+      "max": 253.678167526189,
+      "max_month": "2020-04",
+      "max_asset": "ME1 BM2"
+    },
+    "same_day_starts": 129,
+    "delayed_starts_release_start_end": [
+      [
+        "2017-04-14T08:30:00-04:00",
+        "2017-04-17T16:00:00-04:00",
+        "2017-04-18T16:00:00-04:00"
+      ],
+      [
+        "2020-04-10T08:30:00-04:00",
+        "2020-04-13T16:00:00-04:00",
+        "2020-04-14T16:00:00-04:00"
+      ]
+    ],
+    "release_start_end_sha256": "d0e15fd2391e95b805d8d88cee45d01f1efd24ddbca01e1ee7a75e56619ce1b5",
+    "development": {
+      "events": 61,
+      "release_month": {
+        "median_portfolio_r_squared": 0.03542436499413321,
+        "equal_split_correlation": 0.2066236584696384,
+        "equal_split_return_pp_per_0.1pp_error": 1.048578904053286,
+        "equal_split_hac_se_same_units": 0.7077487644935574
+      },
+      "after_release": {
+        "median_portfolio_r_squared": 0.0004923544721969245,
+        "equal_split_correlation": 0.027249666839879987,
+        "equal_split_return_pp_per_0.1pp_error": 0.03262931744897558,
+        "equal_split_hac_se_same_units": 0.1559915631312869
+      },
+      "sensitivity_compounded_month": {
+        "median_portfolio_r_squared": 0.036355518048800904,
+        "equal_split_correlation": 0.20685618320889163,
+        "equal_split_return_pp_per_0.1pp_error": 1.051266520190612,
+        "equal_split_hac_se_same_units": 0.7089063055068813
+      },
+      "equal_split_correlation_after_minus_month": -0.17937399162975842,
+      "paired_95pct_percentiles": [
+        -0.47083711553430774,
+        0.10318625051308504
+      ]
+    },
+    "evaluation": {
+      "events": 70,
+      "release_month": {
+        "median_portfolio_r_squared": 0.003945905277207026,
+        "equal_split_correlation": -0.06919212789735271,
+        "equal_split_return_pp_per_0.1pp_error": -0.22893216845376652,
+        "equal_split_hac_se_same_units": 0.26873743352449303
+      },
+      "after_release": {
+        "median_portfolio_r_squared": 0.0021103342757148183,
+        "equal_split_correlation": -0.017369260253411605,
+        "equal_split_return_pp_per_0.1pp_error": -0.018749544673792598,
+        "equal_split_hac_se_same_units": 0.09956431866533959
+      },
+      "sensitivity_compounded_month": {
+        "median_portfolio_r_squared": 0.003842594606988987,
+        "equal_split_correlation": -0.06974436192628222,
+        "equal_split_return_pp_per_0.1pp_error": -0.23127284713889448,
+        "equal_split_hac_se_same_units": 0.270335664796193
+      },
+      "equal_split_correlation_after_minus_month": 0.0518228676439411,
+      "paired_95pct_percentiles": [
+        -0.2659761916623533,
+        0.3054954362894966
+      ]
+    }
+  }
+}
