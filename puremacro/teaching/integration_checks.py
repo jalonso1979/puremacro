@@ -4,7 +4,7 @@ This module is a *thin* shim used by the notebook sweep. It exists so the
 notebook cells stay short. It does NOT add anything new to ``var_sm.py``
 (which Piece 5 owns); instead it wraps:
 
-* ``puremacro.tests.unit_root.adf_test``, ``kpss_test`` (per-series ADF/KPSS).
+* ``puremacro.stat_tests.unit_root.adf_test``, ``kpss_test`` (per-series ADF/KPSS).
 * ``puremacro.var.vecm.johansen`` (Johansen trace test for cointegrating rank).
 * ``puremacro.var.irf.fevd`` (forecast-error variance decomposition).
 
@@ -41,37 +41,7 @@ def _ensure_puremacro() -> None:
 
 _ensure_puremacro()
 
-# Load adf_test / kpss_test via puremacro._tests_unit_root to avoid
-# namespace-package shadowing (puremacro.tests resolves to the pytest-tests
-# directory when puremacro is installed as an editable namespace package).
-def _import_unit_root():
-    import importlib.util as _ilu
-    import types as _types
-    _alias = "puremacro._tests_unit_root"
-    if _alias in sys.modules:
-        return sys.modules[_alias]
-    # Ensure parent package exists in sys.modules with correct __path__
-    # so that relative imports inside unit_root.py (from .._linalg) resolve.
-    _pkg_name = "puremacro._tests"
-    if _pkg_name not in sys.modules:
-        _pkg = _types.ModuleType(_pkg_name)
-        _pkg.__path__ = [str(Path(__file__).resolve().parent.parent / "tests")]
-        _pkg.__package__ = "puremacro"
-        sys.modules[_pkg_name] = _pkg
-    _ur_path = Path(__file__).resolve().parent.parent / "tests" / "unit_root.py"
-    _spec = _ilu.spec_from_file_location(f"{_pkg_name}.unit_root", _ur_path)
-    _mod = _ilu.module_from_spec(_spec)
-    _mod.__package__ = _pkg_name
-    sys.modules[f"{_pkg_name}.unit_root"] = _mod
-    sys.modules[_alias] = _mod
-    _spec.loader.exec_module(_mod)
-    return _mod
-
-
-_ur = _import_unit_root()
-adf_test = _ur.adf_test
-kpss_test = _ur.kpss_test
-del _ur, _import_unit_root
+from puremacro.stat_tests.unit_root import adf_test, kpss_test  # noqa: E402
 from puremacro.var.vecm import johansen as _pm_johansen  # noqa: E402
 from puremacro.var.irf import fevd as _pm_fevd  # noqa: E402
 

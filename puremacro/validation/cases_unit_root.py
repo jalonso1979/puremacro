@@ -1,4 +1,4 @@
-"""Validation cases for the ``tests.unit_root`` GLS-detrended unit-root tests.
+"""Validation cases for the ``stat_tests.unit_root`` GLS-detrended unit-root tests.
 
 References are ANALYTICAL closed-form identities of the ERS (1996) GLS local
 detrending step — the deterministic backbone that DF-GLS and Ng-Perron share —
@@ -6,7 +6,7 @@ plus an INTERNAL cross-statistic identity of the Ng-Perron M-tests. No PACKAGE
 goldens: the detrending recovers a *known* deterministic input exactly, so the
 honest yardstick is the planted truth itself.
 
-All imports of ``puremacro.tests.unit_root`` live inside the callables to keep
+All imports of ``puremacro.stat_tests.unit_root`` live inside the callables to keep
 module import pyodide-light.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ _T = 200
 
 
 def _dfgls_trend_coef() -> dict:
-    from puremacro.tests.unit_root import dfgls_test
+    from puremacro.stat_tests.unit_root import dfgls_test
 
     y = _A + _B * np.arange(1, _T + 1, dtype=float)
     return {"gls_coef": dfgls_test(y, regression="ct")["gls_coef"]}
@@ -38,7 +38,7 @@ def _dfgls_const_mean() -> dict:
     downstream DF regression degenerate, but the detrending identity itself is
     exact and is what we assert here).
     """
-    from puremacro.tests.unit_root import _gls_detrend
+    from puremacro.stat_tests.unit_root import _gls_detrend
 
     y = np.full(_T, 3.25)
     _, beta = _gls_detrend(y, "c")
@@ -46,7 +46,7 @@ def _dfgls_const_mean() -> dict:
 
 
 def _ng_perron_stats() -> dict:
-    from puremacro.tests.unit_root import ng_perron_test
+    from puremacro.stat_tests.unit_root import ng_perron_test
 
     rng = np.random.default_rng(20260724)
     y = np.cumsum(rng.standard_normal(_T))  # any series; identity is structural

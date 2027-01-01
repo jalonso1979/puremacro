@@ -3,7 +3,7 @@
 Contains the ADF and KPSS test routines plus MacKinnon (1996) critical-value
 approximations using only NumPy and internal linear-algebra helpers so both
 :mod:`puremacro.data` (shippable under Pyodide) and
-:mod:`puremacro.tests.unit_root` share a single implementation.
+:mod:`puremacro.stat_tests.unit_root` share a single implementation.
 """
 from __future__ import annotations
 

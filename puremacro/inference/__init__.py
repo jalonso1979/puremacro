@@ -60,7 +60,7 @@ _LAZY_SMC = ("AdaptiveTemperingSchedule", "SMCResult", "smc_sample")
 
 
 # quandt_andrews_supF and SMC symbols are loaded lazily via PEP 562:
-# - quandt_andrews depends on puremacro.tests.breaks (avoids namespace shadow);
+# - quandt_andrews depends on puremacro.stat_tests.breaks (avoids namespace shadow);
 # - smc depends on puremacro.dsge.priors, so deferring it keeps puremacro.lp /
 #   puremacro.inference imports decoupled from the 73-module DSGE & trade graphs.
 def __getattr__(name: str):

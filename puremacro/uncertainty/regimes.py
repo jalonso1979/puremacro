@@ -4,7 +4,7 @@
   Great Moderation, GFC era, Pandemic-plus).
 * :func:`add_calendar_regime` — assigns each row a regime label.
 * :func:`bai_perron_breaks` — endogenous break detection on a univariate
-  series. Thin adapter over :func:`puremacro.tests.breaks.bai_perron`.
+  series. Thin adapter over :func:`puremacro.stat_tests.breaks.bai_perron`.
 * :func:`state_indicator_smooth` — Auerbach-Gorodnichenko-style logistic
   state in (0, 1), monotone in the lagged percentile of the input series.
 """
@@ -51,7 +51,7 @@ def bai_perron_breaks(series: pd.Series, *, max_breaks: int = 5,
                       min_segment: int = 24) -> list[BreakResult]:
     """Endogenous break detection on a univariate series.
 
-    Thin adapter over :func:`puremacro.tests.breaks.bai_perron`. Selects
+    Thin adapter over :func:`puremacro.stat_tests.breaks.bai_perron`. Selects
     the partition chosen by the sequential supF test (Bai-Perron 2003)
     and converts it to a list of :class:`BreakResult` dicts so callers
     can read break dates and approximate 90% CIs by date.
@@ -60,21 +60,7 @@ def bai_perron_breaks(series: pd.Series, *, max_breaks: int = 5,
     index units) rather than the full Bai (1997) asymptotic — see
     docstring of the original module for rationale.
     """
-    # Import via puremacro package when the editable install is active;
-    # fall back to a file-relative load so the function works from any cwd
-    # (including the repo root, where a namespace-path `puremacro` shadows
-    # the editable install and makes `puremacro.tests` resolve to the wrong
-    # directory).
-    try:
-        from puremacro.tests.breaks import bai_perron as _bp_dict
-    except ImportError:
-        import importlib.util as _ilu
-        import pathlib as _pl
-        _breaks_path = _pl.Path(__file__).resolve().parents[1] / "tests" / "breaks.py"
-        _spec = _ilu.spec_from_file_location("_puremacro_breaks", _breaks_path)
-        _mod = _ilu.module_from_spec(_spec)  # type: ignore[arg-type]
-        _spec.loader.exec_module(_mod)  # type: ignore[union-attr]
-        _bp_dict = _mod.bai_perron
+    from puremacro.stat_tests.breaks import bai_perron as _bp_dict
 
     s = series.dropna().sort_index()
     if len(s) < 2 * min_segment:
