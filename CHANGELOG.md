@@ -92,6 +92,9 @@ but not published; their additions are included in 6.0.1, published on
 
 ### Fixed
 
+- Avoid a Linux crash seen with SciPy 1.10.0 when computing the stationary
+  covariance of small reduced HANK models. Check the covariance against
+  the original state equation.
 - Preserve fractional seconds when replaying a portfolio with a mix of
   whole-second and subsecond timestamps.
 - Correct two [real-time nowcast](docs/nowcast.md) scores. Fixed-age growth
