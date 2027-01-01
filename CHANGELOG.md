@@ -92,6 +92,12 @@ but not published; their additions are included in 6.0.1, published on
 
 ### Fixed
 
+- Read parentheses inside quoted variable labels in heterogeneous-agent
+  Dynare files, including the original two-asset HANK example. Reject
+  malformed declaration attributes.
+- Recover structural solutions for PAC models whose estimation scripts
+  construct missing data from the length of a simulated series. Those
+  scripts remain outside the supported execution subset.
 - Avoid a Linux crash seen with SciPy 1.10.0 when computing the stationary
   covariance of small reduced HANK models. Check the covariance against
   the original state equation.

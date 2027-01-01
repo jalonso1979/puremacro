@@ -592,10 +592,22 @@ class PACParser(Parser):
                 word,
             )
 
-    def _has_estimate_command_ahead(self) -> bool:
-        """Return True if remaining tokens contain a pac.estimate.(nls|iterative_ols) command."""
+    def _has_estimate_command_ahead(self, *, observed_binding: bool = False) -> bool:
+        """Check whether the next estimation belongs to the supported input grammar."""
         rem = self.tokens[self.pos :]
         for idx in range(max(0, len(rem) - 5)):
+            # The scalar dseries(NaN, date) mask can apply to caller data.
+            # A constructed NaN array can depend on simulation output, so
+            # leave that whole script unexecuted, including its initializers.
+            if (
+                observed_binding
+                and rem[idx].type == "IDENT"
+                and rem[idx].value == "dseries"
+                and rem[idx + 1].type == "LPAREN"
+                and rem[idx + 2].value == "NaN"
+                and rem[idx + 3].type == "LPAREN"
+            ):
+                return False
             if (
                 rem[idx].value == "pac"
                 and rem[idx + 1].type == "DOT"
@@ -852,19 +864,17 @@ class PACParser(Parser):
             "simul_backward_model",
             "clear",
         }
-        has_estimate = self._has_estimate_command_ahead()
         if (
             self._curr().type == "IDENT"
             and self._peek_token(1).type == "ASSIGN"
             and self._peek_token(2).value == "dseries"
             and self._peek_token(8).value == "M_"
         ):
-            if not has_estimate:
-                # Simulation-only host tail without estimation remains an unexecuted PAC_SCRIPT.
+            if not self._has_estimate_command_ahead(observed_binding=True):
                 return
             self._observed_binding()
             self._estimation()
-        elif has_estimate and (
+        elif self._has_estimate_command_ahead() and (
             self._curr().value == "clear"
             or (
                 self._curr().type == "IDENT"

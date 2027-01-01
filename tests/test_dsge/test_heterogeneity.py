@@ -104,6 +104,22 @@ def test_market_calibration_distribution_and_anticipated_sequence(tmp_path):
     assert result.solution.covariance.loc["K", "K"] == pytest.approx(0.02**2 * np.sum(G[:, 0] ** 2))
 
 
+def test_declared_labels_with_parentheses_preserve_identifiers(tmp_path):
+    source = (
+        SOURCE.replace(
+            "c a (long_name='wealth')",
+            "c (long_name='spending (goods)') a (long_name='wealth (net)')",
+        )
+        .replace("var K R;", "var K $K$ (long_name='capital (units, net)'), R;")
+        .replace("varexo eps;", "varexo eps (long_name='policy (rate) shock');")
+        .replace("parameters theta;", "parameters theta (long_name='slope (saving)');")
+    )
+    path = _model(tmp_path, source)
+    result = _run(path)
+    assert result.stationary.parameters["theta"] == pytest.approx(0.45, abs=1.0e-9)
+    np.testing.assert_allclose(result.solution.G["K"]["eps"], _exact_jacobian(), atol=2.0e-8)
+
+
 def test_known_news_changes_earlier_wealth_and_preserves_mass(tmp_path):
     news = "shocks; var eps; periods 3:4; values .1; end;"
     result = _run(_model(tmp_path, SOURCE.replace(SHOCKS, news).replace(IRF, "heterogeneity_simulate;")))
@@ -237,6 +253,10 @@ def test_loaded_two_asset_grid_reproduces_conditional_cross_moment(tmp_path):
     [
         ("g = struct;", "g = struct; system('unsafe');"),
         ("wealth = linspace(0,4,7)", "wealth = missing.__class__"),
+        ("(long_name='wealth')", "(long_name='wealth (net)') unsupported()"),
+        ("(long_name='wealth')", "(long_name='wealth'),"),
+        ("(long_name='wealth')", "(long_name='wealth)"),
+        ("(long_name='wealth')", "(long_name='wealth (net)'"),
         ("R = eps;", "R = eps(-2);"),
         ("0.25*c(+1)", "log(c(+1)+a)"),
         ("R = eps;", "R = c;"),

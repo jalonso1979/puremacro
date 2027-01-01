@@ -49,11 +49,28 @@ def is_heterogeneous(expanded: str) -> bool:
     return bool(re.search(r"(?:^|;)\s*heterogeneity_dimension\b", _clean(expanded), re.I))
 
 
+# Match complete declarations so a quoted ')' stays inside the label and
+# malformed attributes cannot disappear during metadata removal.
+_ATTRIBUTE = rf"""{_ID}\s*=\s*(?:'(?:[^']|'')*'|"(?:[^"]|"")*")"""
+_DECLARED_NAME = re.compile(
+    rf"({_ID})(?:\s*\$[^$]*\$)?"
+    rf"(?:\s*\(\s*{_ATTRIBUTE}(?:\s*,\s*{_ATTRIBUTE})*\s*\))?"
+    r"(?:$|(?:\s*,\s*|\s+)(?=[A-Za-z]))"
+)
+
+
 def _names(text: str) -> list[str]:
-    parts = re.split(r"[\s,]+", text.strip())
-    if any(not re.fullmatch(_ID, name) for name in parts):
-        raise ValueError(f"Expected identifiers in {text}")
-    return parts
+    names = []
+    pos = 0
+    while pos < len(text):
+        match = _DECLARED_NAME.match(text, pos)
+        if not match:
+            raise ValueError(f"Expected a declared identifier near {text[pos:]!r}")
+        names.append(match[1])
+        pos = match.end()
+    if not names:
+        raise ValueError("Expected at least one declared identifier")
+    return names
 
 
 def _labels(text: str) -> tuple[str, ...]:
@@ -316,9 +333,7 @@ class Program:
                         "var": "controls" if dim else "variables",
                         "varexo": "innovations" if dim else "shocks",
                     }[kind]
-                    cleaned_body = re.sub(r"\([^)]*\)", "", body)
-                    cleaned_body = re.sub(r"\$[^$]*\$", "", cleaned_body)
-                    getattr(self, key).extend(_names(cleaned_body))
+                    getattr(self, key).extend(_names(body))
                 else:
                     raise ValueError(f"Unsupported model options {body}")
             else:
