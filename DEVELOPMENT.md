@@ -1,14 +1,14 @@
 # PureMacro after 7.4
 
-Development notes, 1 January 2027. The priorities below are proposals.
+Development notes, 1 January 2027. Results refer to the local development branch.
 Keep the 7.x entry points usable while validating each addition independently.
 [Resumen en español](#prioridades-de-desarrollo).
 
 ## Portfolio choice and general equilibrium
 
 The following features are implemented on the development branch. The
-experiments below test how useful they are. The proposed work in the next
-table remains open.
+experiments below test how useful they are. The proposed work under
+[technical priorities](#proposed-technical-priorities) remains open.
 
 ### Portfolio choice under estimation risk
 
@@ -112,16 +112,104 @@ increases by 0.044 percentage points. The paired 95% pointwise interval for
 that loss difference runs from −0.004 to +0.095 points. Lower turnover is
 clear in this sample. The direction of the change in tail risk is uncertain.
 
-## Proposed technical priorities
+### When should an investor move closer to equal weights?
 
-The two priorities above are implemented locally. The remaining proposals
-are ordered by the next question each would answer.
+[Conditional shrinkage](docs/investment_research.md#when-should-the-portfolio-move-closer-to-equal-weights)
+learns a fraction to put in 1/N from **completed investments**. It minimizes
+the weighted variance of the blend. The indicator here is trailing 12-month
+volatility. [Lassance and Martin-Utrera](https://doi.org/10.1093/rof/rfag052)
+study sentiment and covariance shrinkage. Our estimator works directly on
+the two portfolios and allows a user-supplied dated indicator.
+
+The [experiment](tools/reference_validation/conditional_portfolio.py) fixes
+the candidate rules, 40 completed quarterly holdings, Gaussian bandwidth
+and 2016–2025 evaluation period. A 1969 start allows a 120-month rolling
+covariance estimate for each earlier training decision. Each scored
+quarter uses only outcomes available at the decision. Both training and
+the trading account continue across the split. Previous work included
+these years, making the final period a **retrospective** holdout.
+
+| 2016–2025, 10 bp per purchase or sale | Net annual compound return | Annualized volatility | Mean loss in worst 10% of months | Annual purchases + sales |
+|---|---:|---:|---:|---:|
+| Equal weights | 11.93% | 19.55% | 9.42% | 14.39% |
+| Fixed half in each | 12.30% | 17.38% | 8.73% | 21.99% |
+| Ledoit–Wolf minimum variance | 12.51% | 15.72% | 8.14% | 27.86% |
+| Unconditional fitted blend | 12.51% | 15.72% | 8.14% | 27.86% |
+| Conditional fitted blend | 12.51% | 15.72% | 8.14% | 27.86% |
+
+Both fitted rules put zero in 1/N on all 144 dates, including the final
+40. An independent covariance calculation confirms that the variance
+increases as the equal-weight share rises from zero. The effective number
+of quarters falls as low as 2.95 under conditioning. The same minimum
+variance rule without conditioning is the simpler choice for this sample.
+At 0, 10 and 50 basis points the conditional net compound annual returns
+are 12.54%, 12.51% and 12.39%. Relative to equal weights the 95% paired
+interval for the compound return difference is −4.99 to +4.82 percentage
+points. The [record](tools/reference_validation/conditional_portfolio.json)
+retains candidate failures, boundary counts and uncertainty. Keep the
+original test period and full candidate list visible in later studies.
+
+### Who pays for new government debt?
+
+The [dynamic debt example](puremacro/dp/_examples/dynamic_debt.mod)
+declares a closing stock `B`, inherited `B(-1)` and a target input. Fiscal
+feedback reduces transfers when inherited debt exceeds target. This is one
+explicit policy choice. A transfer of 0.025 announced at date zero raises
+debt from 0.20 to 0.225 at date one. At date two it falls to 0.21637.
+[Checks](tests/test_dp/test_dynamic_debt.py) compare directly integrated
+wealth, taxes, issuance, consumption and investment. An insufficient
+horizon raises a terminal stock error.
+
+The [sequence-space implementation](puremacro/dp/_economy_sequence.py)
+uses the household recursion of [Auclert and coauthors](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf)
+around the **initial steady state**. On this machine, three uncached runs
+for 40 stimulus dates had median time 0.39 seconds versus 3.02 seconds for
+individual dated derivatives. All entries of the output Jacobian agreed
+within 1.8e−9. A 0.0001 transfer gave a maximum error of 1.1e−9 against the
+nonlinear change. Extending the announced reform from 120 to 180 dates
+changed the five reported series by less than 4e−10 in the first 40 periods.
+See [timings and errors](tools/reference_validation/sequence_debt.json).
+Use `jacobian(dates=...)` for derivatives around a nonstationary path and
+additional joint slope checks. The faster method uses a dense final solve.
+
+### Would a macroeconomic stress justify changing holdings?
+
+[Factor exposures](docs/investment_research.md#how-would-a-joint-macroeconomic-stress-affect-the-holdings)
+map changes in named factors to fitted return changes. Separate
+`return_changes` from `scenarios`. The former accepts a path such as the
+output of `linear.response` when the estimated exposures have matching
+units and economic meaning. The latter replaces regressors while retaining
+joint residuals and passes a probability distribution to the risk engine.
+A change in the household model's annual real return cannot directly
+stand in for a surprise measured around a Fed announcement.
+
+The [observed comparison](tools/reference_validation/macro_portfolio.json)
+uses 370 months from January 1995 through October 2025. It combines
+[SF Fed events](https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/)
+with a lagged [CPI](https://fred.stlouisfed.org/series/CPIAUCSL) deviation
+from a trailing forecast. A missing October level excludes the last two
+months. All observations share the study freeze date. The inflation series
+is a revised proxy, and the median regression R² is 0.18%.
+
+| Monthly loss in the worst tenth, before costs | Historical sample | Joint stress |
+|---|---:|---:|
+| Equal weights | 9.144% | 9.399% |
+| Historical optimum | 7.637% | 7.725% |
+| Stress optimum | 7.682% | 7.710% |
+
+Both factors are fixed at their own 90th percentiles under stress.
+Reallocating requires 21.51% in purchases plus sales for a 1.53 bp reduction
+in stressed loss and a 4.57 bp increase on the historical sample. Exposure
+and tail-loss estimates use the same observations. This is a sensitivity
+calculation. The study provides little evidence for trading on these factors.
+
+## Proposed technical priorities
 
 | Priority | Addition | First acceptance test |
 |---|---|---|
-| 1. Model selection | Test whether information known at the decision date can identify when to stay close to equal weights. Compare [conditional shrinkage](https://doi.org/10.1093/rof/rfag052) with fixed shrinkage and [1/N](https://doi.org/10.1093/rfs/hhm08). | Fit all signals and hyperparameters inside each training window. Keep a final untouched period and a record of every candidate, including failures. Measure paired tail losses, turnover, net returns and sensitivity to costs. |
-| 2. Solution methods | Reuse timed equations for nonlinear paths and [sequence-space derivatives](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf). Cache the derivatives by model and calibration. Introduce predetermined debt with explicit initial stock and terminal fiscal closure. | Compare small shocks against full nonlinear solves, reconcile assets with capital plus public debt at every date and test a longer terminal horizon. A debt equation alone cannot select a fiscal closure. |
-| 3. Connecting finance and macroeconomics | Convert macro scenarios into dated asset returns via an explicitly estimated exposure model. Pass the joint return scenarios and their probabilities to the same risk engine. | Compare an unconditional allocation with one exposed to rate and inflation surprises. Preserve units and publication dates. Keep pricing errors visible and label judgmental scenario probabilities. A model impulse response is not a forecast probability. |
+| 1. Portfolio evaluation | Seek a separate asset universe with dated membership, corporate actions and delisting returns. Preserve the current rules. | Test the fitted share against the simpler candidate on genuinely new data. Report failures, state support, fees and paired uncertainty. |
+| 2. Fiscal transitions | Extend sequence derivatives to a changing baseline and compare debt stabilization through taxes and through transfers. | Match dated nonlinear re-solves under both closures and report consumption and welfare by household type. |
+| 3. Macro exposures | Replace the mechanical inflation proxy with dated first releases and contemporaneous expectations. | Verify forecast units, release timestamps and the exact timing of asset returns before running a chronological allocation comparison. |
 
 ## What can we answer now?
 
@@ -219,10 +307,21 @@ pendientes. Incorporar comisiones al decidir reduce la rotación anual de
 51.63% a 39.73% en la muestra. La pérdida media del peor décimo aumenta
 0.044 puntos porcentuales, con intervalo de −0.004 a 0.095 puntos.
 
-Las siguientes mejoras propuestas son, en orden, contracción condicional evaluada
-fuera de muestra, derivadas de transiciones con deuda pública y escenarios
-macroeconómicos con exposiciones estimadas. Antes de utilizar estos últimos
-hay que distinguir las magnitudes de los choques de sus probabilidades.
+En las 144 decisiones trimestrales, la combinación condicional asignó cero
+a la regla equiponderada. Reprodujo la cartera de mínima varianza sin
+añadir valor en esta muestra. En el escenario de tasas e inflación, cambiar
+de cartera exige compras y ventas por 21.51% del patrimonio y reduce la
+pérdida de cola en apenas 1.53 puntos básicos antes de costos. La mediana
+del R² es 0.18%. El indicador de inflación usa datos revisados.
+
+Con emisión endógena, la deuda sube de 0.20 a 0.225 al pagar la transferencia
+y después baja a 0.21637. Las derivadas alrededor del equilibrio estacionario
+se calculan en 0.39 segundos frente a 3.02 en la comparación local de 40
+fechas. Para una senda no estacionaria se conserva el método por fechas.
+
+Las siguientes prioridades son evaluar las reglas en otro universo de
+activos, comparar cierres fiscales con impuestos o transferencias y usar
+expectativas de inflación y primeras publicaciones con fechas verificables.
 
 **Preguntas empíricas.**
 

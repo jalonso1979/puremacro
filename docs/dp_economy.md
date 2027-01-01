@@ -236,9 +236,8 @@ print(slope)
 At `B=.15` initial assets are about 5.055 and physical capital is 4.905.
 The last calculation compares **stationary economies** near this debt level.
 On the 240-node grid, assets rise by about 0.928 and capital falls by 0.072
-per additional unit of debt. These are local derivatives. To study a new
-bond issue during a transition, we would need a path for issuance and a
-rule for the use of the proceeds.
+per additional unit of debt. The timing of new borrowing depends on the
+fiscal rule that governs transfers and interest payments.
 
 `structure()` matches each equation to a distinct unknown using dependencies
 through prices and household decisions. `direct` lists unknowns written in
@@ -250,3 +249,94 @@ Try removing the budget equation and then duplicating it. The loader locates
 missing or redundant rows before solving. A complete matching only checks
 structure. Numerical dependence at the trial prices can still prevent
 a solution. Keep goods clearing as an independent check.
+
+## Who pays for a transfer financed by borrowing?
+
+Keep the payroll tax at 5%. At date 0 the government announces a one-time
+transfer of 0.025 per person at date 1. Can consumption move before the
+government issues any bonds?
+
+In `dynamic_debt.mod`, `B` is the debt outstanding **at the end** of a date.
+Households enter with `opening=B(-1)`. Let \(b_t\) denote the debt target,
+\(s_t\) the extra transfer and \(R_t\) payroll tax revenue. The government
+sets the total transfer \(D_t\) and issues enough debt to balance its budget.
+
+\[
+D_t=R_t-r_t b_t+s_t-0.4(B_{t-1}-b_t),\qquad
+B_t+R_t=(1+r_t)B_{t-1}+D_t.
+\]
+
+When debt exceeds the target, future transfers fall. Interest on the excess
+debt depends on the return on capital. The `stocks` block pairs `B` with the
+input `debt_target`. Each stationary solution must meet its target within
+`tol`. Both targets are 0.20 here. The last closing stock must be within
+`tail_tol` of the terminal equilibrium. The model also checks the household
+distribution.
+
+```python
+debt_path = files("puremacro.dp").joinpath("_examples/dynamic_debt.mod")
+fiscal = pm.load(debt_path)
+issue = fiscal.solve()
+d = issue.path
+wealth = issue.distributions.sum(axis=2) @ fiscal.spec.assets
+opening = np.r_[issue.initial.levels.B, d.B.iloc[:-1]]
+np.testing.assert_allclose(wealth[:-1], d.K + opening, rtol=0, atol=1e-8)
+np.testing.assert_allclose(d.issuance, d.r*opening - d.primary_surplus, rtol=0, atol=1e-8)
+np.testing.assert_allclose(d.Y + .92*d.K, d.C + wealth[1:] - d.B, rtol=0, atol=1e-8)
+cols = ["opening", "B", "issuance", "primary_surplus", "K", "C"]
+print(issue.initial.levels[["K", "C"]])
+print(d[cols].head())
+longer = pm.load(debt_path, params={"T": 180}).solve()
+np.testing.assert_allclose(d[cols].iloc[:40], longer.path[cols].iloc[:40], rtol=0, atol=1e-8)
+```
+
+On the 160-node grid, consumption rises from 1.443852 to 1.443973 at the
+announcement. Debt stays at 0.20 that date, rises to 0.225 at payment and
+falls to about 0.21637 one period later. The code compares the first 40
+dates under horizons of 120 and 180. Try `terminal_debt=.23` and `shock=0`
+together. How much does the government borrow immediately when households
+inherit the same opening stock but the target rises permanently?
+
+## How does the response depend on the announcement date?
+
+At the stationary debt target, a marginal change in the interest rate
+multiplies a zero debt gap. The first-order effect of a unit transfer on
+debt is therefore 1 at payment. Its subsequent effects decay by a factor
+of `1+r−0.4` per period. Consumption can respond before the payment.
+
+```python
+import pandas as pd
+
+fields = ["K", "B", "C", "r", "primary_surplus"]
+linear = fiscal.sequence_jacobian(periods=40, inputs=["stimulus"], outputs=fields)
+pulse = pd.DataFrame({"stimulus": [1e-4]}, index=[1])
+predicted = linear.response(pulse)
+nonlinear = fiscal.transition(periods=40, paths={"stimulus": [0., 1e-4]})
+actual = nonlinear.path[fields] - nonlinear.initial.levels[fields]
+np.testing.assert_allclose(predicted, actual, atol=3e-9, rtol=0)
+decay = 1 + nonlinear.initial.levels.r - .4
+np.testing.assert_allclose(predicted.B / 1e-4, np.r_[0., decay**np.arange(39)],
+                           atol=1e-8, rtol=0)
+print(predicted.head())
+```
+
+`sequence_jacobian` computes all intervention dates at the **initial steady
+state**, holding both endpoints there. The file's announced reform and
+terminal change are set aside. The household calculations follow the
+[fake-news algorithm of Auclert and coauthors](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf).
+For each change in prices, the solver measures the immediate effect on
+decisions and the change in the next distribution separately. It propagates
+the latter through expected future outcomes. The equilibrium solve still
+uses dense matrices, so memory increases with the square of the horizon.
+
+`response` takes changes in input levels. Omitted dates have zero changes.
+Multiple announcements add at first order. Reuse `linear` for a new
+announcement schedule. The loaded model caches its most recent request
+and returns independent copies. `cache=False` bypasses the cache. Reload
+the file to change the calibration.
+
+Inspect `linear.summary()` for one-sided partial slopes and accounting
+errors. Sharp changes in the active constraints can invalidate the local
+approximation. Compare against nonlinear solutions. Use `jacobian(dates=...,
+verify=True)` for derivatives along the declared transition with additional
+joint slope checks and independent re-solves.

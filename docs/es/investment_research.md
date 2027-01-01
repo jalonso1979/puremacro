@@ -365,6 +365,148 @@ reglas. La rotación fue menor y el signo de la diferencia en riesgo de cola
 sigue abierto. Se mantienen las limitaciones por revisiones de datos y costos
 internos de operación omitidos.
 
+## ¿Cuándo conviene acercar la cartera a ponderaciones iguales?
+
+Suponga que una cartera de mínima varianza estimada funciona bien en
+mercados tranquilos. Al subir la volatilidad, ¿conviene dar más peso a la
+cartera equiponderada? Para averiguarlo, use decisiones cuyo periodo de
+inversión ya terminó. Conserve las ponderaciones de la candidata tal como
+se conocían en la fecha de cada decisión.
+
+```python
+candidates = ap.walk_forward_weights(
+    returns, minimum_variance, min_history=40, window=40, rebalance_every=5)
+
+def blend(history, state):
+    past_targets = candidates.loc[:state.date]
+    fit = ap.conditional_shrinkage(
+        history, past_targets, execution_lag=state.execution_lag,
+        horizon=5, state_window=20, validation_window=20,
+        min_observations=12, bandwidth=1.)
+    assert fit.last_outcome <= state.date
+    assert (fit.validation.index < state.date).all()
+    return fit.as_series()
+
+mixed = ap.backtest_policy(
+    returns, blend, min_history=120, rebalance_every=5,
+    execution_lag=2, cost_bps=15)
+print(mixed.targets.dropna().tail(2))
+```
+
+La candidata utiliza los 40 rendimientos diarios hasta la fecha de decisión.
+En cada decisión posterior, `conditional_shrinkage` compara la candidata con
+1/N en hasta 20 periodos de inversión completos. A la decisión de la fila
+`i` le corresponden los rendimientos de `i+2` a `i+6`. Los rendimientos
+de cada activo se componen por separado durante cinco días, de modo que
+las ponderaciones pueden variar. La última candidata aporta los pesos de
+hoy y aún carece de resultado observado. Restringir las fechas no corrige
+una cartera construida con datos futuros.
+
+El estado es la desviación estándar muestral de los últimos 20 promedios
+diarios de los rendimientos de los activos. Un núcleo gaussiano da más peso
+a las decisiones con estados similares. Con `bandwidth=1` se mide la
+distancia en desviaciones estándar históricas del estado. Use
+`bandwidth=None` para dar el mismo peso a cada decisión completa. También
+puede proporcionar una serie `indicator` conocida al cierre de cada decisión.
+
+Sea `C` el rendimiento histórico de la candidata y `D` el de 1/N menos
+`C`. La fracción invertida en 1/N minimiza la varianza ponderada de `C + s*D`.
+Es igual a `-Cov(C,D)/Var(D)` acotada al intervalo [0, 1]. Si la varianza
+de la diferencia es numéricamente cero, todas las combinaciones empatan.
+En ese caso se elige 1/N y se indica `degenerate=True`. Consulte las fechas,
+rendimientos y ponderaciones del núcleo en `fit.validation`.
+`fit.effective_n` mide la concentración de los pesos. Los periodos
+traslapados pueden compartir observaciones. La estimación usa rendimientos
+antes de comisiones y la evaluación histórica descuenta los costos.
+
+[Lassance y Martin-Utrera](https://doi.org/10.1093/rof/rfag052) usan el
+sentimiento de los inversionistas para ajustar la matriz de covarianzas
+mediante una correlación objetivo con 1/N. Este ejemplo estima directamente
+la combinación de las ponderaciones de cartera. Compare ambas reglas, con y
+sin condicionamiento, en las mismas fechas reservadas antes de atribuir
+una mejora a la variable de estado.
+
+### ¿Ayudó la volatilidad en las carteras observadas?
+
+Cada trimestre se compararon los últimos 40 trimestres completos usando
+la volatilidad de 12 meses y la misma regla de mínima varianza de 120 meses.
+En las 144 decisiones, el mínimo de varianza asignó peso cero a la regla
+equiponderada. El ajuste incondicional coincidió. En el periodo de evaluación
+retrospectiva 2016–2025, ambos reprodujeron la cartera de mínima varianza de
+Ledoit–Wolf. La muestra no aporta evidencia de valor adicional para este
+indicador de volatilidad. Reproduzca el cálculo con
+`python -m tools.reference_validation.conditional_portfolio`.
+
+## ¿Qué efecto tendría un escenario macroeconómico adverso sobre la cartera?
+
+Estime para cada activo una regresión del rendimiento decimal sobre una
+constante y las sorpresas observadas. `available_at` indica la última fecha
+de publicación de **todos** los datos de cada fila, incluidas las revisiones
+utilizadas. Proporcione una sola edición por periodo. `as_of` excluye las
+publicaciones posteriores. El ejemplo agrega exposiciones conocidas al
+panel sintético para verificar las unidades y el efecto de retrasar un día
+la publicación.
+
+```python
+units = {"rate": "pp", "inflation": "pp"}
+factors = pd.DataFrame(np.random.default_rng(23).normal(0, [.03, .10], (len(returns), 2)),
+                       columns=list(units), index=returns.index)
+panel = returns + factors.to_numpy() @ np.array([[-.06, -.03, -.08], [-.02, .01, -.05]])
+releases = pd.Series(panel.index + pd.Timedelta(days=1), index=panel.index)
+exposure = ap.fit_macro_exposures(
+    panel, factors, available_at=releases, as_of=panel.index[-1], units=units, hac_lags=3)
+assert exposure.available_at.max() <= panel.index[-1]
+print(exposure.to_dataframe())
+observed = exposure.scenarios()
+pd.testing.assert_frame_equal(observed.returns, exposure.returns)
+stress = pd.Series({"rate": .05, "inflation": .15})
+joint = exposure.scenarios(stress, units=units)
+adjustment = exposure.return_changes(stress - exposure.shocks, units=units)
+np.testing.assert_allclose(observed.returns + adjustment, joint.returns)
+stressed = joint.rebalance(previous_weights=prior, max_cash=0, cost_bps=10,
+                           alpha=.10, max_weight=.60)
+print(stressed.to_dataframe())
+```
+
+Un choque de 0.05 puntos porcentuales equivale a cinco puntos básicos. Las
+pendientes miden rendimientos decimales por punto porcentual. Los errores
+estándar usan el núcleo de Bartlett con tres rezagos de las filas incluidas.
+`return_changes` transforma cambios en los factores en cambios en los
+rendimientos ajustados. Para usar la [respuesta de un modelo](dp_economy.md)
+deben coincidir la variable económica, la unidad y el intervalo. Por ejemplo,
+una tasa real anual y una sorpresa nominal en la ventana de un anuncio son
+variables distintas.
+
+`scenarios` conserva juntos los residuos de **todos los activos** en cada
+fecha y sustituye los regresores. Supone que la distribución residual sigue
+siendo aplicable bajo tensión. Proporcione un vector para un choque común
+o una tabla para un choque distinto por fecha de los residuos. Las
+probabilidades son iguales por defecto. Puede usar una serie fechada
+`probabilities` que sume uno. Cada fila es una alternativa para un mismo
+intervalo. Una respuesta al impulso sigue una trayectoria en el tiempo y
+no aporta probabilidades.
+
+### Verificación con 370 meses observados
+
+Se suman las [sorpresas monetarias de la Reserva Federal de San Francisco](https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/)
+de los eventos combinados de cada mes. La medida de inflación es el
+crecimiento del mes anterior del [IPC desestacionalizado](https://fred.stlouisfed.org/series/CPIAUCSL)
+menos su media de los doce meses precedentes. Es una desviación respecto a
+un pronóstico mecánico. Falta el IPC de octubre de 2025 en esta edición.
+Se excluyen los rendimientos de noviembre y diciembre y quedan enero de
+1995 a octubre de 2025. Todas las filas usan la fecha de corte del estudio.
+No disponemos de las ediciones en tiempo real.
+
+Fijar ambos factores en sus percentiles marginales 90 es un supuesto del
+ejercicio. La mediana del R² de las 25 regresiones es apenas 0.18%. Con
+un límite de 20% por posición, pasar de la cartera óptima histórica a la
+del escenario adverso exige compras de 10.75% y ventas de 10.75%. Antes
+de comisiones, la pérdida media del peor décimo de meses bajo tensión baja
+1.53 puntos básicos, mientras que la pérdida histórica correspondiente
+sube 4.57. Se estima y evalúa con la misma muestra. Ejecute
+`python -m tools.reference_validation.macro_portfolio` para consultar
+las exposiciones, los errores estándar y las dos asignaciones.
+
 ## Indicadores técnicos
 
 ```python

@@ -11,6 +11,17 @@ but not published; their additions are included in 6.0.1, published on
 
 ## Unreleased
 
+- [Fit a portfolio blend](docs/investment_research.md) from completed
+  holding periods with `conditional_shrinkage`. Inspect the dated returns,
+  kernel weights, estimated variances and effective sample size.
+- Estimate `fit_macro_exposures` with a release cutoff and explicit factor
+  units. Map changes to fitted returns and apply joint residual scenarios
+  to either expected-shortfall optimizer.
+- Define closing stocks, their inherited balances and stationary targets in
+  [one-asset economies](docs/dp_economy.md). Use `sequence_jacobian` on a
+  loaded model for all shock dates around the initial stationary economy.
+  Apply multiple dated input changes with `response`.
+
 - Write named equations on both sides of the `equilibrium` block in
   [one-asset economies](docs/dp_economy.md). Inspect matches and source
   lines with `pm.load(path).structure()`. A new public-debt example checks

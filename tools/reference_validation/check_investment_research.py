@@ -62,13 +62,15 @@ def main() -> None:
             "max_test_pvalue": namespace["comparison"].global_pvalue,
             "tail_allocation": choice.as_series().to_dict(),
             "stressed_es": choice.robust_expected_shortfall,
+            "conditional_sha256": namespace["mixed"].input_sha256,
+            "macro_stress_weights": namespace["stressed"].as_series().to_dict(),
             "policy_sha256": namespace["account"].input_sha256,
             "policy_residual": float(namespace["account"].ledger.accounting_residual.max()),
             "tail_portfolio_sha256": namespace["trial"].input_sha256,
         })
     for field in ("input_sha256", "terminal_wealth", "valuation_per_share", "max_test_pvalue",
                   "tail_allocation", "stressed_es", "tail_portfolio_sha256",
-                  "policy_sha256", "policy_residual"):
+                  "policy_sha256", "policy_residual", "conditional_sha256", "macro_stress_weights"):
         if results[0][field] != results[1][field]:
             raise AssertionError(f"English/Spanish mismatch: {field}")
     package = Path(ap.__file__).parent
@@ -82,6 +84,7 @@ def main() -> None:
         "module_sha256": {name: hashlib.sha256((package / name).read_bytes()).hexdigest()
                           for name in ("__init__.py", "_research.py", "backtest.py", "allocation.py",
                                        "technical.py", "fundamentals.py", "beliefs.py",
+                                       "shrinkage.py", "macro_exposure.py", "../inference/hac.py",
                                        "tail_risk.py", "rebalance.py", "risk.py", "../_tail_risk.py")},
         "wheel_sha256": hashlib.sha256(args.wheel.read_bytes()).hexdigest() if args.wheel else None,
         "results": results,

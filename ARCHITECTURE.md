@@ -113,6 +113,11 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   pretrade-dollar exposures and post-cost cash bounds in a sparse LP. It
   reconstructs actual fees from the proposed weights and verifies feasibility
   and a dual bound before returning the trade.
+- `asset_pricing/shrinkage.py` estimates a convex combination of dated
+  candidate portfolios and equal weights from completed outcomes.
+  `asset_pricing/macro_exposure.py` filters by joint release time, estimates
+  standardized regressions and transforms loadings and HAC errors back to
+  the declared units. Scenarios keep residual vectors intact.
 - `_tail_risk.py` supplies the sparse scenario LP and fractional loss
   convention to `asset_pricing` and `portfolio`. The former adds dated
   probabilities, a Wasserstein stress option and paired resampling. The
@@ -128,6 +133,14 @@ minus three-month U.S. Treasury spread reports coverage of 69–72% for nominal
   preconditions the iterations with current slopes and supplies endpoint
   levels during transition and Jacobian evaluation. The reported signed
   residuals and their derivatives keep the original equation units.
+- `dp/_economy_sequence.py` reuses the nonlinear household backward step
+  and aggregate expressions. Separate news about current decisions and
+  next-period mass gives full stationary Jacobians through a diagonal
+  recursion. Time shifts use fixed endpoints. `DynamicModel` caches the
+  last request per loaded specification after source-hash checks.
+  `dp/economy_jacobian.py` retains the dated nonstationary method. Stock
+  targets constrain the stationary solves and terminal path, leaving
+  inherited balances free to evolve along the transition.
 - `trade/compensation.py`, `trade/incidence_transition.py`: explicit fiscal
   ledgers and household-level CES/CRRA welfare over a declared finite price
   path. Survey weights aggregate household welfare after evaluation. They do

@@ -241,8 +241,8 @@ Con `B=.15`, los activos iniciales son aproximadamente 5.055 y el capital
 físico es 4.905. El último cálculo compara **economías estacionarias**
 cerca de ese nivel de deuda. En la malla de 240 nodos, por unidad adicional
 de deuda los activos aumentan alrededor de 0.928 y el capital disminuye 0.072.
-Son derivadas locales. Para estudiar una emisión durante la transición
-habría que especificar su trayectoria y el destino de los recursos.
+El momento de la emisión depende de la regla fiscal que determina las
+transferencias y el pago de intereses.
 
 `structure()` asigna una incógnita distinta a cada ecuación mediante las
 dependencias que pasan por los precios y las decisiones de los hogares.
@@ -256,3 +256,99 @@ localiza las ecuaciones faltantes o redundantes antes de resolver. Una
 asignación completa sólo comprueba la estructura. La dependencia numérica
 a los precios tentativos aún puede impedir la solución. Conserve el
 equilibrio de bienes como verificación independiente.
+
+## ¿Quién paga una transferencia financiada con deuda?
+
+Mantenga el impuesto a la nómina en 5%. En la fecha 0 el gobierno anuncia
+una transferencia extraordinaria de 0.025 por persona para la fecha 1.
+¿Puede cambiar el consumo antes de que el gobierno emita bonos?
+
+En `dynamic_debt.mod`, `B` es el saldo de la deuda **al cierre** de cada
+periodo. Los hogares comienzan con `opening=B(-1)`. Denote por \(b_t\) la
+meta de deuda, por \(s_t\) la transferencia extraordinaria y por \(R_t\)
+la recaudación del impuesto a la nómina. El gobierno fija la transferencia
+total \(D_t\) y emite la deuda necesaria para cubrir su presupuesto.
+
+\[
+D_t=R_t-r_t b_t+s_t-0.4(B_{t-1}-b_t),\qquad
+B_t+R_t=(1+r_t)B_{t-1}+D_t.
+\]
+
+Cuando la deuda supera la meta, bajan las transferencias futuras. Los
+intereses sobre el excedente dependen del rendimiento del capital. El bloque
+`stocks` vincula `B` con la variable exógena `debt_target`. Cada solución
+estacionaria debe alcanzar su meta con tolerancia `tol`. Aquí ambas metas
+son 0.20. El último saldo al cierre debe quedar a una distancia máxima de
+`tail_tol` de su valor estacionario final. El modelo también verifica la
+distribución de los hogares.
+
+```python
+debt_path = files("puremacro.dp").joinpath("_examples/dynamic_debt.mod")
+fiscal = pm.load(debt_path)
+issue = fiscal.solve()
+d = issue.path
+wealth = issue.distributions.sum(axis=2) @ fiscal.spec.assets
+opening = np.r_[issue.initial.levels.B, d.B.iloc[:-1]]
+np.testing.assert_allclose(wealth[:-1], d.K + opening, rtol=0, atol=1e-8)
+np.testing.assert_allclose(d.issuance, d.r*opening - d.primary_surplus, rtol=0, atol=1e-8)
+np.testing.assert_allclose(d.Y + .92*d.K, d.C + wealth[1:] - d.B, rtol=0, atol=1e-8)
+cols = ["opening", "B", "issuance", "primary_surplus", "K", "C"]
+print(issue.initial.levels[["K", "C"]])
+print(d[cols].head())
+longer = pm.load(debt_path, params={"T": 180}).solve()
+np.testing.assert_allclose(d[cols].iloc[:40], longer.path[cols].iloc[:40], rtol=0, atol=1e-8)
+```
+
+En la malla de 160 nodos, el consumo pasa de 1.443852 a 1.443973 al
+anunciarse la medida. La deuda se mantiene en 0.20 ese periodo, sube a
+0.225 cuando se paga la transferencia y baja a cerca de 0.21637 al periodo
+siguiente. El código compara las primeras 40 fechas con horizontes de 120
+y 180 periodos. Pruebe `terminal_debt=.23` y `shock=0` juntos. ¿Cuánto pide
+prestado el gobierno de inmediato si los hogares heredan el mismo saldo
+inicial pero la meta aumenta de forma permanente?
+
+## ¿Cómo cambia la respuesta con la fecha del anuncio?
+
+En la meta estacionaria, el cambio marginal de la tasa multiplica una
+brecha de deuda igual a cero. El efecto de primer orden de una unidad de
+transferencia sobre la deuda es 1 en la fecha del pago. Después decae por
+un factor de `1+r−0.4` por periodo. El consumo puede reaccionar antes del pago.
+
+```python
+import pandas as pd
+
+fields = ["K", "B", "C", "r", "primary_surplus"]
+linear = fiscal.sequence_jacobian(periods=40, inputs=["stimulus"], outputs=fields)
+pulse = pd.DataFrame({"stimulus": [1e-4]}, index=[1])
+predicted = linear.response(pulse)
+nonlinear = fiscal.transition(periods=40, paths={"stimulus": [0., 1e-4]})
+actual = nonlinear.path[fields] - nonlinear.initial.levels[fields]
+np.testing.assert_allclose(predicted, actual, atol=3e-9, rtol=0)
+decay = 1 + nonlinear.initial.levels.r - .4
+np.testing.assert_allclose(predicted.B / 1e-4, np.r_[0., decay**np.arange(39)],
+                           atol=1e-8, rtol=0)
+print(predicted.head())
+```
+
+`sequence_jacobian` calcula todas las fechas de intervención alrededor del
+**estado estacionario inicial**, con ambos extremos fijos en ese punto.
+Deja de lado la reforma anunciada en el archivo y el cambio terminal. El
+cálculo de los hogares sigue el
+[algoritmo de noticias de Auclert y coautores](https://web.stanford.edu/~aauclert/sequence_space_jacobian_november2020.pdf).
+Ante un cambio de precios, el método separa el efecto inmediato sobre las
+decisiones del cambio en la distribución siguiente. Propaga este último
+mediante los resultados futuros esperados. El equilibrio todavía se resuelve
+con matrices densas y la memoria crece con el cuadrado del horizonte.
+
+`response` recibe cambios en los niveles de las entradas. Las fechas
+omitidas tienen cambio cero. Varios anuncios se suman a primer orden.
+Reutilice `linear` para otro calendario. El modelo cargado conserva en
+memoria la última consulta y devuelve copias independientes. `cache=False`
+omite esa memoria. Vuelva a cargar el archivo para cambiar la calibración.
+
+Consulte `linear.summary()` para revisar las pendientes parciales por ambos
+lados y los errores contables. Un cambio brusco de las restricciones activas
+puede invalidar la aproximación local. Compare con soluciones no lineales.
+Use `jacobian(dates=..., verify=True)` para calcular derivadas sobre la
+transición declarada con verificaciones conjuntas de pendientes y nuevas
+soluciones independientes.

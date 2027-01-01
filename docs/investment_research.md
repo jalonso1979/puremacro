@@ -349,6 +349,140 @@ refitting. The sample
 shows lower turnover and leaves the sign of the tail-risk difference open.
 The same data revisions and omitted internal trading costs apply here.
 
+## When should the portfolio move closer to equal weights?
+
+Suppose an estimated minimum-variance portfolio works well in calm markets.
+When volatility rises, should we rely more on equal weights? Test this with
+decisions whose holding periods have already ended. Keep a record of the
+candidate weights as they were known at each decision close.
+
+```python
+candidates = ap.walk_forward_weights(
+    returns, minimum_variance, min_history=40, window=40, rebalance_every=5)
+
+def blend(history, state):
+    past_targets = candidates.loc[:state.date]
+    fit = ap.conditional_shrinkage(
+        history, past_targets, execution_lag=state.execution_lag,
+        horizon=5, state_window=20, validation_window=20,
+        min_observations=12, bandwidth=1.)
+    assert fit.last_outcome <= state.date
+    assert (fit.validation.index < state.date).all()
+    return fit.as_series()
+
+mixed = ap.backtest_policy(
+    returns, blend, min_history=120, rebalance_every=5,
+    execution_lag=2, cost_bps=15)
+print(mixed.targets.dropna().tail(2))
+```
+
+The candidate uses 40 daily returns through its decision date. At each
+later decision, `conditional_shrinkage` compares the candidate with 1/N
+over up to 20 completed holdings. A decision on row `i` earns rows `i+2`
+through `i+6`. Each asset compounds separately for five days, so the
+weights can drift. The latest candidate supplies today's weights and has
+no realized outcome yet. Restricting dates cannot correct a candidate
+constructed with future data.
+
+The state is the trailing 20-day sample standard deviation of the daily
+cross-sectional mean return. A Gaussian kernel favors past decisions with
+similar states. `bandwidth=1` measures distance in historical standard
+deviations of the state. Use `bandwidth=None` to give each completed
+decision equal influence, or supply an `indicator` Series observed by
+each decision close.
+
+Let `C` be the historical candidate returns and `D` the returns of 1/N
+minus `C`. The fraction invested in 1/N is the minimizer of the weighted
+variance of `C + s*D`. It equals `-Cov(C,D)/Var(D)` clipped to [0, 1].
+With numerically zero spread variance all mixes tie. The result then
+selects 1/N and sets `degenerate=True`. Inspect `fit.validation` for dates,
+returns and kernel weights. `fit.effective_n` measures weight concentration.
+Overlapping holdings can share observations. Costs enter the backtest,
+whereas the fit uses returns before fees.
+
+[Lassance and Martin-Utrera](https://doi.org/10.1093/rof/rfag052) use sentiment
+to guide covariance shrinkage through a target correlation with 1/N.
+This example estimates the combination of portfolio weights directly.
+Compare the conditional and unconditional rules on the same held-out dates
+before attributing a gain to the state variable.
+
+### Did volatility help on the observed portfolios?
+
+Each quarter the study compared the last 40 completed quarters using a
+12-month volatility measure and the same 120-month minimum-variance rule.
+In all 144 decisions the variance minimum assigned zero weight to the
+equal-weight rule. The unconditional fit agreed. In the 2016–2025
+retrospective holdout, both were therefore identical to the Ledoit–Wolf
+minimum-variance portfolio. The sample provides no evidence of extra value
+from this volatility indicator. Reproduce with
+`python -m tools.reference_validation.conditional_portfolio`.
+
+## How would a joint macroeconomic stress affect the holdings?
+
+For each asset, regress its decimal return on an intercept and observed
+factor surprises. `available_at` is the latest publication date of **all**
+values in that row, including the specific revisions used. Supply only one
+vintage per period. `as_of` excludes later releases. The example below
+adds known factor exposures to the synthetic return panel to check the units
+and the effect of delaying a release by one day.
+
+```python
+units = {"rate": "pp", "inflation": "pp"}
+factors = pd.DataFrame(np.random.default_rng(23).normal(0, [.03, .10], (len(returns), 2)),
+                       columns=list(units), index=returns.index)
+panel = returns + factors.to_numpy() @ np.array([[-.06, -.03, -.08], [-.02, .01, -.05]])
+releases = pd.Series(panel.index + pd.Timedelta(days=1), index=panel.index)
+exposure = ap.fit_macro_exposures(
+    panel, factors, available_at=releases, as_of=panel.index[-1], units=units, hac_lags=3)
+assert exposure.available_at.max() <= panel.index[-1]
+print(exposure.to_dataframe())
+observed = exposure.scenarios()
+pd.testing.assert_frame_equal(observed.returns, exposure.returns)
+stress = pd.Series({"rate": .05, "inflation": .15})
+joint = exposure.scenarios(stress, units=units)
+adjustment = exposure.return_changes(stress - exposure.shocks, units=units)
+np.testing.assert_allclose(observed.returns + adjustment, joint.returns)
+stressed = joint.rebalance(previous_weights=prior, max_cash=0, cost_bps=10,
+                           alpha=.10, max_weight=.60)
+print(stressed.to_dataframe())
+```
+
+A shock of 0.05 percentage points is five basis points. The fitted slopes
+are decimal returns per percentage point. Standard errors use a Bartlett
+kernel with three lags of the included rows. `return_changes` maps changes
+in factors into changes in fitted returns. A [model response](dp_economy.md)
+can enter here only if the economic variable, unit and interval agree with
+the estimate. For example, an annual real rate and an announcement-window
+nominal surprise are different variables.
+
+`scenarios` holds the residuals of **all assets together** on each date and
+replaces the regressors. It assumes the same residual distribution can be
+used under stress. Supply a vector for one common stress or a frame for a
+different stress on each residual date. Equal probabilities are the default.
+Pass a dated `probabilities` Series summing to one for a different scenario
+distribution. Each row is an alternative for a single interval. An impulse
+response traces a path through time and provides no probabilities.
+
+### A check on 370 observed months
+
+The [SF Fed's monetary surprises](https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/)
+are summed over combined events in each month. The inflation proxy uses
+the previous month's growth in [seasonally adjusted CPI](https://fred.stlouisfed.org/series/CPIAUCSL)
+minus its preceding 12-month average. It measures a deviation from a
+mechanical forecast. October 2025 CPI is missing in this snapshot. That
+excludes November and December returns, leaving January 1995 to October
+2025. All rows use the study freeze date. Real-time vintages are unavailable.
+
+Set both factors at their marginal 90th percentiles. The pair is a chosen
+stress. The median regression R² across the 25 portfolios is just 0.18%.
+At a 20% cap, changing from the historical to the stressed optimum requires
+10.75% purchases and 10.75% sales. Before fees the mean loss in the worst
+tenth of stressed months falls by 1.53 basis points, while the corresponding
+historical loss rises by 4.57 basis points. These comparisons use the same
+sample for fitting and scoring. Run
+`python -m tools.reference_validation.macro_portfolio` to inspect the
+loadings, standard errors and both allocations.
+
 ## Technical indicators
 
 ```python
