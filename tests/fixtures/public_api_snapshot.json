@@ -87,6 +87,8 @@
       "FamaMacBethResult",
       "HJDistanceResult",
       "PortfolioAllocationResult",
+      "PortfolioState",
+      "RebalanceResult",
       "RiskSummaryResult",
       "SDFResult",
       "StrategyComparisonResult",
@@ -95,6 +97,7 @@
       "ValuationResult",
       "annualize_return",
       "annualize_volatility",
+      "backtest_policy",
       "backtest_portfolio",
       "ccapm",
       "compare_expected_shortfall",
@@ -120,6 +123,7 @@
       "nelson_siegel_loadings",
       "optimize_expected_shortfall",
       "optimize_portfolio",
+      "rebalance_expected_shortfall",
       "replay_backtest",
       "risk_summary",
       "sdf_gmm",
@@ -146,6 +150,8 @@
     ],
     "puremacro.asset_pricing.backtest": [
       "BacktestResult",
+      "PortfolioState",
+      "backtest_policy",
       "backtest_portfolio",
       "replay_backtest",
       "walk_forward_weights"
@@ -172,6 +178,10 @@
     "puremacro.asset_pricing.macro_data": [
       "fred_consumption_growth",
       "fred_risk_free"
+    ],
+    "puremacro.asset_pricing.rebalance": [
+      "RebalanceResult",
+      "rebalance_expected_shortfall"
     ],
     "puremacro.asset_pricing.returns": [
       "annualize_return",
@@ -6126,6 +6136,16 @@
       "trades",
       "weights"
     ],
+    "puremacro.asset_pricing.backtest.PortfolioState": [
+      "cash_flow",
+      "cash_weight",
+      "cost_bps",
+      "date",
+      "execution_lag",
+      "pending",
+      "wealth",
+      "weights"
+    ],
     "puremacro.asset_pricing.beliefs.BeliefSimulationResult": [
       "deviations",
       "fitness",
@@ -6150,6 +6170,23 @@
       "terminal_growth",
       "terminal_pv",
       "value_per_share"
+    ],
+    "puremacro.asset_pricing.rebalance.RebalanceResult": [
+      "cash_weight",
+      "constraint_violation",
+      "expected_return",
+      "expected_shortfall",
+      "fee",
+      "max_cash_shadow_price",
+      "min_cash_shadow_price",
+      "names",
+      "optimality_gap",
+      "robust_expected_shortfall",
+      "trades",
+      "turnover",
+      "turnover_shadow_price",
+      "weight_shadow_prices",
+      "weights"
     ],
     "puremacro.asset_pricing.tail_risk.ExpectedShortfallResult": [
       "alpha",

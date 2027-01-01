@@ -19,7 +19,8 @@ from scipy.optimize import brentq
 from ._research import ResearchReport, dated_frame, finite, integer
 from ._validate import _validate_returns
 
-__all__ = ["BacktestResult", "backtest_portfolio", "walk_forward_weights", "replay_backtest"]
+__all__ = ["BacktestResult", "PortfolioState", "backtest_portfolio", "backtest_policy",
+           "walk_forward_weights", "replay_backtest"]
 
 
 def _encode(frame: pd.DataFrame) -> dict[str, Any]:
@@ -50,6 +51,32 @@ def _json(record: Any) -> str:
 
 
 @dataclass(frozen=True)
+class PortfolioState:
+    """Information available when placing a new order at a decision close.
+
+    Risky weights and cash reflect returns and external flows through date.
+    Pending rows are previous decisions, indexed by order date, whose first
+    return interval has not started yet. The earliest may execute at this
+    close. No future dates, flows, prices or eligibility flags are supplied.
+    All pandas objects are independent snapshots.
+    """
+
+    date: pd.Timestamp
+    wealth: float
+    weights: pd.Series
+    cash_weight: float
+    cash_flow: float
+    pending: pd.DataFrame
+    execution_lag: int
+    cost_bps: float
+
+    @property
+    def cash(self) -> float:
+        """Cash balance in the initial wealth currency."""
+        return self.wealth * self.cash_weight
+
+
+@dataclass(frozen=True)
 class BacktestResult(ResearchReport):
     """Owned ledger/weights/trades and a JSON replay recipe, without callbacks.
 
@@ -65,12 +92,19 @@ class BacktestResult(ResearchReport):
     input_sha256: str
     _recipe_json: str
 
+    @property
+    def targets(self) -> pd.DataFrame:
+        """Saved decisions before execution lag. All-missing rows mean no order."""
+        return _decode(json.loads(self._recipe_json)["targets"])
+
     def to_dataframe(self) -> pd.DataFrame:
         return self.ledger.rename_axis("date").reset_index().copy()
 
     def to_json(self) -> str:
-        return _json({"schema": "puremacro.backtest.v1", "input_sha256": self.input_sha256,
-                      "recipe": json.loads(self._recipe_json)})
+        recipe = json.loads(self._recipe_json)
+        version = 2 if "initial_weights" in recipe or "cash_flows" in recipe else 1
+        return _json({"schema": f"puremacro.backtest.v{version}",
+                      "input_sha256": self.input_sha256, "recipe": recipe})
 
     def plot(self, ax: Any = None, show: bool = False):
         from ._results import _new_ax, _finish
@@ -84,6 +118,7 @@ def backtest_portfolio(
     returns: pd.DataFrame, targets: pd.DataFrame, *, execution_lag: int = 2,
     cost_bps: float = 0.0, cash_returns: float | pd.Series = 0.0,
     initial_wealth: float = 1.0, eligibility: pd.DataFrame | None = None,
+    initial_weights: pd.Series | None = None, cash_flows: pd.Series | None = None,
     check_scale: bool = True,
 ) -> BacktestResult:
     """Evaluate sparse, dated target weights with self-financing cash accounting.
@@ -105,9 +140,81 @@ def backtest_portfolio(
     Targets beyond the last executable interval are retained in the recipe
     but produce no trades. External targets may contain user-created look-ahead;
     a lag alone cannot certify their information set.
+
+    initial_weights are existing risky positions (no entry fee). The remainder
+    is cash. Optional cash_flows are dated amounts, positive for deposits and
+    negative for withdrawals, applied after returns before each decision.
+    Withdrawals use cash first, then sell risky holdings proportionally with
+    costs. Exhaustion raises. Net returns exclude external flows and include
+    sale costs. For flow runs the ledger adds cash_flow (currency units) and
+    withdrawal_turnover (fraction of opening wealth). Trades net any such
+    sales against opening trades. Turnover counts both legs in full.
     """
+    return _run_backtest(
+        returns, targets, execution_lag=execution_lag, cost_bps=cost_bps,
+        cash_returns=cash_returns, initial_wealth=initial_wealth, eligibility=eligibility,
+        initial_weights=initial_weights, cash_flows=cash_flows, check_scale=check_scale)
+
+
+def backtest_policy(
+    returns: pd.DataFrame,
+    policy: Callable[[pd.DataFrame, PortfolioState], pd.Series | None], *,
+    min_history: int = 20, rebalance_every: int = 1, window: int | None = None,
+    execution_lag: int = 2, cost_bps: float = 0.0,
+    cash_returns: float | pd.Series = 0.0, initial_wealth: float = 1.0,
+    initial_weights: pd.Series | None = None, cash_flows: pd.Series | None = None,
+    eligibility: pd.DataFrame | None = None, check_scale: bool = True,
+) -> BacktestResult:
+    """Evaluate decisions made from trailing returns and actual portfolio state.
+
+    At the close of row t, policy(history, state) sees observations through
+    t and owned copies of drifted weights and pending targets. Return a Series
+    of post-cost risky weights in asset order, or None to submit no order.
+    Existing orders remain in force. No order is different from rebalancing
+    to today's weights after another period of drift.
+
+    The order first earns the return at row t + execution_lag. At the default
+    lag of two, the execution price and pretrade holdings can change between
+    decision and fill. Any predicted costs and turnover are estimates only.
+    The ledger charges actual trades. Decisions beyond the executable horizon
+    are retained. As with walk_forward_weights, caller-owned external data
+    are outside the history restriction.
+
+    See backtest_portfolio for the identical cash-flow and cost conventions.
+    replay_backtest reproduces the realized targets without running the policy.
+    """
+    if not callable(policy):
+        raise TypeError("policy must be callable")
+    minimum = integer(min_history, "min_history")
+    step = integer(rebalance_every, "rebalance_every")
+    if window is not None:
+        window = integer(window, "window")
+        if window < minimum:
+            raise ValueError("window cannot be shorter than min_history")
+    return _run_backtest(
+        returns, None, policy=policy, minimum=minimum, step=step, window=window,
+        execution_lag=execution_lag, cost_bps=cost_bps, cash_returns=cash_returns,
+        initial_wealth=initial_wealth, eligibility=eligibility, initial_weights=initial_weights,
+        cash_flows=cash_flows, check_scale=check_scale)
+
+
+def _policy_weights(value: Any, assets: pd.Index) -> np.ndarray:
+    if not isinstance(value, pd.Series) or not value.index.equals(assets):
+        raise ValueError("policy must return a Series with the exact observation columns")
+    vals = np.ascontiguousarray(value.to_numpy(dtype=float, copy=True))
+    if not np.isfinite(vals).all() or np.any(vals < 0) or vals.sum() > 1 + 1e-12:
+        raise ValueError("policy weights must be finite, nonnegative and sum to at most one")
+    return vals
+
+
+def _run_backtest(
+    returns, targets, *, execution_lag, cost_bps, cash_returns, initial_wealth,
+    eligibility, initial_weights, cash_flows, check_scale, policy=None,
+    minimum=1, step=1, window=None,
+) -> BacktestResult:
     r = dated_frame(returns, "returns", missing=True)
-    w = dated_frame(targets, "targets", missing=True)
+    w = (dated_frame(targets, "targets", missing=True) if policy is None else
+         pd.DataFrame(np.nan, index=r.index, columns=r.columns))
     lag = integer(execution_lag, "execution_lag")
     cost = finite(cost_bps, "cost_bps", 0) / 10_000
     if cost >= 1:
@@ -125,16 +232,21 @@ def backtest_portfolio(
             observed = r[col].dropna()
             if len(observed):
                 _validate_returns(observed, f"returns[{col}]")
-    scheduled = w.reindex(r.index)
-    complete = scheduled.notna().all(axis=1)
-    if (scheduled.notna().any(axis=1) & ~complete).any():
+    # Match the per-order reduction used by callbacks. For a strided pandas
+    # panel a different summation order can change the last bit at the budget
+    # boundary and propagate through every later trade. Keep w unmodified for
+    # the input recipe, including when no reindexing was needed.
+    orders = np.array(w.reindex(r.index), dtype=float, order="C", copy=True)
+    present = ~np.isnan(orders)
+    complete = present.all(axis=1)
+    if (present.any(axis=1) & ~complete).any():
         raise ValueError("a target row must be wholly missing or wholly specified")
-    specified = scheduled.loc[complete].to_numpy()
-    if np.any(specified < 0) or np.any(specified.sum(axis=1) > 1 + 1e-12):
+    specified = np.ascontiguousarray(orders[complete])
+    totals = specified.sum(axis=1)
+    if np.any(specified < 0) or np.any(totals > 1 + 1e-12):
         raise ValueError("target weights must be nonnegative and sum to at most one")
     # Roundoff-only normalization, never an economic leverage correction.
-    if len(specified):
-        scheduled.loc[complete] = specified / np.maximum(1, specified.sum(axis=1))[:, None]
+    orders[complete] = specified / np.maximum(1., totals)[:, None]
     if isinstance(cash_returns, pd.Series):
         if not cash_returns.index.equals(r.index):
             raise ValueError("cash_returns must have exactly the return dates")
@@ -151,24 +263,41 @@ def backtest_portfolio(
                 or eligibility.isna().any().any()):
             raise ValueError("eligibility must be an exactly aligned boolean DataFrame")
         allowed = eligibility.to_numpy(dtype=bool, copy=True)
-    active = scheduled.shift(lag).to_numpy()
-    units = np.zeros(r.shape[1])  # asset wealth, not share counts
-    cash = wealth
+    flows = np.zeros(len(r))
+    if cash_flows is not None:
+        if (not isinstance(cash_flows, pd.Series)
+                or not isinstance(cash_flows.index, pd.DatetimeIndex)
+                or cash_flows.index.has_duplicates or not cash_flows.index.isin(r.index).all()):
+            raise ValueError("cash_flows must be a Series on unique return dates")
+        flows = cash_flows.reindex(r.index, fill_value=0.).to_numpy(dtype=float, copy=True)
+        if not np.isfinite(flows).all():
+            raise ValueError("cash_flows must be finite")
+    start = np.zeros(r.shape[1])
+    if initial_weights is not None:
+        if (not isinstance(initial_weights, pd.Series) or initial_weights.index.has_duplicates
+                or set(initial_weights.index) != set(r.columns)):
+            raise ValueError("initial_weights must be a Series matching the assets")
+        start = np.ascontiguousarray(initial_weights.reindex(r.columns).to_numpy(dtype=float, copy=True))
+        if not np.isfinite(start).all() or np.any(start < 0) or start.sum() > 1 + 1e-12:
+            raise ValueError("initial_weights must be finite, long-only and unlevered")
+    weights = start / max(1., start.sum())
+    units = wealth * weights  # asset wealth, not share counts
+    cash = wealth * max(0., 1 - weights.sum())
+    withdrawal_turnover = np.zeros(len(r))
     held = np.zeros(r.shape)
     trades = np.zeros(r.shape)
     rows = []
     for t, date in enumerate(r.index):
         before = wealth
         previous = units / before
-        target = active[t]
-        traded = not np.isnan(target).all()
         q = 1.0
-        if traded:
+        if t >= lag and not np.isnan(orders[t - lag]).all():
+            target = orders[t - lag]
             q = brentq(lambda z: z + cost * np.abs(z * target - previous).sum() - 1,
                        0.0, 1.0, xtol=5e-15)
             trades[t] = q * target - previous
             units = before * q * target
-            cash = before * q * (1 - target.sum())
+            cash = before * q * max(0., 1 - target.sum())
         exposure = units / (before * q)
         if np.any((units > 0) & ~allowed[t]):
             raise ValueError(f"ineligible exposure at {date}; supply a timely liquidation decision")
@@ -183,17 +312,64 @@ def backtest_portfolio(
         gross = (pnl + cash_pnl) / (before * q)
         units = np.where(units > 0, units * (1 + np.nan_to_num(a[t], nan=0.0)), 0.0)
         cash += cash_pnl
+        earned = float(units.sum() + cash)
+        if not np.isfinite(earned) or earned <= 0:
+            raise ValueError(f"portfolio exhausted or nonfinite at {date}")
+
+        # Pay a close-of-period withdrawal from cash, then sell just enough
+        # risky wealth to cover any shortfall *and* fees on that sale.
+        flow = float(flows[t])
+        cash += flow
+        if cash < 0 and flow < 0:
+            sale = -cash / (1 - cost)
+            risky = units.sum()
+            if sale >= risky:
+                raise ValueError(f"withdrawal exhausts portfolio at {date}")
+            sold = units * (sale / risky)
+            units -= sold
+            cash = 0.
+            trades[t] -= sold / before
+            withdrawal_turnover[t] = sale / before
+        sale_fee = cost * withdrawal_turnover[t]
         wealth = float(units.sum() + cash)
         if not np.isfinite(wealth) or wealth <= 0:
-            raise ValueError(f"portfolio exhausted or nonfinite at {date}")
-        rows.append((gross, wealth / before - 1, wealth, turnover, fee,
-                     1 - exposure.sum(), abs(wealth - before * (1 - fee) * (1 + gross))))
+            raise ValueError(f"portfolio exhausted or nonfinite after cash flow at {date}")
+        expected = before * (1 - fee) * (1 + gross) - before * sale_fee + flow
+        rows.append((gross, earned / before - 1 - sale_fee, wealth,
+                     turnover + withdrawal_turnover[t], fee + sale_fee,
+                     max(0., 1 - exposure.sum()), abs(wealth - expected)))
+
+        if policy is not None and t + 1 >= minimum and (t + 1 - minimum) % step == 0:
+            first = 0 if window is None else max(0, t + 1 - window)
+            pending_start = max(0, t + 1 - lag)
+            pending = pd.DataFrame(orders[pending_start:t].copy(),
+                                   index=r.index[pending_start:t].copy(deep=True),
+                                   columns=r.columns.copy(deep=True)).dropna(how="all")
+            state = PortfolioState(
+                date, wealth, pd.Series(units / wealth, index=r.columns.copy(deep=True),
+                                        name="weight"),
+                float(cash / wealth), flow, pending, lag, float(cost_bps))
+            history = r.iloc[first:t + 1].copy()
+            history.index = history.index.copy(deep=True)
+            history.columns = history.columns.copy(deep=True)
+            decision = policy(history, state)
+            if decision is not None:
+                vals = _policy_weights(decision, r.columns)
+                orders[t] = vals / max(1., vals.sum())
+                w.iloc[t] = vals
     ledger = pd.DataFrame(rows, index=r.index, columns=["gross_return", "net_return", "wealth",
                           "turnover", "cost", "cash_weight", "accounting_residual"])
+    if cash_flows is not None:
+        ledger["cash_flow"] = flows
+        ledger["withdrawal_turnover"] = withdrawal_turnover
     recipe = {"returns": _encode(r), "targets": _encode(w), "execution_lag": lag,
               "cost_bps": float(cost_bps), "cash_returns": _encode(pd.DataFrame({"cash": rf}, index=r.index)),
               "initial_wealth": float(initial_wealth), "eligibility": allowed.astype(int).tolist(),
               "check_scale": bool(check_scale)}
+    if initial_weights is not None:
+        recipe["initial_weights"] = start.tolist()
+    if cash_flows is not None:
+        recipe["cash_flows"] = flows.tolist()
     encoded = _json(recipe)
     return BacktestResult(ledger, pd.DataFrame(held, index=r.index, columns=r.columns),
                           pd.DataFrame(trades, index=r.index, columns=r.columns),
@@ -207,15 +383,20 @@ def replay_backtest(record: str) -> BacktestResult:
     recomputed by the currently installed engine; this is not a version pin.
     """
     obj = json.loads(record)
-    if obj.get("schema") != "puremacro.backtest.v1":
+    recipe = obj.get("recipe", {})
+    extended = "initial_weights" in recipe or "cash_flows" in recipe
+    if obj.get("schema") != ("puremacro.backtest.v2" if extended else "puremacro.backtest.v1"):
         raise ValueError("unsupported backtest schema")
-    recipe = obj["recipe"]
     if hashlib.sha256(_json(recipe).encode()).hexdigest() != obj.get("input_sha256"):
         raise ValueError("backtest input checksum mismatch")
     r = _decode(recipe["returns"])
     return backtest_portfolio(r, _decode(recipe["targets"]), execution_lag=recipe["execution_lag"],
         cost_bps=recipe["cost_bps"], cash_returns=_decode(recipe["cash_returns"]).iloc[:, 0],
         initial_wealth=recipe["initial_wealth"], check_scale=recipe["check_scale"],
+        initial_weights=(pd.Series(recipe["initial_weights"], index=r.columns)
+                         if "initial_weights" in recipe else None),
+        cash_flows=(pd.Series(recipe["cash_flows"], index=r.index)
+                    if "cash_flows" in recipe else None),
         eligibility=pd.DataFrame(recipe["eligibility"], index=r.index, columns=r.columns).astype(bool))
 
 
@@ -241,10 +422,5 @@ def walk_forward_weights(
     for t in range(minimum - 1, len(frame), step):
         start = 0 if window is None else max(0, t + 1 - window)
         decision = policy(frame.iloc[start:t + 1].copy())
-        if not isinstance(decision, pd.Series) or not decision.index.equals(frame.columns):
-            raise ValueError("policy must return a Series with the exact observation columns")
-        vals = decision.to_numpy(dtype=float)
-        if not np.isfinite(vals).all() or np.any(vals < 0) or vals.sum() > 1 + 1e-12:
-            raise ValueError("policy weights must be finite, nonnegative and sum to at most one")
-        out.iloc[t] = vals
+        out.iloc[t] = _policy_weights(decision, frame.columns)
     return out

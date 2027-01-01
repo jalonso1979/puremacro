@@ -46,6 +46,23 @@ class ExpectedShortfallResult(ResearchReport):
         return pd.Series(self.weights.copy(), index=self.names, name="weight")
 
 
+def _scenario_probabilities(probabilities: pd.Series | None, index: pd.DatetimeIndex) -> np.ndarray:
+    """Validate and align masses before excluding any zero-probability rows."""
+    if probabilities is None:
+        p = np.full(len(index), 1 / len(index))
+    else:
+        if (not isinstance(probabilities, pd.Series)
+                or not isinstance(probabilities.index, pd.DatetimeIndex)
+                or probabilities.index.has_duplicates
+                or not probabilities.index.sort_values().equals(index)):
+            raise ValueError("probabilities must be a Series matching the return dates")
+        p = probabilities.reindex(index).to_numpy(dtype=float)
+        if not np.isfinite(p).all() or np.any(p < 0) or abs(p.sum() - 1) > 1e-12:
+            raise ValueError("probabilities must be nonnegative and sum to one")
+        p = p / p.sum()
+    return p
+
+
 def optimize_expected_shortfall(
     returns: pd.DataFrame, *, alpha: float = .05,
     probabilities: pd.Series | None = None, wasserstein_radius: float = 0.,
@@ -86,18 +103,7 @@ def optimize_expected_shortfall(
     tol = finite(tolerance, "tolerance", 0)
     if not 0 < tol <= .01:
         raise ValueError("tolerance must be in (0, .01]")
-    if probabilities is None:
-        p = np.full(len(frame), 1 / len(frame))
-    else:
-        if (not isinstance(probabilities, pd.Series)
-                or not isinstance(probabilities.index, pd.DatetimeIndex)
-                or probabilities.index.has_duplicates
-                or not probabilities.index.sort_values().equals(frame.index)):
-            raise ValueError("probabilities must be a Series matching the return dates")
-        p = probabilities.reindex(frame.index).to_numpy(dtype=float)
-        if not np.isfinite(p).all() or np.any(p < 0) or abs(p.sum() - 1) > 1e-12:
-            raise ValueError("probabilities must be nonnegative and sum to one")
-        p = p / p.sum()
+    p = _scenario_probabilities(probabilities, frame.index)
     names = tuple(frame.columns)
     caps = _vector(max_weight, names, "max_weight")
     if np.any(caps < 0) or np.any(caps > 1) or caps.sum() < 1 - 1e-12:
