@@ -90,9 +90,18 @@ Install `puremacro[dev]` for the full release suite. Its public upgrade checks
 require mypy and fail on missing public features or tools. The optional
 Colab teaching-copy check uses `PUREMACRO_TEACHING_ROOT`; that checkout is not
 required by public CI. Downstream research tests live outside the public suite.
-Mypy also runs as a dedicated CI step
-on Ubuntu/Python 3.11 and 3.12, and inside the test suite on every leg, so type
-failures block release publication.
+Mypy runs as a dedicated CI step on Ubuntu with Python 3.11, 3.12 and 3.14,
+and inside the test suite on every leg. Type failures block publication.
+When runtime NumPy is 2.6 or newer, `tools/ci_typing.py` gives mypy a
+separate interpreter with NumPy 2.5.5. NumPy 2.6.0's type definitions
+infer scalar draws for some array shapes in the existing state-space code.
+The numerical suite still runs against the installed NumPy. To reproduce
+the typing environment locally, install the development dependencies and
+`numpy==2.5.5` in a separate Python 3.12+ environment and set
+`PUREMACRO_MYPY_PYTHON` to its Python executable for the pytest checks.
+Pass the same executable to `mypy puremacro --python-executable` for the
+native and `--platform win32 --no-incremental` runs. Python 3.11 uses
+its own resolved NumPy in both steps.
 The author's manuscript attestation is checked only when
 `PUREMACRO_JOSS_SUBMISSION=1`; publishing a package does not certify readiness
 to submit the JOSS paper or authorize removing its outstanding author comments.

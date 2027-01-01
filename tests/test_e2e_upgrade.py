@@ -174,7 +174,11 @@ def _get_mypy_all_result() -> subprocess.CompletedProcess:
     if _CACHED_MYPY_ALL is None:
         if importlib.util.find_spec("mypy") is None:
             pytest.fail("mypy is required for the release suite; install puremacro[dev]")
-        _CACHED_MYPY_ALL = _run_cmd([PYTHON_EXE, "-m", "mypy", "puremacro", "--ignore-missing-imports"], timeout=600)
+        typing_python = os.environ.get("PUREMACRO_MYPY_PYTHON", PYTHON_EXE)
+        _CACHED_MYPY_ALL = _run_cmd(
+            [PYTHON_EXE, "-m", "mypy", "puremacro", "--python-executable",
+             typing_python, "--ignore-missing-imports"], timeout=600,
+        )
         assert _CACHED_MYPY_ALL.returncode == 0, (
             f"mypy failed:\n{_CACHED_MYPY_ALL.stdout}\n{_CACHED_MYPY_ALL.stderr}"
         )
