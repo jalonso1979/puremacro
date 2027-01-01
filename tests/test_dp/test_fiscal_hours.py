@@ -78,7 +78,7 @@ def test_independent_audit_rejects_corrupt_reports(comparison):
 def test_reference_crosses_both_grids_and_horizons():
     report = json.loads(Path(study.__file__).with_suffix(".json").read_text())
     for path in (study.SOURCE, Path(study.__file__)):
-        assert report["file_sha256"][str(path.relative_to(study.ROOT))] == sha256(path.read_bytes()).hexdigest()
+        assert report["file_sha256"][path.relative_to(study.ROOT).as_posix()] == sha256(path.read_bytes()).hexdigest()
     for key, periods, nodes in (("baseline", 120, 160), ("extended_horizon", 180, 160),
                                 ("finer_grid", 120, 320), ("extended_finer_grid", 180, 320)):
         case = report[key]

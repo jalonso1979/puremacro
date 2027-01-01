@@ -38,7 +38,10 @@ def _encode(frame: pd.DataFrame) -> dict[str, Any]:
 
 def _decode(record: dict[str, Any]) -> pd.DataFrame:
     zone = record.get("timezone")
-    dates = pd.to_datetime(record["dates"], utc=zone is not None)
+    # Timestamp.isoformat() omits the fractional part for whole seconds.
+    # Pandas' default parser infers one format from the first observation,
+    # which rejects later rows with a different subsecond precision.
+    dates = pd.to_datetime(record["dates"], utc=zone is not None, format="ISO8601")
     if zone is not None:
         dates = dates.tz_convert(zone)
     dates = pd.DatetimeIndex(dates, freq=record.get("frequency"))

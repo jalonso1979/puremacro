@@ -59,7 +59,7 @@ def evidence():
 
 def test_reference_keeps_fits_fixed_and_subgroups_add_back(evidence):
     for file in (study.SOURCE, Path(study.__file__), Path(study.fiscal_hours.__file__)):
-        digest = evidence["file_sha256"][str(file.relative_to(study.ROOT))]
+        digest = evidence["file_sha256"][file.relative_to(study.ROOT).as_posix()]
         assert digest == sha256(file.read_bytes()).hexdigest()
     index = {(x["frisch"], x["Tmax"], x["nodes"], x["periods"]) for x in evidence["cases"]}
     assert index == set(study.designs())

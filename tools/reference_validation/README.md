@@ -3,6 +3,26 @@
 These tools compare actual external inputs with puremacro. Ordinary tests use
 small frozen fixtures and do not require MATLAB or network access.
 
+## Reproducing the 7.5 development studies
+
+These snapshots record the code at the time of each experiment. Later
+changes to shared modules can change source hashes. To reproduce a study
+at its original revision, check out the corresponding commit in a separate
+worktree and use the recorded input hashes. Leave the original records
+intact. Regenerated timings depend on the machine. The committed hash
+tables use repository-relative paths with forward slashes on all readers.
+
+| Source commit | Reports in this directory |
+|---|---|
+| `de947930` | `portfolio_selection` |
+| `57a53e40` | `dynamic_portfolio`, `implicit_markets` |
+| `5f94efb5` | `conditional_portfolio`, `macro_portfolio`, `sequence_debt` |
+| `1b60b126` | `release_portfolio` |
+| `7d18b1d0` | `fund_settlements`, `investable_portfolio` |
+| `d7e58cfa` | `fiscal_closures` |
+| `8b171824` | `announcement_returns`, `execution_portfolio`, `fiscal_hours`, `spread_portfolio` |
+| `6d9f34f5` | `fiscal_targets`, `quoted_spreads`, `visible_orders` |
+
 ## Portfolio choice
 
 Run `python -m tools.reference_validation.portfolio_selection` from the

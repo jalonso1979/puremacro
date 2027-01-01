@@ -81,7 +81,7 @@ def test_dated_slope_at_actual_issue_matches_two_nonlinear_resolves(rule):
 def test_reference_keeps_full_horizon_and_grid_comparisons():
     report = json.loads(Path(study.__file__).with_suffix(".json").read_text())
     for path in (study.SOURCE, Path(study.__file__)):
-        digest = report["file_sha256"][str(path.relative_to(study.ROOT))]
+        digest = report["file_sha256"][path.relative_to(study.ROOT).as_posix()]
         assert digest == sha256(path.read_bytes()).hexdigest()
     for key, T, n in (("baseline", 120, 160), ("extended_horizon", 180, 160),
                       ("finer_grid", 180, 320)):

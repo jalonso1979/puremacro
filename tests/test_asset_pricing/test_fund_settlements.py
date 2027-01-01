@@ -38,7 +38,7 @@ def test_invalid_dates_labels_and_duplicates(values):
 def test_frozen_report_counts_reconcile():
     driver = Path(study.__file__).resolve()
     report = json.loads(driver.with_suffix(".json").read_text())
-    assert report["file_sha256"][str(driver.relative_to(study.ROOT))] == sha256(driver.read_bytes()).hexdigest()
+    assert report["file_sha256"][driver.relative_to(study.ROOT).as_posix()] == sha256(driver.read_bytes()).hexdigest()
     n = report["intervals_reconciled"]
     assert n == report["below_last_close"] + report["above_last_close"] + report["at_last_close"]
     assert n + len(report["same_date_excluded"]) == report["issuer_rows"]
