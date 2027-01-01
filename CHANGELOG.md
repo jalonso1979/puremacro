@@ -9,6 +9,24 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## Unreleased
+
+- Estimate category shares and joint design covariance across survey waves
+  with [`repeated_cross_section_panel`](docs/micro_data.md). Use contrasts for
+  sums and differences or transfer one wave to structural moment fitting.
+- Differentiate smooth [equilibrium equations](docs/equilibrium_linearization.md)
+  with opt-in `autodiff=True`. Compute a directional response or an adjoint
+  gradient of the solved state with `sensitivity_jvp` and `sensitivity_vjp`.
+- Correct two [real-time nowcast](docs/nowcast.md) scores. Fixed-age growth
+  now includes revisions to earlier periods through the cutoff. Bayesian
+  local projections use their Student t predictive distribution for CRPS.
+  Recompute affected scores and rankings when comparing to previous runs.
+
+### Internal
+
+- Use `puremacro.stat_tests` for structural breaks and unit roots throughout
+  the package. The legacy imports remain available with deprecation warnings.
+
 ## 7.4.0 (2026-12-27)
 
 **Run supported Dynare files directly in Python, trace pension reforms across generations, combine identification restrictions in structural VARs and evaluate real-time nowcasts.** Try the [monetary policy experiment](https://jalonso1979.github.io/puremacro/docs/assets/dynare.html).
