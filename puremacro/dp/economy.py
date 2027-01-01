@@ -277,6 +277,8 @@ class Economy:
     Inputs and unknowns admit one lead or lag in model equations, markets
     and checks. Values outside the announced path use the corresponding
     initial and terminal steady states.
+    The optional stocks block pairs each closing stock with an input
+    fixing its stationary target. Its lag is the inherited opening stock.
     In a types block each name maps to (population share, discount factor).
     Assets, risk aversion, prices and the Markov chain are shared across types.
     """
@@ -308,6 +310,7 @@ class Economy:
     _asset_expression: str = field(default="", repr=False)
     labor: tuple[float, float] | None = None
     _net_wage: Any = field(default=None, repr=False)
+    stock_targets: Mapping[str, str] = field(default_factory=dict)
 
     def jacobian(self, **options):
         """Differentiate w.r.t. inputs. Use pm.load for file parameter derivatives."""
@@ -404,6 +407,8 @@ class Economy:
         if self.labor:
             chi, nu = self.labor
             description += f"Endogenous hours in [0,1], chi={chi:g}, inverse Frisch={nu:g}\n"
+        for stock, target in self.stock_targets.items():
+            description += f"Opening stock {stock}(-1), stationary target {stock} = {target}\n"
         return (
             f"{description}Saving by EGM on {len(self.assets)} asset and {len(self.efficiency)} shock states\n"
             f"Inputs: {', '.join(self.inputs)}\nPrices and quantities: {', '.join(self._macro)}\n"
@@ -508,7 +513,7 @@ class Economy:
             raise ValueError("infeasible income or gross return at borrowing limit")
         return env, (income, wage) if self.labor else income
 
-    def _clear(self, env, income, mu, c, s, hours=None, wage=None):
+    def _aggregate_scope(self, env, income, c, s, hours=None, wage=None):
         scope = {k: v[:, None, None, None] for k, v in env.items()}
         scope.update(
             a=self.assets[None, None, :, None],
@@ -521,6 +526,10 @@ class Economy:
             scope["income"] = scope["net_wage"] * hours + scope["transfer"]
         scope.update(self._indicators(4))
         scope["a(+1)"] = s
+        return scope
+
+    def _clear(self, env, income, mu, c, s, hours=None, wage=None):
+        scope = self._aggregate_scope(env, income, c, s, hours, wage)
         for name, fn in self._aggregates.items():
             env[name] = np.sum(mu * fn(scope), axis=(1, 2, 3))
         errors = np.column_stack([row(env) for row in self._targets.values()])
@@ -678,6 +687,15 @@ class Economy:
                     "stationary markets stalled. Check initial guesses and equations"
                 )
         path, markets, checks, audit = self._report(data)
+        # These are restrictions on the solved endpoints. Individual Newton
+        # trials and derivatives of the market equations must remain free.
+        for stock, target in self.stock_targets.items():
+            gap = path[stock].iat[0] - levels[target]
+            if abs(gap) > self.tol:
+                raise RuntimeError(
+                    f"stationary stock {stock} misses {target} by {gap:.4g}. "
+                    "Check the stationary policy and input levels"
+                )
         _, _, mu, c, s, hours, wage, transfer = data
         value = np.stack([_value(hh, c[0, i], s[0, i]) for i, hh in enumerate(households)])
         consumption_value = None
@@ -728,21 +746,18 @@ class Economy:
             return self.steady_state()
         return self.transition(periods=self.periods, paths=self.paths, terminal=self.terminal)
 
-    def _transition_trial(self, x, schedule, initial, final):
-        """Evaluate a sequence of prices, with fixed initial and terminal laws."""
-        T, a, z, P = len(x), self.assets, self.efficiency, self.P
+    def _backward(self, env, y, final):
+        """Household decisions at announced prices, with a fixed continuation."""
+        T, a, z, P = len(env["r"]), self.assets, self.efficiency, self.P
         households = self._households()
         shape = (len(households), len(a), len(z))
         terminal_c = self._typed(final.consumption)
-        env, y = self._prices(x, schedule, endpoints=(initial.levels, final.levels))
         wage = None
         if self.labor:
             y, wage = y
         c = np.empty((T, *shape))
         hours = np.empty_like(c) if self.labor else None
         s = np.empty_like(c)
-        mu = np.empty((T + 1, *shape))
-        mu[0] = self._typed(initial.distribution)
         for i, hh in enumerate(households):
             nxt, rate = terminal_c[i], final.levels["r"]
             for t in reversed(range(T)):
@@ -758,6 +773,17 @@ class Economy:
                     s[t, i] = np.clip(cash - spending, a[0], a[-1])
                     c[t, i] = cash - s[t, i]
                 nxt, rate = c[t, i], env["r"][t]
+        return y, c, s, hours, wage
+
+    def _transition_trial(self, x, schedule, initial, final):
+        """Evaluate a sequence of prices, with fixed initial and terminal laws."""
+        T, a, P = len(x), self.assets, self.P
+        env, y = self._prices(x, schedule, endpoints=(initial.levels, final.levels))
+        y, c, s, hours, wage = self._backward(env, y, final)
+        shape = c.shape[1:]
+        mu = np.empty((T + 1, *shape))
+        mu[0] = self._typed(initial.distribution)
+        for i in range(len(self._composition)):
             for t in range(T):
                 mu[t + 1, i] = lottery_push(mu[t, i], s[t, i], a, P)
         residual, data = self._clear(env, y, mu[:-1], c, s, hours, wage)
@@ -795,6 +821,15 @@ class Economy:
             evaluate, guess, self.tol * 0.1, self.max_iter, self._market_diagonal
         )
         path, markets, checks, audit = self._report(data, final)
+        # The last closing stock is inherited by the terminal economy. The
+        # household asset gap alone cannot tell public bonds from capital.
+        for stock in self.stock_targets:
+            gap = path[stock].iat[-1] - final.levels[stock]
+            if abs(gap) > self.tail_tol:
+                raise RuntimeError(
+                    f"terminal stock {stock} misses its stationary level by {gap:.4g}. "
+                    "Increase periods or check the policy rule"
+                )
         self._check_mass(mu[-1:])
         difference = mu[-1] - self._typed(final.distribution)
         tv = float(0.5 * np.sum(abs(difference)))

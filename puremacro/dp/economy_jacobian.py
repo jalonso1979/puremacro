@@ -69,6 +69,35 @@ class EconomyJacobian:
             )
         return self
 
+    def response(self, shocks: pd.DataFrame) -> pd.DataFrame:
+        """Apply dated changes in input levels after checking the diagnostics.
+
+        Supply dates as rows and names as columns. Omitted dates and inputs
+        represent zero changes. Output rows include every response date.
+        """
+        self.require()
+        axis = self.jacobian.columns
+        if not isinstance(axis, pd.MultiIndex):
+            raise ValueError("response requires dated derivatives")
+        if (not isinstance(shocks, pd.DataFrame) or shocks.empty
+                or not shocks.index.is_unique or not shocks.columns.is_unique
+                or any(isinstance(t, bool) or not isinstance(t, (int, np.integer))
+                       for t in shocks.index)
+                or not shocks.index.isin(axis.get_level_values(0)).all()
+                or not shocks.columns.isin(axis.get_level_values(1)).all()):
+            raise ValueError("supply a unique subset of the intervention dates and names")
+        if any(dtype.kind not in "iuf" for dtype in shocks.dtypes):
+            raise ValueError("input changes must be real numeric values")
+        values = shocks.to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError("input changes must be finite")
+        vector = [float(shocks.at[t, name]) if t in shocks.index and name in shocks.columns
+                  else 0. for t, name in axis]
+        response = self.jacobian @ np.asarray(vector)
+        if not np.isfinite(response.to_numpy()).all():
+            raise ValueError("nonfinite equilibrium response")
+        return response.unstack("output").reindex(columns=response.index.get_level_values(1).unique())
+
     def summary(self) -> str:
         verified = self.verified_error
         comparison = "not requested" if verified is None else f"{verified:.3g}"
@@ -231,6 +260,8 @@ def economy_jacobian(
         raise ValueError("select at least one output")
 
     dated = dates is not None
+    stocks = {} if dated else model.stock_targets
+    checks.extend(f"stock({k})" for k in stocks)
     if dated:
         if parameters:
             raise ValueError("dated responses require inputs only")
@@ -301,7 +332,9 @@ def economy_jacobian(
         env = data[0]
         _check_households(case, data, None if base is None else base.terminal)
         G = _stack(env, outputs, T)
-        H = _stack({k: f(env) for k, f in case._checks.items()}, checks, T)
+        identities = {k: f(env) for k, f in case._checks.items()}
+        identities.update({f"stock({k})": env[k] - env[target] for k, target in stocks.items()})
+        H = _stack(identities, checks, T)
         values = np.concatenate((F, G, H))
         if not np.isfinite(values).all():
             raise RuntimeError("nonfinite market, output or check")

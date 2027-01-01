@@ -29,7 +29,9 @@ from .backtest import (BacktestResult, PortfolioState, backtest_portfolio,
 from .allocation import (CovarianceResult, PortfolioAllocationResult, estimate_covariance,
                          equal_weight, optimize_portfolio, efficient_frontier)
 from .tail_risk import ExpectedShortfallResult, optimize_expected_shortfall, compare_expected_shortfall
+from .shrinkage import ConditionalShrinkageResult, conditional_shrinkage
 from .rebalance import RebalanceResult, rebalance_expected_shortfall
+from .macro_exposure import MacroExposureResult, MacroScenarios, fit_macro_exposures
 from .technical import technical_indicators, momentum_weights, StrategyComparisonResult, compare_strategies
 from .fundamentals import (fundamentals_asof, fundamental_ratios, ValuationResult,
                            discounted_cash_flow, dividend_discount, valuation_sensitivity)
@@ -86,6 +88,8 @@ __all__ = [
     "CovarianceResult", "PortfolioAllocationResult", "estimate_covariance",
     "equal_weight", "optimize_portfolio", "efficient_frontier",
     "ExpectedShortfallResult", "optimize_expected_shortfall", "compare_expected_shortfall",
+    "ConditionalShrinkageResult", "conditional_shrinkage",
+    "MacroExposureResult", "MacroScenarios", "fit_macro_exposures",
     "RebalanceResult", "rebalance_expected_shortfall",
     "technical_indicators", "momentum_weights", "StrategyComparisonResult", "compare_strategies",
     "fundamentals_asof", "fundamental_ratios", "ValuationResult", "discounted_cash_flow",

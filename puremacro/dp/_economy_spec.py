@@ -20,6 +20,7 @@ from .processes import Jump
 _BLOCKS = (
     "inputs",
     "unknowns",
+    "stocks",
     "types",
     "household",
     "model",
@@ -252,6 +253,21 @@ def _build(blocks, numbers, options, lines):
     markets = compile_markets(
         blocks.get("equilibrium", {}), lines, guess, macro, income, net_wage, totals, market_side
     )
+    stocks = blocks.get("stocks", {})
+    if "stocks" in blocks and not stocks:
+        raise _EquationError(lines["stocks", None], "stocks needs a closing stock = target input")
+    for stock, target in stocks.items():
+        line = lines["stocks", stock]
+        if stock not in guess or target not in inputs:
+            raise _EquationError(
+                line, f"stocks requires a declared unknown = input, got {stock} = {target}"
+            )
+        equations = [fn for _, fn in macro.values()]
+        equations.extend(side for row in markets.values() for side in (row.left, row.right))
+        if not any((stock, -1) in fn._node.variables() for fn in equations):
+            raise _EquationError(
+                line, f"reference inherited {stock}(-1) in model or equilibrium"
+            )
     checks = {k: equation("checks", k, allowed) for k in blocks["checks"]}
     if options.pop("method", "egm") != "egm" or set(options) - _OPTIONS:
         raise ModelSpecError(f"use egm with options from {sorted(_OPTIONS)}")
@@ -294,6 +310,7 @@ def _build(blocks, numbers, options, lines):
             for key, row in markets.items()
         ),
         types=wrap(types),
+        stock_targets=wrap(stocks),
         labor=labor,
         _net_wage=net_wage,
         _asset_expression=hh["state a"],

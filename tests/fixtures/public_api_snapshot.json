@@ -79,6 +79,7 @@
       "BacktestResult",
       "BeliefSimulationResult",
       "CCAPMResult",
+      "ConditionalShrinkageResult",
       "CovarianceResult",
       "DNSForecastContrastResult",
       "DNSForecastResult",
@@ -86,6 +87,8 @@
       "ExpectedShortfallResult",
       "FamaMacBethResult",
       "HJDistanceResult",
+      "MacroExposureResult",
+      "MacroScenarios",
       "PortfolioAllocationResult",
       "PortfolioState",
       "RebalanceResult",
@@ -103,6 +106,7 @@
       "compare_expected_shortfall",
       "compare_strategies",
       "compound",
+      "conditional_shrinkage",
       "discounted_cash_flow",
       "dividend_discount",
       "efficient_frontier",
@@ -112,6 +116,7 @@
       "expected_shortfall",
       "fama_macbeth",
       "fit_dns",
+      "fit_macro_exposures",
       "forecast_dns",
       "forecast_dns_contrast",
       "fred_consumption_growth",
@@ -179,6 +184,11 @@
       "fred_consumption_growth",
       "fred_risk_free"
     ],
+    "puremacro.asset_pricing.macro_exposure": [
+      "MacroExposureResult",
+      "MacroScenarios",
+      "fit_macro_exposures"
+    ],
     "puremacro.asset_pricing.rebalance": [
       "RebalanceResult",
       "rebalance_expected_shortfall"
@@ -199,6 +209,10 @@
     "puremacro.asset_pricing.sdf": [
       "hj_distance",
       "sdf_gmm"
+    ],
+    "puremacro.asset_pricing.shrinkage": [
+      "ConditionalShrinkageResult",
+      "conditional_shrinkage"
     ],
     "puremacro.asset_pricing.tail_risk": [
       "ExpectedShortfallResult",
@@ -6171,6 +6185,27 @@
       "terminal_pv",
       "value_per_share"
     ],
+    "puremacro.asset_pricing.macro_exposure.MacroExposureResult": [
+      "as_of",
+      "available_at",
+      "condition_number",
+      "hac_lags",
+      "intercept",
+      "loadings",
+      "r_squared",
+      "residuals",
+      "returns",
+      "shocks",
+      "standard_errors",
+      "units"
+    ],
+    "puremacro.asset_pricing.macro_exposure.MacroScenarios": [
+      "as_of",
+      "probabilities",
+      "returns",
+      "shocks",
+      "units"
+    ],
     "puremacro.asset_pricing.rebalance.RebalanceResult": [
       "cash_weight",
       "constraint_violation",
@@ -6186,6 +6221,22 @@
       "turnover",
       "turnover_shadow_price",
       "weight_shadow_prices",
+      "weights"
+    ],
+    "puremacro.asset_pricing.shrinkage.ConditionalShrinkageResult": [
+      "candidate_variance",
+      "candidate_weights",
+      "conditional_variance",
+      "degenerate",
+      "effective_n",
+      "equal_weight_variance",
+      "last_outcome",
+      "n_obs",
+      "names",
+      "shrinkage",
+      "state_scale",
+      "state_value",
+      "validation",
       "weights"
     ],
     "puremacro.asset_pricing.tail_risk.ExpectedShortfallResult": [
@@ -6881,6 +6932,7 @@
       "parameters",
       "paths",
       "periods",
+      "stock_targets",
       "tail_tol",
       "terminal",
       "tol",
