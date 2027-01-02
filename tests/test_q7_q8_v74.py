@@ -66,6 +66,10 @@ def test_q7_ci_workflow_two_tier_fast_pr_and_11_leg_full_matrix() -> None:
     assert "tools/affected_tests.py" in ci_text
     assert "tests/test_conformance/" in ci_text
     assert "tests/validation/" in ci_text
+    fast_job = ci_text.split("  pr-affected-tests:", 1)[1].split("\n  test:", 1)[0]
+    assert "needs.ci-tier.outputs.ci_changed" in fast_job
+    assert "--dist load --maxschedchunk=2" in fast_job
+    assert 'mapfile -t AFFECTED < "$RUNNER_TEMP/affected.txt"' in fast_job
 
     # Checks job runs scoped mypy (native + win32), release_check --no-tests, and smoke benchmark --check
     assert "mypy puremacro" in ci_text
