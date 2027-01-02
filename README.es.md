@@ -53,7 +53,7 @@ Por favor, cite el proyecto e indique la versión que utilizó. [BibTeX](https:/
 | **Redactar un informe de política** | Ejecute un [experimento arancelario con datos públicos](docs/es/first_brief_tariffs.md) y lea los efectos de bienestar nacionales y por hogares. |
 | **Aprender o enseñar** | Elija una [ruta de cuadernos](docs/es/notebooks.md) o consulte las [diapositivas (`Slides 1`–`8`) y materiales de réplica de Macroeconomía Avanzada](curso/README.md). |
 
-**Guía de versiones:** Este código corresponde a **7.5.0**. Consulte las distribuciones disponibles en [PyPI](https://pypi.org/project/puremacro/) y compruebe su versión con `python -c "import puremacro as pm; print(pm.__version__)"`.
+**Estado comprobado el 2027-01-02:** **7.5.0** está disponible en [PyPI](https://pypi.org/project/puremacro/7.5.0/). Para reproducir los ejemplos, ejecute `python -m pip install puremacro==7.5.0`.
 
 Si su modelo DSGE tiene choques correlacionados o expresiones no lineales con adelantos de dos o más periodos, [revise qué resultados debe recalcular](docs/es/research_reliability.md).
 
