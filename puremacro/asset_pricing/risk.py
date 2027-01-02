@@ -145,7 +145,7 @@ def risk_summary(
 # ---------------------------------------------------------------------------
 # Value at risk and expected shortfall
 # ---------------------------------------------------------------------------
-_VAR_METHODS = ("historical", "normal", "garch")
+_VAR_METHODS = ("historical", "normal", "garch", "fractional")
 
 
 def _check_alpha(alpha: Any) -> float:
@@ -158,10 +158,14 @@ def _check_alpha(alpha: Any) -> float:
 def _var_es_one(x: np.ndarray, alpha: float, method: str, horizon: int) -> tuple[float, float]:
     from scipy import stats
 
-    if method == "historical":
+    if method in ("historical", "fractional"):
         if horizon > 1:
             windows = np.lib.stride_tricks.sliding_window_view(1.0 + x, horizon)
             x = np.prod(windows, axis=-1) - 1.0
+        if method == "fractional":
+            from .._tail_risk import uniform_tail
+            boundary, es = uniform_tail(x, alpha)
+            return float(boundary), float(es)
         q = float(np.quantile(x, alpha, method="linear"))
         return -q, -float(x[x <= q].mean())
     if method == "normal":
@@ -216,7 +220,8 @@ def value_at_risk(returns: Any, alpha: float = 0.05, method: str = "historical",
 
     ``method="historical"``: the empirical ``alpha`` quantile
     (``np.quantile(method="linear")``) of overlapping compounded
-    ``horizon``-period simple returns, ``prod(1 + r) - 1``. ``"normal"``:
+    ``horizon``-period simple returns, ``prod(1 + r) - 1``. ``"fractional"``
+    reports the loss at the boundary of the worst alpha mass. ``"normal"``:
     ``-(h mu + sqrt(h) sigma Phi^-1(alpha))`` with the sample mean and
     ``std(ddof=1)``; this is an additive iid normal approximation, not an
     exact compounded-return distribution. ``"garch"`` (``horizon=1`` only):
@@ -237,7 +242,10 @@ def expected_shortfall(returns: Any, alpha: float = 0.05, method: str = "histori
                        horizon: int = 1, *, check_scale: bool = True):
     """Next-period expected shortfall ``-E[r | r <= q_alpha]`` (positive loss).
 
-    Same methods and conventions as :func:`value_at_risk`; ``"normal"`` uses
+    ``"historical"`` includes the entire empirical tail at the interpolated
+    quantile. ``"fractional"`` uses exactly alpha probability mass, as in
+    :func:`optimize_expected_shortfall`, including a fractional last row.
+    Same horizons as :func:`value_at_risk`. ``"normal"`` uses
     ``-(h mu - sqrt(h) sigma phi(z) / alpha)``, ``z = Phi^-1(alpha)``, and
     ``"garch"`` the mean of the standardized-residual tail.
     """

@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 if TYPE_CHECKING:
+    from .core import EquilibriumLinearization
     from .dsge.inspection import ModInspectionReport
 
 from ._quality import QualityReport, record
@@ -21,7 +22,11 @@ def load(
     kind: str = "auto",
     defines: Mapping[str, int | float | bool] | None = None,
 ) -> DynamicModel:
-    """Read a PureMacro DP, HA, OLG or Dynare file without running its commands.
+    """Read a PureMacro DP, HA, OLG or Dynare file.
+
+    For one-asset economies declaring targets, loading also calibrates
+    the initial stationary economy. Inspect spec.calibration for the fit.
+    Commands such as solve, transition and estimation are not executed.
 
     Use a .pm recursive companion or a .mod source with a matching .pm for
     local/global comparisons. A standalone Dynare model supports local solves.
@@ -236,6 +241,7 @@ class DynamicModel:
         self.companion: Path | None = None
         self._recursive: Any = None
         self.spec: Any
+        self._sequence_cache: Any = None
         self._sources: dict[Path, str] = {}
         raw = None
         if self.path.suffix.lower() == ".pm":
@@ -414,6 +420,74 @@ class DynamicModel:
         self._unchanged()
         return result
 
+    def transition_jacobian(
+        self, *, inputs: Sequence[str] | None = None, outputs: Sequence[str] | None = None,
+        dates: Sequence[int] | None = None, step: float = 2e-6,
+        diagnostic_tol: float = 1e-3, strict: bool = True, verify: bool = False,
+    ):
+        """Differentiate the announced reform at selected dates, by default all.
+
+        Each change is known at date zero. The original distribution and
+        terminal continuation are fixed. Evaluate batches of perturbed paths
+        with date-specific prices, policies and distributions. Check one-sided
+        slopes both separately and along the equilibrium price response.
+        verify=True additionally re-solves each intervention at half step.
+        Use jacobian(dates=...) for the independent serial implementation.
+        """
+        self._unchanged()
+        if self.kind != "economy" or not self.spec.periods:
+            raise ValueError("transition_jacobian requires a one-asset economy with a declared transition")
+        return self.jacobian(
+            inputs=inputs, outputs=outputs, dates=range(self.spec.periods) if dates is None else dates,
+            step=step, diagnostic_tol=diagnostic_tol, strict=strict, verify=verify, method="batched",
+        )
+
+    def sequence_jacobian(
+        self, *, periods: int | None = None, inputs: Sequence[str] | None = None,
+        outputs: Sequence[str] | None = None, step: float = 2e-6,
+        diagnostic_tol: float = 1e-3, strict: bool = True, cache: bool = True,
+    ):
+        """Differentiate every date around the initial stationary economy.
+
+        This intentionally ignores transition shocks and terminal changes.
+        Each intervention is announced at date zero. Both endpoints remain
+        at the initial stationary levels. Use jacobian(dates=...) for slopes
+        along an actual reform or independent nonlinear verification.
+
+        The household block uses the fake-news recursion. Diagnostics screen
+        one-sided partial slopes, market inversion and accounting. The last
+        request is cached on this loaded model. Returned tables are copies.
+        Pass cache=False to bypass both cache lookup and storage.
+        """
+        self._unchanged()
+        if self.kind != "economy":
+            raise ValueError("sequence_jacobian requires a one-asset economy")
+        if not isinstance(cache, bool) or not isinstance(strict, bool):
+            raise ValueError("cache and strict must be boolean")
+        from .dp._economy_sequence import sequence_jacobian
+        from .dp.economy_jacobian import _names
+
+        model = self.spec
+        names = list(model.inputs)
+        available = [*model.unknowns, *model._macro, *model._aggregates]
+        selected = _names(names if inputs is None else inputs, names, "inputs")
+        requested = _names(available if outputs is None else outputs, available, "outputs")
+        T = model.periods if periods is None else periods
+        key = (type(T), T, tuple(selected), tuple(requested), type(step), step,
+               type(diagnostic_tol), diagnostic_tol, strict)
+        if cache and self._sequence_cache is not None:
+            owner, options, result = self._sequence_cache
+            if model is owner and key == options:
+                return deepcopy(result)
+        result = sequence_jacobian(
+            model, periods=T, inputs=selected, outputs=requested, step=step,
+            diagnostic_tol=diagnostic_tol, strict=strict, digest=self.source_hashes["model"],
+        )
+        self._unchanged()
+        if cache:
+            self._sequence_cache = (model, key, deepcopy(result))
+        return result
+
     def robustness(self, **options: Any):
         """Study numerical sensitivity of a declared economy transition."""
         self._unchanged()
@@ -425,10 +499,18 @@ class DynamicModel:
         return result
 
     def structure(self, *, static: bool = False, all_dates: bool = False):
-        """Inspect the dynamic system or its steady-state replacement equations."""
+        """Inspect matched household markets or a Dynare system before solving.
+
+        For one-asset economies return a table indexed by the matched unknown.
+        The static and all_dates options apply only to Dynare systems.
+        """
         self._unchanged()
+        if self.kind == "economy":
+            if static or all_dates:
+                raise ValueError("static and all_dates require a Dynare model")
+            return self.spec.market_structure()
         if self.kind != "dynare":
-            raise ValueError("structure requires a Dynare model")
+            raise ValueError("structure requires a Dynare model or a one-asset economy")
         from .dsge.structure import model_structure
 
         return model_structure(self.spec, static=static, all_dates=all_dates)
@@ -503,12 +585,80 @@ class DynamicModel:
         result = balance_pension(self.spec, **options)
         return record(self, result, "balance_pension", **options)
 
+    def _require_static_dynare(self, guess: Any, exo_values: Any = None) -> None:
+        if self.kind != "dynare" or len(self.spec.equation_names) != len(self.spec.variables):
+            raise ValueError("A square Dynare system is required for the static equations")
+        for label, values, names in (("guess", guess, self.spec.variables),
+                                     ("exo_values", exo_values, self.spec.shocks)):
+            if isinstance(values, Mapping):
+                unknown = set(values).difference(names)
+                if unknown:
+                    raise ValueError(f"Unknown names in {label}: {sorted(map(str, unknown))}")
+
     def steady_state(self, **options: Any) -> Any:
-        """Solve a stationary HA, OLG or named-market economy before its intervention."""
+        """Solve a stationary economy or verify a Dynare model's static equations.
+
+        For Dynare, return a dictionary of levels at the loaded calibration.
+        Pass guess, tol or exo_values to the static solver. No commands run.
+        """
         self._unchanged()
+        if self.kind == "dynare":
+            self._require_static_dynare(options.get("guess"), options.get("exo_values"))
+            if "params" in options:
+                raise ValueError("Use load(path, params=...) to change a file's fixed calibration")
+            levels = self.spec.steady(**options)
+            self._unchanged()
+            return levels
         if self.kind not in ("ha", "risk_ha", "olg", "economy", "two_asset_economy", "pension_ge"):
-            raise ValueError("steady_state needs an HA, OLG or named-market economy")
+            raise ValueError("steady_state needs an HA, OLG, named-market economy or Dynare model")
         return record(self, self.spec.steady_state(**options), "steady_state", **options)
+
+    def linearize_steady_state(
+        self, *, parameters: Sequence[str],
+        guess: Mapping[str, float] | Sequence[float] | None = None,
+        tol: float = 1e-10, step: float = 1e-5,
+    ) -> EquilibriumLinearization:
+        """Differentiate a square Dynare steady state at zero innovations.
+
+        Call .sensitivity() on the result for local derivatives of levels.
+        Checked central differences act on the static residuals at fixed
+        levels. Perturbing a calibration input recomputes steady_state_model
+        outputs. Other top-level parameter assignments stay fixed.
+        """
+        self._unchanged()
+        self._require_static_dynare(guess)
+        from .core import EquilibriumSystem, linearize_equilibrium
+        from .dsge.structure import model_structure
+
+        if isinstance(parameters, (str, bytes)) or not isinstance(parameters, Sequence):
+            raise ValueError("parameters must be an ordered sequence of names")
+        names = tuple(parameters)
+        # The returned system retains this callback. Keep its calibration and
+        # the expressions needed by recalibrate independent of the live file.
+        spec = deepcopy(self.spec)
+        rows = model_structure(spec, static=True).equations
+
+        def residual(levels, theta):
+            at = spec if tuple(theta) == base else spec.recalibrate(dict(zip(names, theta)))
+            return at.static_residuals(levels)
+
+        system = EquilibriumSystem(
+            residual, spec.variables, names, equation_names=tuple(row.name for row in rows),
+            label="Dynare steady state",
+        )
+        unknown = set(names) - spec.parameter_values.keys()
+        if unknown:
+            raise ValueError(f"Unknown parameters: {sorted(unknown)}")
+        outputs = set(names).intersection(spec.calibrated_parameters)
+        if outputs:
+            raise ValueError(f"Choose inputs to steady_state_model instead of its outputs {sorted(outputs)}")
+        base = tuple(spec.parameter_values[name] for name in names)
+        steady = spec.steady(guess=guess, tol=tol)
+        result = linearize_equilibrium(
+            system, [steady[name] for name in spec.variables], base, step=step, residual_tol=tol,
+        )
+        self._unchanged()
+        return result
 
     def transition(
         self, *, periods: int, paths: Mapping[str, Any], terminal: Mapping[str, float] | None = None

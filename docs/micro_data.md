@@ -126,6 +126,82 @@ print(frame.top_share("WAGP", 0.10))
 weights with their method (`"sdr"`, `"bootstrap"`, `"jk1"`, ...), scale and
 centring, or strata and PSUs for `method="taylor"`.
 
+## How large a transfer can a fixed budget finance?
+
+Suppose a program divides one unit per family in the population among
+families whose net worth is zero or negative. Assume full take-up, fixed
+eligibility and no administrative costs. The transfer per eligible family
+is \(b=1/p\), where \(p\) is the eligible share. How much uncertainty does
+the survey introduce into the budget calculation?
+
+```python
+# requires: network (federalreserve.gov)
+import numpy as np
+from puremacro.fetch.micro import fetch_scf, repeated_cross_section_panel
+
+def wave(year):
+    frame = fetch_scf(year, ["networth"])
+    frame.data["sign"] = np.sign(frame.data["networth"]).map(
+        {-1: "negative", 0: "zero", 1: "positive"})
+    return frame
+
+panel = repeated_cross_section_panel(
+    ((year, wave(year)) for year in (2022, 2025)), "sign",
+    categories=("negative", "zero", "positive"),
+)
+eligible = panel.contrast({"negative": 1, "zero": 1})
+print(eligible)
+```
+
+The SCF samples different cross-sections. Each row in `panel.shares`
+represents a wave. The categories have the same order in every wave.
+`panel.covariance[t]` contains all within-wave covariances, including
+the covariance between the negative and zero shares. The standard error
+of their sum includes twice that covariance.
+
+```python
+# requires: panel from the preceding SCF example
+from puremacro.core import EquilibriumSystem, linearize_equilibrium
+
+budget = EquilibriumSystem(lambda b, p: b * p - 1, ("transfer",), ("eligible",))
+for year, row in eligible.iterrows():
+    p = row["estimate"]
+    lin = linearize_equilibrium(budget, [1 / p], [p], autodiff=True)
+    assert lin.status == "regular", lin.reasons
+    gradient = lin.sensitivity_vjp([1.])[0]
+    print(year, 1 / p, abs(gradient) * row["se"])
+```
+
+| SCF wave | Families sampled | Eligible share (SE, percentage points) | Transfer (approximate SE) |
+|---|---:|---:|---:|
+| 2022 | 4,595 | 7.875% (0.355) | 12.698 (0.572) |
+| 2025 | 4,360 | 8.580% (0.437) | 11.656 (0.594) |
+
+The [equilibrium derivative](equilibrium_linearization.md) is
+\(db/dp=-1/p^2\). The last column uses the first-order delta method.
+These are illustrative budget calculations. Each standard error describes
+one wave. Inference on changes requires cross-wave covariance or a defensible
+independence assumption. The offline check in
+`tools/reference_validation/survey_shares.py` pins the four source archives
+by checksum and reconstructs the shares using assets less debt.
+
+### Using the survey design
+
+- Pass a mapping or ordered pairs of wave labels and `MicroFrame` objects.
+  Use comparable categories and one observation unit throughout. A missing
+  category in a wave has share zero. An undeclared category raises an error.
+  A missing response leaves the estimation domain, with its PSU retained in
+  Taylor calculations.
+- Replicate designs use the declared scale and centring. Multiple imputations
+  use Rubin's rules. Taylor designs sum influence vectors within each PSU.
+  Weights-only waves return `NaN` standard errors. In `summary_frame()`,
+  `n` counts responding rows across all imputations.
+- For structural fitting, `targets = panel.moment_targets(2025)` removes the
+  adding-up constraint with Helmert contrasts. Pass model shares in the same
+  category order through `targets.metadata["projection_matrix"] @ model_shares`.
+  The method rejects unavailable or still rank-deficient covariance.
+  Stacking waves requires an explicit cross-wave assumption.
+
 ## Worked example: an Aiyagari economy against the SCF
 
 ```text

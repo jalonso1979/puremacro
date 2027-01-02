@@ -10,6 +10,29 @@ from puremacro.models.hank_reduction import (HANKMarginalBasis, solve_hank_reduc
                                             solve_hank_reduced_kernel)
 
 
+@pytest.mark.parametrize("size", [1, 7, 9, 10])
+def test_stationary_covariance_matches_accumulated_shocks(size, monkeypatch):
+    from puremacro.models import hank_reduction
+
+    # Independent moving-average sum, with a non-symmetric state law and
+    # shocks that affect more than one state. Check both solver sizes.
+    h = np.diag(np.linspace(-.75, .8, size)) + np.eye(size, k=1)*.09
+    impulse = np.linspace(.01, .03, size)
+    q = np.outer(impulse, impulse)
+    expected = np.zeros_like(q)
+    for _ in range(200):
+        expected += np.outer(impulse, impulse)
+        impulse = h @ impulse
+
+    def no_direct_scipy(*args, **kwargs):
+        pytest.fail("small reduced policies must avoid SciPy's direct LAPACK path")
+
+    if size < 10:
+        monkeypatch.setattr(hank_reduction, "solve_discrete_lyapunov", no_direct_scipy)
+    result = hank_reduction._stationary_covariance(h, q)
+    np.testing.assert_allclose(result, expected, atol=1e-15, rtol=1e-11)
+
+
 @pytest.fixture(scope="module")
 def steady_states():
     return {"one": calibrate_one_asset_hank(n_a=40, n_e=2, a_max=120.),

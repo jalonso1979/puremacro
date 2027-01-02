@@ -2,6 +2,10 @@
 
 # Análisis de Portafolios y Asignación Macro de Activos (`puremacro.portfolio`)
 
+Para ponderar escenarios, limitar la rotación y medir la incertidumbre de la distribución,
+consulte la [selección por pérdida esperada](investment_research.md#que-posiciones-explican-las-mayores-perdidas).
+La versión por escenarios de `min_cvar` comparte el algoritmo y el tratamiento de la cola fraccionaria.
+
 `puremacro.portfolio` proporciona un motor cuantitativo en NumPy/SciPy puro para
 optimización de portafolios, asignación táctica por cuadrantes macroeconómicos,
 atribución multifactorial, backtesting con costos de transacción y simulación

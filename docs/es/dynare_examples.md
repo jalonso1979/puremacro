@@ -4,7 +4,7 @@
 
 [Descargar el cuaderno](tutorials/dynare_examples.ipynb) · [Guía de migración](dynare_migration.md)
 
-**PureMacro 7.4.0.** Instale la biblioteca en un entorno local de Python. Descargue y descomprima el [código de Dynare 7.2](https://www.dynare.org/release/source/dynare-7.2.tar.xz) junto al cuaderno. Estos ejemplos leen los archivos originales. Para resolverlos en PureMacro basta con Python.
+**PureMacro 7.5.0.** Instale la biblioteca en un entorno local de Python. Descargue y descomprima el [código de Dynare 7.2](https://www.dynare.org/release/source/dynare-7.2.tar.xz) junto al cuaderno. Estos ejemplos leen los archivos originales. Para resolverlos en PureMacro basta con Python.
 
 ## ¿Qué pide el archivo?
 
@@ -149,6 +149,6 @@ El ejemplo de Collard usa segundo orden de manera predeterminada. La media anal�
 
 De los 23 archivos de ejemplo de Dynare 7.2 con acceso a los insumos locales, **16 programas se ejecutaron en orden hasta el final**. Se excluyeron seis que solicitan observaciones artificiales. El programa PAC pide un panel hasta 3005Q1. Se pueden obtener los ponderadores estructurales. Para estimar se requieren datos observados en las fechas declaradas. Los siete tienen una solución estructural por separado. Dos solicitan historias de hogares, dos piden simulaciones de Ramsey y los restantes corresponden a Galí, Collard y PAC. Ninguno de los siete se cuenta como programa completo. El modelo HANK de dos activos con calibración interna se ejecutó al horizonte declarado, pero la respuesta de impacto es sensible a dicho horizonte. Consulte la [advertencia numérica](dynare_heterogeneity.md) antes de usar el resultado.
 
-Desde la carpeta de desarrollo ejecute `python tools/reference_validation/audit_dynare_native.py dynare-7.2/examples --local-inputs --structural --out audit.json` con archivos de confianza. La primera opción autoriza los archivos declarados en cada directorio. La segunda registra por separado la solución estructural de programas que solicitan muestras o carecen de observaciones para PAC. Si omite ambas opciones, obtiene la verificación estricta sin datos adicionales. No se permiten procesos externos. Completar un estudio demuestra que se ejecutó. La comparación numérica, la identificación estadística y la estabilidad exigen pruebas adicionales.
+Desde la carpeta de la versión 7.5.0 ejecute `python tools/reference_validation/audit_dynare_native.py dynare-7.2/examples --local-inputs --structural --out audit.json` con archivos de confianza. La primera opción autoriza los archivos declarados en cada directorio. La segunda registra por separado la solución estructural de programas que solicitan muestras o carecen de observaciones para PAC. Si omite ambas opciones, obtiene la verificación estricta sin datos adicionales. No se permiten procesos externos. Completar un estudio demuestra que se ejecutó. La comparación numérica, la identificación estadística y la estabilidad exigen pruebas adicionales.
 
 PureMacro no incluye un intérprete general de MATLAB. Al trasladar un proyecto conserve su estructura de directorios y revise por separado cada rama activa.

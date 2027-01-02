@@ -123,6 +123,8 @@ def emit(node: Node, resolve: Callable[[str, int], str],
          functions: Collection[str] | Mapping[str, Callable] = ()) -> str:
     """Python source for ``node``; ``resolve(name, lead)`` gives each symbol's identifier."""
     if isinstance(node, Const):
+        if not np.isfinite(float(node.value)):
+            raise ModelSpecError("numeric literals must be finite")
         return repr(float(node.value))
     if isinstance(node, Param):
         return resolve(node.name, 0)

@@ -5,7 +5,7 @@ H1: β changes once at unknown date τ ∈ [trim·T, (1-trim)·T].
 The supF statistic is sup_τ F(τ) where F(τ) is the Chow F at τ.
 Asymptotic critical values per Andrews (1993, Econometrica), Table 1.
 
-This module wraps :func:`puremacro.tests.breaks.bai_perron_regression`
+This module wraps :func:`puremacro.stat_tests.breaks.bai_perron_regression`
 restricted to ``max_breaks=1, force_m=1`` and returns the supF +
 Hansen-approximated asymptotic p-value.
 """
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from puremacro.tests.breaks import bai_perron_regression
+from puremacro.stat_tests.breaks import bai_perron_regression
 
 
 # Andrews (1993) Econometrica Table 1, asymptotic 5% / 1% CV for the supF

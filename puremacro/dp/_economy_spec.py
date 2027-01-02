@@ -11,6 +11,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 from . import _expr
+from ._economy_markets import _EquationError, compile_markets
 from ._expr import ModelSpecError
 from ._ha_spec import _match
 from .modfile import _IDENT, _assignment, _count, _Numbers, _read_source, _statements
@@ -19,11 +20,13 @@ from .processes import Jump
 _BLOCKS = (
     "inputs",
     "unknowns",
+    "stocks",
     "types",
     "household",
     "model",
     "aggregates",
     "equilibrium",
+    "targets",
     "checks",
     "transition",
     "terminal",
@@ -54,17 +57,29 @@ def _number(value, name):
     return float(arr)
 
 
-def _equation(text, scope):
+def _equation(text, scope, parameters, *, dated=(), target=None):
     """Compile identifiers as positional slots only after checking names and timing."""
-    node = _expr.parse(text, variables=("a", "z", "c"))
-    inputs: list[str] = []
+    # The shared parser expands diff(x) to x - x(-1). Mark all time-varying
+    # names so an unsupported lag cannot silently become x - x.
+    node = _expr.parse(text, variables=scope - parameters.keys())
+    inputs: list[tuple[str, int]] = []
+    if isinstance(node, _expr.Var) and node.name == target and abs(node.lead) == 1:
+        raise ModelSpecError(
+            f"unsupported identity {target} = {text}. This leaves the stationary level undetermined"
+        )
 
     def resolve(name, lead):
-        if lead and (name, lead) != ("a", 1):
-            raise ModelSpecError(f"unsupported timing in {text!r}")
-        key = "a(+1)" if lead else name
-        if key not in scope:
-            raise ModelSpecError(f"{key!r} not available in {text!r}")
+        if (name, lead) == ("a", 1) and "a(+1)" in scope:
+            # This is a household policy at t, never a shifted aggregate series.
+            name, lead = "a(+1)", 0
+        if lead and (name not in dated or abs(lead) != 1):
+            raise ModelSpecError(
+                f"unsupported timing {name}({lead:+d}) in {text!r}. "
+                "Use (-1) or (+1) on inputs or unknowns in model, equilibrium or checks"
+            )
+        if name not in scope:
+            raise ModelSpecError(f"{name!r} not available in {text!r}")
+        key = name, lead
         if key not in inputs:
             inputs.append(key)
         return f"x{inputs.index(key)}"
@@ -74,13 +89,28 @@ def _equation(text, scope):
 
     def evaluate(values):
         try:
-            result = np.asarray(fn(*(values[k] for k in inputs)))
+            args = (values.shifted(k, lead) if lead else values[k] for k, lead in inputs)
+            result = np.asarray(fn(*args))
             if not np.isrealobj(result) or not np.isfinite(result).all():
                 raise ArithmeticError
             return result.astype(float, copy=False)
         except (ArithmeticError, ValueError, TypeError) as exc:
             raise ValueError(f"cannot evaluate {text!r} at these prices") from exc
 
+    evaluate._node = node
+    evaluate._uses_timing = any(lead for _, lead in inputs)
+    return evaluate
+
+
+def _conditional_mean(fn, kind, weight):
+    # Retrieve the permanent type directly, so even labels like Inf cannot
+    # be confused with mathematical tokens when the expression is compiled.
+    def evaluate(values):
+        return values[kind] * fn(values) / weight
+
+    # The type indicator and its probability are fixed at this calibration.
+    evaluate._node = fn._node
+    evaluate._uses_timing = fn._uses_timing
     return evaluate
 
 
@@ -163,10 +193,10 @@ def _household(hh, numbers, types):
     return assets, z, P, gamma, labor
 
 
-def _build(blocks, numbers, options):
+def _build(blocks, numbers, options, lines):
     from .economy import Economy
 
-    for required in ("unknowns", "household", "model", "aggregates", "equilibrium", "checks"):
+    for required in ("unknowns", "household", "model", "aggregates", "checks"):
         if not blocks.get(required):
             raise ModelSpecError(f"missing or empty {required} block")
     params = numbers.parameters
@@ -185,8 +215,6 @@ def _build(blocks, numbers, options):
         if names.intersection(group):
             raise ModelSpecError(f"reserved or repeated name {sorted(names.intersection(group))}")
         names.update(group)
-    if set(blocks["unknowns"]) != set(blocks["equilibrium"]):
-        raise ModelSpecError("each unknown needs exactly one matching equilibrium equation")
     if "r" not in blocks["model"] or "r" in params:
         raise ModelSpecError("model must define the net return r")
     inputs, guess = (
@@ -198,29 +226,78 @@ def _build(blocks, numbers, options):
     hh = blocks["household"]
     types = _types(blocks.get("types"), numbers)
     a, z, P, gamma, labor = _household(hh, numbers, types)
-    allowed = set(params) | set(inputs) | set(guess)
+    dated = set(inputs) | set(guess)
+    allowed = set(params) | dated
+
+    def equation(block, key, scope, expr=None):
+        text = blocks[block][key] if expr is None else expr
+        try:
+            return _equation(
+                text, scope, params,
+                dated=dated if block in ("model", "checks") else (),
+            )
+        except ModelSpecError as exc:
+            raise _EquationError(lines[block, key], f"{block}.{key}: {exc}") from exc
+
     macro = {}
     for name, text in blocks["model"].items():
         mean = re.fullmatch(r"mean\s*\((.*)\)", text, flags=re.DOTALL)
         if mean:
-            macro[name] = (True, _equation(mean[1], allowed | {"z"}))
+            macro[name] = (True, equation("model", name, allowed | {"z"}, mean[1]))
         else:
-            macro[name] = (False, _equation(text, allowed))
+            macro[name] = (False, equation("model", name, allowed))
         allowed.add(name)
     individual = allowed | set(types) | {"z"}
     # With endogenous labor the exogenous endowment is the transfer.
     # Labor income is added at the household's actual hours in _clear.
-    income = _equation(hh["transfer" if labor else "income"], individual)
-    net_wage = _equation(hh["net_wage"], individual) if labor else None
+    income = equation("household", "transfer" if labor else "income", individual)
+    net_wage = equation("household", "net_wage", individual) if labor else None
     if labor:
         individual |= {"hours", "net_wage", "transfer"}
-    totals = {
-        k: _equation(v, individual | {"a", "a(+1)", "income", "c"})
-        for k, v in blocks["aggregates"].items()
-    }
+    # Expand conditional means at compile time so they share the same market
+    # dependencies, timing checks and derivative paths as written aggregates.
+    totals = {}
+    fields = individual | {"a", "a(+1)", "income", "c"}
+    for key, text in blocks["aggregates"].items():
+        grouped = re.fullmatch(r"by_type\s*\((.*)\)", text, flags=re.DOTALL)
+        if grouped is None:
+            totals[key] = equation("aggregates", key, fields)
+            continue
+        line = lines["aggregates", key]
+        if not types:
+            raise _EquationError(line, f"aggregates.{key}: by_type requires a types block")
+        expr = grouped[1]
+        totals[key] = equation("aggregates", key, fields, expr)
+        for kind, (weight, _) in types.items():
+            column = f"{key}_{kind}"
+            if column in names:
+                raise _EquationError(line, f"aggregates.{key}: repeated by_type name {column}")
+            names.add(column)
+            totals[column] = _conditional_mean(totals[key], kind, weight)
     allowed.update(totals)
-    markets = {k: _equation(blocks["equilibrium"][k], allowed) for k in guess}
-    checks = {k: _equation(v, allowed) for k, v in blocks["checks"].items()}
+
+    def market_side(text, target):
+        return _equation(text, allowed, params, dated=dated, target=target)
+
+    markets = compile_markets(
+        blocks.get("equilibrium", {}), lines, guess, macro, income, net_wage, totals, market_side
+    )
+    stocks = blocks.get("stocks", {})
+    if "stocks" in blocks and not stocks:
+        raise _EquationError(lines["stocks", None], "stocks needs a closing stock = target input")
+    for stock, target in stocks.items():
+        line = lines["stocks", stock]
+        if stock not in guess or target not in inputs:
+            raise _EquationError(
+                line, f"stocks requires a declared unknown = input, got {stock} = {target}"
+            )
+        equations = [fn for _, fn in macro.values()]
+        equations.extend(side for row in markets.values() for side in (row.left, row.right))
+        if not any((stock, -1) in fn._node.variables() for fn in equations):
+            raise _EquationError(
+                line, f"reference inherited {stock}(-1) in model or equilibrium"
+            )
+    checks = {k: equation("checks", k, allowed) for k in blocks["checks"]}
     if options.pop("method", "egm") != "egm" or set(options) - _OPTIONS:
         raise ModelSpecError(f"use egm with options from {sorted(_OPTIONS)}")
     for k, x in options.items():
@@ -257,8 +334,12 @@ def _build(blocks, numbers, options):
         horizon,
         wrap(paths),
         wrap(end),
-        "\n".join(k + " = " + v for k, v in blocks["equilibrium"].items()),
+        "\n".join(
+            f"{row.name} (line {row.line}, matched to {key}): {row.equation}"
+            for key, row in markets.items()
+        ),
         types=wrap(types),
+        stock_targets=wrap(stocks),
         labor=labor,
         _net_wage=net_wage,
         _asset_expression=hh["state a"],
@@ -269,13 +350,15 @@ def _build(blocks, numbers, options):
     return model
 
 
-def read_economy(source, params):
+def read_economy(source, params, *, validate_only=False):
     text, label, _ = _read_source(source)
     declared: set[str] = set()
     overrides = dict(params or {})
+    assignments = {}
     values: dict[str, float] = {}
     numbers = _Numbers(values)
     blocks: dict[str, dict[str, str]] = {}
+    lines = {}
     current = None
     options = None
     line = 1
@@ -287,7 +370,11 @@ def read_economy(source, params):
                     raise ModelSpecError("unexpected end")
                 current = None
             elif current is not None:
-                if current == "household" and re.match(r"(choose|maximize)\s", s):
+                if current in {"equilibrium", "targets"}:
+                    # The two sides need not contain a bare unknown. Keep
+                    # every row until its incidence can be resolved.
+                    key, value = str(len(blocks[current])), s
+                elif current == "household" and re.match(r"(choose|maximize)\s", s):
                     key, value = s.split(None, 1)
                 elif current == "household" and re.match(r"(state|exogenous)\s", s):
                     kind, equation = s.split(None, 1)
@@ -307,11 +394,13 @@ def read_economy(source, params):
                 if key in blocks[current]:
                     raise ModelSpecError(f"duplicate {key!r} in {current}")
                 blocks[current][key] = value
+                lines[current, key] = line
             elif s in _BLOCKS:
                 if s in blocks:
                     raise ModelSpecError(f"duplicate {s} block")
                 current = s
                 blocks[current] = {}
+                lines[current, None] = line
             elif re.match(r"solve\s*\(", s):
                 _, args, kw = numbers.call(s, "solve")
                 if args or options is not None:
@@ -328,11 +417,34 @@ def read_economy(source, params):
                 name, expr = _assignment(s)
                 if name in values or name not in declared:
                     raise ModelSpecError(f"undeclared or repeated parameter {name!r}")
+                assignments[name] = expr
                 values[name] = _number(overrides.get(name, numbers.evaluate(expr)), name)
         if current is not None:
             raise ModelSpecError(f"unclosed block {current}")
         if set(overrides) - declared or declared - values.keys():
             raise ModelSpecError("unknown override or uncalibrated parameter")
-        return _build(blocks, numbers, options or {})
+
+        def build(calibration):
+            # Re-evaluate assignments in source order, including derived
+            # parameters, type shares, grids, inputs and transition paths.
+            updated = {}
+            trial = _Numbers(updated)
+            for name, expr in assignments.items():
+                value = calibration[name] if name in calibration else trial.evaluate(expr)
+                updated[name] = _number(value, name)
+            return _build(blocks, trial, dict(options or {}), lines)
+
+        model = _build(blocks, numbers, dict(options or {}), lines)
+        if "targets" not in blocks:
+            return model
+        from ._economy_calibration import calibrate, parse_targets
+
+        line = lines["targets", None]
+        targets = parse_targets(model, blocks["targets"], lines, assignments, overrides)
+        if validate_only:
+            return model
+        return calibrate(model, targets, overrides, build)
     except (TypeError, ValueError, ArithmeticError, RecursionError) as exc:
+        if isinstance(exc, _EquationError):
+            line = exc.line
         raise ModelSpecError(f"{label}:{line}: {exc}") from exc

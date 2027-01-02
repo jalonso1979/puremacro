@@ -95,6 +95,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,notebooks]"
 
+      - name: Select NumPy type definitions for mypy
+        run: python tools/ci_typing.py
+
       - name: Verify portable cartridge compatibility
         run: pytest tests/test_runtime_store_attrs.py -q
 
@@ -152,6 +155,9 @@ jobs:
           # there took over five hours. Linux and macOS cover the fallback.
           pip install -e ".[dev,notebooks${{ runner.os == 'Windows' && ',accel' || '' }}]"
 
+      - name: Select NumPy type definitions for mypy
+        run: python tools/ci_typing.py
+
       - name: Verify portable cartridge compatibility
         run: pytest tests/test_runtime_store_attrs.py -q
 
@@ -197,13 +203,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,notebooks]"
 
-      # 3.11 resolves NumPy 2.4 stubs; 3.12/3.14 resolve NumPy 2.5+ stubs.
+      - name: Select NumPy type definitions for mypy
+        run: python tools/ci_typing.py
+
       # Scoped [[tool.mypy.overrides]] + check_untyped_defs in pyproject.toml
       # catches broken internal puremacro.* imports while handling optional extras.
       - name: Run static type checking (mypy)
         run: |
-          mypy puremacro
-          mypy puremacro --platform win32 --no-incremental
+          mypy puremacro --python-executable "$PUREMACRO_MYPY_PYTHON"
+          mypy puremacro --python-executable "$PUREMACRO_MYPY_PYTHON" --platform win32 --no-incremental
 
       - name: Run pre-tag release gate verification
         run: |

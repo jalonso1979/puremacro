@@ -32,13 +32,15 @@ print(study.stoch_simul.irfs["inflation_eps"].iloc[:8])
 
 For your own file, start with `pm.dynare.inspect("model.mod")`. PureMacro supports a subset of Dynare commands. At the original calibration, all 32 responses in this example match the saved Dynare 7.2 results to within 10⁻¹² in absolute model units.
 
+With **7.5.0** you can [select a portfolio and measure what the trades cost](https://jalonso1979.github.io/puremacro/docs/investment_research/) or [calibrate a household model](https://jalonso1979.github.io/puremacro/docs/dp_economy/) to match hours worked and the capital-output ratio. The fiscal example compares repaying debt through payroll taxes with cutting transfers.
+
 In **7.4.0** you can measure how a pension reform affects different generations, combine proxy and sign restrictions in structural VARs, and backtest nowcasts using the data available at each release date.
 
 **Citing PureMacro**
 
-Please cite the project and name the version you used. [BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.4.0/CITATION.cff)
+Please cite the project and name the version you used. [BibTeX](https://jalonso1979.github.io/puremacro/docs/assets/puremacro.bib) · [CITATION.cff](https://github.com/jalonso1979/puremacro/blob/v7.5.0/CITATION.cff)
 
-> Alonso Ortiz, J. (2026). *puremacro: Macroeconometrics and structural modeling in Python* (Version 7.4.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
+> Alonso Ortiz, J. (2027). *puremacro: Macroeconometrics and structural modeling in Python* (Version 7.5.0) [Computer software]. Zenodo. <https://doi.org/10.5281/zenodo.24791177>
 
 If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorgealonsoortiz.work/puremacro/#coffee).
 
@@ -50,7 +52,7 @@ If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorge
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Status checked 2026-12-27:** **7.4.0** is available on [PyPI](https://pypi.org/project/puremacro/7.4.0/). To reproduce the examples, run `python -m pip install puremacro==7.4.0`.
+**Version guide:** This source tree is **7.5.0**. Check [PyPI](https://pypi.org/project/puremacro/) for available distributions and verify your installed version with `python -c "import puremacro as pm; print(pm.__version__)"`.
 
 If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](docs/research_reliability.md).
 
@@ -1228,7 +1230,7 @@ command that rebuilds the file, ships as `puremacro/trade/_datafiles/SOURCES.md`
 
 ## Status
 
-**PureMacro 7.4.0** includes `puremacro.trade` and its MRIO modules, restored in
+**PureMacro 7.5.0** includes `puremacro.trade` and its MRIO modules, restored in
 5.2.0, plus the additions and fixes listed in the [changelog](CHANGELOG.md).
 For published distributions, check [PyPI](https://pypi.org/project/puremacro/).
 Release 4.8.1 is the last one with the research

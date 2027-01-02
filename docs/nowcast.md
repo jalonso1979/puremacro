@@ -464,45 +464,48 @@ The four score functions — everything but `pit_histogram` — return
 `pit_histogram` returns a dict, and a U-shaped histogram means underdispersed
 forecasts, an inverted U overdispersed.
 
-### Name collisions with `puremacro.forecast`
+### Choosing a scoring convention
 
-`puremacro.nowcast` and `puremacro.forecast` both export
-`model_confidence_set`, `crps_gaussian` and `crps_ensemble`, and only
-`crps_gaussian` computes the same thing in both.
+The ensemble score uses a shared calculation. The default in
+`puremacro.nowcast` is the empirical CDF score (`fair=False`). The default
+in `puremacro.forecast` is `fair=True`, which corrects the finite ensemble
+bias for independent draws by using M(M−1) in the spread term. Pass the
+same keyword to compare scores across modules.
 
-| name | `puremacro.nowcast` | `puremacro.forecast` |
-|---|---|---|
-| `model_confidence_set` | MSE threshold filter; positional `(forecasts, realised)` | full Hansen-Lunde-Nason elimination with a stationary bootstrap (`n_boot=1000`); keyword `(forecasts=…, realized=…)`, returns `included`, `excluded`, `pvalues`, `elimination_order` |
-| `crps_ensemble` | spread term divided by M² | *fair* estimator, spread term divided by M(M−1) |
-| `crps_gaussian` | same closed form | same closed form |
-
-Note the spelling too: the combiners in `nowcast.combine` take `realised`
-positionally, the `forecast` MCS takes `realized=` as a keyword.
-
-The `crps_ensemble` gap is the usual finite-ensemble bias: the M² version
-overstates CRPS by `E|X − X'| / (2M)`. At M = 500 and σ = 0.5 the two returned
-0.117064 and 0.116501 — a gap of 5.63e-04 against a predicted 5.64e-04, or
-0.48%. It matters when you compare ensembles of different sizes, and not
-otherwise. **When both are in scope, import explicitly from the module you
-mean.**
+With two positional arrays, `puremacro.nowcast.model_confidence_set` selects
+a combination by its in-sample MSE threshold. For bootstrap inference use
+`method="bootstrap"` or pass a single loss matrix, with one model per column.
 
 ## Backtesting
 
-There is no real-time backtest harness in `puremacro.nowcast` — no rolling
-re-estimation loop, no release-calendar replay. Building one has two parts,
-and the package supplies both:
+How well did the model predict growth as initially published? Does its
+ranking change after a year of revisions? Use
+`puremacro.nowcast.backtest_realtime_nowcast` with a
+[real-time panel](real_time_data.md) or an offline `.pmz` archive.
+Supply `schedule` as pairs of forecast origin and target period.
+The estimator sees only information available at each origin.
 
-- **The vintages.** A backtest that re-runs today's estimator on today's
-  revised history is not a backtest. `puremacro.fetch.vintage_panel` returns
-  the editions of GDP as they were actually published, so the target you score
-  against is the one a forecaster would have been scored against. See
-  [Real-time data](real_time_data.md).
-- **The tests.** `puremacro.forecast.diebold_mariano` and
-  `giacomini_white` for two-model comparisons,
-  `puremacro.forecast.model_confidence_set` (the real one) plus
-  `losses_from_forecasts` for a field of them.
+- `first` uses the information available when the target first appeared.
+- With `revision_months=12`, `fixed` uses the history known on the first
+  anniversary, inclusive. A month-end remains a month-end. In `details`,
+  `fixed_vintage` records the target level's last release by that date.
+  `fixed_cutoff` records the anniversary. If the archive ends earlier, the
+  case is censored. The summary compares editions on their common sample.
+- `latest` uses the final available history. It can reflect benchmark revisions
+  made long after the forecast.
 
-The loop between the two — truncate the panel at each pseudo-real-time date,
-call the estimator, store the nowcast — is yours to write. `nowcast_gdp` runs
-in about 3 ms on a 120 × 15 panel, so a few hundred iterations is not the
-expensive part.
+For example, the archived OECD STES editions give Mexican real GDP growth
+of **2.00248%** year on year in 2016Q3 at the November 2017 cutoff. In a
+file storing only changes, the last revision of the 2016Q3 level was in
+June. Using the June history would give **2.00535%** because the 2015Q3
+denominator was revised later. Both archive formats must score the same
+growth rate. Here the dates identify monthly editions. Day-specific release
+timing requires a release calendar.
+
+Use `result.loss_matrix(vintage="fixed")` to compare continuous ranked
+probability scores (CRPS) by model and origin. Smaller scores are better.
+The backtest evaluates Bayesian local projections with their predictive
+Student t distribution, Gaussian forecasts with the normal score, and
+draws with the fair ensemble score. A custom forecast that supplies only
+quantiles uses a Gaussian approximation for CRPS. Its weighted interval
+score uses the supplied quantiles.

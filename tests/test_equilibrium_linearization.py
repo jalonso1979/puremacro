@@ -131,3 +131,113 @@ def test_ill_conditioning_threshold_and_scaled_transpose_solve():
     lin = linearize_equilibrium(system, [0., 0.], [0.])
     rhs = np.array([[2., 3.], [4., 5.]])
     np.testing.assert_allclose(lin.solve(rhs, transpose=True), np.linalg.solve(a.T, rhs), rtol=1e-12)
+
+
+@pytest.mark.parametrize("saving", [0.25, 0.36, 0.45])
+def test_autodiff_solow_golden_rule_and_all_steady_state_derivatives(saving):
+    def growth(x, p):
+        k, c = x
+        s, a, alpha = p
+        y = a * k**alpha
+        return np.stack((k - s*y, c - (1-s)*y))
+
+    s, a, alpha = saving, 1., .36
+    k = (s*a)**(1/(1-alpha))
+    c = (1-s)*a*k**alpha
+    system = EquilibriumSystem(growth, ("capital", "consumption"),
+                               ("saving", "technology", "alpha"))
+    lin = linearize_equilibrium(system, [k, c], [s, a, alpha], autodiff=True)
+    assert lin.state_derivative_source == lin.parameter_derivative_source == "forward_autodiff"
+    # Closed form with full depreciation: c = k (1-s)/s.
+    dk = k/(1-alpha) * np.array([1/s, 1/a, np.log(k)])
+    dc = (1-s)/s * dk - np.array([k/s**2, 0., 0.])
+    expected = np.stack((dk, dc))
+    assert lin.sensitivity().valid
+    np.testing.assert_allclose(lin.sensitivity().jacobian, expected, atol=1e-13, rtol=0)
+    np.testing.assert_allclose(lin.sensitivity_jvp([.01, 0., 0.]), .01*expected[:, 0],
+                               atol=1e-15, rtol=0)
+    np.testing.assert_allclose(lin.sensitivity_vjp([0., 1.]), dc, atol=1e-13, rtol=0)
+
+
+def test_directional_products_reuse_scaled_lu_without_forming_full_sensitivity(monkeypatch):
+    a = np.array([[3., 1.], [-1., 2.]])
+    b = np.array([[2., -0.5, 1.], [0., 3., 4.]])
+    theta = np.array([.4, .2, -.1])
+    xs, ps, rs = np.array([1e3, .01]), np.array([.1, 1., 2.]), np.array([4., 1e-5])
+    system = EquilibriumSystem(lambda x, p: (a @ (x/xs) - b @ (p/ps))*rs,
+                               ("k", "r"), ("a", "b", "c"),
+                               state_scale=xs, parameter_scale=ps, residual_scale=rs)
+    lin = linearize_equilibrium(system, np.linalg.solve(a, b @ theta)*xs, theta*ps, autodiff=True)
+    expected = np.linalg.solve(a, b)
+    v, w = np.array([1., 2., -2.]), np.array([2., -1.])
+    original = type(lin).solve
+    calls = []
+
+    def record(self, rhs, *, transpose=False):
+        calls.append((rhs.shape, transpose))
+        return original(self, rhs, transpose=transpose)
+
+    monkeypatch.setattr(type(lin), "solve", record)
+    assert lin._factor is None
+    jv = lin.sensitivity_jvp(v*ps)
+    factor = lin._factor
+    jtw = lin.sensitivity_vjp(w/xs)
+    assert calls == [((2,), False), ((2,), True)]
+    assert factor is not None and lin._factor is factor
+    np.testing.assert_allclose(jv/xs, expected @ v, atol=1e-13, rtol=0)
+    np.testing.assert_allclose(jtw*ps, expected.T @ w, atol=1e-13, rtol=0)
+    np.testing.assert_allclose((w/xs) @ jv, (v*ps) @ jtw, atol=1e-13, rtol=0)
+
+
+def test_autodiff_multiple_seed_blocks_and_numerical_default():
+    theta = np.linspace(.01, .10, 74)
+    system = EquilibriumSystem(lambda x, p: x - np.sum(np.sin(p)), ("x",),
+                               tuple(f"p{i}" for i in range(len(theta))))
+    state = [np.sum(np.sin(theta))]
+    ad = linearize_equilibrium(system, state, theta, autodiff=True)
+    np.testing.assert_allclose(ad.sensitivity_vjp([1.]), np.cos(theta), atol=1e-13, rtol=0)
+    fd = linearize_equilibrium(system, state, theta)
+    assert fd.state_derivative_source == fd.parameter_derivative_source == "central_residual_differences"
+    np.testing.assert_allclose(fd.sensitivity_jvp(theta), theta @ np.cos(theta), rtol=1e-8)
+
+
+@pytest.mark.parametrize(("system", "state", "reason"), [
+    (EquilibriumSystem(lambda x, p: x - p, ("x",), ("p",)), 1., "not_equilibrium"),
+    (EquilibriumSystem(lambda x, p: x*x - p, ("x",), ("p",)), 0., "singular"),
+    (EquilibriumSystem(lambda x, p: x - np.abs(p), ("x",), ("p",)), 0., "inconsistent_stencil"),
+    (EquilibriumSystem(lambda x, p: x - p, ("x",), ("p",),
+                       regime=lambda x, p: p[0] >= 0), 0., "regime_change"),
+    (EquilibriumSystem(lambda x, p: x - getattr(p, "val", p), ("x",), ("p",)),
+     0., "derivative_mismatch"),
+])
+def test_autodiff_does_not_bypass_independent_checks(system, state, reason):
+    lin = linearize_equilibrium(system, [state], [0.], autodiff=True)
+    assert reason in lin.reasons and not lin.sensitivity().valid
+    with pytest.raises(ValueError, match=reason):
+        lin.sensitivity_jvp([1.])
+    with pytest.raises(ValueError, match=reason):
+        lin.sensitivity_vjp([1.])
+
+
+def test_autodiff_contract_and_product_validation(monkeypatch):
+    system = EquilibriumSystem(lambda x, p: x - p, ("x",), ("p",))
+    with pytest.raises(ValueError, match="boolean"):
+        linearize_equilibrium(system, [0.], [0.], autodiff="False")
+    with pytest.raises(ValueError, match="callbacks"):
+        linearize_equilibrium(replace(system, state_jacobian=lambda x, p: np.eye(1)),
+                              [0.], [0.], autodiff=True)
+    stripped = replace(system, residual=lambda x, p: getattr(x, "val", x) - getattr(p, "val", p))
+    with pytest.raises(ValueError, match="preserves dual"):
+        linearize_equilibrium(stripped, [0.], [0.], autodiff=True)
+    changed = replace(system, residual=lambda x, p: x - p + float(hasattr(x, "val")))
+    with pytest.raises(ValueError, match="disagrees"):
+        linearize_equilibrium(changed, [0.], [0.], autodiff=True)
+    lin = linearize_equilibrium(system, [0.], [0.], autodiff=True)
+    for product in (lin.sensitivity_jvp, lin.sensitivity_vjp):
+        for invalid in ([], [[1.]], [np.nan], [np.inf], [1j]):
+            with pytest.raises(ValueError):
+                product(invalid)
+    monkeypatch.setattr(type(lin), "solve", lambda self, rhs, **kw: np.zeros_like(rhs))
+    for product in (lin.sensitivity_jvp, lin.sensitivity_vjp):
+        with pytest.raises(ValueError, match="linear_solve_failed"):
+            product([1.])

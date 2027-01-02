@@ -100,6 +100,41 @@ from puremacro.asset_pricing import value_at_risk
 np.testing.assert_allclose(value_at_risk([.1, -.1, .1], horizon=2), .01, atol=1e-12)
 print('PASS: GMM and compounded risk workflow', flush=True)
 
+# Check that the packaged model can fit both parameters and then retain
+# preferences as the tax changes. Capital's marginal product pins down r.
+model_file = files("puremacro.dp").joinpath("_examples", "calibration_targets.mod")
+model = puremacro.load(model_file, params={"nodes": 80})
+calibration = model.spec.calibration
+assert calibration.fitted and calibration.rank == 2
+policy_change = model.solve()
+policy_change.validate(strict=True)
+base = policy_change.initial.levels
+np.testing.assert_allclose([base.H, base.K/base.Y, base.r], [.4, 3., .04], rtol=0, atol=1e-8)
+assert policy_change.terminal.levels.H < base.H
+print("PASS: simultaneous household calibration and payroll tax transition", flush=True)
+
+# Symmetric downside risk has a unique equal-weight minimizer. With a
+# 25% tail the empirical loss is 3.5% and the robustness term is 0.4%.
+from puremacro import asset_pricing as ap
+scenarios = pd.DataFrame(
+    [[-.1, .03], [.03, -.1], [.04, .04], [.02, .02]],
+    columns=["a", "b"], index=pd.date_range("2026-01-01", periods=4),
+)
+allocation = ap.optimize_expected_shortfall(scenarios, alpha=.25, wasserstein_radius=.002)
+np.testing.assert_allclose(allocation.weights, [.5, .5], atol=1e-9)
+np.testing.assert_allclose([allocation.expected_shortfall, allocation.robust_expected_shortfall],
+                           [.035, .039], atol=1e-9)
+clock = pd.date_range("2026-01-05 15:00", periods=6, freq="s", tz="UTC")
+orders = pd.DataFrame([["buy", "a", clock[1], 100]],
+                      columns=["order_id", "asset", "decision_at", "quantity"])
+fills = pd.DataFrame([["f1", "buy", clock[3], 60, 10.025, .30]],
+                     columns=["fill_id", "order_id", "filled_at", "quantity", "price", "commission"])
+quotes = pd.DataFrame({"asset": "a", "quoted_at": clock[[0, 2, 4]],
+                       "bid": [9.99, 10.01, 10.04], "ask": [10.01, 10.03, 10.06]})
+execution = ap.implementation_shortfall(orders, fills, quotes, max_age="2s", horizon_at=clock[5])
+np.testing.assert_allclose(execution.totals.shortfall, 60*(10.025-10) + .30 + 40*(10.05-10))
+print("PASS: robust portfolio allocation and partial-fill execution costs", flush=True)
+
 from puremacro.var import LinearPathCondition, conditional_forecast, fit_var
 from puremacro.asset_pricing import fit_dns, forecast_dns_contrast
 

@@ -186,6 +186,34 @@ def test_trailing_host_program_never_runs_or_claims_full_execution(tmp_path, mon
         pm.dynare(p)
 
 
+@pytest.mark.parametrize("method", ["nls", "iterative_ols"])
+def test_simulation_sized_mask_keeps_estimation_in_host_script(method, tmp_path):
+    src = TREND + f"""
+    history=dseries(zeros(6,M_.endo_nbr+M_.exo_nbr),1992Q1,vertcat(M_.endo_names,M_.exo_names));
+    sample=simul_backward_model(history,80);
+    start.k=.3;
+    start.m=.6;
+    obs=sample;
+    obs.e=dseries(NaN(sample.nobs,1),1992Q1,'e');
+    pac.estimate.{method}('change',start,obs,1994Q1:2008Q4);
+    """
+    path = tmp_path / "model.mod"
+    path.write_text(src)
+    sol = pm.dynare.theoretical(path).solution
+    pd.testing.assert_frame_equal(sol.transition, read_pac(TREND).transition)
+    assert [issue.code for issue in sol.inspection.issues] == ["PAC_SCRIPT"]
+    assert sol.inspection.issues[0].location.line == TREND.count("\n")+2
+    assert sol.inspection.compatibility()["commands"] == ["pac.initialize", "pac.update.expectation"]
+    with pytest.raises(ModCompatibilityError, match="PAC_SCRIPT"):
+        pm.dynare(path)
+
+    # The observed-panel form still validates all starts, including the
+    # unsupported share parameter, even when a later host expression exists.
+    scalar = src.replace("NaN(sample.nobs,1),1992Q1,'e'", "NaN,1992Q1")
+    with pytest.raises(ModCompatibilityError, match="PAC_INPUT.*starting parameter"):
+        read_pac(scalar + "later = dseries(NaN(4,1),2000Q1);")
+
+
 def test_command_line_exports_identify_the_structural_scope(tmp_path):
     import json
 

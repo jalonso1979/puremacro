@@ -28,9 +28,8 @@ print(result.to_frame())  # derivatives: capital=0, price=1
 
 Optional callbacks `state_jacobian(x, theta)` and
 `parameter_jacobian(x, theta)` are checked against centered residual
-differences. Without callbacks, residual differences supply both matrices:
-these are **numerical derivatives**, even though the implicit-function step
-solves a linear system.
+differences. By default, missing Jacobians come from these **numerical
+derivatives**. Set `autodiff=True` to differentiate both blocks automatically.
 
 `lin.jvp(v)` and `lin.vjp(w)` apply \(F_x\) and \(F_x^T\).
 `lin.solve(rhs)` and `lin.solve(rhs, transpose=True)` reuse one LU
@@ -38,6 +37,97 @@ factorization. These operations form dense matrices. The retained equations
 are available through `lin.system.evaluate(x, theta)`.
 Generic callbacks must be pure and remain caller-owned; the adapters below
 snapshot their numerical inputs.
+
+## How does saving affect steady-state consumption?
+
+In a Solow economy with full depreciation, output per worker is
+\(y=A k^\alpha\), steady-state capital is \(k=s y\), and consumption
+is \(c=(1-s)y\). Raising the saving rate reduces the share consumed
+but raises steady-state output. Which effect dominates?
+
+```python
+import numpy as np
+from puremacro.core import EquilibriumSystem, linearize_equilibrium
+
+def growth(x, p):
+    k, c = x
+    s, a, alpha = p
+    y = a * k**alpha
+    return np.stack((k - s*y, c - (1-s)*y))
+
+system = EquilibriumSystem(growth, ("capital", "consumption"),
+                           ("saving", "technology", "alpha"))
+s, a, alpha = .25, 1., .36
+k = (s*a)**(1/(1-alpha))
+c = (1-s)*a*k**alpha
+lin = linearize_equilibrium(system, [k, c], [s, a, alpha], autodiff=True)
+assert lin.status == "regular", lin.reasons
+dk, dc = lin.sensitivity_jvp([.01, 0., 0.])
+gradient = lin.sensitivity_vjp([0., 1.])
+assert np.isclose(dc, .01*gradient[0])
+print(dc, gradient)
+```
+
+At a saving rate of 25%, an extra percentage point raises steady-state
+consumption by approximately 0.00315 units per worker to first order.
+The marginal effect is zero at \(s=\alpha\) and negative above it.
+This calculation compares nearby steady states and leaves the transition open.
+
+For \(D=-F_x^{-1}F_\theta\), `sensitivity_jvp(v)` computes \(Dv\) and
+`sensitivity_vjp(w)` computes \(D^T w\) in physical units. Each uses a
+single solve with the shared LU factors, without building the full
+`sensitivity().jacobian`. The second call above gives consumption derivatives
+with respect to all three parameters. Add any direct parameter effect of an
+objective separately. Both products raise `ValueError` if diagnostics fail.
+
+`autodiff=True` requires a smooth residual built from operations that preserve
+dual numbers, such as arithmetic, `np.exp`, `np.log` and `np.stack`. Avoid
+casts to float inside the equations and omit both explicit Jacobian callbacks.
+Both derivative sources read `forward_autodiff`. The implementation evaluates
+the equations in batches of forward directions and checks the result against
+ordinary evaluations and independent centered differences. Regime and
+conditioning checks still apply. Unsupported operations raise an exception.
+
+## How does patience change capital in a Dynare file?
+
+In the packaged growth model, the Euler equation determines saving along
+a transition. Its `[static]` replacement imposes `k = alpha*beta*y` in the
+steady state. With full depreciation and zero innovations, the solution is
+`k = (alpha*beta)^(1/(1-alpha))`. This gives an independent check on the
+response to the discount factor.
+
+```python
+from importlib.resources import files
+import numpy as np
+import puremacro as pm
+
+growth = pm.load(files("puremacro.dsge").joinpath("_references/tagged_growth.mod"))
+levels = growth.steady_state()
+lin = growth.linearize_steady_state(parameters=["alpha", "beta"])
+response = lin.sensitivity()
+assert response.valid, response.reasons
+print(response.to_frame())
+dk = response.to_frame().loc["k", "beta"]
+np.testing.assert_allclose(dk, levels["k"] / (.95 * (1 - .33)), rtol=1e-7)
+```
+
+At the supplied calibration capital is 0.17706 and its derivative with
+respect to beta is 0.27818. Increasing beta from 0.95 to 0.96 therefore
+raises capital by about 0.00278 to first order. The derivative is local to
+the equilibrium branch reached from the initial guess.
+
+For a supported square Dynare model, `steady_state()` returns verified
+levels as a dictionary. It accepts `guess`, `tol` and `exo_values`.
+`linearize_steady_state` uses **zero innovations**, central differences
+of the static equations and an implicit linear solve. Use independent
+calibration inputs as parameters. Assignments inside `steady_state_model`
+are recomputed on perturbation. Other top-level assignments stay fixed.
+Inspect `lin.status` before using the sensitivities. Neither call executes
+the command stream. Use `pm.dynare(path)` for that purpose.
+
+For the [Dynare timing conventions](https://www.dynare.org/manual/the-model-file.html)
+and an example with heterogeneous households, see the
+[gradual payroll tax](dp_economy.md#what-if-the-tax-adjusts-gradually).
 
 ## Growth-model projection
 

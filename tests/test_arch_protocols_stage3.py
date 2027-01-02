@@ -203,6 +203,37 @@ def test_q6b_stat_tests_and_deprecated_tests_shims():
     assert shim_ur.dfgls_test is stat_tests.dfgls_test
 
 
+def test_q6b_runtime_uses_stat_tests_without_deprecated_shims():
+    # A fresh process catches initial imports even when pytest has already
+    # imported the compatibility modules during collection.
+    code = """
+import sys
+import pandas as pd
+from puremacro import stat_tests
+from puremacro.examples import regime_workflow
+from puremacro.inference import quandt_andrews
+from puremacro.teaching import integration_checks
+from puremacro.uncertainty import diagnostics, regimes
+from puremacro.validation.cases_unit_root import CASES
+
+for module in (regime_workflow, quandt_andrews):
+    assert module.bai_perron_regression is stat_tests.bai_perron_regression
+for module in (integration_checks, diagnostics):
+    assert module.adf_test is stat_tests.adf_test
+    assert module.kpss_test is stat_tests.kpss_test
+regimes.bai_perron_breaks(pd.Series(range(60)), max_breaks=1)
+for case in CASES:
+    case.compute()
+assert "puremacro.tests" not in sys.modules
+assert "puremacro._tests_unit_root" not in sys.modules
+"""
+    proc = subprocess.run(
+        [sys.executable, "-W", "error:puremacro.tests:DeprecationWarning", "-c", code],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 # ===========================================================================
 # 3. Q5: `_TabularResultMixin`, Diagnostic Bridges & `DynamicModel` Adapter
 # ===========================================================================

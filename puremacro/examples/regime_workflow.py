@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..tests.breaks import bai_perron_regression
+from ..stat_tests.breaks import bai_perron_regression
 from ..regimes import breaks_to_regimes
 from ..lp.state_dep import lp_state_dep
 

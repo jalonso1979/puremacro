@@ -4,7 +4,7 @@
 
 [Download the notebook](tutorials/dynare_examples.ipynb) · [Migration guide](dynare_migration.md)
 
-**PureMacro 7.4.0.** Install the package in a local Python environment. Download and unpack the [Dynare 7.2 source archive](https://www.dynare.org/release/source/dynare-7.2.tar.xz) beside this notebook. The examples below read the original files. Running them in PureMacro requires Python only.
+**PureMacro 7.5.0.** Install the package in a local Python environment. Download and unpack the [Dynare 7.2 source archive](https://www.dynare.org/release/source/dynare-7.2.tar.xz) beside this notebook. The examples below read the original files. Running them in PureMacro requires Python only.
 
 ## What did the model request?
 
@@ -149,6 +149,6 @@ The Collard example defaults to order two. The analytical mean incorporates the 
 
 In the 23-file Dynare 7.2 examples directory, with local inputs authorized, **16 programs completed in order**. Six requested generated observations and were excluded from replay. The PAC program requests a panel through 3005Q1. Its structural weights are available, while estimation requires real inputs for the declared dates. All seven have a separate structural solution. Two of them request household histories, two request Ramsey simulations, and the others are the Galí, Collard and PAC examples. None of those seven is counted as a complete program. The computed two-asset HANK example completed at its declared horizon, but its impact response is sensitive to that horizon. Read the [numerical warning](dynare_heterogeneity.md) before using the result.
 
-From the 7.4.0 checkout run `python tools/reference_validation/audit_dynare_native.py dynare-7.2/examples --local-inputs --structural --out audit.json`. Only run this command on trusted files. The first flag allows declared files in each model directory. The second records a structural attempt separately for programs that request samples or lack PAC observations. Removing both flags gives the strict audit with no additional data. It forbids child processes. A completed study is evidence of execution. Numerical comparisons, statistical identification and stability need their own checks.
+From the 7.5.0 checkout run `python tools/reference_validation/audit_dynare_native.py dynare-7.2/examples --local-inputs --structural --out audit.json`. Only run this command on trusted files. The first flag allows declared files in each model directory. The second records a structural attempt separately for programs that request samples or lack PAC observations. Removing both flags gives the strict audit with no additional data. It forbids child processes. A completed study is evidence of execution. Numerical comparisons, statistical identification and stability need their own checks.
 
 The supported subset does not include a general MATLAB interpreter. Preserve the original source directory when moving models and inspect every active branch separately.

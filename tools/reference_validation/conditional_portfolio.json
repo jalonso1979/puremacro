@@ -1,0 +1,548 @@
+{
+  "source": "Kenneth French data library, monthly value-weighted US size/BM portfolios and FF3 RF",
+  "archive_sha256": {
+    "25_Portfolios_5x5_CSV.zip": "2620276e6c6bc05e53ced0e329e4285ade808c5f27e195e4bf4615a87e1b1e81",
+    "F-F_Research_Data_Factors_CSV.zip": "f1a8f8fbe751f733e5d4382744cbf0732160a288f10af8aba400867d8fa029ba"
+  },
+  "file_sha256": {
+    "tools/reference_validation/conditional_portfolio.py": "7dbeab0e13c2cb61e5647239d7572b0972039afe87bcc41b00262a06dfd9e52f",
+    "tools/reference_validation/portfolio_selection.json": "eac19ec35c95ea0d4995597e14cf5497248c061e90fdab949af31df2451efeb6",
+    "tools/reference_validation/portfolio_selection.py": "1733ea2a7ad6051acc06967284d77db067b4953d09645a0cc42df872b4f7c460",
+    "puremacro/fetch/kenfrench_factors.py": "2503323f096895b731eadceccb2560900f8a2134a61c11b5cab1e882a6768968",
+    "puremacro/asset_pricing/backtest.py": "eb571ab47171fac37b55908f309804d9c9b57a70abfd590ecb317170def81400",
+    "puremacro/asset_pricing/allocation.py": "cebef3f4b762bc284aa879f99dc426476cc8df8fb85b04bb2142829111fbf340",
+    "puremacro/asset_pricing/shrinkage.py": "bd7c6a04689a9dd68253560d7fd10a8615ffa5bdf4b0d7bf52309a9654fe6caa"
+  },
+  "versions": {
+    "python": "3.14.6",
+    "puremacro": "7.4.0",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5"
+  },
+  "scope": "Retrospective chronological holdout. Earlier comparisons already saw these years. Revised research portfolios omit trading within each portfolio.",
+  "design": {
+    "methods": [
+      "equal_weight",
+      "ledoit_wolf_min_variance",
+      "fixed_half",
+      "unconditional_shrinkage",
+      "conditional_shrinkage"
+    ],
+    "first_input": "1969-09",
+    "first_training_decision": "1979-08",
+    "first_scored_decision": "1989-11",
+    "holdout_start": "2016-01",
+    "final_month": "2025-12",
+    "execution_lag_months": 2,
+    "rebalance_months": 3,
+    "max_position": 0.2,
+    "ledoit_wolf_months": 120,
+    "fixed_equal_weight_share": 0.5,
+    "validation_quarters": 40,
+    "minimum_quarters": 40,
+    "state": "Sample standard deviation of equal-weight monthly returns",
+    "state_months": 12,
+    "gaussian_bandwidth_in_training_sd": 1.0,
+    "unconditional_bandwidth": null,
+    "primary_cost_bps": 10.0,
+    "cost_grid_bps": [
+      0.0,
+      10.0,
+      50.0
+    ],
+    "tail_probability": 0.1,
+    "fit_audit": "Rebuild both gross quarterly return series and their weighted covariance matrix. Check the fitted share against the clipped unconstrained optimum. The slope at zero measures the variance change per unit share shifted to 1/N.",
+    "chronology": "Choose the equal-weight share by minimizing pre-cost quarterly variance using only completed outcomes through each close. Rules are fixed across both periods. Carry holdings across the split and keep updating the training window. Purchases and sales pay the same fee, including entry."
+  },
+  "paired_uncertainty": {
+    "cost_bps": 10.0,
+    "block_months": 12,
+    "draws": 4999,
+    "seed": 1234,
+    "confidence": 0.95,
+    "method": "Pointwise percentiles from paired circular blocks of realized net returns. No refitting or model-selection adjustment. Few tail months and structural changes can make these intervals unreliable."
+  },
+  "candidate_errors": [],
+  "samples": {
+    "earlier": {
+      "first": "1990-01",
+      "last": "2015-12",
+      "months": 312,
+      "decisions": 104,
+      "results_by_fee_bps": {
+        "0": {
+          "equal_weight": {
+            "net_cagr": 0.11080653390887063,
+            "net_annual_variance": 0.02856788597468823,
+            "net_monthly_es_10pct": 0.0854483152396544,
+            "net_max_drawdown": 0.5376300024129792,
+            "annual_gross_turnover": 0.1674368967428997,
+            "annual_trading_cost_bps": 0.0
+          },
+          "ledoit_wolf_min_variance": {
+            "net_cagr": 0.11217415838084399,
+            "net_annual_variance": 0.02174731851863422,
+            "net_monthly_es_10pct": 0.07521493212453924,
+            "net_max_drawdown": 0.5387846702687096,
+            "annual_gross_turnover": 0.5384731063035586,
+            "annual_trading_cost_bps": 0.0
+          },
+          "fixed_half": {
+            "net_cagr": 0.11174266638736996,
+            "net_annual_variance": 0.024566493600111268,
+            "net_monthly_es_10pct": 0.0799126830186599,
+            "net_max_drawdown": 0.5381070164014162,
+            "annual_gross_turnover": 0.3456389040505709,
+            "annual_trading_cost_bps": 0.0
+          },
+          "unconditional_shrinkage": {
+            "net_cagr": 0.11217415838084377,
+            "net_annual_variance": 0.02174731851863422,
+            "net_monthly_es_10pct": 0.07521493212453927,
+            "net_max_drawdown": 0.5387846702687094,
+            "annual_gross_turnover": 0.5384731063035586,
+            "annual_trading_cost_bps": 0.0
+          },
+          "conditional_shrinkage": {
+            "net_cagr": 0.11217415838084377,
+            "net_annual_variance": 0.02174731851863422,
+            "net_monthly_es_10pct": 0.07521493212453927,
+            "net_max_drawdown": 0.5387846702687094,
+            "annual_gross_turnover": 0.5384731063035586,
+            "annual_trading_cost_bps": 0.0
+          }
+        },
+        "10": {
+          "equal_weight": {
+            "net_cagr": 0.11062057227429034,
+            "net_annual_variance": 0.02857366980022856,
+            "net_monthly_es_10pct": 0.08548841117253203,
+            "net_max_drawdown": 0.5377542728113194,
+            "annual_gross_turnover": 0.16740340292378159,
+            "annual_trading_cost_bps": 1.6740340292378157
+          },
+          "ledoit_wolf_min_variance": {
+            "net_cagr": 0.11157546381719352,
+            "net_annual_variance": 0.021753460889635826,
+            "net_monthly_es_10pct": 0.07528531651169432,
+            "net_max_drawdown": 0.5393669704301707,
+            "annual_gross_turnover": 0.538374952052561,
+            "annual_trading_cost_bps": 5.383749520525609
+          },
+          "fixed_half": {
+            "net_cagr": 0.11135848384842939,
+            "net_annual_variance": 0.02457238559876103,
+            "net_monthly_es_10pct": 0.07996668196148399,
+            "net_max_drawdown": 0.5384486601247771,
+            "annual_gross_turnover": 0.3455885245791626,
+            "annual_trading_cost_bps": 3.4558852457916265
+          },
+          "unconditional_shrinkage": {
+            "net_cagr": 0.1115754638171933,
+            "net_annual_variance": 0.021753460889635826,
+            "net_monthly_es_10pct": 0.07528531651169433,
+            "net_max_drawdown": 0.5393669704301705,
+            "annual_gross_turnover": 0.538374952052561,
+            "annual_trading_cost_bps": 5.38374952052561
+          },
+          "conditional_shrinkage": {
+            "net_cagr": 0.1115754638171933,
+            "net_annual_variance": 0.021753460889635826,
+            "net_monthly_es_10pct": 0.07528531651169433,
+            "net_max_drawdown": 0.5393669704301705,
+            "annual_gross_turnover": 0.538374952052561,
+            "annual_trading_cost_bps": 5.38374952052561
+          }
+        },
+        "50": {
+          "equal_weight": {
+            "net_cagr": 0.10987728678848852,
+            "net_annual_variance": 0.028597402077920005,
+            "net_monthly_es_10pct": 0.08564821144082185,
+            "net_max_drawdown": 0.5382511606814482,
+            "annual_gross_turnover": 0.1672709983931854,
+            "annual_trading_cost_bps": 8.36354991965927
+          },
+          "ledoit_wolf_min_variance": {
+            "net_cagr": 0.10918423346467265,
+            "net_annual_variance": 0.021780538194346007,
+            "net_monthly_es_10pct": 0.07556627669896934,
+            "net_max_drawdown": 0.5416919559363338,
+            "annual_gross_turnover": 0.5379962430083433,
+            "annual_trading_cost_bps": 26.899812150417162
+          },
+          "fixed_half": {
+            "net_cagr": 0.10982331567571113,
+            "net_annual_variance": 0.024597096444023497,
+            "net_monthly_es_10pct": 0.08018205341409179,
+            "net_max_drawdown": 0.5398136176664704,
+            "annual_gross_turnover": 0.34539042103738626,
+            "annual_trading_cost_bps": 17.26952105186931
+          },
+          "unconditional_shrinkage": {
+            "net_cagr": 0.10918423346467243,
+            "net_annual_variance": 0.021780538194346003,
+            "net_monthly_es_10pct": 0.07556627669896933,
+            "net_max_drawdown": 0.5416919559363338,
+            "annual_gross_turnover": 0.5379962430083433,
+            "annual_trading_cost_bps": 26.89981215041717
+          },
+          "conditional_shrinkage": {
+            "net_cagr": 0.10918423346467243,
+            "net_annual_variance": 0.021780538194346003,
+            "net_monthly_es_10pct": 0.07556627669896933,
+            "net_max_drawdown": 0.5416919559363338,
+            "annual_gross_turnover": 0.5379962430083433,
+            "annual_trading_cost_bps": 26.89981215041717
+          }
+        }
+      },
+      "conditional_minus_benchmark": {
+        "equal_weight": {
+          "net_annual_variance": {
+            "lower": -0.009098469202286021,
+            "upper": -0.0047752408780769836,
+            "difference": -0.006820208910592734
+          },
+          "net_monthly_es_10pct": {
+            "lower": -0.012715853713286512,
+            "upper": -0.007390303728871628,
+            "difference": -0.0102030946608377
+          },
+          "net_cagr": {
+            "lower": -0.016387020290643622,
+            "upper": 0.01792650631405137,
+            "difference": 0.0009548915429029581
+          }
+        },
+        "ledoit_wolf_min_variance": {
+          "net_annual_variance": {
+            "lower": -2.0816681711721685e-17,
+            "upper": 3.469446951953614e-17,
+            "difference": 0.0
+          },
+          "net_monthly_es_10pct": {
+            "lower": 0.0,
+            "upper": 1.1102230246251565e-16,
+            "difference": 1.3877787807814457e-17
+          },
+          "net_cagr": {
+            "lower": -2.636779683484747e-16,
+            "upper": 1.249000902703301e-16,
+            "difference": -2.220446049250313e-16
+          }
+        },
+        "fixed_half": {
+          "net_annual_variance": {
+            "lower": -0.00392537290033548,
+            "upper": -0.001843092023996459,
+            "difference": -0.0028189247091252034
+          },
+          "net_monthly_es_10pct": {
+            "lower": -0.005982099837555503,
+            "upper": -0.0029886475516271525,
+            "difference": -0.004681365449789657
+          },
+          "net_cagr": {
+            "lower": -0.008441897084391175,
+            "upper": 0.00871012143827701,
+            "difference": 0.00021697996876390846
+          }
+        },
+        "unconditional_shrinkage": {
+          "net_annual_variance": {
+            "lower": 0.0,
+            "upper": 0.0,
+            "difference": 0.0
+          },
+          "net_monthly_es_10pct": {
+            "lower": 0.0,
+            "upper": 0.0,
+            "difference": 0.0
+          },
+          "net_cagr": {
+            "lower": 0.0,
+            "upper": 0.0,
+            "difference": 0.0
+          }
+        }
+      },
+      "fit_diagnostics": {
+        "unconditional_shrinkage": {
+          "mean_equal_weight_share": 0.0,
+          "zero_equal_weight_share_count": 104,
+          "full_equal_weight_share_count": 0,
+          "minimum_variance_slope_at_zero_share": 0.0005373077216556908,
+          "minimum_unconstrained_share": -3.428073372560363,
+          "maximum_unconstrained_share": -0.4907805184225345,
+          "mean_effective_quarters": 39.99999999999999,
+          "minimum_effective_quarters": 39.99999999999999,
+          "degenerate_fits": 0
+        },
+        "conditional_shrinkage": {
+          "mean_equal_weight_share": 0.0,
+          "zero_equal_weight_share_count": 104,
+          "full_equal_weight_share_count": 0,
+          "minimum_variance_slope_at_zero_share": 0.0004538285240886595,
+          "minimum_unconstrained_share": -4.044634450398193,
+          "maximum_unconstrained_share": -0.4052180928480025,
+          "mean_effective_quarters": 29.466038326803893,
+          "minimum_effective_quarters": 5.201750805064144,
+          "degenerate_fits": 0
+        }
+      }
+    },
+    "holdout": {
+      "first": "2016-01",
+      "last": "2025-12",
+      "months": 120,
+      "decisions": 40,
+      "results_by_fee_bps": {
+        "0": {
+          "equal_weight": {
+            "net_cagr": 0.11949451123017885,
+            "net_annual_variance": 0.03823609512666473,
+            "net_monthly_es_10pct": 0.09421529416564743,
+            "net_max_drawdown": 0.305784925284994,
+            "annual_gross_turnover": 0.14392841165228987,
+            "annual_trading_cost_bps": 0.0
+          },
+          "ledoit_wolf_min_variance": {
+            "net_cagr": 0.12544539446669933,
+            "net_annual_variance": 0.0247300471260464,
+            "net_monthly_es_10pct": 0.08134925094245112,
+            "net_max_drawdown": 0.2550557945598392,
+            "annual_gross_turnover": 0.2785849788156323,
+            "annual_trading_cost_bps": 0.0
+          },
+          "fixed_half": {
+            "net_cagr": 0.12324733809455202,
+            "net_annual_variance": 0.03022030199545833,
+            "net_monthly_es_10pct": 0.0872608511768694,
+            "net_max_drawdown": 0.28042035992241654,
+            "annual_gross_turnover": 0.21985897293990891,
+            "annual_trading_cost_bps": 0.0
+          },
+          "unconditional_shrinkage": {
+            "net_cagr": 0.12544539446669933,
+            "net_annual_variance": 0.0247300471260464,
+            "net_monthly_es_10pct": 0.08134925094245114,
+            "net_max_drawdown": 0.25505579455983884,
+            "annual_gross_turnover": 0.27858497881563227,
+            "annual_trading_cost_bps": 0.0
+          },
+          "conditional_shrinkage": {
+            "net_cagr": 0.12544539446669933,
+            "net_annual_variance": 0.0247300471260464,
+            "net_monthly_es_10pct": 0.08134925094245114,
+            "net_max_drawdown": 0.25505579455983884,
+            "annual_gross_turnover": 0.27858497881563227,
+            "annual_trading_cost_bps": 0.0
+          }
+        },
+        "10": {
+          "equal_weight": {
+            "net_cagr": 0.11933339263007747,
+            "net_annual_variance": 0.03823214728706699,
+            "net_monthly_es_10pct": 0.09422620461470983,
+            "net_max_drawdown": 0.30579923411276244,
+            "annual_gross_turnover": 0.14392800466848565,
+            "annual_trading_cost_bps": 1.4392800466848563
+          },
+          "ledoit_wolf_min_variance": {
+            "net_cagr": 0.1251318665453356,
+            "net_annual_variance": 0.024717849619592905,
+            "net_monthly_es_10pct": 0.08137035811020879,
+            "net_max_drawdown": 0.2550641022499449,
+            "annual_gross_turnover": 0.27859843415357155,
+            "annual_trading_cost_bps": 2.7859843415357153
+          },
+          "fixed_half": {
+            "net_cagr": 0.12300040618594443,
+            "net_annual_variance": 0.030212064388271814,
+            "net_monthly_es_10pct": 0.08727732160735098,
+            "net_max_drawdown": 0.2804336980219022,
+            "annual_gross_turnover": 0.21985213825496186,
+            "annual_trading_cost_bps": 2.1985213825496186
+          },
+          "unconditional_shrinkage": {
+            "net_cagr": 0.1251318665453358,
+            "net_annual_variance": 0.02471784961959289,
+            "net_monthly_es_10pct": 0.08137035811020875,
+            "net_max_drawdown": 0.25506410224994513,
+            "annual_gross_turnover": 0.27859843415357144,
+            "annual_trading_cost_bps": 2.7859843415357144
+          },
+          "conditional_shrinkage": {
+            "net_cagr": 0.1251318665453358,
+            "net_annual_variance": 0.02471784961959289,
+            "net_monthly_es_10pct": 0.08137035811020875,
+            "net_max_drawdown": 0.25506410224994513,
+            "annual_gross_turnover": 0.27859843415357144,
+            "annual_trading_cost_bps": 2.7859843415357144
+          }
+        },
+        "50": {
+          "equal_weight": {
+            "net_cagr": 0.11868908446573578,
+            "net_annual_variance": 0.038216450506148254,
+            "net_monthly_es_10pct": 0.0942698367653896,
+            "net_max_drawdown": 0.3058564579790636,
+            "annual_gross_turnover": 0.14392692451961428,
+            "annual_trading_cost_bps": 7.196346225980714
+          },
+          "ledoit_wolf_min_variance": {
+            "net_cagr": 0.12387783860917612,
+            "net_annual_variance": 0.02466981574675497,
+            "net_monthly_es_10pct": 0.08145483037751512,
+            "net_max_drawdown": 0.2550972998128067,
+            "annual_gross_turnover": 0.27865259488654787,
+            "annual_trading_cost_bps": 13.932629744327395
+          },
+          "fixed_half": {
+            "net_cagr": 0.12201315686758551,
+            "net_annual_variance": 0.03017942314233714,
+            "net_monthly_es_10pct": 0.0873431902351293,
+            "net_max_drawdown": 0.28048699712074754,
+            "annual_gross_turnover": 0.21982543016878137,
+            "annual_trading_cost_bps": 10.99127150843907
+          },
+          "unconditional_shrinkage": {
+            "net_cagr": 0.12387783860917612,
+            "net_annual_variance": 0.024669815746754982,
+            "net_monthly_es_10pct": 0.0814548303775151,
+            "net_max_drawdown": 0.2550972998128067,
+            "annual_gross_turnover": 0.27865259488654787,
+            "annual_trading_cost_bps": 13.932629744327397
+          },
+          "conditional_shrinkage": {
+            "net_cagr": 0.12387783860917612,
+            "net_annual_variance": 0.024669815746754982,
+            "net_monthly_es_10pct": 0.0814548303775151,
+            "net_max_drawdown": 0.2550972998128067,
+            "annual_gross_turnover": 0.27865259488654787,
+            "annual_trading_cost_bps": 13.932629744327397
+          }
+        }
+      },
+      "conditional_minus_benchmark": {
+        "equal_weight": {
+          "net_annual_variance": {
+            "lower": -0.01985719314918289,
+            "upper": -0.0076097502706796855,
+            "difference": -0.013514297667474098
+          },
+          "net_monthly_es_10pct": {
+            "lower": -0.020356357041048496,
+            "upper": -0.005903867010430312,
+            "difference": -0.012855846504501084
+          },
+          "net_cagr": {
+            "lower": -0.049926439618686445,
+            "upper": 0.048176032774206956,
+            "difference": 0.00579847391525834
+          }
+        },
+        "ledoit_wolf_min_variance": {
+          "net_annual_variance": {
+            "lower": -5.551115123125783e-17,
+            "upper": 2.7755575615628914e-17,
+            "difference": -1.3877787807814457e-17
+          },
+          "net_monthly_es_10pct": {
+            "lower": -1.3877787807814457e-16,
+            "upper": 4.163336342344337e-17,
+            "difference": -4.163336342344337e-17
+          },
+          "net_cagr": {
+            "lower": -1.3877787807814457e-16,
+            "upper": 4.579669976578771e-16,
+            "difference": 2.220446049250313e-16
+          }
+        },
+        "fixed_half": {
+          "net_annual_variance": {
+            "lower": -0.00839918906401754,
+            "upper": -0.0028511213832393095,
+            "difference": -0.005494214768678923
+          },
+          "net_monthly_es_10pct": {
+            "lower": -0.009833045299881453,
+            "upper": -0.0026342055523141867,
+            "difference": -0.005906963497142231
+          },
+          "net_cagr": {
+            "lower": -0.02589680998157494,
+            "upper": 0.023844101264626202,
+            "difference": 0.0021314603593913795
+          }
+        },
+        "unconditional_shrinkage": {
+          "net_annual_variance": {
+            "lower": 0.0,
+            "upper": 0.0,
+            "difference": 0.0
+          },
+          "net_monthly_es_10pct": {
+            "lower": 0.0,
+            "upper": 0.0,
+            "difference": 0.0
+          },
+          "net_cagr": {
+            "lower": 0.0,
+            "upper": 0.0,
+            "difference": 0.0
+          }
+        }
+      },
+      "fit_diagnostics": {
+        "unconditional_shrinkage": {
+          "mean_equal_weight_share": 0.0,
+          "zero_equal_weight_share_count": 40,
+          "full_equal_weight_share_count": 0,
+          "minimum_variance_slope_at_zero_share": 0.0011848102946768763,
+          "minimum_unconstrained_share": -2.0567729015393414,
+          "maximum_unconstrained_share": -0.8559027490567302,
+          "mean_effective_quarters": 39.99999999999999,
+          "minimum_effective_quarters": 39.99999999999999,
+          "degenerate_fits": 0
+        },
+        "conditional_shrinkage": {
+          "mean_equal_weight_share": 0.0,
+          "zero_equal_weight_share_count": 40,
+          "full_equal_weight_share_count": 0,
+          "minimum_variance_slope_at_zero_share": 0.000717179769580108,
+          "minimum_unconstrained_share": -3.2648420786608385,
+          "maximum_unconstrained_share": -0.7553919102035904,
+          "mean_effective_quarters": 30.05362345359551,
+          "minimum_effective_quarters": 2.94898265594342,
+          "degenerate_fits": 0
+        }
+      }
+    }
+  },
+  "backtest_input_sha256": {
+    "0": {
+      "equal_weight": "33e390735ba49720d0d89732fed3c57840d10417ea97af7bf33efc7803d0c23b",
+      "ledoit_wolf_min_variance": "2bfa1480eaa0a0eb0a19c1ce50e8a95485e3e722fbb0d20e03e4d51e749d0cfa",
+      "fixed_half": "8feaecc5190598c79466637c45e5876f583d3c886f7f33dda287cc2a3c45cb25",
+      "unconditional_shrinkage": "21948d14e0edf6a12708eab90b7bbd17d3539445d22e047bea206d0ef66b46a0",
+      "conditional_shrinkage": "21948d14e0edf6a12708eab90b7bbd17d3539445d22e047bea206d0ef66b46a0"
+    },
+    "10": {
+      "equal_weight": "8ee5305c68b4132491e4dd3251655506a9f77866cd117ae63488341d5ed3f897",
+      "ledoit_wolf_min_variance": "a0a5c0732a0a5b3cda06d25912a1b60aca01e7b339f749aedd5dc077b97df263",
+      "fixed_half": "9f481881ef0420006db4793555ae6400c361626889d25d0e5b0364bde3ba7fd9",
+      "unconditional_shrinkage": "04769a970e68c81ab92627f2efa62d08393745f3437c0f0b5e428413453c6d65",
+      "conditional_shrinkage": "04769a970e68c81ab92627f2efa62d08393745f3437c0f0b5e428413453c6d65"
+    },
+    "50": {
+      "equal_weight": "29f3f737bae75ecbb5d736ece794635b534dd0997ab7a9be8f15d43ed9bd1dba",
+      "ledoit_wolf_min_variance": "e60b573b4e63177bc67adfaef6e7889408c14e7c70e2129ae65ec38a5d8dea26",
+      "fixed_half": "69b17d4098464dd379b537f2d8ee0739af61a1e513103b7c591f3e7362d54893",
+      "unconditional_shrinkage": "0e94b72d491a532907e419c4b41da355aa8e5c96563b8a470549877e26590181",
+      "conditional_shrinkage": "0e94b72d491a532907e419c4b41da355aa8e5c96563b8a470549877e26590181"
+    }
+  }
+}

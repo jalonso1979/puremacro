@@ -9,6 +9,117 @@ additions are included in 5.4.2. Versions 5.8.0, 5.9.0 and 6.0.0 were tagged
 but not published; their additions are included in 6.0.1, published on
 2026-10-29. See the [release procedure](RELEASING.md).
 
+## 7.5.0 (2027-01-01)
+
+**Choose portfolios under uncertainty, measure the cost of execution and calibrate household models directly from equilibrium equations.**
+
+### Added
+
+- Fit initial parameters and equilibrium prices together in one-asset
+  [household models](docs/dp_economy.md). A `targets` block supports
+  bounded `solve_for` parameters, local identification checks and
+  fixed-parameter policy comparisons. Speed up the hours decision for
+  unequal curvature parameters with safeguarded iteration.
+- Add `asset_pricing.implementation_shortfall` and `ExecutionReport`.
+  [Review fills](docs/investment_research.md) against earlier quotes,
+  attribute price improvement, commissions and delay, and mark unfilled
+  shares at an explicit horizon. [Reference studies](DEVELOPMENT.md)
+  cover displayed SPY orders, fund spreads and labor supply sensitivity.
+- Include distinct purchase and sale costs in `rebalance_expected_shortfall`
+  and both backtest entry points. [ExecutionCosts](docs/investment_research.md)
+  accepts dated rates or bid, ask and mark prices. Replay schema v4 retains
+  these rates and supports earlier recipes.
+- Estimate effective spreads from daily bars with `edge_spread`. Measure
+  returns strictly after a release with `post_release_returns` and supplied
+  session timestamps. [Development evidence](DEVELOPMENT.md) covers the
+  original 17 country funds and 131 inflation announcements.
+
+- Write `H=by_type(hours)` once to expose population and conditional means
+  to the equilibrium solver, checks and derivatives. Compare repayment
+  policies with [endogenous hours](docs/dp_economy.md) using `fiscal_hours.mod`.
+
+- Use `transition_jacobian` to [differentiate an announced reform](docs/dp_economy.md)
+  in a one-asset household economy. Compare transfer cuts and payroll taxes
+  with the packaged `fiscal_closures.mod` example.
+- Construct [total returns](docs/investment_research.md) from unadjusted
+  closing prices, splits, distributions and final cash payments. Backtests
+  account for redemptions and retain them in replay schema v3. Both older
+  schemas remain supported.
+- Match first inflation publications with strictly earlier forecasts using
+  `asset_pricing.match_inflation_releases`. Compare dated stress scenarios
+  with historical allocation and review the [observed benchmarks](DEVELOPMENT.md).
+
+- [Fit a portfolio blend](docs/investment_research.md) from completed
+  holding periods with `conditional_shrinkage`. Inspect the dated returns,
+  kernel weights, estimated variances and effective sample size.
+- Estimate `fit_macro_exposures` with a release cutoff and explicit factor
+  units. Map changes to fitted returns and apply joint residual scenarios
+  to either expected-shortfall optimizer.
+- Define closing stocks, their inherited balances and stationary targets in
+  [one-asset economies](docs/dp_economy.md). Use `sequence_jacobian` on a
+  loaded model for all shock dates around the initial stationary economy.
+  Apply multiple dated input changes with `response`.
+
+- Write named equations on both sides of the `equilibrium` block in
+  [one-asset economies](docs/dp_economy.md). Inspect matches and source
+  lines with `pm.load(path).structure()`. A new public-debt example checks
+  assets, goods and interest payments throughout a tax reform.
+- Choose [trades after fees](docs/investment_research.md) with
+  `rebalance_expected_shortfall`. Use `backtest_policy` to act on holdings,
+  cash and pending orders. Both backtest entry points now accept initial
+  holdings and external cash flows. Earlier replay recipes remain readable.
+  Consistent summation for wide portfolios can change the last digits of
+  earlier results at the full-investment boundary.
+
+- Select and [compare portfolios](docs/investment_research.md) by expected
+  shortfall with dated probabilities, trading limits and optional Wasserstein
+  uncertainty. Score fixed portfolios with `method="fractional"`. The
+  `portfolio` scenario reports now use exactly the requested tail mass,
+  including fractions at the cutoff, and reject invalid probabilities.
+  Failed scenario `min_cvar` solves now raise instead of silently substituting
+  minimum variance. Recompute historical tail comparisons that used this API.
+- For supported square Dynare files, [solve and differentiate the steady
+  state](docs/equilibrium_linearization.md) through `pm.load`. In PureMacro
+  [one-asset household economies](docs/dp_economy.md), use one lead or lag
+  of an input or unknown in model equations, market targets and checks.
+
+- Estimate category shares and joint design covariance across survey waves
+  with [`repeated_cross_section_panel`](docs/micro_data.md). Use contrasts for
+  sums and differences or transfer one wave to structural moment fitting.
+- Differentiate smooth [equilibrium equations](docs/equilibrium_linearization.md)
+  with opt-in `autodiff=True`. Compute a directional response or an adjoint
+  gradient of the solved state with `sensitivity_jvp` and `sensitivity_vjp`.
+
+### Fixed
+
+- Read parentheses inside quoted variable labels in heterogeneous-agent
+  Dynare files, including the original two-asset HANK example. Reject
+  malformed declaration attributes.
+- Recover structural solutions for PAC models whose estimation scripts
+  construct missing data from the length of a simulated series. Those
+  scripts remain outside the supported execution subset.
+- Avoid a Linux crash seen with SciPy 1.10.0 when computing the stationary
+  covariance of small reduced HANK models. Check the covariance against
+  the original state equation.
+- Preserve fractional seconds when replaying a portfolio with a mix of
+  whole-second and subsecond timestamps.
+- Correct two [real-time nowcast](docs/nowcast.md) scores. Fixed-age growth
+  now includes revisions to earlier periods through the cutoff. Bayesian
+  local projections use their Student t predictive distribution for CRPS.
+  Recompute affected scores and rankings when comparing to previous runs.
+
+### Known limits
+
+- The `targets` block extends PureMacro's one-asset household grammar.
+  Full numerical rank is a local identification check.
+- Execution reports need time-stamped quotes. The total cost of an
+  incomplete order remains unknown until the caller supplies a horizon.
+
+### Internal
+
+- Use `puremacro.stat_tests` for structural breaks and unit roots throughout
+  the package. The legacy imports remain available with deprecation warnings.
+
 ## 7.4.0 (2026-12-27)
 
 **Run supported Dynare files directly in Python, trace pension reforms across generations, combine identification restrictions in structural VARs and evaluate real-time nowcasts.** Try the [monetary policy experiment](https://jalonso1979.github.io/puremacro/docs/assets/dynare.html).

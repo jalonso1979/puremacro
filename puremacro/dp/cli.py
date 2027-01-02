@@ -79,15 +79,19 @@ def main(argv: list[str] | None = None) -> int:
             print(_fit_json(fit) if args.format == "json" else fit.summary())
             return 2 if args.require_identified and fit.rank < len(fit.params) else 0
         if coupled_file:
-            from .economy import load_economy
+            from ._economy_spec import read_economy
             if args.method or args.wrt is not None:
                 raise ValueError("coupled markets use EGM. Omit --method and --wrt.")
-            coupled = load_economy(args.file, params=params)
+            coupled = read_economy(args.file, params, validate_only=args.check or args.explain)
             if args.check:
                 print("Validated the household and aggregate equations without solving.")
             elif args.explain:
                 print(coupled.explain())
+                if "targets" in commands:
+                    print("Calibration targets declared. Prices and parameters are starting values.")
             else:
+                if coupled.calibration is not None:
+                    print(coupled.calibration.summary())
                 print(coupled.solve().summary())
             return 0
         if ha:

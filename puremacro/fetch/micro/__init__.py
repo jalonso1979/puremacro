@@ -27,6 +27,8 @@ import importlib
 from ._design import METHODS, MicroFrame, SurveyDesign, replicate_variance, rubin_combine
 
 _MODULE_OF = {
+    "repeated_cross_section_panel": "panel",
+    "SurveyTimeSeriesPanel": "panel",
     "fetch_acs_pums": "census",
     "fetch_cps_basic": "census",
     "fetch_scf": "scf",

@@ -1,0 +1,843 @@
+{
+  "scope": "Retrospective USD replay of 17 surviving original country funds. These are observed monthly prices, not broker fills or contemporaneous quotes.",
+  "sources": {
+    "nav_rules_and_issuer_urls": "tools/reference_validation/investable_portfolio.json",
+    "raw_monthly_url": "https://www.digrin.com/stocks/detail/{ticker}/price",
+    "raw_daily_url": "https://api.stockanalysis.com/api/symbol/e/{ticker}/history?range=5Y",
+    "daily_history_description": "https://stockanalysis.com/etf/ewa/history/",
+    "nyse_calendar": "https://ir.theice.com/press/news-details/2020/NYSE-Group-Announces-2021-2022-and-2023-Holiday-and-Early-Closings-Calendar/default.aspx",
+    "settlement_rule": "https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/new-t1-settlement-cycle-what-investors-need-know-investor-bulletin",
+    "dtc_2021_year_end_notice": "https://www.dtcc.com/Globals/PDFs/2021/December/20/16271-21",
+    "per_fund": {
+      "EWA": {
+        "nav_and_actions_sha256": "430a61faddc54cb49ce18207610828ff5ed87b5b91825e3046aeafc6979d1863",
+        "monthly_sha256": "40831d2ab5cfe86acf14864fce56432c52491d806c89f1ce74749f5685edf209",
+        "daily_sha256": "32e77bc99db073a67cbff08e8a03d5eb2c8eeab2c4bf834a256b297501dc95e0",
+        "close_series_sha256": "f737f16e00f9ba962a930b0160dcf62e524268a53abe087bb89394196f409bc6",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 6.026736691341142,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.3664470595211508,
+        "max_annual_month_end_reinvestment_error_bps": 31.827525525923924
+      },
+      "EWO": {
+        "nav_and_actions_sha256": "cd6b61ff6a821d28a68bc483ef20cb40ec98a1d2488e750e2a746732531394ba",
+        "monthly_sha256": "6dca63eaea5f27274247e346d09c3af53a7033d1e1af6a1ae749fde383ef8f6c",
+        "daily_sha256": "04e00b4bd3ad5330e7cab5aadc563031b0414079a0b7b743be2c8d76ae4e0a86",
+        "close_series_sha256": "8e0f9d6f5598c340d69fd881df84ab359d68076077da127dc9cf92af99b82454",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 3.8192148760318734,
+        "max_annual_daily_ex_reinvestment_error_bps": 6.638750986451836,
+        "max_annual_month_end_reinvestment_error_bps": 26.895524687627347
+      },
+      "EWK": {
+        "nav_and_actions_sha256": "7c0f0926619dcdbcbdb30d2722368765567cfb1fa7d135dc03aa7d5f6f5d69ee",
+        "monthly_sha256": "f7b2d92a415e8f97e50cbd98989c91af777fa201bf36d6a38780702f1ffd103d",
+        "daily_sha256": "62ac866900ff6c6fbefb0fe8e8e6faa645b1b0ccc528215f4917d979203d33e9",
+        "close_series_sha256": "99953f3dbfc577aae204da4fa27971667319770cadd149d55edfe3677e3a8385",
+        "max_close_discrepancy_usd": 0.0010000000000012221,
+        "max_annual_adjusted_error_bps": 4.849462365590085,
+        "max_annual_daily_ex_reinvestment_error_bps": 2.4229760733851524,
+        "max_annual_month_end_reinvestment_error_bps": 10.491063057694038
+      },
+      "EWC": {
+        "nav_and_actions_sha256": "ceeba8e1e5e32993d8ee2008822c7e846fbe9ae68af0ff51434734a79eb123d2",
+        "monthly_sha256": "70cb3d1237c47ffebb6d5b76a19e183f689dce6d4a65ba006b8d2872835ab6f2",
+        "daily_sha256": "d699b5c54bf947ef6f8192fe92178ac19a512ea5e1bfdfc35a0c2e645b108ebf",
+        "close_series_sha256": "136c3f5eddbe2d8d6b6443419f2dac4faa06274d98a64ddb53892fef942acf2c",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 2.635402043676127,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.36658327247557354,
+        "max_annual_month_end_reinvestment_error_bps": 10.50694826371046
+      },
+      "EWQ": {
+        "nav_and_actions_sha256": "995ba9b37e96db526f2c93dfbda543cf4228e25a9378c2debaa50a15120dbb2a",
+        "monthly_sha256": "864932b62e6ad5d88ed9c64686980d772282d7aca372621746aff67be63a90bd",
+        "daily_sha256": "4852c2c1517b7d527a6cc1b36939b0ac5041c82cca1dc293416ef4560c79d1e6",
+        "close_series_sha256": "91f6c74148fada859a60e498566f2e496bb3d4f648a1f0f57bea81363b5ad1b5",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 5.79770855710704,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.43016517681522537,
+        "max_annual_month_end_reinvestment_error_bps": 19.355834945482542
+      },
+      "EWG": {
+        "nav_and_actions_sha256": "56091c74165e571d1796acacba9cb187369a5bc944638427d3e22eeff9597124",
+        "monthly_sha256": "38f9cac066ce95807b29a506349671ddccfbf1056cfe1e82ce2c6c9a55703b35",
+        "daily_sha256": "fc3c10a31ba7c80f04b8756e90735984300ddb546790be056cd0e8b1e55ec6d8",
+        "close_series_sha256": "d5e8117ff11b74d57a8b0b79efc23625bf45ab03ec05a6d59bd51887414476fb",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 6.567860573623852,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.23188514375716007,
+        "max_annual_month_end_reinvestment_error_bps": 26.587704137493173
+      },
+      "EWH": {
+        "nav_and_actions_sha256": "f12b867f2f7f0352cf443e99b0dba76a32e245abc2cc405562a36be55a47a2d1",
+        "monthly_sha256": "b7c917e8bda7cfb2528ff7d05c172c3a91a7b46cfcaa8ddd88b69302259792cc",
+        "daily_sha256": "1734cfad7c0ef9c03b679442dee375d958b0fdc244b5ca087f0a6cdf1d11f5be",
+        "close_series_sha256": "eeb8ee8940e63175836d7d8ce34214bf47a0dfc95b5e518e7847bda2cd95f385",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 6.180765608554406,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.41036578676156843,
+        "max_annual_month_end_reinvestment_error_bps": 10.187602251609643
+      },
+      "EWI": {
+        "nav_and_actions_sha256": "c901e788472ba036b23102521dd70c6c961173ec505f22fc1062d66fd74662d8",
+        "monthly_sha256": "ce609c5904b9a02b0fec7f02d85be0c9addd7d5c5b7cbb5cfe639041ecc2a2bc",
+        "daily_sha256": "a75c31532ec4e13d7c702ebd820059b13ac1129948c714fee96a32efd9a3c5d9",
+        "close_series_sha256": "a208465df3f1e170a6244f7cd65a7a4427c67c5b4e926a976a94fd2eaa7c10d1",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 7.126288659793644,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.48783362434967614,
+        "max_annual_month_end_reinvestment_error_bps": 30.275198834548156
+      },
+      "EWJ": {
+        "nav_and_actions_sha256": "aedcb57e547331d31b2a5d375bf7a9bd7fce824cd598226c8cc366c61355f330",
+        "monthly_sha256": "6ffbfc8c75ff01aa44719376d096be128436988da59c41449331490e298953be",
+        "daily_sha256": "b0ec5aecff1aaf3c129557585ccb4ad373e015928fb90b9be23f65eb0bbffc8e",
+        "close_series_sha256": "7fb3181df4f4f1467685acd791ae674d4dd7cfe758203f472350275adaeeb379",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 5.034137078645529,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.1903687640775198,
+        "max_annual_month_end_reinvestment_error_bps": 6.48485305130897
+      },
+      "EWM": {
+        "nav_and_actions_sha256": "901fd88152904b0fd01805ebe549c4a231d221f5f6346de24ec54303dbccb59e",
+        "monthly_sha256": "b99470cee339ef21247f97c232e28ed7587cb711cd8224bf832a7cdeeb03b24a",
+        "daily_sha256": "63b2c11665542d55905dc92aca47458430f4cdef488bc71c8ed0112c7c331110",
+        "close_series_sha256": "b1bdc6d27b0b215420845c62cc2e6be1030809288ee654061f40cf0797a22c03",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 2.902154669890411,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.4710158129631048,
+        "max_annual_month_end_reinvestment_error_bps": 7.493595694569866
+      },
+      "EWW": {
+        "nav_and_actions_sha256": "4ebd545cf78659b72dc90c49ae9fe698f34589f13a34135168ff27abec4fcba6",
+        "monthly_sha256": "08fdb298a326060efaf14d32d2d5cd980401d1d474d741654e03e074738aa6df",
+        "daily_sha256": "8c61e43a916e45a8c5139506ee6fe493f8c9ebb63134c9f442e842781143d732",
+        "close_series_sha256": "f44771419acb1f9a9924bfccb6e513cc624f6ca1dbd2164bc543acbcbe92eedd",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 4.369061411313435,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.1795829845080421,
+        "max_annual_month_end_reinvestment_error_bps": 14.54059660989715
+      },
+      "EWN": {
+        "nav_and_actions_sha256": "dfa417a0b83c997d0b93bb20c90b5bf6d12c75857eb418ffde828d9b80a47493",
+        "monthly_sha256": "96d6f6d44f5b815bc764fdffaaec284d61d337fd0743a15a31e9d7346d911c6c",
+        "daily_sha256": "c813e59fb6ac9c4bc9d8fa8a731a5a2d3ccc0d91bf407a63bd2dcfc965b5c340",
+        "close_series_sha256": "fbaf7f3385e49bd3b17ea71cd03273b533676e46eb59ef7a29df8f5078ca60b9",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 2.0384147968091626,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.4559118445043864,
+        "max_annual_month_end_reinvestment_error_bps": 10.208314557351994
+      },
+      "EWS": {
+        "nav_and_actions_sha256": "5d87d5bd0d5d037659fef72967197e9363a8e6f0e87cc387c7975b3510ffd69d",
+        "monthly_sha256": "ef0ed6dfe6d4e369243a4eb36d86343a0b46f50c27af0f8928bb5213244b8c13",
+        "daily_sha256": "315749c44de0962731086d4ac71abe965dfdb1889a95391eb49e870f7ae18985",
+        "close_series_sha256": "1f832784021072dd5e149f2d03fbb595ad1619844b1b9c2d219092645738a58e",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 9.43401654081591,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.306171299681926,
+        "max_annual_month_end_reinvestment_error_bps": 21.59765964912165
+      },
+      "EWP": {
+        "nav_and_actions_sha256": "92a05db39b98a0abb34877ad24a871912c77bed3abcdb291cdbcd5ca43d05429",
+        "monthly_sha256": "1b9b2df0166a086763fedec5afdde694f51592db51322e1d9b78e9d697b6fded",
+        "daily_sha256": "7c6899797b00a568bbef95433b7297e6080e261b13c060ed783ac38d1962bb12",
+        "close_series_sha256": "2d1328ca145b67baadd3a5263737dddada2520215240d31a96fdde400db31b18",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 7.101425633023947,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.4961688321124258,
+        "max_annual_month_end_reinvestment_error_bps": 12.469998060967157
+      },
+      "EWD": {
+        "nav_and_actions_sha256": "3ca25614dcb16011958c669bcf2def45ac0cee686565338c33c590ed9d50eed7",
+        "monthly_sha256": "efbfdc016fa1e919f6c10192784cde4e950c780bc95c4bb3590dbfb5bb378863",
+        "daily_sha256": "50b94ef60ae4745d483089fdf8146f757edf5f8d9550ff875a41463fd3253918",
+        "close_series_sha256": "733862ccf4e51ea4aab98f4be3047688d345c855df754bd06ec7ed350b233a59",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 5.261584675235187,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.40633940102285937,
+        "max_annual_month_end_reinvestment_error_bps": 28.77239084318195
+      },
+      "EWL": {
+        "nav_and_actions_sha256": "552434b843049ba20d64534d1adb70ba16a0b7fe7e008614305f7b8724964585",
+        "monthly_sha256": "c6cc7bae56b62ef861daa31c180e3e122ec5d7eb482ef779035bc5036ab8ecf0",
+        "daily_sha256": "b1fa0c7211b16e5fb95f5ee9d88d67f473701c886ea6ff99bb670621fb4942bc",
+        "close_series_sha256": "1cb4263e823b77c4b20d05fd4663577f4ccc51f2a66c33c3a2d4c7d52f5070dd",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 3.30581071317837,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.48294252851743824,
+        "max_annual_month_end_reinvestment_error_bps": 4.753959359553583
+      },
+      "EWU": {
+        "nav_and_actions_sha256": "d8072c8f2a6cf68e4632aac2a6fe9d1da6ac53171e3bae9a9a4cf992e6d4ddc8",
+        "monthly_sha256": "005d0e43744d9fe27d5f1a0915a834b0ea3a96c65ad75f6ef71b5524435496d2",
+        "daily_sha256": "935a764a3da58e119236b79e0e1344dd3766d795685b8b1474c2abcf6040520c",
+        "close_series_sha256": "1fb6e3f30a261053f94ba24f1e0e2f37fccdfa7894a84c05ddcd4aee0ad7ff1b",
+        "max_close_discrepancy_usd": 0.0,
+        "max_annual_adjusted_error_bps": 3.936015414770788,
+        "max_annual_daily_ex_reinvestment_error_bps": 0.4888473117830444,
+        "max_annual_month_end_reinvestment_error_bps": 13.573349554306043
+      }
+    }
+  },
+  "versions": {
+    "python": "3.14.6",
+    "puremacro": "7.4.0",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5"
+  },
+  "file_sha256": {
+    "tools/reference_validation/execution_portfolio.py": "1da3bc4f561762fd1dac38456b6bffe8d5bde7f1b0dd97cd3f44035b5a2adc83",
+    "tools/reference_validation/investable_portfolio.json": "e6269004b972f4559fa05d8dadd802af4af9993507bbe11cf32d5ecb7dfb53c6",
+    "tools/reference_validation/investable_portfolio.py": "33e2c38a0a3af22f1f551d3e7341ef3b11ba92aeb5b4c774e3ead5d844d7c4b4",
+    "tools/reference_validation/conditional_portfolio.py": "7dbeab0e13c2cb61e5647239d7572b0972039afe87bcc41b00262a06dfd9e52f",
+    "tools/reference_validation/portfolio_selection.py": "1733ea2a7ad6051acc06967284d77db067b4953d09645a0cc42df872b4f7c460",
+    "puremacro/asset_pricing/allocation.py": "cebef3f4b762bc284aa879f99dc426476cc8df8fb85b04bb2142829111fbf340",
+    "puremacro/asset_pricing/shrinkage.py": "bd7c6a04689a9dd68253560d7fd10a8615ffa5bdf4b0d7bf52309a9654fe6caa",
+    "puremacro/asset_pricing/corporate_actions.py": "734e0ce56980a7e8c8845bab97fc4d32f232d9e907deda0ea99c1cef690f70b1",
+    "puremacro/asset_pricing/execution.py": "8ea018a4cf9416cc3e43653b6d6c518cd6d67403c9f18e1bf452236c64e34269",
+    "puremacro/asset_pricing/backtest.py": "92a2c3a9d01ab6a57e06a1c3ff17397ab806d727549c47690161e09b5534075f",
+    "puremacro/asset_pricing/tail_risk.py": "b95285b98e315572d586499495711f43504811abece00babbf2a003387bf3a58"
+  },
+  "coverage": {
+    "funds": 17,
+    "score_months": 54,
+    "price_boundaries_including_entry": 935,
+    "scheduled_fund_closes": 306,
+    "missing_monthly_closes": 0,
+    "daily_check_start": "2021-12-31",
+    "daily_check_end": "2025-12-31",
+    "daily_rows_per_fund": 1004,
+    "overlap_month_end_prices_checked": 833,
+    "scheduled_closes_without_daily_verification": 34,
+    "observed_bid_ask_pairs": 0,
+    "observed_fills": 0,
+    "observed_settlements": 0,
+    "positive_ex_cash_events": 146,
+    "positive_events_without_daily_ex_close": 20,
+    "cross_month_receivables": [
+      {
+        "ticker": "EWA",
+        "ex": "2021-12-30",
+        "payable": "2022-01-05"
+      },
+      {
+        "ticker": "EWG",
+        "ex": "2021-12-30",
+        "payable": "2022-01-05"
+      },
+      {
+        "ticker": "EWH",
+        "ex": "2021-12-30",
+        "payable": "2022-01-05"
+      },
+      {
+        "ticker": "EWD",
+        "ex": "2021-12-30",
+        "payable": "2022-01-05"
+      }
+    ],
+    "calendar_checks": "Compare with iShares annual market-price returns for 2021-25 (85), daily ex-date reinvestment only for 2022-25 (68). Differences can include price rounding and reinvestment conventions.",
+    "worst_discrepancies": {
+      "max_close_discrepancy_usd": 0.0010000000000012221,
+      "max_annual_adjusted_error_bps": 9.43401654081591,
+      "max_annual_daily_ex_reinvestment_error_bps": 6.638750986451836,
+      "max_annual_month_end_reinvestment_error_bps": 31.827525525923924
+    }
+  },
+  "design": {
+    "returns": "Digrin real USD closes plus iShares ex-date cash per opening share pooled until month-end and reinvested without a separate charge. No in-window split applied. The price and NAV return gap includes reinvestment and rounding effects. The five 2016 reverse splits predate the price window. The separate vendor adjusted-price sensitivity adds no cash.",
+    "timing": "Freeze NAV targets. Each executes at the following month's closing price. The next monthly return includes trading fees. The first two closes use the NYSE calendar, subsequent close dates use Stock Analysis daily observations.",
+    "payment": "Primary replay reinvests all entitlements at month-end. The payable-date sensitivity values unpaid receivables at par but invests only liquid wealth. Delayed payments remain in cash after payment until the next rebalance.",
+    "settlement": "Indicative due dates count subsequent exchange sessions under T+2, then T+1 from 28 May 2024. They are not confirmed clearing dates. Assume matched buys and sales fund one another. Broker cash availability, bid-ask spreads, taxes, slippage and market impact are unobserved.",
+    "fees_bps_each_side": [
+      0.0,
+      10.0,
+      50.0
+    ],
+    "primary_cost_bps": 10.0,
+    "decision_lag_rows": 2,
+    "rebalance_every_months": 3,
+    "entry": "Fully invested fractional shares. Entry charged. Both purchase and sale count.",
+    "uncertainty": "Pointwise 95% paired circular block percentiles on fixed net paths. Only 5.4 monthly observations of tail mass. Few independent blocks.",
+    "tail_probability": 0.1,
+    "block_months": 12,
+    "draws": 4999,
+    "seed": 1234,
+    "schedule": [
+      {
+        "decision_month": "2021-05",
+        "close": "2021-06-30",
+        "first_return_month": "2021-07",
+        "settlement_lag": 2,
+        "indicative_due": "2021-07-02"
+      },
+      {
+        "decision_month": "2021-08",
+        "close": "2021-09-30",
+        "first_return_month": "2021-10",
+        "settlement_lag": 2,
+        "indicative_due": "2021-10-04"
+      },
+      {
+        "decision_month": "2021-11",
+        "close": "2021-12-31",
+        "first_return_month": "2022-01",
+        "settlement_lag": 2,
+        "indicative_due": "2022-01-04"
+      },
+      {
+        "decision_month": "2022-02",
+        "close": "2022-03-31",
+        "first_return_month": "2022-04",
+        "settlement_lag": 2,
+        "indicative_due": "2022-04-04"
+      },
+      {
+        "decision_month": "2022-05",
+        "close": "2022-06-30",
+        "first_return_month": "2022-07",
+        "settlement_lag": 2,
+        "indicative_due": "2022-07-05"
+      },
+      {
+        "decision_month": "2022-08",
+        "close": "2022-09-30",
+        "first_return_month": "2022-10",
+        "settlement_lag": 2,
+        "indicative_due": "2022-10-04"
+      },
+      {
+        "decision_month": "2022-11",
+        "close": "2022-12-30",
+        "first_return_month": "2023-01",
+        "settlement_lag": 2,
+        "indicative_due": "2023-01-04"
+      },
+      {
+        "decision_month": "2023-02",
+        "close": "2023-03-31",
+        "first_return_month": "2023-04",
+        "settlement_lag": 2,
+        "indicative_due": "2023-04-04"
+      },
+      {
+        "decision_month": "2023-05",
+        "close": "2023-06-30",
+        "first_return_month": "2023-07",
+        "settlement_lag": 2,
+        "indicative_due": "2023-07-05"
+      },
+      {
+        "decision_month": "2023-08",
+        "close": "2023-09-29",
+        "first_return_month": "2023-10",
+        "settlement_lag": 2,
+        "indicative_due": "2023-10-03"
+      },
+      {
+        "decision_month": "2023-11",
+        "close": "2023-12-29",
+        "first_return_month": "2024-01",
+        "settlement_lag": 2,
+        "indicative_due": "2024-01-03"
+      },
+      {
+        "decision_month": "2024-02",
+        "close": "2024-03-28",
+        "first_return_month": "2024-04",
+        "settlement_lag": 2,
+        "indicative_due": "2024-04-02"
+      },
+      {
+        "decision_month": "2024-05",
+        "close": "2024-06-28",
+        "first_return_month": "2024-07",
+        "settlement_lag": 1,
+        "indicative_due": "2024-07-01"
+      },
+      {
+        "decision_month": "2024-08",
+        "close": "2024-09-30",
+        "first_return_month": "2024-10",
+        "settlement_lag": 1,
+        "indicative_due": "2024-10-01"
+      },
+      {
+        "decision_month": "2024-11",
+        "close": "2024-12-31",
+        "first_return_month": "2025-01",
+        "settlement_lag": 1,
+        "indicative_due": "2025-01-02"
+      },
+      {
+        "decision_month": "2025-02",
+        "close": "2025-03-31",
+        "first_return_month": "2025-04",
+        "settlement_lag": 1,
+        "indicative_due": "2025-04-01"
+      },
+      {
+        "decision_month": "2025-05",
+        "close": "2025-06-30",
+        "first_return_month": "2025-07",
+        "settlement_lag": 1,
+        "indicative_due": "2025-07-01"
+      },
+      {
+        "decision_month": "2025-08",
+        "close": "2025-09-30",
+        "first_return_month": "2025-10",
+        "settlement_lag": 1,
+        "indicative_due": "2025-10-01"
+      }
+    ]
+  },
+  "market_by_fee_bps": {
+    "0": {
+      "equal_weight": {
+        "net_cagr": 0.0901846238853552,
+        "net_annual_variance": 0.025748465951298496,
+        "net_monthly_es_10pct": 0.06990111251761182,
+        "net_max_drawdown": 0.2702345175700859,
+        "annual_gross_turnover": 0.367131677326676,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.14490945510445372
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.06722361168013702,
+        "net_annual_variance": 0.01836672681221228,
+        "net_monthly_es_10pct": 0.06217394758858538,
+        "net_max_drawdown": 0.22222039853382558,
+        "annual_gross_turnover": 0.533108479552555,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.3108862573303328
+      },
+      "fixed_half": {
+        "net_cagr": 0.07897192680762788,
+        "net_annual_variance": 0.0214042830428181,
+        "net_monthly_es_10pct": 0.06486934277225616,
+        "net_max_drawdown": 0.2458805962069982,
+        "annual_gross_turnover": 0.44598391218030764,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.22376168995808546
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.06722361168013702,
+        "net_annual_variance": 0.018366726812212283,
+        "net_monthly_es_10pct": 0.0621739475885854,
+        "net_max_drawdown": 0.2222203985338258,
+        "annual_gross_turnover": 0.5331084795525551,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.3108862573303328
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.06722361168013702,
+        "net_annual_variance": 0.018366726812212283,
+        "net_monthly_es_10pct": 0.0621739475885854,
+        "net_max_drawdown": 0.2222203985338258,
+        "annual_gross_turnover": 0.5331084795525551,
+        "annual_trading_cost_bps": 0.0,
+        "annual_turnover_excluding_entry": 0.3108862573303328
+      }
+    },
+    "10": {
+      "equal_weight": {
+        "net_cagr": 0.0897845736861953,
+        "net_annual_variance": 0.02574946624454403,
+        "net_monthly_es_10pct": 0.06991288786915051,
+        "net_max_drawdown": 0.270350248144245,
+        "annual_gross_turnover": 0.3669097763853393,
+        "annual_trading_cost_bps": 3.669097763853393,
+        "annual_turnover_excluding_entry": 0.14490955438511724
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.066654941233657,
+        "net_annual_variance": 0.018368911408238077,
+        "net_monthly_es_10pct": 0.062204657423683044,
+        "net_max_drawdown": 0.22250159033014993,
+        "annual_gross_turnover": 0.5328653763968165,
+        "annual_trading_cost_bps": 5.328653763968166,
+        "annual_turnover_excluding_entry": 0.31086515439659457
+      },
+      "fixed_half": {
+        "net_cagr": 0.07849095502694303,
+        "net_annual_variance": 0.02140509931576997,
+        "net_monthly_es_10pct": 0.06489270804953913,
+        "net_max_drawdown": 0.24609898256909402,
+        "annual_gross_turnover": 0.445749407237916,
+        "annual_trading_cost_bps": 4.457494072379161,
+        "annual_turnover_excluding_entry": 0.22374918523769405
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.066654941233657,
+        "net_annual_variance": 0.018368911408238115,
+        "net_monthly_es_10pct": 0.062204657423683134,
+        "net_max_drawdown": 0.22250159033015027,
+        "annual_gross_turnover": 0.5328653763968165,
+        "annual_trading_cost_bps": 5.328653763968165,
+        "annual_turnover_excluding_entry": 0.31086515439659457
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.066654941233657,
+        "net_annual_variance": 0.018368911408238115,
+        "net_monthly_es_10pct": 0.062204657423683134,
+        "net_max_drawdown": 0.22250159033015027,
+        "annual_gross_turnover": 0.5328653763968165,
+        "annual_trading_cost_bps": 5.328653763968165,
+        "annual_turnover_excluding_entry": 0.31086515439659457
+      }
+    },
+    "50": {
+      "equal_weight": {
+        "net_cagr": 0.08818818148199203,
+        "net_annual_variance": 0.025757836546193884,
+        "net_monthly_es_10pct": 0.06995997542602365,
+        "net_max_drawdown": 0.27081284344919276,
+        "annual_gross_turnover": 0.36602665989059646,
+        "annual_trading_cost_bps": 18.301332994529826,
+        "annual_turnover_excluding_entry": 0.14491002086350968
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.06438575103749677,
+        "net_annual_variance": 0.018382165788405687,
+        "net_monthly_es_10pct": 0.06232736489489543,
+        "net_max_drawdown": 0.22362400181381725,
+        "annual_gross_turnover": 0.5318977023291294,
+        "annual_trading_cost_bps": 26.594885116456464,
+        "annual_turnover_excluding_entry": 0.31078106330204264
+      },
+      "fixed_half": {
+        "net_cagr": 0.07657168345059029,
+        "net_annual_variance": 0.021412744282796107,
+        "net_monthly_es_10pct": 0.06498608317456904,
+        "net_max_drawdown": 0.24697118706889276,
+        "annual_gross_turnover": 0.44481882046301624,
+        "annual_trading_cost_bps": 22.240941023150814,
+        "annual_turnover_excluding_entry": 0.22370218143592946
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.06438575103749722,
+        "net_annual_variance": 0.018382165788405694,
+        "net_monthly_es_10pct": 0.06232736489489547,
+        "net_max_drawdown": 0.22362400181381714,
+        "annual_gross_turnover": 0.5318977023291294,
+        "annual_trading_cost_bps": 26.59488511645647,
+        "annual_turnover_excluding_entry": 0.3107810633020425
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.06438575103749722,
+        "net_annual_variance": 0.018382165788405694,
+        "net_monthly_es_10pct": 0.06232736489489547,
+        "net_max_drawdown": 0.22362400181381714,
+        "annual_gross_turnover": 0.5318977023291294,
+        "annual_trading_cost_bps": 26.59488511645647,
+        "annual_turnover_excluding_entry": 0.3107810633020425
+      }
+    }
+  },
+  "at_primary_fee": {
+    "equal_weight": {
+      "market_input_sha256": "54f980157fbafd41ca0ea2ae7cb5f9aa8f25fa238fd230787efb08e493d79558",
+      "same_orders_nav": {
+        "net_cagr": 0.08989031053393304,
+        "net_annual_variance": 0.025728306338401407,
+        "net_monthly_es_10pct": 0.06940288758863249,
+        "net_max_drawdown": 0.2700452014088669,
+        "annual_gross_turnover": 0.36668221022496067,
+        "annual_trading_cost_bps": 3.6668221022496064,
+        "annual_turnover_excluding_entry": 0.14468198822473863
+      },
+      "market_minus_nav": {
+        "net_cagr": -0.00010573684773773628,
+        "net_annual_variance": 2.1159906142622503e-05,
+        "net_monthly_es_10pct": 0.000510000280518022,
+        "net_max_drawdown": 0.00030504673537812277,
+        "annual_gross_turnover": 0.00022756616037861166,
+        "annual_trading_cost_bps": 0.0022756616037864497,
+        "annual_turnover_excluding_entry": 0.00022756616037861166
+      },
+      "es_difference_interval": [
+        -0.001306508671557155,
+        0.0011283577251388734
+      ],
+      "max_absolute_monthly_return_gap_bps": 47.6400903942098,
+      "traded_legs_over_1e_12": 306,
+      "maximum_restricted_fraction": 0.0012073096025652168,
+      "payable_date_sensitivity": {
+        "net_cagr": 0.08979973104166361,
+        "net_annual_variance": 0.02574813995471508,
+        "net_monthly_es_10pct": 0.06991288584143536,
+        "net_max_drawdown": 0.2703045792703017,
+        "annual_gross_turnover": 0.3670312295680493,
+        "annual_trading_cost_bps": 3.670312295680492,
+        "annual_turnover_excluding_entry": 0.14503100756782727
+      },
+      "vendor_adjusted_sensitivity": {
+        "net_cagr": 0.08944873786305974,
+        "net_annual_variance": 0.025867975055573776,
+        "net_monthly_es_10pct": 0.07024297920466277,
+        "net_max_drawdown": 0.27147268091751764,
+        "annual_gross_turnover": 0.3671251316768135,
+        "annual_trading_cost_bps": 3.671251316768136,
+        "annual_turnover_excluding_entry": 0.14512490967659153
+      }
+    },
+    "ledoit_wolf_min_variance": {
+      "market_input_sha256": "ec03db915d3f5a73336f99d707591babd83399360d2378ddbd714602f82ff904",
+      "same_orders_nav": {
+        "net_cagr": 0.06688391813608985,
+        "net_annual_variance": 0.018482062486518038,
+        "net_monthly_es_10pct": 0.06222900983169482,
+        "net_max_drawdown": 0.22347782233912716,
+        "annual_gross_turnover": 0.5325095010200438,
+        "annual_trading_cost_bps": 5.325095010200438,
+        "annual_turnover_excluding_entry": 0.3105092790198217
+      },
+      "market_minus_nav": {
+        "net_cagr": -0.00022897690243284252,
+        "net_annual_variance": -0.00011315107827996121,
+        "net_monthly_es_10pct": -2.435240801177546e-05,
+        "net_max_drawdown": -0.0009762320089772292,
+        "annual_gross_turnover": 0.0003558753767727296,
+        "annual_trading_cost_bps": 0.0035587537677281844,
+        "annual_turnover_excluding_entry": 0.00035587537677284065
+      },
+      "es_difference_interval": [
+        -0.0022350291888703078,
+        0.0017893693663755122
+      ],
+      "max_absolute_monthly_return_gap_bps": 55.30780632752253,
+      "traded_legs_over_1e_12": 116,
+      "maximum_restricted_fraction": 3.169648877910188e-05,
+      "payable_date_sensitivity": {
+        "net_cagr": 0.06665513265897238,
+        "net_annual_variance": 0.018368901081860914,
+        "net_monthly_es_10pct": 0.062204657722931364,
+        "net_max_drawdown": 0.2225009624343468,
+        "annual_gross_turnover": 0.5328704133281815,
+        "annual_trading_cost_bps": 5.328704133281815,
+        "annual_turnover_excluding_entry": 0.31087019132795957
+      },
+      "vendor_adjusted_sensitivity": {
+        "net_cagr": 0.06661962127125576,
+        "net_annual_variance": 0.01840815734962401,
+        "net_monthly_es_10pct": 0.062320609810728594,
+        "net_max_drawdown": 0.22300641483423844,
+        "annual_gross_turnover": 0.5329669898699941,
+        "annual_trading_cost_bps": 5.329669898699941,
+        "annual_turnover_excluding_entry": 0.3109667678697721
+      }
+    },
+    "fixed_half": {
+      "market_input_sha256": "33596e64a4c2ec197ac0ccca7812599ef6e0fefc1890aecb8e550d5521c19181",
+      "same_orders_nav": {
+        "net_cagr": 0.07866007631367355,
+        "net_annual_variance": 0.021464818984035412,
+        "net_monthly_es_10pct": 0.06463878139975193,
+        "net_max_drawdown": 0.24579622364269238,
+        "annual_gross_turnover": 0.44584557847311806,
+        "annual_trading_cost_bps": 4.458455784731181,
+        "annual_turnover_excluding_entry": 0.22384535647289608
+      },
+      "market_minus_nav": {
+        "net_cagr": -0.0001691212867305225,
+        "net_annual_variance": -5.971966826544273e-05,
+        "net_monthly_es_10pct": 0.0002539266497871978,
+        "net_max_drawdown": 0.00030275892640163615,
+        "annual_gross_turnover": -9.617123520205828e-05,
+        "annual_trading_cost_bps": -0.0009617123520202497,
+        "annual_turnover_excluding_entry": -9.617123520203053e-05
+      },
+      "es_difference_interval": [
+        -0.0017218883633759452,
+        0.00117843346704824
+      ],
+      "max_absolute_monthly_return_gap_bps": 51.37194972048454,
+      "traded_legs_over_1e_12": 306,
+      "maximum_restricted_fraction": 0.0006182578903509396,
+      "payable_date_sensitivity": {
+        "net_cagr": 0.07849668773753149,
+        "net_annual_variance": 0.021404716144075683,
+        "net_monthly_es_10pct": 0.06489271140886776,
+        "net_max_drawdown": 0.24608094930291236,
+        "annual_gross_turnover": 0.4458032894179207,
+        "annual_trading_cost_bps": 4.4580328941792065,
+        "annual_turnover_excluding_entry": 0.22380306741769862
+      },
+      "vendor_adjusted_sensitivity": {
+        "net_cagr": 0.07830936926097043,
+        "net_annual_variance": 0.021478599546880223,
+        "net_monthly_es_10pct": 0.06511617329651294,
+        "net_max_drawdown": 0.24675922383602267,
+        "annual_gross_turnover": 0.44594887634914815,
+        "annual_trading_cost_bps": 4.459488763491483,
+        "annual_turnover_excluding_entry": 0.22394865434892622
+      }
+    },
+    "unconditional_shrinkage": {
+      "market_input_sha256": "09d1aa408a74bcc7b571c3c1acc966bf1068d6245e198ed6ac9e6cb6af0a00b4",
+      "same_orders_nav": {
+        "net_cagr": 0.06688391813609007,
+        "net_annual_variance": 0.018482062486518062,
+        "net_monthly_es_10pct": 0.06222900983169486,
+        "net_max_drawdown": 0.22347782233912727,
+        "annual_gross_turnover": 0.5325095010200438,
+        "annual_trading_cost_bps": 5.325095010200437,
+        "annual_turnover_excluding_entry": 0.3105092790198217
+      },
+      "market_minus_nav": {
+        "net_cagr": -0.00022897690243306457,
+        "net_annual_variance": -0.00011315107827994733,
+        "net_monthly_es_10pct": -2.435240801172689e-05,
+        "net_max_drawdown": -0.0009762320089770071,
+        "annual_gross_turnover": 0.0003558753767727296,
+        "annual_trading_cost_bps": 0.0035587537677281844,
+        "annual_turnover_excluding_entry": 0.00035587537677284065
+      },
+      "es_difference_interval": [
+        -0.0022350291888703494,
+        0.001789369366375644
+      ],
+      "max_absolute_monthly_return_gap_bps": 55.30780632752253,
+      "traded_legs_over_1e_12": 116,
+      "maximum_restricted_fraction": 3.169648877910188e-05,
+      "payable_date_sensitivity": {
+        "net_cagr": 0.06665513265897216,
+        "net_annual_variance": 0.018368901081860935,
+        "net_monthly_es_10pct": 0.06220465772293148,
+        "net_max_drawdown": 0.22250096243434747,
+        "annual_gross_turnover": 0.5328704133281815,
+        "annual_trading_cost_bps": 5.328704133281815,
+        "annual_turnover_excluding_entry": 0.31087019132795957
+      },
+      "vendor_adjusted_sensitivity": {
+        "net_cagr": 0.06661962127125576,
+        "net_annual_variance": 0.018408157349624015,
+        "net_monthly_es_10pct": 0.06232060981072868,
+        "net_max_drawdown": 0.22300641483423878,
+        "annual_gross_turnover": 0.5329669898699941,
+        "annual_trading_cost_bps": 5.329669898699941,
+        "annual_turnover_excluding_entry": 0.31096676786977206
+      }
+    },
+    "conditional_shrinkage": {
+      "market_input_sha256": "09d1aa408a74bcc7b571c3c1acc966bf1068d6245e198ed6ac9e6cb6af0a00b4",
+      "same_orders_nav": {
+        "net_cagr": 0.06688391813609007,
+        "net_annual_variance": 0.018482062486518062,
+        "net_monthly_es_10pct": 0.06222900983169486,
+        "net_max_drawdown": 0.22347782233912727,
+        "annual_gross_turnover": 0.5325095010200438,
+        "annual_trading_cost_bps": 5.325095010200437,
+        "annual_turnover_excluding_entry": 0.3105092790198217
+      },
+      "market_minus_nav": {
+        "net_cagr": -0.00022897690243306457,
+        "net_annual_variance": -0.00011315107827994733,
+        "net_monthly_es_10pct": -2.435240801172689e-05,
+        "net_max_drawdown": -0.0009762320089770071,
+        "annual_gross_turnover": 0.0003558753767727296,
+        "annual_trading_cost_bps": 0.0035587537677281844,
+        "annual_turnover_excluding_entry": 0.00035587537677284065
+      },
+      "es_difference_interval": [
+        -0.0022350291888703494,
+        0.001789369366375644
+      ],
+      "max_absolute_monthly_return_gap_bps": 55.30780632752253,
+      "traded_legs_over_1e_12": 116,
+      "maximum_restricted_fraction": 3.169648877910188e-05,
+      "payable_date_sensitivity": {
+        "net_cagr": 0.06665513265897216,
+        "net_annual_variance": 0.018368901081860935,
+        "net_monthly_es_10pct": 0.06220465772293148,
+        "net_max_drawdown": 0.22250096243434747,
+        "annual_gross_turnover": 0.5328704133281815,
+        "annual_trading_cost_bps": 5.328704133281815,
+        "annual_turnover_excluding_entry": 0.31087019132795957
+      },
+      "vendor_adjusted_sensitivity": {
+        "net_cagr": 0.06661962127125576,
+        "net_annual_variance": 0.018408157349624015,
+        "net_monthly_es_10pct": 0.06232060981072868,
+        "net_max_drawdown": 0.22300641483423878,
+        "annual_gross_turnover": 0.5329669898699941,
+        "annual_trading_cost_bps": 5.329669898699941,
+        "annual_turnover_excluding_entry": 0.31096676786977206
+      }
+    }
+  },
+  "market_conditional_minus_benchmark": {
+    "equal_weight": {
+      "net_annual_variance": {
+        "lower": -0.012366275857639619,
+        "upper": -0.0028947444079611678,
+        "difference": -0.007380554836305914
+      },
+      "net_monthly_es_10pct": {
+        "lower": -0.016521099568104394,
+        "upper": 0.0016265716458262955,
+        "difference": -0.007708230445467375
+      },
+      "net_cagr": {
+        "lower": -0.0681426159321426,
+        "upper": 0.02097528325488145,
+        "difference": -0.023129632452538296
+      }
+    },
+    "ledoit_wolf_min_variance": {
+      "net_annual_variance": {
+        "lower": 0.0,
+        "upper": 8.326672684688674e-17,
+        "difference": 3.8163916471489756e-17
+      },
+      "net_monthly_es_10pct": {
+        "lower": 0.0,
+        "upper": 1.5265566588595902e-16,
+        "difference": 9.020562075079397e-17
+      },
+      "net_cagr": {
+        "lower": -3.0531133177191805e-16,
+        "upper": 3.608224830031759e-16,
+        "difference": 0.0
+      }
+    },
+    "fixed_half": {
+      "net_annual_variance": {
+        "lower": -0.0051629600800499435,
+        "upper": -0.0010823116194549455,
+        "difference": -0.0030361879075318544
+      },
+      "net_monthly_es_10pct": {
+        "lower": -0.008293969460780842,
+        "upper": 0.002573930908890437,
+        "difference": -0.0026880506258559964
+      },
+      "net_cagr": {
+        "lower": -0.03404846158480634,
+        "upper": 0.010321731437645943,
+        "difference": -0.011836013793286027
+      }
+    },
+    "unconditional_shrinkage": {
+      "net_annual_variance": {
+        "lower": 0.0,
+        "upper": 0.0,
+        "difference": 0.0
+      },
+      "net_monthly_es_10pct": {
+        "lower": 0.0,
+        "upper": 0.0,
+        "difference": 0.0
+      },
+      "net_cagr": {
+        "lower": 0.0,
+        "upper": 0.0,
+        "difference": 0.0
+      }
+    }
+  }
+}

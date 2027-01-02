@@ -1,0 +1,25 @@
+{
+  "source": "https://www.ishares.com/us/products/closed-funds/updates",
+  "source_sha256": "2b6c542fe339fb24c9d6f7b4b1e5d09cd26e80c9886421169649129dddd43055",
+  "file_sha256": {
+    "tools/reference_validation/fund_settlements.py": "532f13b1fee7a4ee9a871ca85b528974bcadf1e42a20c2539dd9106a79681e2f",
+    "puremacro/asset_pricing/corporate_actions.py": "734e0ce56980a7e8c8845bab97fc4d32f232d9e907deda0ea99c1cef690f70b1",
+    "puremacro/asset_pricing/backtest.py": "716b583dd830fa060bcf486b0270de3440f70a61472b185c23afb75e2dfb3510"
+  },
+  "first_final_close": "2012-08-15",
+  "last_final_close": "2026-12-15",
+  "scope": "Independent one-share reconciliations, including term maturities. Use the reported final distribution date, without broker settlement timing or separate interim distributions. Same-day rows have no dated return interval. No selection, trading performance or causal inference.",
+  "issuer_rows": 184,
+  "intervals_reconciled": 182,
+  "same_date_excluded": [
+    "IBDA",
+    "IFNA"
+  ],
+  "minimum_calendar_days": 1,
+  "maximum_calendar_days": 68,
+  "over_14_calendar_days": 2,
+  "below_last_close": 60,
+  "above_last_close": 122,
+  "at_last_close": 0,
+  "maximum_dollar_discrepancy": 1.4210854715202004e-14
+}

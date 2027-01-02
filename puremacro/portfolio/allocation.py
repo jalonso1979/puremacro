@@ -16,10 +16,11 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import leaves_list, linkage
-from scipy.optimize import linprog, minimize
+from scipy.optimize import minimize
 from scipy.spatial.distance import squareform
 from scipy.stats import norm
 
+from puremacro._tail_risk import solve_tail_risk, tail_weights
 from puremacro.portfolio._results import AllocationResult
 
 __all__ = [
@@ -242,13 +243,13 @@ def _build_allocation_result(
     hhi = max(float(np.sum(w ** 2)), 1e-12)
     eff_n = 1.0 / hhi
 
-    alpha_tail = float(np.clip(cvar_alpha, 1e-4, 0.5))
+    alpha_tail = float(cvar_alpha)
+    if not 0 < alpha_tail < 1:
+        raise ValueError("cvar_alpha must lie in (0, 1)")
     if scenario_returns is not None and scenario_returns.ndim == 2:
-        port_scen = scenario_returns @ w
-        losses = -port_scen
-        var_q = float(np.percentile(losses, 100.0 * (1.0 - alpha_tail)))
-        tail_losses = losses[losses >= var_q]
-        cvar_val = float(np.mean(tail_losses)) if tail_losses.size > 0 else var_q
+        losses = -(scenario_returns @ w)
+        probs = np.full(len(losses), 1 / len(losses))
+        cvar_val = float(tail_weights(losses, probs, alpha_tail) @ losses)
     else:
         p_yr = max(float(periods_per_year), 1.0)
         mu_p = exp_ret / p_yr
@@ -386,7 +387,9 @@ def optimize_portfolio(
     target_return : float | None, optional
         Target annualized return when ``method="target_return"``.
     cvar_alpha : float, default 0.05
-        Tail probability level for CVaR minimization (0.05 = 95% CVaR).
+        Tail probability in (0, 1) for CVaR (0.05 = 95% CVaR). Scenario
+        losses use exactly this mass, including a fractional boundary row.
+        An unsuccessful scenario optimization raises an error.
     kelly_fraction : float, default 0.5
         Fractional Kelly multiplier (0.5 = Half-Kelly).
     long_only : bool, default True
@@ -553,40 +556,12 @@ def optimize_portfolio(
             w = w / float(np.sum(w))
 
     elif m == "min_cvar":
-        alpha_tail = float(np.clip(cvar_alpha, 1e-4, 0.5))
-        if scenario_returns is not None and scenario_returns.ndim == 2:
-            T_scen = scenario_returns.shape[0]
-            # Rockafellar-Uryasev LP: variables [w_1..w_N, zeta, u_1..u_T]
-            c_lp = np.zeros(N + 1 + T_scen, dtype=float)
-            c_lp[N] = 1.0
-            c_lp[N + 1 :] = 1.0 / (alpha_tail * float(T_scen))
-
-            # -R w - zeta - u <= 0
-            A_ub = np.zeros((T_scen, N + 1 + T_scen), dtype=float)
-            A_ub[:, :N] = -scenario_returns
-            A_ub[:, N] = -1.0
-            A_ub[:, N + 1 :] = -np.eye(T_scen)
-            b_ub = np.zeros(T_scen, dtype=float)
-
-            A_eq = np.zeros((1, N + 1 + T_scen), dtype=float)
-            A_eq[0, :N] = 1.0
-            b_eq = np.array([1.0], dtype=float)
-
-            lp_bounds = bounds + [(None, None)] + [(0.0, None)] * T_scen
-            lp_res = linprog(
-                c_lp,
-                A_ub=A_ub,
-                b_ub=b_ub,
-                A_eq=A_eq,
-                b_eq=b_eq,
-                bounds=lp_bounds,
-                method="highs",
-            )
-            if lp_res.success and lp_res.x is not None:
-                w = np.clip(lp_res.x[:N], lb_arr, ub_arr)
-                w = w / float(np.sum(w))
-            else:
-                w = _solve_min_variance(cov_mat, bounds)
+        alpha_tail = float(cvar_alpha)
+        if not 0 < alpha_tail < 1:
+            raise ValueError("cvar_alpha must lie in (0, 1)")
+        if scenario_returns is not None:
+            probs = np.full(len(scenario_returns), 1 / len(scenario_returns))
+            w = solve_tail_risk(scenario_returns, probs, alpha_tail, lb_arr, ub_arr).weights
         else:
             p_yr = max(float(periods_per_year), 1.0)
             z_a = float(norm.ppf(alpha_tail))

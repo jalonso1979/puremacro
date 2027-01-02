@@ -3,6 +3,176 @@
 These tools compare actual external inputs with puremacro. Ordinary tests use
 small frozen fixtures and do not require MATLAB or network access.
 
+## Reproducing the 7.5 development studies
+
+These snapshots record the code at the time of each experiment. Later
+changes to shared modules can change source hashes. To reproduce a study
+at its original revision, check out the corresponding commit in a separate
+worktree and use the recorded input hashes. Leave the original records
+intact. Regenerated timings depend on the machine. The committed hash
+tables use repository-relative paths with forward slashes on all readers.
+
+| Source commit | Reports in this directory |
+|---|---|
+| `de947930` | `portfolio_selection` |
+| `57a53e40` | `dynamic_portfolio`, `implicit_markets` |
+| `5f94efb5` | `conditional_portfolio`, `macro_portfolio`, `sequence_debt` |
+| `1b60b126` | `release_portfolio` |
+| `7d18b1d0` | `fund_settlements`, `investable_portfolio` |
+| `d7e58cfa` | `fiscal_closures` |
+| `8b171824` | `announcement_returns`, `execution_portfolio`, `fiscal_hours`, `spread_portfolio` |
+| `6d9f34f5` | `fiscal_targets`, `quoted_spreads`, `visible_orders` |
+
+## Portfolio choice
+
+Run `python -m tools.reference_validation.portfolio_selection` from the
+development checkout. It reads a closed PureMacro cache or the two ZIPs
+named in the [reference run](portfolio_selection.json) via
+`--portfolios-zip` and `--factors-zip`. See the [experiment design](../../DEVELOPMENT.md#portfolio-choice-under-estimation-risk).
+The recorded package version is the development base. Match the archive,
+source and driver hashes before comparing results. Floating point differences
+can change the chosen optimum when multiple portfolios tie. The script
+checks the decision dates, budget, position caps, accounting and an
+independent sorted-tail calculation. It keeps only aggregate statistics,
+software versions and checksums.
+
+Run `python -m tools.reference_validation.dynamic_portfolio --output /tmp/dynamic.json`
+with the same two archives. The driver checks the archive hashes, reconstructs
+holdings and costs, verifies exact replay and compares scheduled strategies
+with the previous run. The [record](dynamic_portfolio.json) includes
+decision and fill costs and paired bootstrap intervals. The two dates can
+have different holdings. Only the cost at execution affects realized returns.
+
+## Conditional weights and macro exposures
+
+Reuse the two French archives above. Each driver validates their exact
+vintage before running. Pass both ZIP paths explicitly or use the local
+cache. The outputs contain aggregate results and source hashes.
+
+```sh
+python -m tools.reference_validation.conditional_portfolio --output /tmp/conditional.json
+python -m tools.reference_validation.macro_portfolio --output /tmp/exposures.json
+```
+
+The [weight comparison](conditional_portfolio.json) includes 40 completed
+investments per decision, covariance checks, candidate failures, paired
+intervals and three cost assumptions. The [stress comparison](macro_portfolio.json)
+checks raw-unit regressions and Bartlett standard errors, reconstructs
+residual vectors and compares optimized tail loss with an independent dual.
+Its cutoff marks archived inputs. It cannot recover real-time releases.
+
+## Dated funds, cash exits and first inflation publications
+
+Use a separate directory for the [17 issuer snapshots](investable_portfolio.json).
+The first command downloads missing pages. Omit `--fetch` for an offline
+run on the same inputs. Store the [closure table](https://www.ishares.com/us/products/closed-funds/updates)
+as `closed.html` in that directory. Compare snapshot hashes before drawing
+conclusions. The [settlement audit](fund_settlements.json) is separate from
+the allocation experiment.
+
+```sh
+python -m tools.reference_validation.investable_portfolio --data-dir /tmp/funds --fetch --output /tmp/funds.json
+python -m tools.reference_validation.fund_settlements --html /tmp/funds/closed.html --output /tmp/cash.json
+python -m tools.reference_validation.release_portfolio --output /tmp/releases.json
+```
+
+The [inflation study](release_portfolio.json) uses the original French ZIPs
+and a frozen extract of first publications and the last preceding forecasts.
+Pass `--nowcasts /path/to/nowcast_month.json` for a direct check against
+the [Cleveland Fed chart archive](https://www.clevelandfed.org/-/media/files/webcharts/inflationnowcasting/nowcast_month.json?sc_lang=en).
+The raw archive changes. The driver checks the selected observation pairs.
+Return windows cover the entire month containing a disclosure.
+
+## Execution prices and post-announcement returns
+
+The [exchange-close replay](execution_portfolio.json) uses the same
+`/tmp/funds` issuer files as the country NAV study. Download missing
+[Digrin](https://www.digrin.com/stocks/detail/EWA/price) and
+[Stock Analysis](https://stockanalysis.com/etf/ewa/history/) snapshots
+into a separate directory with `--fetch`. Omit that flag for offline
+replication. Daily history rolls forward, so check the reported source
+hashes and calendar. A fresh download can fall short of the start date.
+
+```sh
+python -m tools.reference_validation.execution_portfolio --nav-dir /tmp/funds --price-dir /tmp/prices --fetch --output /tmp/close.json
+python -m tools.reference_validation.spread_portfolio --nav-dir /tmp/funds --price-dir /tmp/prices --output /tmp/spread.json
+python -m tools.reference_validation.announcement_returns --daily-zip /tmp/25_Portfolios_5x5_Daily_CSV.zip --monthly-zip /tmp/25_Portfolios_5x5_CSV.zip --output /tmp/after.json
+```
+
+The [spread check](spread_portfolio.json) requires `bidask==2.1.5` only
+in the validation environment. Compare each 60-session window against
+[the authors’ code](https://github.com/eguidotti/bidask). The last bar
+precedes the fill day. For the first three rebalances keep the original
+10 bp assumption. Actual quotes, fills and brokerage cash credits are
+unavailable. [Independent checks](../../tests/test_asset_pricing/test_execution_oracles.py)
+use separate purchase and sale variables in a dense LP and solve the
+piecewise-linear trade equation by enumerating its breakpoints. Run them
+with `python -m pytest -m reference tests/test_asset_pricing/test_execution_oracles.py`.
+
+For the [17-fund quote comparison](quoted_spreads.json) reuse the pinned
+files above and `bidask==2.1.5`. Compare December 2026 issuer disclosures
+with 21 daily bars, separately for raw and distribution-adjusted prices.
+For the [resting order audit](visible_orders.json) obtain the
+[SPY 30-level ZIP](https://php.lobsterdata.com/info/sample/LOBSTER_SampleFile_SPY_2012-06-21_30.zip)
+from [LOBSTER](https://php.lobsterdata.com/info/DataSamples.php). Leave
+the archive intact. The driver checks the source hash and compares each
+matched quote to a sequential scan of the [message and book records](https://php.lobsterdata.com/info/DataStructure.php).
+It uses integer arithmetic for an independent cost calculation. No trade
+records are redistributed. Neither study estimates fills for past fund orders.
+
+```sh
+python -m tools.reference_validation.quoted_spreads --nav-dir /tmp/funds --price-dir /tmp/prices --output /tmp/quotes.json
+python -m tools.reference_validation.visible_orders --archive /tmp/LOBSTER_SampleFile_SPY_2012-06-21_30.zip --output /tmp/visible.json
+```
+
+The [announcement check](announcement_returns.json) takes the paired
+inflation observations from `release_portfolio.json` and the dated
+[French portfolios](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/tw_5_ports.html)
+from the October 2026 archives. Use `--audit-calendar` with
+`exchange-calendars==4.13.5` to regenerate and check the XNYS schedule.
+The first full interval starts at a scheduled close after disclosure.
+A daily dataset cannot recover intraday price reactions.
+
+## Public borrowing and sequence derivatives
+
+Use `python -m tools.reference_validation.fiscal_closures --output /tmp/fiscal.json`
+to reproduce the [tax and transfer comparison](fiscal_closures.json).
+It compares batched and serial derivatives at all 40 dates on a changing
+path. It also checks nonlinear responses, budgets and discounted utility by
+type and repeats the longer welfare calculation on a finer grid.
+
+Run `python -m tools.reference_validation.fiscal_hours --output /tmp/hours.json`
+for [the same financing rules with a labor choice](fiscal_hours.json).
+At both grid sizes and horizons the driver reconstructs type means from
+the distributions, household budgets, labor and saving optimality,
+government accounts and state-specific consumption equivalents. A shorter
+40-period exercise checks the response of 21 outputs to the date-one
+payment against two nonlinear re-solves.
+
+Run `python -m tools.reference_validation.fiscal_targets --output /tmp/targets.json`
+for [elasticities, time constraints and incidence](fiscal_targets.json).
+Calibrate hours at 160 nodes. Freeze preferences across rules, grids and
+horizons. The driver checks labor choice against bisection and verifies
+that contributions by initial productivity and assets add up to the
+difference in each type’s ex ante welfare. Compare only complete pairs.
+The binding time limit requires a finer grid for the transfer-cut path.
+Execution times depend on load.
+
+Run `python -m tools.reference_validation.sequence_debt --output /tmp/sequence.json`
+for [stationary Jacobian, timing and nonlinear comparisons](sequence_debt.json).
+Compare numerical errors and the fiscal rule before interpreting speed.
+Wall times vary with hardware and load. The [tests](../../tests/test_dp/test_economy_sequence.py)
+also exercise leads, lags, household types, hours and cache isolation.
+
+## Fixed public debt and a gradual tax reform
+
+Run `python -m tools.reference_validation.implicit_markets --output /tmp/debt.json`.
+The [reference](implicit_markets.json) uses two grids and two horizons.
+The checks integrate wealth from the distribution and compare the tax
+path with its closed form. The stationary derivatives include comparisons
+with full re-solves and the differentiated capital and treasury identities.
+This is an internal numerical consistency check for the packaged example.
+
 ## Consumption and identification
 
 The [HANK experiment](hank_identification/README.md) includes an offline

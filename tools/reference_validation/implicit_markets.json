@@ -1,0 +1,102 @@
+{
+  "case": "Fixed debt stock rolled over, tax revenue net of interest rebated",
+  "B": 0.15,
+  "versions": {
+    "python": "3.14.6",
+    "puremacro": "7.4.0",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1"
+  },
+  "file_sha256": {
+    "puremacro/dp/_examples/implicit_tax.mod": "606eb8d1a0b8e614a1085c7d4fc712754e4694df9f86daa34b73795914645991",
+    "tools/reference_validation/implicit_markets.py": "7fcb0cdde8a630e3992a96a5c79586c6abe51f32e945d02b7b70e53085eeb88f",
+    "puremacro/dp/_economy_spec.py": "111b349955831617e9d45905356b9bb7b0ea4987df4c67d9d65de3f32bb2b601",
+    "puremacro/dp/_economy_markets.py": "ad06614e164071e73e9af6979dde7c065559b6e64e363f545be58624240a3771",
+    "puremacro/dp/economy.py": "5434ab9413c0ea37d0f007b0137cb6f4ce52a5e88a560f68ae4b8aaf64254faf",
+    "puremacro/dp/economy_jacobian.py": "b8ecbe4ac9ca03271e96c61d8020515a963b7f86a4c1f7800aa100bdbd60d4d7"
+  },
+  "results": [
+    {
+      "nodes": 240,
+      "periods": 160,
+      "initial_capital": 4.904842542855031,
+      "terminal_capital": 4.833399791399432,
+      "welfare_percent": 0.5052045700058616,
+      "terminal_asset_gap": 3.453268136023532e-05,
+      "terminal_total_variation": 2.96510975485091e-05,
+      "maximum_market_error": 6.246052564051752e-10,
+      "maximum_discrepancies": {
+        "assets": 6.246052564051752e-10,
+        "treasury": 2.7243482816907694e-10,
+        "goods": 3.870681553053146e-10,
+        "tax_path": 1.175257530183771e-10
+      },
+      "stationary_derivative": {
+        "K": -0.07161568926174691,
+        "assets": 0.9283843106559866,
+        "r": 0.001259407348590014,
+        "rebate": -0.055270847576832295,
+        "revenue": -0.0003088597371643075,
+        "C": -0.003922611634423291
+      },
+      "maximum_scaled_resolve_error": 6.073517599958222e-08
+    },
+    {
+      "nodes": 240,
+      "periods": 240,
+      "initial_capital": 4.904842542855031,
+      "terminal_capital": 4.833399791399432,
+      "welfare_percent": 0.5052045696629796,
+      "terminal_asset_gap": 6.904593127381634e-06,
+      "terminal_total_variation": 5.775302642246018e-06,
+      "maximum_market_error": 5.110178946665656e-10,
+      "maximum_discrepancies": {
+        "assets": 5.110178946665656e-10,
+        "treasury": 2.386781189356313e-10,
+        "goods": 3.963833705711295e-10,
+        "tax_path": 1.009479999591889e-10
+      }
+    },
+    {
+      "nodes": 480,
+      "periods": 160,
+      "initial_capital": 4.90172172265265,
+      "terminal_capital": 4.830558280002863,
+      "welfare_percent": 0.503457822475105,
+      "terminal_asset_gap": 2.8946103113235348e-05,
+      "terminal_total_variation": 2.5614832659657026e-05,
+      "maximum_market_error": 6.302141031255815e-10,
+      "maximum_discrepancies": {
+        "assets": 6.302141031255815e-10,
+        "treasury": 2.732299542868022e-10,
+        "goods": 3.922266955669329e-10,
+        "tax_path": 1.1848326486596505e-10
+      },
+      "stationary_derivative": {
+        "K": -0.07108543367026925,
+        "assets": 0.928914566247464,
+        "r": 0.001251388010112129,
+        "rebate": -0.05532239298193157,
+        "revenue": -0.00030669778961281234,
+        "C": -0.0038974712287295765
+      },
+      "maximum_scaled_resolve_error": 6.892511117406741e-08
+    },
+    {
+      "nodes": 480,
+      "periods": 240,
+      "initial_capital": 4.90172172265265,
+      "terminal_capital": 4.830558280002863,
+      "welfare_percent": 0.5034578221728174,
+      "terminal_asset_gap": 5.50024622118665e-06,
+      "terminal_total_variation": 4.755701706615513e-06,
+      "maximum_market_error": 5.135420977353533e-10,
+      "maximum_discrepancies": {
+        "assets": 5.135420977353533e-10,
+        "treasury": 2.4246537416727776e-10,
+        "goods": 4.0113512511652516e-10,
+        "tax_path": 1.010456579519925e-10
+      }
+    }
+  ]
+}

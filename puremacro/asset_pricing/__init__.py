@@ -24,9 +24,20 @@ from .factor_tests import fama_macbeth, time_series_test
 from .sdf import hj_distance, sdf_gmm
 from .ccapm import ccapm
 from .macro_data import fred_consumption_growth, fred_risk_free
-from .backtest import BacktestResult, backtest_portfolio, walk_forward_weights, replay_backtest
+from .event_returns import EventReturnResult, post_release_returns
+from .releases import match_inflation_releases
+from .corporate_actions import TotalReturnPanel, total_return_panel
+from .spreads import edge_spread
+from .execution import ExecutionCosts
+from .shortfall import ExecutionReport, implementation_shortfall
+from .backtest import (BacktestResult, PortfolioState, backtest_portfolio,
+                       backtest_policy, walk_forward_weights, replay_backtest)
 from .allocation import (CovarianceResult, PortfolioAllocationResult, estimate_covariance,
                          equal_weight, optimize_portfolio, efficient_frontier)
+from .tail_risk import ExpectedShortfallResult, optimize_expected_shortfall, compare_expected_shortfall
+from .shrinkage import ConditionalShrinkageResult, conditional_shrinkage
+from .rebalance import RebalanceResult, rebalance_expected_shortfall
+from .macro_exposure import MacroExposureResult, MacroScenarios, fit_macro_exposures
 from .technical import technical_indicators, momentum_weights, StrategyComparisonResult, compare_strategies
 from .fundamentals import (fundamentals_asof, fundamental_ratios, ValuationResult,
                            discounted_cash_flow, dividend_discount, valuation_sensitivity)
@@ -75,12 +86,22 @@ __all__ = [
     "CCAPMResult",
     "fred_consumption_growth",
     "fred_risk_free",
+    "EventReturnResult", "post_release_returns",
+    "match_inflation_releases",
+    "TotalReturnPanel", "total_return_panel",
+    "ExecutionCosts", "edge_spread",
+    "ExecutionReport", "implementation_shortfall",
     "BacktestResult",
+    "PortfolioState", "backtest_policy",
     "backtest_portfolio",
     "walk_forward_weights",
     "replay_backtest",
     "CovarianceResult", "PortfolioAllocationResult", "estimate_covariance",
     "equal_weight", "optimize_portfolio", "efficient_frontier",
+    "ExpectedShortfallResult", "optimize_expected_shortfall", "compare_expected_shortfall",
+    "ConditionalShrinkageResult", "conditional_shrinkage",
+    "MacroExposureResult", "MacroScenarios", "fit_macro_exposures",
+    "RebalanceResult", "rebalance_expected_shortfall",
     "technical_indicators", "momentum_weights", "StrategyComparisonResult", "compare_strategies",
     "fundamentals_asof", "fundamental_ratios", "ValuationResult", "discounted_cash_flow",
     "dividend_discount", "valuation_sensitivity",

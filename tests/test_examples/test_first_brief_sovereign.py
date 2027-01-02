@@ -397,7 +397,9 @@ def test_brief_is_mypy_clean_on_windows():
     if importlib.util.find_spec("mypy") is None:
         pytest.skip("mypy not installed")
     root = Path(brief.__file__).resolve().parents[2]
-    proc = subprocess.run([sys.executable, "-m", "mypy", "--platform", "win32", "--ignore-missing-imports",
+    typing_python = os.environ.get("PUREMACRO_MYPY_PYTHON", sys.executable)
+    proc = subprocess.run([sys.executable, "-m", "mypy", "--python-executable", typing_python,
+                           "--platform", "win32", "--ignore-missing-imports",
                            "--follow-imports=silent", "--no-incremental", str(Path(brief.__file__))],
                           cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=600)
     assert proc.returncode == 0, proc.stdout + proc.stderr

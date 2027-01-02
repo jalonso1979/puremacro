@@ -26,6 +26,26 @@ __all__ = ["HANKMarginalBasis", "ReducedStochasticHANKPolicy",
            "solve_hank_reduced_policy", "solve_hank_reduced_kernel"]
 
 
+def _stationary_covariance(transition: np.ndarray, innovations: np.ndarray) -> np.ndarray:
+    """Solve P = H P H' + Q for the reduced state."""
+    n = len(transition)
+    if n >= 10:
+        # Avoid a dense n² by n² system for large reductions.
+        return solve_discrete_lyapunov(transition, innovations, method="bilinear")
+    # SciPy 1.10's direct solve can crash in LAPACK condition estimation
+    # on Linux. Keep the same small-system equation, solve it with NumPy,
+    # and verify it against the original matrix recurrence.
+    if not (np.isfinite(transition).all() and np.isfinite(innovations).all()):
+        raise ValueError("nonfinite reduced covariance inputs")
+    system = np.eye(n*n) - np.kron(transition, transition.conj())
+    covariance = np.linalg.solve(system, innovations.ravel()).reshape(n, n)
+    predicted = transition @ covariance @ transition.conj().T + innovations
+    if not np.isfinite(covariance).all() or not np.allclose(
+            covariance, predicted, atol=1e-13, rtol=1e-10):
+        raise np.linalg.LinAlgError("reduced covariance failed the stationary equation")
+    return covariance
+
+
 class _DirectionalTwoAssetKernel(_TwoAssetKernel):
     """Apply household derivatives without the legacy full-grid cache."""
 
@@ -205,7 +225,7 @@ class ReducedStochasticHANKPolicy:
         """First-order covariance; this does not shift stationary means."""
         Q = np.zeros_like(self.transition)
         Q[self.shock_index, self.shock_index] = self.shock_std**2
-        return solve_discrete_lyapunov(self.transition, Q)
+        return _stationary_covariance(self.transition, Q)
 
     def simulate(self, innovations: np.ndarray, *, initial_state: np.ndarray | None = None) -> HANKStochasticResult:
         """Simulate the projected policy and report omitted full-grid equations."""
@@ -405,7 +425,7 @@ def solve_hank_reduced_kernel(kernel: Any, *, distribution_rank: int | None = 12
     Q = np.zeros_like(H)
     shock_index = basis.rank+_aggregate_state_names(kernel).index("monetary_shock")
     Q[shock_index, shock_index] = shock_std**2
-    covariance = solve_discrete_lyapunov(H, Q)
+    covariance = _stationary_covariance(H, Q)
     omitted_variance = np.maximum(np.einsum("ij,ji->i", omitted@covariance, omitted.T), 0.)
     diagnostics.update(
         full_equation_residual_max_abs=float(np.max(abs(full_residual))),

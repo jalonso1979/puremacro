@@ -5,7 +5,7 @@ How to cut a release. Read §1 once; after that §3 is the whole procedure.
 *Release preparation rechecked for **4.5.0**, 2026-10-03: full baseline gate
 with an empty `tests/known_failures.json` (18,513 passed, 0 failed) and the
 fast gates at the bumped version. 4.5.0 is the first release published through
-the CI-gated `release.yml`: the full nine-target matrix runs on the tagged
+the CI-gated `release.yml`: the full platform matrix runs on the tagged
 commit and PyPI upload waits for it. Run the gate as
 `python tools/release_check.py` from any environment: since 4.4.0, Gate 3
 snapshots the repository's package even when another puremacro is installed.*
@@ -24,15 +24,21 @@ snapshots the repository's package even when another puremacro is installed.*
 
 | file | trigger | what it does |
 |---|---|---|
-| `ci.yml` | push to `main` or a `ci/release-*` branch, PR to `main`, also called by `release.yml` (`workflow_call`) | pytest on 9 targets (ubuntu + macos + windows × Python 3.11–3.13; 3.10 is below `requires-python` and was dropped), then `mypy puremacro --ignore-missing-imports` on ubuntu/3.11 and ubuntu/3.12, `release_check.py --no-tests` on ubuntu/3.11 and ubuntu/3.12, and a strict `mkdocs build` on ubuntu/3.12 |
+| `ci.yml` | push to `main` or `ci/release-*`, PR to `main`, merge group or call from `release.yml` | Full CI runs 11 pytest jobs on Ubuntu, macOS and Windows with Python 3.11–3.13 plus Ubuntu and Windows on 3.14. PRs without core infrastructure changes can use the affected tests on Ubuntu 3.11 and Windows 3.14. Set the `ci:full` label before a run to require the full matrix. |
 | `release.yml` | push of a `v*` tag | job `ci` runs the whole `ci.yml` and job `opt-in` runs `opt-in-tests.yml` on the tagged commit; only if both pass (`needs: [ci, opt-in]`) does `build-and-publish` build → `twine check` → publish to PyPI (`environment: pypi`, `id-token: write`). A red suite blocks the upload, and the tag is left in place: fix forward with a new tag, or re-run the failed jobs if the failure was flaky |
 | `pages.yml` | push to `main`, or manual | builds the JupyterLite playground + mkdocs site, deploys to Pages |
-| `opt-in-tests.yml` | Mondays 05:17 UTC; manual; called by `release.yml` (`workflow_call`) | the `slow`, `reference` and `replication` markers that the default `pytest` deselects, on ubuntu / Python 3.12 (job `opt-in`, about an hour on a shared runner; it gates the release). A second job explicitly selects the `showcase` suite (`notebooks/*.py` and `notebooks/course/*.py`) on the schedule and on demand only; frozen `curso/notebooks` editions use their separately validated environments. The notebook execution test accounted for 43 of the 74 local minutes in the measured 2026-10-03 run: 115 passed, 9 skipped. |
+| `opt-in-tests.yml` | Mondays 05:17 UTC; manual; called by `release.yml` (`workflow_call`) | the `slow`, `reference`, `replication` and `benchmark` markers that the default `pytest` deselects, on ubuntu / Python 3.12 (job `opt-in`, about an hour on a shared runner; it gates the release). A second job explicitly selects the `showcase` suite (`notebooks/*.py` and `notebooks/course/*.py`) on the schedule and on demand only; frozen `curso/notebooks` editions use their separately validated environments. The notebook execution test accounted for 43 of the 74 local minutes in the measured 2026-10-03 run: 115 passed, 9 skipped. |
 
 **There is exactly one publishing workflow.** A second one (`publish.yml`) used to exist on
 the same `v*` trigger; only `release.yml` is registered with the PyPI trusted publisher, so
 `publish.yml` failed on every single tag while publishing nothing. It was deleted in 1.3.1.
 If you ever see two PyPI workflows again, one of them is wrong.
+
+Both tiers also check native and Windows-target typing plus release gates
+on Python 3.11, 3.12 and 3.14. Additional jobs check the minimum dependency
+versions, a clean wheel installation, Pyodide, deterministic benchmarks
+and a strict documentation build. See [the workflow](.github/workflows/ci.yml)
+for the exact selections.
 
 ### Qualify a candidate without deploying it
 
@@ -66,7 +72,7 @@ retains the failure. The online ShiftShareSE test uses
 | 6 Pyodide smoke | `--pyodide` | builds the wheel and boots a real Pyodide kernel |
 
 ```bash
-python tools/release_check.py                 # the five defaults
+python tools/release_check.py                 # the six defaults
 python tools/release_check.py --no-tests      # fast: gates 2, 3, 4 and 7, seconds
 python tools/release_check.py --pyodide       # add the real-kernel smoke test
 ```
@@ -84,9 +90,18 @@ Install `puremacro[dev]` for the full release suite. Its public upgrade checks
 require mypy and fail on missing public features or tools. The optional
 Colab teaching-copy check uses `PUREMACRO_TEACHING_ROOT`; that checkout is not
 required by public CI. Downstream research tests live outside the public suite.
-Mypy also runs as a dedicated CI step
-on Ubuntu/Python 3.11 and 3.12, and inside the test suite on every leg, so type
-failures block release publication.
+Mypy runs as a dedicated CI step on Ubuntu with Python 3.11, 3.12 and 3.14,
+and inside the test suite on every leg. Type failures block publication.
+When runtime NumPy is 2.6 or newer, `tools/ci_typing.py` gives mypy a
+separate interpreter with NumPy 2.5.5. NumPy 2.6.0's type definitions
+infer scalar draws for some array shapes in the existing state-space code.
+The numerical suite still runs against the installed NumPy. To reproduce
+the typing environment locally, install the development dependencies and
+`numpy==2.5.5` in a separate Python 3.12+ environment and set
+`PUREMACRO_MYPY_PYTHON` to its Python executable for the pytest checks.
+Pass the same executable to `mypy puremacro --python-executable` for the
+native and `--platform win32 --no-incremental` runs. Python 3.11 uses
+its own resolved NumPy in both steps.
 The author's manuscript attestation is checked only when
 `PUREMACRO_JOSS_SUBMISSION=1`; publishing a package does not certify readiness
 to submit the JOSS paper or authorize removing its outstanding author comments.

@@ -18,7 +18,7 @@ adf_test: Any
 kpss_test: Any
 
 try:
-    from puremacro.tests.unit_root import adf_test, kpss_test
+    from puremacro.stat_tests.unit_root import adf_test, kpss_test
 except ImportError:
     adf_test = None
     kpss_test = None
@@ -56,7 +56,7 @@ def build_diagnostics(panel: pd.DataFrame, *, freq: str) -> pd.DataFrame:
     adf_stat, adf_p, kpss_stat, kpss_p, ar2_sigma,
     first_obs, last_obs``.
 
-    ADF / KPSS statistics use ``puremacro.tests.unit_root``; if those tests
+    ADF / KPSS statistics use ``puremacro.stat_tests.unit_root``; if those tests
     raise (e.g. singular regression for trivial series) the corresponding
     cells are NaN. ``ar2_sigma`` is the (population) standard deviation of
     the level series after AR(2) residualisation — by construction the

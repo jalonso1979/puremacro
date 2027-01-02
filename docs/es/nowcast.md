@@ -141,4 +141,51 @@ Léala como una ordenación de qué series publicadas empujan el trimestre al al
 
 ## 5. Combinación y evaluación
 
-Los combinadores de `puremacro.nowcast` (`equal_weight`, `inverse_mse`, `bates_granger`, `rank_weight`, `model_confidence_set`) calculan los pesos *dentro de muestra*, sobre las mismas filas que después combinan. Para pesos que solo vean errores pasados use `puremacro.forecast.combine_forecasts(..., rolling=n)`: los pesos aplicados a `forecasts[t]` se construyen con `errors[t-n:t]`, los últimos `n` errores *estrictamente anteriores* a `t` (pesos iguales mientras haya menos de dos). Las reglas de puntuación (`crps_gaussian`, `crps_ensemble`, `log_score_gaussian`, `brier_score`, `pit_histogram`) devuelven vectores por observación. Consulte la versión inglesa para las colisiones de nombres con `puremacro.forecast` (`model_confidence_set` y `crps_ensemble` calculan cosas distintas en cada módulo).
+Los combinadores de `puremacro.nowcast` (`equal_weight`, `inverse_mse`, `bates_granger`, `rank_weight`, `model_confidence_set`) calculan los pesos *dentro de muestra*, sobre las mismas filas que después combinan. Para pesos que solo vean errores pasados use `puremacro.forecast.combine_forecasts(..., rolling=n)`: los pesos aplicados a `forecasts[t]` se construyen con `errors[t-n:t]`, los últimos `n` errores *estrictamente anteriores* a `t` (pesos iguales mientras haya menos de dos). Las reglas de puntuación (`crps_gaussian`, `crps_ensemble`, `log_score_gaussian`, `brier_score`, `pit_histogram`) devuelven vectores por observación.
+
+El cálculo de `crps_ensemble` es común a ambos módulos.
+`puremacro.nowcast` usa por defecto la distribución empírica
+(`fair=False`). En `puremacro.forecast` el valor predeterminado es
+`fair=True`, que corrige el sesgo por el número finito de extracciones
+independientes usando M(M−1) en el término de dispersión. Para comparar
+resultados entre módulos, use el mismo valor de `fair`.
+
+Con dos argumentos posicionales, `puremacro.nowcast.model_confidence_set`
+selecciona una combinación mediante un umbral de error cuadrático medio
+dentro de la muestra. Para hacer inferencia por remuestreo, use
+`method="bootstrap"` o una sola matriz de pérdidas con un modelo por columna.
+
+## 6. Evaluación en tiempo real
+
+¿Qué tan bien anticipó el modelo el crecimiento que se publicó inicialmente?
+¿Cambia el orden de los modelos tras un año de revisiones? Use
+`puremacro.nowcast.backtest_realtime_nowcast` con un
+[panel en tiempo real](real_time_data.md) o un archivo local `.pmz`.
+El argumento `schedule` contiene pares de fecha de pronóstico y periodo
+objetivo. La estimación solo usa información disponible en cada fecha.
+
+- `first` usa la información disponible al publicarse el dato por primera vez.
+- Con `revision_months=12`, `fixed` usa la historia disponible hasta el primer
+  aniversario inclusive. Un cierre de mes se conserva como cierre de mes.
+  En `details`, `fixed_vintage` registra la última publicación del nivel
+  objetivo hasta esa fecha y `fixed_cutoff` registra el aniversario. Si el
+  archivo termina antes, la observación queda censurada. El resumen compara
+  las ediciones en su muestra común.
+- `latest` usa la última historia disponible, que puede incorporar revisiones
+  efectuadas mucho después del pronóstico.
+
+En las ediciones de la OCDE (STES), el PIB real de México creció **2.00248%**
+anual en el tercer trimestre de 2016 según la información de noviembre de 2017.
+Si se guardan solo los cambios, la última revisión del nivel de ese trimestre
+corresponde a junio. La historia de junio arrojaría **2.00535%** porque el
+denominador del tercer trimestre de 2015 se revisó después. Ambos formatos
+deben dar el mismo crecimiento. Las fechas identifican ediciones mensuales.
+Para conocer el día preciso se necesita el calendario de publicaciones.
+
+Con `result.loss_matrix(vintage="fixed")` se comparan las pérdidas CRPS por
+modelo y fecha de pronóstico. Un valor menor indica un mejor pronóstico.
+El cálculo usa la distribución predictiva t de Student para las proyecciones
+locales bayesianas, la normal para los pronósticos gaussianos y la corrección
+por muestra finita para las extracciones. Si un pronóstico personalizado
+solo aporta cuantiles, el CRPS usa una aproximación normal. La puntuación
+ponderada de intervalos usa los cuantiles proporcionados.

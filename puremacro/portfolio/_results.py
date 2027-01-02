@@ -54,7 +54,8 @@ class AllocationResult:
     sharpe_ratio : float
         Annualized Sharpe ratio ``(expected_return - rf) / volatility``.
     cvar_95 : float
-        95% Conditional Value-at-Risk (Expected Shortfall, positive loss convention).
+        One-period expected shortfall (positive loss) at the selected
+        tail probability, 5% by default. The field name is historical.
     diversification_ratio : float
         Choueifaty-Coignard diversification ratio ``(w' sigma) / sqrt(w' Sigma w)``.
     effective_n_assets : float

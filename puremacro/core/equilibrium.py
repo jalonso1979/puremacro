@@ -222,6 +222,38 @@ class EquilibriumLinearization:
     def vjp(self, cotangent: Any) -> np.ndarray:
         return self.state_jacobian.T @ _array(cotangent, self.residual.shape, "cotangent")
 
+    def sensitivity_jvp(self, direction: Any) -> np.ndarray:
+        """Apply dx/dtheta to a parameter direction with one equilibrium solve."""
+        v = _array(direction, self.parameters.shape, "direction")
+        rhs = -(self.parameter_jacobian @ v)
+        return self._checked_solve(rhs, transpose=False)
+
+    def sensitivity_vjp(self, cotangent: Any) -> np.ndarray:
+        """Map state weights to parameter gradients with one adjoint solve.
+
+        Add any direct parameter derivative of the objective separately.
+        """
+        w = _array(cotangent, self.state.shape, "cotangent")
+        adjoint = self._checked_solve(w, transpose=True)
+        return _array(-(self.parameter_jacobian.T @ adjoint), self.parameters.shape,
+                      "adjoint sensitivity")
+
+    def _checked_solve(self, rhs: np.ndarray, *, transpose: bool) -> np.ndarray:
+        answer = self.solve(rhs, transpose=transpose)
+        # Measure the residual in scaled equation units (dual state units
+        # for the transpose). The direction may have arbitrary magnitude.
+        if transpose:
+            error = (self.state_jacobian.T @ answer - rhs) * self.system.state_scale
+            target = rhs * self.system.state_scale
+        else:
+            error = (self.state_jacobian @ answer - rhs) / self.system.residual_scale
+            target = rhs / self.system.residual_scale
+        if (not np.isfinite(answer).all() or not np.isfinite(error).all()
+                or not np.isfinite(target).all()
+                or np.max(np.abs(error)) > 1e-7 * np.max(np.abs(target))):
+            raise ValueError("equilibrium sensitivity is ineligible: linear_solve_failed")
+        return answer
+
     def solve(self, rhs: Any, *, transpose: bool = False) -> np.ndarray:
         """Solve the retained state Jacobian; refuse ineligible derivatives."""
         if not isinstance(transpose, (bool, np.bool_)):
@@ -316,23 +348,59 @@ def _differentiate(system: EquilibriumSystem, x: np.ndarray, theta: np.ndarray,
     return columns, used, reasons
 
 
+def _forward_jacobians(
+    system: EquilibriumSystem, x: np.ndarray, theta: np.ndarray, residual: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Differentiate both blocks, bounding the number of simultaneous tangents."""
+    from puremacro._autodiff import _has_dual, jacobian_forward
+
+    point = np.concatenate((x, theta))
+    n = x.size
+    jac = np.empty((n, point.size))
+    # Avoid a quadratic seed in the number of parameters and large tangent
+    # arrays for constant matrices in the user's residual.
+    width = 32
+    for start in range(0, point.size, width):
+        stop = min(start + width, point.size)
+
+        def equations(block: Any) -> Any:
+            joint = np.concatenate((point[:start], block, point[stop:]))
+            output = system.residual(joint[:n], joint[n:])
+            if not _has_dual(output):
+                raise ValueError("autodiff requires a residual that preserves dual numbers")
+            return output
+
+        value, columns = jacobian_forward(equations, point[start:stop])
+        value = _array(value, residual.shape, "autodiff residual")
+        if not np.allclose(value, residual, rtol=1e-12, atol=1e-12 * system.residual_scale):
+            raise ValueError("autodiff residual disagrees with ordinary evaluation")
+        jac[:, start:stop] = _array(columns, (n, stop - start), "autodiff Jacobian")
+    return jac[:, :n], jac[:, n:]
+
+
 def linearize_equilibrium(
     system: EquilibriumSystem, state: Any, parameters: Any, *,
     step: float = 1e-5, residual_tol: float = 1e-7, derivative_tol: float = 1e-3,
     singular_tol: float = 1e-10, condition_limit: float = 1e10,
-    max_states: int = 1500, branch_id: str | None = None,
+    max_states: int = 1500, branch_id: str | None = None, autodiff: bool = False,
 ) -> EquilibriumLinearization:
     """Linearize a square system at the supplied point without re-solving it.
 
     Numerical derivatives use centered stencils in declared coordinate units,
     shrinking up to eight times for regime changes or one-sided disagreement.
-    Supplied Jacobians are checked against these same independent stencils.
+    With ``autodiff=True``, the residual must support forward dual numbers.
+    This mode supplies both Jacobians and excludes explicit Jacobian callbacks.
+    Both supplied and automatic Jacobians are checked against the stencils.
     Singular-value diagnostics use ``diag(1/residual_scale) F_x diag(state_scale)``.
     A non-equilibrium or failed diagnostic remains inspectable, with no ordinary
     sensitivity returned. No statistical inference or grid-convergence claim is made.
     """
     if not isinstance(system, EquilibriumSystem):
         raise TypeError("system must be an EquilibriumSystem")
+    if not isinstance(autodiff, (bool, np.bool_)):
+        raise ValueError("autodiff must be boolean")
+    if autodiff and (system.state_jacobian is not None or system.parameter_jacobian is not None):
+        raise ValueError("autodiff cannot be combined with explicit Jacobian callbacks")
     if isinstance(max_states, bool) or not isinstance(max_states, (int, np.integer)) or max_states < 1:
         raise ValueError("max_states must be a positive integer")
     n, p = len(system.state_names), len(system.parameter_names)
@@ -354,22 +422,27 @@ def linearize_equilibrium(
     numerical_p, sp, flags_p = _differentiate(system, x, theta, residual, parameters=True,
                                              step=step, tolerance=derivative_tol)
     reasons.extend(flags_x + flags_p)
+    automatic = _forward_jacobians(system, x, theta, residual) if autodiff else None
     matrices, sources = [], []
-    for callback, numerical, scales in (
+    for index, (callback, numerical, scales) in enumerate((
         (system.state_jacobian, numerical_x, system.state_scale),
         (system.parameter_jacobian, numerical_p, system.parameter_scale),
-    ):
-        if callback is None:
+    )):
+        if automatic is not None:
+            supplied = automatic[index]
+            sources.append("forward_autodiff")
+        elif callback is not None:
+            supplied = _array(callback(x.copy(), theta.copy()), numerical.shape, "supplied Jacobian")
+            sources.append("supplied")
+        else:
             matrices.append(numerical)
             sources.append("central_residual_differences")
-        else:
-            supplied = _array(callback(x.copy(), theta.copy()), numerical.shape, "supplied Jacobian")
-            reference = numerical * scales[None, :] / system.residual_scale[:, None]
-            gap = (supplied - numerical) * scales[None, :] / system.residual_scale[:, None]
-            if float(np.max(np.abs(gap) / (1 + np.abs(reference)))) > derivative_tol:
-                reasons.append("derivative_mismatch")
-            matrices.append(supplied)
-            sources.append("supplied")
+            continue
+        reference = numerical * scales[None, :] / system.residual_scale[:, None]
+        gap = (supplied - numerical) * scales[None, :] / system.residual_scale[:, None]
+        if float(np.max(np.abs(gap) / (1 + np.abs(reference)))) > derivative_tol:
+            reasons.append("derivative_mismatch")
+        matrices.append(supplied)
     jx, jp = matrices
     scaled = jx * system.state_scale[None, :] / system.residual_scale[:, None]
     if not (np.isfinite(jx).all() and np.isfinite(jp).all() and np.isfinite(scaled).all()):

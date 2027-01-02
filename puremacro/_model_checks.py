@@ -100,6 +100,19 @@ def diagnose(model, method, parameters, moments):
                 f"Stationary EGM needs r < {bound:.6g}. The search interval is [{floor:g}, {ceiling:g}].",
             )
         else:
+            fit = getattr(spec, "calibration", None)
+            if fit is not None:
+                add("calibration", "pass" if fit.fitted else "info", fit.summary())
+            markets = spec.market_structure()
+            matches = ", ".join(
+                f"{row.name} (line {row.line}) -> {row.Index}" for row in markets.itertuples()
+            )
+            add(
+                "markets",
+                "pass",
+                f"Structural rank {markets.attrs['structural_rank']}/{len(spec.unknowns)}. "
+                f"{matches}. Numerical rank is checked during the stationary solve.",
+            )
             try:
                 _, inputs = spec._schedule(1, {}, {})
                 env, _ = spec._prices(np.array([list(spec.unknowns.values())]), inputs)

@@ -1,0 +1,287 @@
+{
+  "sources": {
+    "reference": "https://doi.org/10.1016/j.jfineco.2024.103916",
+    "oracle": "https://github.com/eguidotti/bidask",
+    "bidask": "2.1.5",
+    "same_orders_and_prices": "execution_portfolio.json",
+    "daily_template": "https://api.stockanalysis.com/api/symbol/e/{ticker}/history?range=5Y",
+    "raw_sha256": {
+      "EWA": "32e77bc99db073a67cbff08e8a03d5eb2c8eeab2c4bf834a256b297501dc95e0",
+      "EWO": "04e00b4bd3ad5330e7cab5aadc563031b0414079a0b7b743be2c8d76ae4e0a86",
+      "EWK": "62ac866900ff6c6fbefb0fe8e8e6faa645b1b0ccc528215f4917d979203d33e9",
+      "EWC": "d699b5c54bf947ef6f8192fe92178ac19a512ea5e1bfdfc35a0c2e645b108ebf",
+      "EWQ": "4852c2c1517b7d527a6cc1b36939b0ac5041c82cca1dc293416ef4560c79d1e6",
+      "EWG": "fc3c10a31ba7c80f04b8756e90735984300ddb546790be056cd0e8b1e55ec6d8",
+      "EWH": "1734cfad7c0ef9c03b679442dee375d958b0fdc244b5ca087f0a6cdf1d11f5be",
+      "EWI": "a75c31532ec4e13d7c702ebd820059b13ac1129948c714fee96a32efd9a3c5d9",
+      "EWJ": "b0ec5aecff1aaf3c129557585ccb4ad373e015928fb90b9be23f65eb0bbffc8e",
+      "EWM": "63b2c11665542d55905dc92aca47458430f4cdef488bc71c8ed0112c7c331110",
+      "EWW": "8c61e43a916e45a8c5139506ee6fe493f8c9ebb63134c9f442e842781143d732",
+      "EWN": "c813e59fb6ac9c4bc9d8fa8a731a5a2d3ccc0d91bf407a63bd2dcfc965b5c340",
+      "EWS": "315749c44de0962731086d4ac71abe965dfdb1889a95391eb49e870f7ae18985",
+      "EWP": "7c6899797b00a568bbef95433b7297e6080e261b13c060ed783ac38d1962bb12",
+      "EWD": "50b94ef60ae4745d483089fdf8146f757edf5f8d9550ff875a41463fd3253918",
+      "EWL": "b1fa0c7211b16e5fb95f5ee9d88d67f473701c886ea6ff99bb670621fb4942bc",
+      "EWU": "935a764a3da58e119236b79e0e1344dd3766d795685b8b1474c2abcf6040520c"
+    },
+    "session_calendar": "exchange-calendars 4.13.5 XNYS, 2021-12-31 through 2025-12-31",
+    "sessions_sha256": "613b4ce4a6290dfb3c955a41c6e9c9ed27af425c8f13a223185b28316754987d",
+    "file_sha256": {
+      "tools/reference_validation/spread_portfolio.py": "168dad10f391306c99128aae2f4189b00092fc10ef4b636b310b12c7faa3e521",
+      "tools/reference_validation/execution_portfolio.py": "1da3bc4f561762fd1dac38456b6bffe8d5bde7f1b0dd97cd3f44035b5a2adc83",
+      "puremacro/asset_pricing/execution.py": "8ea018a4cf9416cc3e43653b6d6c518cd6d67403c9f18e1bf452236c64e34269",
+      "puremacro/asset_pricing/spreads.py": "51a5a222448568baf1c7963209544db1a85679974fec215fde3877c1698e1c95",
+      "puremacro/asset_pricing/backtest.py": "92a2c3a9d01ab6a57e06a1c3ff17397ab806d727549c47690161e09b5534075f"
+    }
+  },
+  "design": {
+    "window": 60,
+    "lag_sessions": 1,
+    "flat_bps": 10.0,
+    "fallback_months": [
+      "2021-06",
+      "2021-09",
+      "2021-12"
+    ],
+    "estimates": 255,
+    "negative_estimates": 111,
+    "one_way_median_bps_absolute": 15.869021735533433,
+    "sensitivity": "Charge half the absolute EDGE estimate each way, then repeat with negative estimates set to zero. Keep the flat fee only where no trailing history exists in 2021.",
+    "limits": "Unadjusted daily bars. Estimates of effective spreads can reflect volatility and distributions. Closing prices treated as marks, with a symmetric cost. No observed historical quotes at the fill, order depth, commissions or broker receipts."
+  },
+  "windows": [
+    {
+      "execution_close": "2022-03-31",
+      "first_bar": "2022-01-04",
+      "last_bar": "2022-03-30",
+      "max_abs_error": 3.469446951953614e-18
+    },
+    {
+      "execution_close": "2022-06-30",
+      "first_bar": "2022-04-04",
+      "last_bar": "2022-06-29",
+      "max_abs_error": 1.3552527156068805e-17
+    },
+    {
+      "execution_close": "2022-09-30",
+      "first_bar": "2022-07-07",
+      "last_bar": "2022-09-29",
+      "max_abs_error": 6.179952383167375e-18
+    },
+    {
+      "execution_close": "2022-12-30",
+      "first_bar": "2022-10-05",
+      "last_bar": "2022-12-29",
+      "max_abs_error": 8.673617379884035e-19
+    },
+    {
+      "execution_close": "2023-03-31",
+      "first_bar": "2023-01-04",
+      "last_bar": "2023-03-30",
+      "max_abs_error": 1.0842021724855044e-18
+    },
+    {
+      "execution_close": "2023-06-30",
+      "first_bar": "2023-04-04",
+      "last_bar": "2023-06-29",
+      "max_abs_error": 8.673617379884035e-19
+    },
+    {
+      "execution_close": "2023-09-29",
+      "first_bar": "2023-07-06",
+      "last_bar": "2023-09-28",
+      "max_abs_error": 8.673617379884035e-19
+    },
+    {
+      "execution_close": "2023-12-29",
+      "first_bar": "2023-10-04",
+      "last_bar": "2023-12-28",
+      "max_abs_error": 4.4994390158148434e-18
+    },
+    {
+      "execution_close": "2024-03-28",
+      "first_bar": "2024-01-02",
+      "last_bar": "2024-03-27",
+      "max_abs_error": 1.3010426069826053e-18
+    },
+    {
+      "execution_close": "2024-06-28",
+      "first_bar": "2024-04-03",
+      "last_bar": "2024-06-27",
+      "max_abs_error": 4.87890977618477e-18
+    },
+    {
+      "execution_close": "2024-09-30",
+      "first_bar": "2024-07-05",
+      "last_bar": "2024-09-27",
+      "max_abs_error": 1.3010426069826053e-18
+    },
+    {
+      "execution_close": "2024-12-31",
+      "first_bar": "2024-10-04",
+      "last_bar": "2024-12-30",
+      "max_abs_error": 6.505213034913027e-19
+    },
+    {
+      "execution_close": "2025-03-31",
+      "first_bar": "2024-12-31",
+      "last_bar": "2025-03-28",
+      "max_abs_error": 8.673617379884035e-19
+    },
+    {
+      "execution_close": "2025-06-30",
+      "first_bar": "2025-04-02",
+      "last_bar": "2025-06-27",
+      "max_abs_error": 1.734723475976807e-18
+    },
+    {
+      "execution_close": "2025-09-30",
+      "first_bar": "2025-07-07",
+      "last_bar": "2025-09-29",
+      "max_abs_error": 4.336808689942018e-19
+    }
+  ],
+  "results": {
+    "flat": {
+      "equal_weight": {
+        "net_cagr": 0.0897845736861953,
+        "net_annual_variance": 0.02574946624454403,
+        "net_monthly_es_10pct": 0.06991288786915051,
+        "net_max_drawdown": 0.270350248144245,
+        "annual_gross_turnover": 0.3669097763853393,
+        "annual_trading_cost_bps": 3.669097763853393,
+        "input_sha256": "54f980157fbafd41ca0ea2ae7cb5f9aa8f25fa238fd230787efb08e493d79558"
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.066654941233657,
+        "net_annual_variance": 0.018368911408238077,
+        "net_monthly_es_10pct": 0.062204657423683044,
+        "net_max_drawdown": 0.22250159033014993,
+        "annual_gross_turnover": 0.5328653763968165,
+        "annual_trading_cost_bps": 5.328653763968166,
+        "input_sha256": "ec03db915d3f5a73336f99d707591babd83399360d2378ddbd714602f82ff904"
+      },
+      "fixed_half": {
+        "net_cagr": 0.07849095502694303,
+        "net_annual_variance": 0.02140509931576997,
+        "net_monthly_es_10pct": 0.06489270804953913,
+        "net_max_drawdown": 0.24609898256909402,
+        "annual_gross_turnover": 0.445749407237916,
+        "annual_trading_cost_bps": 4.457494072379161,
+        "input_sha256": "33596e64a4c2ec197ac0ccca7812599ef6e0fefc1890aecb8e550d5521c19181"
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.066654941233657,
+        "net_annual_variance": 0.018368911408238115,
+        "net_monthly_es_10pct": 0.062204657423683134,
+        "net_max_drawdown": 0.22250159033015027,
+        "annual_gross_turnover": 0.5328653763968165,
+        "annual_trading_cost_bps": 5.328653763968165,
+        "input_sha256": "09d1aa408a74bcc7b571c3c1acc966bf1068d6245e198ed6ac9e6cb6af0a00b4"
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.066654941233657,
+        "net_annual_variance": 0.018368911408238115,
+        "net_monthly_es_10pct": 0.062204657423683134,
+        "net_max_drawdown": 0.22250159033015027,
+        "annual_gross_turnover": 0.5328653763968165,
+        "annual_trading_cost_bps": 5.328653763968165,
+        "input_sha256": "09d1aa408a74bcc7b571c3c1acc966bf1068d6245e198ed6ac9e6cb6af0a00b4"
+      }
+    },
+    "absolute": {
+      "equal_weight": {
+        "net_cagr": 0.08967746901812679,
+        "net_annual_variance": 0.02574936915838431,
+        "net_monthly_es_10pct": 0.06992610275517035,
+        "net_max_drawdown": 0.2704129045837116,
+        "annual_gross_turnover": 0.3669100758652038,
+        "annual_trading_cost_bps": 4.651885467443999,
+        "input_sha256": "cfdcc86b793ee9a69a37d809a662e051d56978473e085ed587ab52f644283ad2"
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.0664576321626158,
+        "net_annual_variance": 0.018363341001129414,
+        "net_monthly_es_10pct": 0.06223527862261989,
+        "net_max_drawdown": 0.22259108089260737,
+        "annual_gross_turnover": 0.5328519528909297,
+        "annual_trading_cost_bps": 7.178239053336864,
+        "input_sha256": "aa90fd7f4f678187234a58fe5f70323ebcfe4fbfbc0253f7db12b638dff50ed0"
+      },
+      "fixed_half": {
+        "net_cagr": 0.07834105072200348,
+        "net_annual_variance": 0.02140065484981192,
+        "net_monthly_es_10pct": 0.06491449212600489,
+        "net_max_drawdown": 0.24615725071107397,
+        "annual_gross_turnover": 0.4457382465801537,
+        "annual_trading_cost_bps": 5.847359708125455,
+        "input_sha256": "651f9006c1e09d85e82bf786c5076c9c10d70e55cddc4c29339eab7bf7a67da7"
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.0664576321626158,
+        "net_annual_variance": 0.018363341001129452,
+        "net_monthly_es_10pct": 0.06223527862261993,
+        "net_max_drawdown": 0.2225910808926077,
+        "annual_gross_turnover": 0.5328519528909297,
+        "annual_trading_cost_bps": 7.178239053336864,
+        "input_sha256": "bcd46f8481bc185b0d76a94d2c4129f3156b5fb91a6596da4fb7cc4788091bd4"
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.0664576321626158,
+        "net_annual_variance": 0.018363341001129452,
+        "net_monthly_es_10pct": 0.06223527862261993,
+        "net_max_drawdown": 0.2225910808926077,
+        "annual_gross_turnover": 0.5328519528909297,
+        "annual_trading_cost_bps": 7.178239053336864,
+        "input_sha256": "bcd46f8481bc185b0d76a94d2c4129f3156b5fb91a6596da4fb7cc4788091bd4"
+      }
+    },
+    "zero_negative": {
+      "equal_weight": {
+        "net_cagr": 0.08978462226123551,
+        "net_annual_variance": 0.025748120090447957,
+        "net_monthly_es_10pct": 0.0699125659715418,
+        "net_max_drawdown": 0.2703310382666687,
+        "annual_gross_turnover": 0.3669104905430541,
+        "annual_trading_cost_bps": 3.6686375279338983,
+        "input_sha256": "7d75cdd8a490dc5bd9110c3eb76c3daa5d295ca627b1a362de66db009fc82ed4"
+      },
+      "ledoit_wolf_min_variance": {
+        "net_cagr": 0.06663614165552278,
+        "net_annual_variance": 0.01836076597519075,
+        "net_monthly_es_10pct": 0.06221130732812831,
+        "net_max_drawdown": 0.22243214828964375,
+        "annual_gross_turnover": 0.5328580007607984,
+        "annual_trading_cost_bps": 5.504665756582396,
+        "input_sha256": "df1546eccb5c5e95a125c674c683fbf34acda573e36ea9f9d7e10bd996596c8d"
+      },
+      "fixed_half": {
+        "net_cagr": 0.07848198006060159,
+        "net_annual_variance": 0.02139894588905706,
+        "net_monthly_es_10pct": 0.06489520510203971,
+        "net_max_drawdown": 0.24604635761364324,
+        "annual_gross_turnover": 0.4457415530960618,
+        "annual_trading_cost_bps": 4.54062012110629,
+        "input_sha256": "b8fc571458b5b710f707fefac4f5dc4fea44bcba12cca5ab8d89242628e5bb0f"
+      },
+      "unconditional_shrinkage": {
+        "net_cagr": 0.066636141655523,
+        "net_annual_variance": 0.018360765975190763,
+        "net_monthly_es_10pct": 0.06221130732812831,
+        "net_max_drawdown": 0.22243214828964386,
+        "annual_gross_turnover": 0.5328580007607983,
+        "annual_trading_cost_bps": 5.504665756582398,
+        "input_sha256": "84a67ffcfd3a9ee61e0f518726b9513ffcdbc92526857145a030778d4cb952dd"
+      },
+      "conditional_shrinkage": {
+        "net_cagr": 0.066636141655523,
+        "net_annual_variance": 0.018360765975190763,
+        "net_monthly_es_10pct": 0.06221130732812831,
+        "net_max_drawdown": 0.22243214828964386,
+        "annual_gross_turnover": 0.5328580007607983,
+        "annual_trading_cost_bps": 5.504665756582398,
+        "input_sha256": "84a67ffcfd3a9ee61e0f518726b9513ffcdbc92526857145a030778d4cb952dd"
+      }
+    }
+  }
+}

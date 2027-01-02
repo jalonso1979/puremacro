@@ -4,6 +4,8 @@
 
 Empiece en el capítulo 1 si es su primer curso de programación dinámica. Si usa Dynare, empiece por el [programa DSGE](dsge_language.md) y continúe con los capítulos 5, 6 y 12. Los capítulos 3, 7 y 9 siguen a un hogar desde el ahorro hasta la transmisión monetaria. Los capítulos 10 y 11 van de los datos al contrafactual. Cada cuaderno es autónomo. Las ampliaciones A a C profundizan en la precisión numérica y los ejercicios D a X usan la versión de desarrollo.
 
+En la versión de desarrollo se puede [resolver y diferenciar el estado estacionario de Dynare](equilibrium_linearization.md) o [escribir una regla impositiva con rezagos en una economía de hogares](dp_economy.md).
+
 | Capítulo | Investigación | Ejecución |
 |---|---|---|
 | [De Dynare a Python](dynare_migration.md) | Inspeccione el archivo y ajuste 47 respuestas empíricas a un choque fiscal. | [Cuaderno](tutorials/dynare_migration.ipynb) |

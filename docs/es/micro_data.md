@@ -132,6 +132,86 @@ print(frame.top_share("WAGP", 0.10))
 replicados con su método (`"sdr"`, `"bootstrap"`, `"jk1"`, ...), escala y
 centrado, o estratos y UPM con `method="taylor"`.
 
+## ¿Para cuánto alcanza un presupuesto fijo?
+
+Suponga que un programa dispone de una unidad por cada familia del país y
+reparte el presupuesto entre las familias con patrimonio neto nulo o negativo.
+Todas las familias elegibles cobran la transferencia, la elegibilidad se
+mantiene fija y no hay costos administrativos. Si la fracción elegible es
+\(p\), cada beneficiaria recibe \(b=1/p\). ¿Cuánta incertidumbre introduce
+la encuesta en este cálculo?
+
+```python
+# requires: network (federalreserve.gov)
+import numpy as np
+from puremacro.fetch.micro import fetch_scf, repeated_cross_section_panel
+
+def wave(year):
+    frame = fetch_scf(year, ["networth"])
+    frame.data["sign"] = np.sign(frame.data["networth"]).map(
+        {-1: "negative", 0: "zero", 1: "positive"})
+    return frame
+
+panel = repeated_cross_section_panel(
+    ((year, wave(year)) for year in (2022, 2025)), "sign",
+    categories=("negative", "zero", "positive"),
+)
+eligible = panel.contrast({"negative": 1, "zero": 1})
+print(eligible)
+```
+
+Cada fila de `panel.shares` corresponde a un levantamiento de la SCF.
+Las categorías conservan el mismo orden. La matriz `panel.covariance[t]`
+incluye la covarianza entre las proporciones de familias con patrimonio
+negativo y con patrimonio nulo. La varianza de la suma incluye dos veces
+esa covarianza.
+
+```python
+# requires: panel from the preceding SCF example
+from puremacro.core import EquilibriumSystem, linearize_equilibrium
+
+budget = EquilibriumSystem(lambda b, p: b * p - 1, ("transfer",), ("eligible",))
+for year, row in eligible.iterrows():
+    p = row["estimate"]
+    lin = linearize_equilibrium(budget, [1 / p], [p], autodiff=True)
+    assert lin.status == "regular", lin.reasons
+    gradient = lin.sensitivity_vjp([1.])[0]
+    print(year, 1 / p, abs(gradient) * row["se"])
+```
+
+| Año de la SCF | Familias en la muestra | Proporción elegible (EE en puntos porcentuales) | Transferencia (EE aproximado) |
+|---|---:|---:|---:|
+| 2022 | 4,595 | 7.875% (0.355) | 12.698 (0.572) |
+| 2025 | 4,360 | 8.580% (0.437) | 11.656 (0.594) |
+
+La [derivada de equilibrio](equilibrium_linearization.md) es
+\(db/dp=-1/p^2\). La última columna usa el método delta de primer orden.
+El ejercicio ilustra una restricción presupuestaria. Cada error estándar
+corresponde a un solo levantamiento. Para hacer inferencia sobre el cambio
+se necesita la covarianza entre levantamientos o un supuesto defendible de
+independencia. El programa `tools/reference_validation/survey_shares.py`
+verifica los cuatro archivos originales mediante sus sumas de comprobación
+y reproduce los cálculos sin conexión usando los activos menos las deudas.
+
+### Cómo usar el diseño de la encuesta
+
+- Proporcione un diccionario o pares ordenados de identificadores y objetos
+  `MicroFrame`. Use categorías comparables y una misma unidad de observación.
+  Una categoría ausente recibe una proporción de cero. Una categoría sin
+  declarar produce un error. Las respuestas faltantes quedan fuera del
+  dominio, pero el cálculo de Taylor conserva las UPM correspondientes.
+- Los diseños con réplicas respetan la escala y el centrado del diseño. Las
+  imputaciones múltiples se combinan con las reglas de Rubin. El método de
+  Taylor suma vectores de influencia en cada UPM. Si solo hay ponderadores,
+  los errores estándar son `NaN`. En `summary_frame()`, `n` cuenta las filas
+  con respuesta en todas las imputaciones.
+- Para la estimación estructural, `targets = panel.moment_targets(2025)`
+  elimina la restricción de suma unitaria mediante contrastes de Helmert.
+  Proyecte las proporciones del modelo en el mismo orden con
+  `targets.metadata["projection_matrix"] @ model_shares`. El método exige
+  que haya una matriz de covarianza y que la proyección tenga rango completo.
+  Combinar levantamientos exige explicitar la dependencia entre ellos.
+
 ## Ejemplo desarrollado: una economía de Aiyagari frente a la SCF
 
 ```text
