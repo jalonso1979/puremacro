@@ -185,11 +185,11 @@ def test_affected_tests_on_fake_diff(tmp_path):
     proc = subprocess.run(
         [sys.executable, str(AFFECTED_SCRIPT), "--repo", str(repo), "--base", "main", "--print"],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
     )
     assert proc.returncode == 0, proc.stderr
-    lines = proc.stdout.strip().splitlines()
+    # Keep the bytes intact here. Text mode would hide CRLF from this test.
+    assert proc.stdout.endswith(b"\n")
+    lines = proc.stdout.decode("utf-8").removesuffix("\n").split("\n")
     assert lines == [
         "tests/test_bilingual_docs.py",
         "tests/test_docs_code_blocks.py",

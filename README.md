@@ -52,7 +52,7 @@ If PureMacro saved you time, [buy me a coffee for US$1 via PayPal](https://jorge
 | **Write a policy brief** | Run a [tariff experiment on public data](docs/first_brief_tariffs.md) and read national and household welfare effects. |
 | **Learn or teach** | Choose a [notebook learning path](docs/notebooks.md) or use the [Advanced Macroeconomics course slides (`Slides 1`–`8`) and replication materials](curso/README.md). |
 
-**Version guide:** This source tree is **7.5.0**. Check [PyPI](https://pypi.org/project/puremacro/) for available distributions and verify your installed version with `python -c "import puremacro as pm; print(pm.__version__)"`.
+**Status checked 2027-01-02:** **7.5.0** is available on [PyPI](https://pypi.org/project/puremacro/7.5.0/). To reproduce the examples, run `python -m pip install puremacro==7.5.0`.
 
 If your DSGE model uses correlated shocks or nonlinear expressions with leads of two or more periods, [check which results to recompute](docs/research_reliability.md).
 

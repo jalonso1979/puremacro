@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_full: ${{ steps.classify.outputs.run_full }}
+      ci_changed: ${{ steps.classify.outputs.ci_changed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,10 @@ jobs:
             exit 0
           fi
           CHANGED="$(git diff --name-only "origin/${BASE_REF:-main}...HEAD" || true)"
+          # Exercise the fast jobs as well as the full matrix on CI changes.
+          if grep -Fxq '.github/workflows/ci.yml' <<< "$CHANGED"; then
+            echo "ci_changed=true" >> "$GITHUB_OUTPUT"
+          fi
           if echo "$CHANGED" | grep -Eq '^(pyproject\.toml|puremacro/__init__\.py|puremacro/_linalg\.py|puremacro/_autodiff\.py|puremacro/_backend\.py|puremacro/_numeric_contracts\.py|puremacro/_lazy_init\.py|tests/conftest\.py|\.github/workflows/ci\.yml)$'; then
             echo "run_full=true" >> "$GITHUB_OUTPUT"
           else
@@ -67,7 +72,9 @@ jobs:
   pr-affected-tests:
     name: PR Fast Tier (${{ matrix.os }}, Python ${{ matrix.python-version }})
     needs: [ ci-tier ]
-    if: github.event_name == 'pull_request' && needs.ci-tier.outputs.run_full == 'false'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (needs.ci-tier.outputs.run_full == 'false' || needs.ci-tier.outputs.ci_changed == 'true')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -114,8 +121,12 @@ jobs:
           NUMEXPR_NUM_THREADS: "1"
           BASE_REF: ${{ github.base_ref }}
         run: |
-          mapfile -t AFFECTED < <(python tools/affected_tests.py --base "origin/${BASE_REF:-main}" --print)
-          pytest -n auto --dist loadfile --no-loadscope-reorder --durations=20 \
+          # A failed selector must stop the job before pytest starts.
+          python tools/affected_tests.py --base "origin/${BASE_REF:-main}" --print > "$RUNNER_TEMP/affected.txt"
+          mapfile -t AFFECTED < "$RUNNER_TEMP/affected.txt"
+          # Each documentation page is independent. File-level scheduling
+          # would put the whole bilingual guide suite on a single worker.
+          pytest -n auto --dist load --maxschedchunk=2 --durations=20 \
             "${AFFECTED[@]}" \
             tests/test_conformance/ \
             tests/validation/

@@ -623,4 +623,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Bash mapfile -t removes LF only. Native Windows CRLF leaves a carriage
+    # return in every path passed to pytest by the PR workflow.
+    sys.stdout.reconfigure(newline="\n")
     sys.exit(main())
