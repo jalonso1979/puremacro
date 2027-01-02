@@ -1,0 +1,2877 @@
+{
+  "schema_version": "2.0",
+  "package": "puremacro",
+  "tiers": [
+    "browser_native",
+    "colab_offload_recommended"
+  ],
+  "browser_budget_seconds": 15.0,
+  "slides_lab_budget_seconds": 5.0,
+  "idbfs_persistence": {
+    "filesystem": "IDBFS",
+    "mount_point": "/persist",
+    "supported_artifacts": [
+      ".pmstudy",
+      ".pmz",
+      ".json"
+    ],
+    "jupyterlite_storage": "IndexedDB virtual contents store (automatic across tab reloads)"
+  },
+  "colab_offload_helper": {
+    "module": "puremacro.runtime.colab",
+    "generator": "generate_colab_notebook",
+    "dialog": "show_colab_offload_dialog",
+    "badge": "colab_badge",
+    "loader": "load_colab_result"
+  },
+  "summary": {
+    "showcase_pairs": 79,
+    "showcase_browser_native": 66,
+    "showcase_colab_offload_recommended": 13,
+    "dynamic_models_tutorials": 53,
+    "tutorials_browser_native": 45,
+    "tutorials_colab_offload_recommended": 8,
+    "playground_labs": 5,
+    "slides_lab_pairs": 8,
+    "slides_lab_notebooks_total": 16
+  },
+  "playground_labs": [
+    {
+      "id": "00_start_here",
+      "lang": "en",
+      "source": "playground/00_start_here.py",
+      "notebook": "00_start_here.ipynb",
+      "title": "puremacro in your browser (Pyodide Lab 2.0)",
+      "tier": "browser_native",
+      "estimated_seconds": 1.0
+    },
+    {
+      "id": "00_start_here_es",
+      "lang": "es",
+      "source": "playground/00_start_here_es.py",
+      "notebook": "00_start_here_es.ipynb",
+      "title": "puremacro en tu navegador (Pyodide Lab 2.0)",
+      "tier": "browser_native",
+      "estimated_seconds": 1.0
+    },
+    {
+      "id": "01_workbench_demo",
+      "lang": "en",
+      "source": "playground/01_workbench_demo.py",
+      "notebook": "01_workbench_demo.ipynb",
+      "title": "PureMacro Empirical Workbench & Scorecards Demo",
+      "tier": "browser_native",
+      "estimated_seconds": 3.0
+    },
+    {
+      "id": "02_fiscal_tariff_hank_lab",
+      "lang": "en",
+      "source": "playground/02_fiscal_tariff_hank_lab.py",
+      "notebook": "02_fiscal_tariff_hank_lab.ipynb",
+      "title": "PureMacro Lab 02: Composite Tariffs, Fiscal HANK Closures, and CCE Mean-Group Scorecards",
+      "tier": "browser_native",
+      "estimated_seconds": 4.0
+    },
+    {
+      "id": "03_dynamic_dynare_lab",
+      "lang": "en",
+      "source": "playground/03_dynamic_dynare_lab.py",
+      "notebook": "03_dynamic_dynare_lab.ipynb",
+      "title": "PureMacro Lab 03: Native Pure-Python Dynare (Order-3, Multi-Constraint OccBin, PAC, Diffuse Unit-Root, .pm)",
+      "tier": "browser_native",
+      "estimated_seconds": 5.0
+    }
+  ],
+  "slides_labs": [
+    {
+      "id": "slide_01",
+      "deck": "Slides 1 (A1)",
+      "en_source": "playground/slides_labs/slide_01_en.py",
+      "es_source": "playground/slides_labs/slide_01_es.py",
+      "en_notebook": "slides_labs/slide_01_en.ipynb",
+      "es_notebook": "slides_labs/slide_01_es.ipynb",
+      "title_en": "National Accounts, Kaldor Stylized Facts & Cycle Filtering",
+      "title_es": "Contabilidad nacional, hechos de Kaldor y filtrado cíclico",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_02",
+      "deck": "Slides 2 (A2)",
+      "en_source": "playground/slides_labs/slide_02_en.py",
+      "es_source": "playground/slides_labs/slide_02_es.py",
+      "en_notebook": "slides_labs/slide_02_en.ipynb",
+      "es_notebook": "slides_labs/slide_02_es.ipynb",
+      "title_en": "Neoclassical Growth Model, Bellman Contraction & Calibration",
+      "title_es": "Modelo neoclásico de crecimiento, contracción de Bellman y calibración",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_03",
+      "deck": "Slides 3 (A3)",
+      "en_source": "playground/slides_labs/slide_03_en.py",
+      "es_source": "playground/slides_labs/slide_03_es.py",
+      "en_notebook": "slides_labs/slide_03_en.ipynb",
+      "es_notebook": "slides_labs/slide_03_es.ipynb",
+      "title_en": "Risk, GARCH Volatility, Growth-at-Risk & Text Uncertainty",
+      "title_es": "Riesgo, volatilidad GARCH, Growth-at-Risk e incertidumbre narrativa",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_04",
+      "deck": "Slides 4 (A4)",
+      "en_source": "playground/slides_labs/slide_04_en.py",
+      "es_source": "playground/slides_labs/slide_04_es.py",
+      "en_notebook": "slides_labs/slide_04_en.ipynb",
+      "es_notebook": "slides_labs/slide_04_es.ipynb",
+      "title_en": "Economic Fluctuations, RBC Perturbation & Business-Cycle Wedges",
+      "title_es": "Fluctuaciones económicas, modelo RBC y cuñas del ciclo",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_05",
+      "deck": "Slides 5 (A5)",
+      "en_source": "playground/slides_labs/slide_05_en.py",
+      "es_source": "playground/slides_labs/slide_05_es.py",
+      "en_notebook": "slides_labs/slide_05_en.ipynb",
+      "es_notebook": "slides_labs/slide_05_es.ipynb",
+      "title_en": "Structural Shock Identification: SVAR, Local Projections & Weak-IV AR",
+      "title_es": "Identificación de choques estructurales: SVAR, LP y conjuntos AR",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_06",
+      "deck": "Slides 6 (A6)",
+      "en_source": "playground/slides_labs/slide_06_en.py",
+      "es_source": "playground/slides_labs/slide_06_es.py",
+      "en_notebook": "slides_labs/slide_06_en.ipynb",
+      "es_notebook": "slides_labs/slide_06_es.ipynb",
+      "title_en": "Incomplete Markets, Heterogeneous Agents (Aiyagari/HANK) & Wealth Tails",
+      "title_es": "Mercados incompletos, agentes heterogéneos (Aiyagari/HANK) y colas",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_07",
+      "deck": "Slides 7 (B1)",
+      "en_source": "playground/slides_labs/slide_07_en.py",
+      "es_source": "playground/slides_labs/slide_07_es.py",
+      "en_notebook": "slides_labs/slide_07_en.ipynb",
+      "es_notebook": "slides_labs/slide_07_es.ipynb",
+      "title_en": "Capital Adjustment Mechanisms (Tobin q) & Small Open Economy (SOE)",
+      "title_es": "Mecanismos de ajuste de capital (q de Tobin) y Economía Pequeña y Abierta",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    },
+    {
+      "id": "slide_08",
+      "deck": "Slides 8 (B2)",
+      "en_source": "playground/slides_labs/slide_08_en.py",
+      "es_source": "playground/slides_labs/slide_08_es.py",
+      "en_notebook": "slides_labs/slide_08_en.ipynb",
+      "es_notebook": "slides_labs/slide_08_es.ipynb",
+      "title_en": "Sticky Prices (New Keynesian OccBin ZLB), DMP Search & HANK Bridge",
+      "title_es": "Precios rígidos (NK OccBin ZLB), búsqueda laboral DMP y puente HANK",
+      "tier": "browser_native",
+      "estimated_seconds": 2.0,
+      "zero_external_econometrics_deps": true
+    }
+  ],
+  "showcases": [
+    {
+      "id": "00_whats_new_in_puremacro_2_0",
+      "en_notebook": "00_whats_new_in_puremacro_2_0.ipynb",
+      "es_notebook": "00_whats_new_in_puremacro_2_0_es.ipynb",
+      "title_en": "What's New in puremacro 2.0: An Interactive Showcase",
+      "title_es": "Novedades en puremacro 2.0: Guía Interactiva",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/00_whats_new_in_puremacro_2_0.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/00_whats_new_in_puremacro_2_0_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Long MCMC chains across multiple macro benchmarks exceed the 15s browser budget."
+      }
+    },
+    {
+      "id": "00_whats_new_in_puremacro_3_0",
+      "en_notebook": "00_whats_new_in_puremacro_3_0.ipynb",
+      "es_notebook": "00_whats_new_in_puremacro_3_0_es.ipynb",
+      "title_en": "Computational Foundations of puremacro: Exact Analytic Gradients, High-Dimensional MCMC, and Heterogeneous-Agent Aggregation",
+      "title_es": "Fundamentos Computacionales de puremacro: Gradientes Analíticos Exactos, MCMC de Alta Dimensión y Agregación de Agentes Heterogéneos",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/00_whats_new_in_puremacro_3_0.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/00_whats_new_in_puremacro_3_0_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "NUTS HMC and exact gradient benchmark sweeps run best on multi-core Colab."
+      }
+    },
+    {
+      "id": "01_wealth_inequality",
+      "en_notebook": "01_wealth_inequality.ipynb",
+      "es_notebook": "01_wealth_inequality_es.ipynb",
+      "title_en": "Where does wealth inequality come from?",
+      "title_es": "¿De dónde proviene la desigualdad de riqueza?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/01_wealth_inequality.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/01_wealth_inequality_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "02_aggregate_shocks",
+      "en_notebook": "02_aggregate_shocks.ipynb",
+      "es_notebook": "02_aggregate_shocks_es.ipynb",
+      "title_en": "Aggregate shocks in a heterogeneous economy",
+      "title_es": "Choques agregados en una economía heterogénea",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/02_aggregate_shocks.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/02_aggregate_shocks_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "03_life_cycle_and_demographics",
+      "en_notebook": "03_life_cycle_and_demographics.ipynb",
+      "es_notebook": "03_life_cycle_and_demographics_es.ipynb",
+      "title_en": "A life over time: consumption, saving, demographics",
+      "title_es": "Una vida en el tiempo: consumo, ahorro y demografía",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/03_life_cycle_and_demographics.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/03_life_cycle_and_demographics_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "04_firm_dynamics",
+      "en_notebook": "04_firm_dynamics.ipynb",
+      "es_notebook": "04_firm_dynamics_es.ipynb",
+      "title_en": "Firms are heterogeneous too: entry, exit, selection",
+      "title_es": "Las empresas también son heterogéneas: entrada, salida y selección",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/04_firm_dynamics.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/04_firm_dynamics_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "05_portfolios_and_preferences",
+      "en_notebook": "05_portfolios_and_preferences.ipynb",
+      "es_notebook": "05_portfolios_and_preferences_es.ipynb",
+      "title_en": "Risk, returns, and preferences",
+      "title_es": "Riesgo, rendimientos y preferencias",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/05_portfolios_and_preferences.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/05_portfolios_and_preferences_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "06_svar_identification",
+      "en_notebook": "06_svar_identification.ipynb",
+      "es_notebook": "06_svar_identification_es.ipynb",
+      "title_en": "Identifying structural shocks: SVAR",
+      "title_es": "Identificación de choques estructurales: SVAR",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/06_svar_identification.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/06_svar_identification_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "07_local_projections",
+      "en_notebook": "07_local_projections.ipynb",
+      "es_notebook": "07_local_projections_es.ipynb",
+      "title_en": "Local projections: dynamic causal effects",
+      "title_es": "Proyecciones locales: efectos causales dinámicos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/07_local_projections.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/07_local_projections_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "08_garch_volatility",
+      "en_notebook": "08_garch_volatility.ipynb",
+      "es_notebook": "08_garch_volatility_es.ipynb",
+      "title_en": "Volatility clustering: GARCH and DCC",
+      "title_es": "Agrupamiento de volatilidad: GARCH y DCC",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/08_garch_volatility.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/08_garch_volatility_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "09_growth_at_risk",
+      "en_notebook": "09_growth_at_risk.ipynb",
+      "es_notebook": "09_growth_at_risk_es.ipynb",
+      "title_en": "Growth-at-Risk: the vulnerable left tail",
+      "title_es": "Crecimiento en Riesgo: la cola izquierda vulnerable",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/09_growth_at_risk.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/09_growth_at_risk_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "10_staggered_did",
+      "en_notebook": "10_staggered_did.ipynb",
+      "es_notebook": "10_staggered_did_es.ipynb",
+      "title_en": "Staggered difference-in-differences",
+      "title_es": "Diferencias en diferencias escalonadas",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/10_staggered_did.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/10_staggered_did_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "11_narrative_uncertainty",
+      "en_notebook": "11_narrative_uncertainty.ipynb",
+      "es_notebook": "11_narrative_uncertainty_es.ipynb",
+      "title_en": "Build an uncertainty index from text — no API key, no LLM",
+      "title_es": "Construir un índice de incertidumbre a partir de texto — sin clave API, sin LLM",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/11_narrative_uncertainty.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/11_narrative_uncertainty_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "12_validation_gallery",
+      "en_notebook": "12_validation_gallery.ipynb",
+      "es_notebook": "12_validation_gallery_es.ipynb",
+      "title_en": "Validation gallery: puremacro vs trusted references",
+      "title_es": "Galería de validación: puremacro frente a referencias confiables",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/12_validation_gallery.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/12_validation_gallery_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "13_build_your_own_index",
+      "en_notebook": "13_build_your_own_index.ipynb",
+      "es_notebook": "13_build_your_own_index_es.ipynb",
+      "title_en": "Build your own uncertainty index",
+      "title_es": "Construye tu propio índice de incertidumbre",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/13_build_your_own_index.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/13_build_your_own_index_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "14_tax_multiplier_three_ways",
+      "en_notebook": "14_tax_multiplier_three_ways.ipynb",
+      "es_notebook": "14_tax_multiplier_three_ways_es.ipynb",
+      "title_en": "The tax multiplier, three ways",
+      "title_es": "El multiplicador de impuestos, de tres maneras",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/14_tax_multiplier_three_ways.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/14_tax_multiplier_three_ways_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "15_lp_did",
+      "en_notebook": "15_lp_did.ipynb",
+      "es_notebook": "15_lp_did_es.ipynb",
+      "title_en": "DiD meets local projections: LP-DiD",
+      "title_es": "DiD se encuentra con las proyecciones locales: LP-DiD",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/15_lp_did.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/15_lp_did_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "16_regime_girf",
+      "en_notebook": "16_regime_girf.ipynb",
+      "es_notebook": "16_regime_girf_es.ipynb",
+      "title_en": "State-dependent transmission done right",
+      "title_es": "Transmisión dependiente del estado, bien hecha",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/16_regime_girf.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/16_regime_girf_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "18_beveridge_curve",
+      "en_notebook": "18_beveridge_curve.ipynb",
+      "es_notebook": "18_beveridge_curve_es.ipynb",
+      "title_en": "The Beveridge curve, at home and abroad",
+      "title_es": "La curva de Beveridge, en casa y fuera",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/18_beveridge_curve.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/18_beveridge_curve_es.ipynb",
+        "pip_extras": [
+          "data"
+        ],
+        "use_accelerator": false,
+        "reason": "Live cross-country JOLTS/Eurostat vacancy pulls require desktop network or pre-fetched .pmz."
+      }
+    },
+    {
+      "id": "19_model_confidence_set",
+      "en_notebook": "19_model_confidence_set.ipynb",
+      "es_notebook": "19_model_confidence_set_es.ipynb",
+      "title_en": "Which forecast is best? The Model Confidence Set",
+      "title_es": "¿Cuál pronóstico es el mejor? El Conjunto de Confianza de Modelos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/19_model_confidence_set.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/19_model_confidence_set_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "20_unit_roots_with_power",
+      "en_notebook": "20_unit_roots_with_power.ipynb",
+      "es_notebook": "20_unit_roots_with_power_es.ipynb",
+      "title_en": "Unit roots with power — DF-GLS vs ADF",
+      "title_es": "Raíces unitarias con potencia — DF-GLS vs ADF",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/20_unit_roots_with_power.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/20_unit_roots_with_power_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "21_dynare_vfi_dsl",
+      "en_notebook": "21_dynare_vfi_dsl.ipynb",
+      "es_notebook": "21_dynare_vfi_dsl_es.ipynb",
+      "title_en": "Dynare-like Automated VFI — Declarative Structural Dynamic Programming",
+      "title_es": "VFI Automatizado estilo Dynare — Programación Dinámica Estructural Declarativa",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/21_dynare_vfi_dsl.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/21_dynare_vfi_dsl_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "22_continuous_time_hjb",
+      "en_notebook": "22_continuous_time_hjb.ipynb",
+      "es_notebook": "22_continuous_time_hjb_es.ipynb",
+      "title_en": "Continuous-Time HJB Solver — Achdou et al. (2022) Finite Difference Upwind Scheme",
+      "title_es": "Resolvedor HJB en Tiempo Continuo — Esquema Viento Arriba de Diferencias Finitas (Achdou et al. 2022)",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/22_continuous_time_hjb.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/22_continuous_time_hjb_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "23_aiyagari_endogenous_labor",
+      "en_notebook": "23_aiyagari_endogenous_labor.ipynb",
+      "es_notebook": "23_aiyagari_endogenous_labor_es.ipynb",
+      "title_en": "Aiyagari with Endogenous Labor Supply — General Equilibrium Incomplete Markets",
+      "title_es": "Aiyagari con Oferta Laboral Endógena — Mercados Incompletos en Equilibrio General",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/23_aiyagari_endogenous_labor.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/23_aiyagari_endogenous_labor_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "24_synthetic_control",
+      "en_notebook": "24_synthetic_control.ipynb",
+      "es_notebook": "24_synthetic_control_es.ipynb",
+      "title_en": "Synthetic Control Method — Causal Policy Evaluation & Placebo Inference",
+      "title_es": "Método de Control Sintético — Evaluación Causal de Políticas e Inferencia",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/24_synthetic_control.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/24_synthetic_control_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "25_frequency_connectedness",
+      "en_notebook": "25_frequency_connectedness.ipynb",
+      "es_notebook": "25_frequency_connectedness_es.ipynb",
+      "title_en": "Frequency-Domain Connectedness — Baruník & Křehlík (2018) Spillover Networks",
+      "title_es": "Conectividad en el Dominio de la Frecuencia — Redes de Desbordamiento de Baruník & Křehlík (2018)",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/25_frequency_connectedness.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/25_frequency_connectedness_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "26_cycles_and_bandpass",
+      "en_notebook": "26_cycles_and_bandpass.ipynb",
+      "es_notebook": "26_cycles_and_bandpass_es.ipynb",
+      "title_en": "Deconstructing the Business Cycle — Baxter-King, Christiano-Fitzgerald & Beveridge-Nelson",
+      "title_es": "Descomposición del Ciclo Económico — Baxter-King, Christiano-Fitzgerald y Beveridge-Nelson",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/26_cycles_and_bandpass.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/26_cycles_and_bandpass_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "27_garch_midas_macro_risk",
+      "en_notebook": "27_garch_midas_macro_risk.ipynb",
+      "es_notebook": "27_garch_midas_macro_risk_es.ipynb",
+      "title_en": "GARCH-MIDAS — Connecting Financial Turbulence to Macroeconomic Regimes",
+      "title_es": "GARCH-MIDAS — Conectando la Turbulencia Financiera con Regímenes Macroeconómicos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/27_garch_midas_macro_risk.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/27_garch_midas_macro_risk_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "28_weak_iv_anderson_rubin",
+      "en_notebook": "28_weak_iv_anderson_rubin.ipynb",
+      "es_notebook": "28_weak_iv_anderson_rubin_es.ipynb",
+      "title_en": "Weak Instruments in Macroeconomics — Anderson-Rubin Confidence Sets for Local Projections",
+      "title_es": "Instrumentos Débiles en Macroeconomía — Conjuntos de Confianza Anderson-Rubin para Proyecciones Locales",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/28_weak_iv_anderson_rubin.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/28_weak_iv_anderson_rubin_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "29_synthetic_did",
+      "en_notebook": "29_synthetic_did.ipynb",
+      "es_notebook": "29_synthetic_did_es.ipynb",
+      "title_en": "Synthetic Difference-in-Differences — Unifying Synthetic Controls and TWFE",
+      "title_es": "Diferencias-en-Diferencias Sintéticas — Unificando Control Sintético y TWFE",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/29_synthetic_did.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/29_synthetic_did_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "30_narrative_bursts_and_transcripts",
+      "en_notebook": "30_narrative_bursts_and_transcripts.ipynb",
+      "es_notebook": "30_narrative_bursts_and_transcripts_es.ipynb",
+      "title_en": "Narrative Macroeconomics — Multi-Speaker Transcripts, Dynamic Topics, and Bayesian SVARs",
+      "title_es": "Macroeconomía Narrativa — Transcripciones Multilococtor, Tópicos Dinámicos y SVARs Bayesianos",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/30_narrative_bursts_and_transcripts.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/30_narrative_bursts_and_transcripts_es.ipynb",
+        "pip_extras": [
+          "embeddings"
+        ],
+        "use_accelerator": true,
+        "reason": "Optional neural transformer embeddings (torch) run on Colab GPU."
+      }
+    },
+    {
+      "id": "31_sequence_space_hank",
+      "en_notebook": "31_sequence_space_hank.ipynb",
+      "es_notebook": "31_sequence_space_hank_es.ipynb",
+      "title_en": "Sequence-Space HANK — Heterogeneous Agents without State Explosion",
+      "title_es": "Modelos HANK en Espacio de Secuencias — Heterogeneidad sin Explosión de Estados",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/31_sequence_space_hank.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/31_sequence_space_hank_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "32_climate_macro_dice",
+      "en_notebook": "32_climate_macro_dice.ipynb",
+      "es_notebook": "32_climate_macro_dice_es.ipynb",
+      "title_en": "Integrated Climate-Macroeconomics — The DICE Model and Carbon Pricing",
+      "title_es": "Macroeconomía y Cambio Climático — El Modelo DICE y la Fijación de Precios al Carbono",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/32_climate_macro_dice.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/32_climate_macro_dice_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "33_gdp_nowcasting_news",
+      "en_notebook": "33_gdp_nowcasting_news.ipynb",
+      "es_notebook": "33_gdp_nowcasting_news_es.ipynb",
+      "title_en": "Mixed-Frequency GDP Nowcasting — Tracking the Real-Time Economy",
+      "title_es": "Nowcasting del PIB en Frecuencia Mixta — Seguimiento de la Economía en Tiempo Real",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/33_gdp_nowcasting_news.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/33_gdp_nowcasting_news_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "34_penalized_macro_forecasting",
+      "en_notebook": "34_penalized_macro_forecasting.ipynb",
+      "es_notebook": "34_penalized_macro_forecasting_es.ipynb",
+      "title_en": "High-Dimensional Penalized Macroeconomic Forecasting — Elastic Net & Adaptive Lasso",
+      "title_es": "Pronósticos Macroeconómicos en Alta Dimensión — Red Elástica y Lasso Adaptativo",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/34_penalized_macro_forecasting.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/34_penalized_macro_forecasting_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "35_empirical_benchmark_replications",
+      "en_notebook": "35_empirical_benchmark_replications.ipynb",
+      "es_notebook": "35_empirical_benchmark_replications_es.ipynb",
+      "title_en": "Empirical Benchmark Replications — Galí (1999) & Mertens-Ravn (2013)",
+      "title_es": "Replicaciones de Referencia Empírica — Galí (1999) y Mertens-Ravn (2013)",
+      "tier": "browser_native",
+      "data_mode": "bundled_csv",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/35_empirical_benchmark_replications.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/35_empirical_benchmark_replications_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "36_climate_sovereign_debt_risk",
+      "en_notebook": "36_climate_sovereign_debt_risk.ipynb",
+      "es_notebook": "36_climate_sovereign_debt_risk_es.ipynb",
+      "title_en": "Climate Transition Risk and Sovereign Debt Sustainability",
+      "title_es": "Riesgo de Transición Climática y Sostenibilidad de la Deuda Soberana",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/36_climate_sovereign_debt_risk.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/36_climate_sovereign_debt_risk_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "37_central_bank_narrative_sentiment",
+      "en_notebook": "37_central_bank_narrative_sentiment.ipynb",
+      "es_notebook": "37_central_bank_narrative_sentiment_es.ipynb",
+      "title_en": "Central Bank Speech Sentiment & Narrative Monetary Policy Transmission",
+      "title_es": "Sentimiento en Discursos de Banca Central y Transmisión Monetaria Narrativa",
+      "tier": "browser_native",
+      "data_mode": "bundled_csv",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/37_central_bank_narrative_sentiment.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/37_central_bank_narrative_sentiment_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "38_real_time_vintages_and_revisions",
+      "en_notebook": "38_real_time_vintages_and_revisions.ipynb",
+      "es_notebook": "38_real_time_vintages_and_revisions_es.ipynb",
+      "title_en": "Real-Time Data, Historical Vintages & The Mankiw-Shapiro Test",
+      "title_es": "Datos en Tiempo Real, Ediciones Históricas y la Prueba de Mankiw-Shapiro",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/38_real_time_vintages_and_revisions.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/38_real_time_vintages_and_revisions_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "39_multilingual_narrative_harvesting",
+      "en_notebook": "39_multilingual_narrative_harvesting.ipynb",
+      "es_notebook": "39_multilingual_narrative_harvesting_es.ipynb",
+      "title_en": "Multilingual Narrative Harvesting & Structured Policy Action Classification",
+      "title_es": "Recolección Narrativa Multilingüe y Clasificación Estructurada de Acciones de Política",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/39_multilingual_narrative_harvesting.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/39_multilingual_narrative_harvesting_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "40_quarterly_national_accounts",
+      "en_notebook": "40_quarterly_national_accounts.ipynb",
+      "es_notebook": "40_quarterly_national_accounts_es.ipynb",
+      "title_en": "Quarterly National Accounts — three measurements of one GDP",
+      "title_es": "Cuentas Nacionales Trimestrales — tres mediciones de un mismo PIB",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/40_quarterly_national_accounts.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/40_quarterly_national_accounts_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "41_dynare_frontier_showcase",
+      "en_notebook": "41_dynare_frontier_showcase.ipynb",
+      "es_notebook": "41_dynare_frontier_showcase_es.ipynb",
+      "title_en": "Dynare Frontier Macroeconomic Toolbox: Perturbation, Constraints, and Estimation",
+      "title_es": "Herramientas de Frontera Dynare: Perturbación, Restricciones y Estimación",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/41_dynare_frontier_showcase.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/41_dynare_frontier_showcase_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": false,
+        "reason": "Full multi-model Dynare MCMC & high-order benchmark sweep exceeds 15s in WASM."
+      }
+    },
+    {
+      "id": "42_dsge_bayesian_estimation_and_diagnostics",
+      "en_notebook": "42_dsge_bayesian_estimation_and_diagnostics.ipynb",
+      "es_notebook": "42_dsge_bayesian_estimation_and_diagnostics_es.ipynb",
+      "title_en": "Bayesian Estimation and Diagnostics for DSGE Models: Smets and Wouters (2007)",
+      "title_es": "Estimación Bayesiana y Diagnósticos de Modelos DSGE: Smets y Wouters (2007)",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/42_dsge_bayesian_estimation_and_diagnostics.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/42_dsge_bayesian_estimation_and_diagnostics_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Smets-Wouters Bayesian MCMC chains and particle-filter likelihood evaluations."
+      }
+    },
+    {
+      "id": "43_dsge_nuts_and_analytic_gradients",
+      "en_notebook": "43_dsge_nuts_and_analytic_gradients.ipynb",
+      "es_notebook": "43_dsge_nuts_and_analytic_gradients_es.ipynb",
+      "title_en": "DSGE Estimation via No-U-Turn Sampler (NUTS) and Exact Analytic Likelihood Gradients",
+      "title_es": "Estimación de Modelos DSGE mediante el Muestreador No-U-Turn (NUTS) y Gradientes Analíticos Exactos de Verosimilitud",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/43_dsge_nuts_and_analytic_gradients.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/43_dsge_nuts_and_analytic_gradients_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Multi-chain No-U-Turn Sampler (NUTS) posterior exploration."
+      }
+    },
+    {
+      "id": "44_hank_sequence_space_bridge",
+      "en_notebook": "44_hank_sequence_space_bridge.ipynb",
+      "es_notebook": "44_hank_sequence_space_bridge_es.ipynb",
+      "title_en": "HANK Sequence-Space Bridge: Dynare .mod Integration and SSJ Jacobians",
+      "title_es": "Puente HANK en el Espacio de Secuencias: Integración de Dynare .mod y Jacobianos SSJ",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/44_hank_sequence_space_bridge.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/44_hank_sequence_space_bridge_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "45_dsge_discretion_dsge_var_and_news_shocks",
+      "en_notebook": "45_dsge_discretion_dsge_var_and_news_shocks.ipynb",
+      "es_notebook": "45_dsge_discretion_dsge_var_and_news_shocks_es.ipynb",
+      "title_en": "Frontier DSGE: Discretionary Policy, DSGE-VAR, and Anticipated News Shocks",
+      "title_es": "Frontera DSGE: política discrecional, DSGE-VAR y noticias anticipadas",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/45_dsge_discretion_dsge_var_and_news_shocks.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/45_dsge_discretion_dsge_var_and_news_shocks_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "46_dsge_particle_filtering_and_markov_switching",
+      "en_notebook": "46_dsge_particle_filtering_and_markov_switching.ipynb",
+      "es_notebook": "46_dsge_particle_filtering_and_markov_switching_es.ipynb",
+      "title_en": "Frontier DSGE: Particle Filtering, Stochastic Volatility, and Markov-Switching",
+      "title_es": "Frontera DSGE: Filtrado de Partículas No Lineal, Volatilidad Estocástica y Regímenes con Cambio de Markov",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/46_dsge_particle_filtering_and_markov_switching.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/46_dsge_particle_filtering_and_markov_switching_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Nonlinear particle filtering + NUTS posterior sampling."
+      }
+    },
+    {
+      "id": "47_applied_central_bank_policy_suite",
+      "en_notebook": "47_applied_central_bank_policy_suite.ipynb",
+      "es_notebook": "47_applied_central_bank_policy_suite_es.ipynb",
+      "title_en": "Applied Central Bank Policy Suite: Taylor Rules, Stance Gaps, Fan Charts, and Narrative Tone",
+      "title_es": "Suite Aplicada de Política de Bancos Centrales: Reglas de Taylor, Brechas de Postura, Gráficos de Abanico y Tono Narrativo",
+      "tier": "browser_native",
+      "data_mode": "bundled_csv",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/47_applied_central_bank_policy_suite.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/47_applied_central_bank_policy_suite_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "48_applied_realtime_nowcasting_and_news",
+      "en_notebook": "48_applied_realtime_nowcasting_and_news.ipynb",
+      "es_notebook": "48_applied_realtime_nowcasting_and_news_es.ipynb",
+      "title_en": "Applied Nowcasting: A Held-Out GDP Target and Release Diagnostics",
+      "title_es": "Nowcasting aplicado: PIB reservado y diagnóstico de publicaciones",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/48_applied_realtime_nowcasting_and_news.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/48_applied_realtime_nowcasting_and_news_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "49_applied_macroprudential_gar_and_stress",
+      "en_notebook": "49_applied_macroprudential_gar_and_stress.ipynb",
+      "es_notebook": "49_applied_macroprudential_gar_and_stress_es.ipynb",
+      "title_en": "Applied Macroprudential GaR and Systemic Stress Testing",
+      "title_es": "Crecimiento en Riesgo Macroprudencial Aplicado y Pruebas de Estrés Sistémico",
+      "tier": "browser_native",
+      "data_mode": "bundled_csv",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/49_applied_macroprudential_gar_and_stress.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/49_applied_macroprudential_gar_and_stress_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "50_applied_fiscal_multipliers_and_debt_sustainability",
+      "en_notebook": "50_applied_fiscal_multipliers_and_debt_sustainability.ipynb",
+      "es_notebook": "50_applied_fiscal_multipliers_and_debt_sustainability_es.ipynb",
+      "title_en": "Applied Fiscal Multipliers and Debt Sustainability Analysis",
+      "title_es": "Multiplicadores fiscales aplicados y sostenibilidad de deuda",
+      "tier": "browser_native",
+      "data_mode": "bundled_csv",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/50_applied_fiscal_multipliers_and_debt_sustainability.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/50_applied_fiscal_multipliers_and_debt_sustainability_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "51_continuous_projection_collocation_and_fem",
+      "en_notebook": "51_continuous_projection_collocation_and_fem.ipynb",
+      "es_notebook": "51_continuous_projection_collocation_and_fem_es.ipynb",
+      "title_en": "Continuous State-Space Dynamic Programming: Chebyshev Collocation and Finite Element Galerkin Projection",
+      "title_es": "Proyección en Espacios de Estados Continuos: Solucionadores de Colocación y FEM",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/51_continuous_projection_collocation_and_fem.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/51_continuous_projection_collocation_and_fem_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "52_continuous_transition_mit_shocks",
+      "en_notebook": "52_continuous_transition_mit_shocks.ipynb",
+      "es_notebook": "52_continuous_transition_mit_shocks_es.ipynb",
+      "title_en": "Continuous Transition Dynamics and MIT Shocks: Non-Linear Distributional Sequence Space",
+      "title_es": "Dinámica de Transición Continua y Choques MIT: Espacio de Secuencias Distribucionales No Lineales",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/52_continuous_transition_mit_shocks.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/52_continuous_transition_mit_shocks_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "53_exact_analytic_ift_gradients",
+      "en_notebook": "53_exact_analytic_ift_gradients.ipynb",
+      "es_notebook": "53_exact_analytic_ift_gradients_es.ipynb",
+      "title_en": "Exact Analytic IFT Gradients for Continuous Projection and Structural Estimation",
+      "title_es": "Gradientes Analíticos Exactos del TFI para Proyección Continua y Estimación Estructural",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/53_exact_analytic_ift_gradients.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/53_exact_analytic_ift_gradients_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Implicit-function-theorem NUTS structural estimation chains."
+      }
+    },
+    {
+      "id": "54_deep_macro_pinns_high_dim",
+      "en_notebook": "54_deep_macro_pinns_high_dim.ipynb",
+      "es_notebook": "54_deep_macro_pinns_high_dim_es.ipynb",
+      "title_en": "High-Dimensional Deep Macroeconomic Modeling: Physics-Informed Neural Networks and Ergodic Trajectory Learning",
+      "title_es": "Modelización Macroeconómica en Alta Dimensión: Redes Neuronales Informadas por la Física y Aprendizaje en Trayectorias Ergódicas",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/54_deep_macro_pinns_high_dim.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/54_deep_macro_pinns_high_dim_es.ipynb",
+        "pip_extras": [
+          "torch"
+        ],
+        "use_accelerator": true,
+        "reason": "High-dimensional deep macro PINN training benefits from Colab GPU acceleration."
+      }
+    },
+    {
+      "id": "55_quantitative_spatial_and_trade_ge",
+      "en_notebook": "55_quantitative_spatial_and_trade_ge.ipynb",
+      "es_notebook": "55_quantitative_spatial_and_trade_ge_es.ipynb",
+      "title_en": "Quantitative Spatial Economics and Trade General Equilibrium: Caliendo-Parro Input-Output Hat Algebra and Allen-Arkolakis Economic Geography",
+      "title_es": "Economía Espacial Cuantitativa y Equilibrio General de Comercio: Álgebra de Variaciones de Caliendo-Parro y Geografía Económica de Allen-Arkolakis",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/55_quantitative_spatial_and_trade_ge.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/55_quantitative_spatial_and_trade_ge_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "56_implicit_hjb_and_continuous_kfe",
+      "en_notebook": "56_implicit_hjb_and_continuous_kfe.ipynb",
+      "es_notebook": "56_implicit_hjb_and_continuous_kfe_es.ipynb",
+      "title_en": "Continuous-Time HJB and Adjoint KFE: Implicit Upwind M-Matrix Solver and Continuous Aiyagari General Equilibrium",
+      "title_es": "HJB en Tiempo Continuo y KFE Adjunta: Solucionador Implícito Upwind con M-Matriz y Equilibrio General de Aiyagari Continuo",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/56_implicit_hjb_and_continuous_kfe.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/56_implicit_hjb_and_continuous_kfe_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "57_multiconstraint_occbin_and_dml",
+      "en_notebook": "57_multiconstraint_occbin_and_dml.ipynb",
+      "es_notebook": "57_multiconstraint_occbin_and_dml_es.ipynb",
+      "title_en": "Multi-Constraint OccBin and Double Machine Learning: Non-Linear DSGE Regimes and Causal Macroeconometrics",
+      "title_es": "OccBin con Múltiples Restricciones y Double Machine Learning: Regímenes DSGE No Lineales y Macroeconometría Causal",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/57_multiconstraint_occbin_and_dml.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/57_multiconstraint_occbin_and_dml_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "58_latin_america_realtime_macro",
+      "en_notebook": "58_latin_america_realtime_macro.ipynb",
+      "es_notebook": "58_latin_america_realtime_macro_es.ipynb",
+      "title_en": "Latin America Real-Time Macro: Offline Data Cartridges, Revision Triangles, and Mankiw-Shapiro Analysis",
+      "title_es": "Macroeconomía en Tiempo Real de América Latina: Cartuchos de Datos Offline, Triángulos de Revisión y Análisis de Mankiw-Shapiro",
+      "tier": "browser_native",
+      "data_mode": "pmz_cartridge",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/58_latin_america_realtime_macro.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/58_latin_america_realtime_macro_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "59_latam_realtime_nowcast_and_news",
+      "en_notebook": "59_latam_realtime_nowcast_and_news.ipynb",
+      "es_notebook": "59_latam_realtime_nowcast_and_news_es.ipynb",
+      "title_en": "Latin America Real-Time Nowcasting & Bańbura-Modugno News Attribution: Ragged Edges, Revision Decomposition, and Density Calibration",
+      "title_es": "Nowcasting en tiempo real y atribución de noticias de Bańbura-Modugno en América Latina: datos escalonados, descomposición de revisiones y calibración de densidad",
+      "tier": "browser_native",
+      "data_mode": "pmz_cartridge",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/59_latam_realtime_nowcast_and_news.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/59_latam_realtime_nowcast_and_news_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "60_interactive_dml_irm_and_iv",
+      "en_notebook": "60_interactive_dml_irm_and_iv.ipynb",
+      "es_notebook": "60_interactive_dml_irm_and_iv_es.ipynb",
+      "title_en": "Interactive Double Machine Learning: Treatment Effect Heterogeneity, Overlap Diagnostics, and High-Dimensional Instrumental Variables",
+      "title_es": "Double Machine Learning Interactivo: Heterogeneidad de Efectos de Tratamiento, Diagnósticos de Soporte Común y Variables Instrumentales en Alta Dimensión",
+      "tier": "browser_native",
+      "data_mode": "bundled_csv",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/60_interactive_dml_irm_and_iv.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/60_interactive_dml_irm_and_iv_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "61_quantitative_policy_simulators",
+      "en_notebook": "61_quantitative_policy_simulators.ipynb",
+      "es_notebook": "61_quantitative_policy_simulators_es.ipynb",
+      "title_en": "Quantitative policy simulators: trade diversion and monetary transmission",
+      "title_es": "Simuladores de política cuantitativa: desviación de comercio y transmisión monetaria",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/61_quantitative_policy_simulators.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/61_quantitative_policy_simulators_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "62_flexible_trade_cge",
+      "en_notebook": "62_flexible_trade_cge.ipynb",
+      "es_notebook": "62_flexible_trade_cge_es.ipynb",
+      "title_en": "Flexible trade building blocks and a benchmark equilibrium",
+      "title_es": "Bloques de comercio flexible y un equilibrio de referencia",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/62_flexible_trade_cge.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/62_flexible_trade_cge_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "63_trade_wars_and_nash_tariffs",
+      "en_notebook": "63_trade_wars_and_nash_tariffs.ipynb",
+      "es_notebook": "63_trade_wars_and_nash_tariffs_es.ipynb",
+      "title_en": "Tariff wars: optimal tariffs, retaliation and a numerical Nash check",
+      "title_es": "Guerras arancelarias: aranceles óptimos, represalias y una comprobación numérica de Nash",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/63_trade_wars_and_nash_tariffs.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/63_trade_wars_and_nash_tariffs_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "64_singularities_and_keller_pac",
+      "en_notebook": "64_singularities_and_keller_pac.ipynb",
+      "es_notebook": "64_singularities_and_keller_pac_es.ipynb",
+      "title_en": "Folds, singular Jacobians and Keller continuation",
+      "title_es": "Pliegues, jacobianos singulares y continuación de Keller",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/64_singularities_and_keller_pac.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/64_singularities_and_keller_pac_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "65_gvc_cascades_and_welfare_decomposition",
+      "en_notebook": "65_gvc_cascades_and_welfare_decomposition.ipynb",
+      "es_notebook": "65_gvc_cascades_and_welfare_decomposition_es.ipynb",
+      "title_en": "GVC cost propagation, provenance, and welfare validation limits",
+      "title_es": "Propagación de costos en CGV, procedencia y límites de validación del bienestar",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/65_gvc_cascades_and_welfare_decomposition.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/65_gvc_cascades_and_welfare_decomposition_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "66_optimal_policy_cgg1999_replication",
+      "en_notebook": "66_optimal_policy_cgg1999_replication.ipynb",
+      "es_notebook": "66_optimal_policy_cgg1999_replication_es.ipynb",
+      "title_en": "Optimal monetary policy: a replication of Clarida, Galí and Gertler (1999)",
+      "title_es": "Política monetaria óptima: una replicación de Clarida, Galí y Gertler (1999)",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/66_optimal_policy_cgg1999_replication.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/66_optimal_policy_cgg1999_replication_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "67_bewley_classics_replication",
+      "en_notebook": "67_bewley_classics_replication.ipynb",
+      "es_notebook": "67_bewley_classics_replication_es.ipynb",
+      "title_en": "Bewley classics: a replication of Huggett (1993) and Aiyagari (1994)",
+      "title_es": "Clásicos de Bewley: una replicación de Huggett (1993) y Aiyagari (1994)",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/67_bewley_classics_replication.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/67_bewley_classics_replication_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "68_third_order_perturbation_trust",
+      "en_notebook": "68_third_order_perturbation_trust.ipynb",
+      "es_notebook": "68_third_order_perturbation_trust_es.ipynb",
+      "title_en": "Third-order perturbation you can trust: exact oracles, live Dynare and a blind spot",
+      "title_es": "Perturbación de tercer orden confiable: oráculos exactos, Dynare en vivo y un punto ciego",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/68_third_order_perturbation_trust.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/68_third_order_perturbation_trust_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "69_reproducible_studies",
+      "en_notebook": "69_reproducible_studies.ipynb",
+      "es_notebook": "69_reproducible_studies_es.ipynb",
+      "title_en": "Reproducible studies: from economic question to a portable record",
+      "title_es": "Estudios reproducibles: de la pregunta económica a un registro portátil",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/69_reproducible_studies.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/69_reproducible_studies_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "70_nonlinear_dsge_workflows_and_accuracy",
+      "en_notebook": "70_nonlinear_dsge_workflows_and_accuracy.ipynb",
+      "es_notebook": "70_nonlinear_dsge_workflows_and_accuracy_es.ipynb",
+      "title_en": "Nonlinear DSGE workflows: ordered `.mod` execution, global Chebyshev policies, and constrained Newton–Krylov transitions",
+      "title_es": "Flujos DSGE no lineales: ejecución ordenada de `.mod`, políticas globales de Chebyshev y transiciones Newton–Krylov con restricciones",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/70_nonlinear_dsge_workflows_and_accuracy.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/70_nonlinear_dsge_workflows_and_accuracy_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "71_frontier_macro_workflows",
+      "en_notebook": "71_frontier_macro_workflows.ipynb",
+      "es_notebook": "71_frontier_macro_workflows_es.ipynb",
+      "title_en": "Frontier macroeconomic workflows: automatic differentiation, sequence-space HANK, higher-order OccBin, mixed-frequency nowcasting, continuous-time HJB, network/spatial general equilibrium, and self-auditing PolicyStudio",
+      "title_es": "Flujos de trabajo macroeconómicos de frontera: diferenciación automática, HANK en espacio de secuencias, OccBin de orden superior, nowcasting de frecuencia mixta, HJB en tiempo continuo, equilibrio general de redes/espacial y PolicyStudio con autoauditoría",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/71_frontier_macro_workflows.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/71_frontier_macro_workflows_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "72_macro_v6_flagship_workflows",
+      "en_notebook": "72_macro_v6_flagship_workflows.ipynb",
+      "es_notebook": "72_macro_v6_flagship_workflows_es.ipynb",
+      "title_en": "PureMacro v6 workflows: testing the calculations and their scope",
+      "title_es": "Flujos PureMacro v6: pruebas y alcance de los cálculos",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/72_macro_v6_flagship_workflows.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/72_macro_v6_flagship_workflows_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": false,
+        "reason": "End-to-end SMC + multi-estimator flagship validation sweep exceeds 15s in WASM."
+      }
+    },
+    {
+      "id": "73_sovereign_debt_crises_and_restructuring",
+      "en_notebook": "73_sovereign_debt_crises_and_restructuring.ipynb",
+      "es_notebook": "73_sovereign_debt_crises_and_restructuring_es.ipynb",
+      "title_en": "Sovereign debt, collateral constraints and restructuring",
+      "title_es": "Deuda soberana, restricciones de colateral y reestructuración",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/73_sovereign_debt_crises_and_restructuring.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/73_sovereign_debt_crises_and_restructuring_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "74_inequality_distributional_lp_and_hank",
+      "en_notebook": "74_inequality_distributional_lp_and_hank.ipynb",
+      "es_notebook": "74_inequality_distributional_lp_and_hank_es.ipynb",
+      "title_en": "Distributional LPs and reduced nonlinear examples",
+      "title_es": "LP distributivas y ejemplos no lineales reducidos",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/74_inequality_distributional_lp_and_hank.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/74_inequality_distributional_lp_and_hank_es.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": false,
+        "reason": "Sequential Monte Carlo (SMC) + bootstrap HANK distributional bridge sweep."
+      }
+    },
+    {
+      "id": "75_green_transition_networks_and_spatial_iam",
+      "en_notebook": "75_green_transition_networks_and_spatial_iam.ipynb",
+      "es_notebook": "75_green_transition_networks_and_spatial_iam_es.ipynb",
+      "title_en": "Supply-Chain Bottlenecks, Climate Migration & Carbon Border Adjustments: Baqaee–Farhi Networks, Dynamic Spatial Hat-Algebra, and PolicyStudio IAM",
+      "title_es": "Cuellos de botella en redes de suministro, migración climática y ajustes fronterizos de carbono: redes de Baqaee–Farhi, álgebra hat espacial dinámica e IAM en PolicyStudio",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/75_green_transition_networks_and_spatial_iam.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/75_green_transition_networks_and_spatial_iam_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "76_bilingual_macro_showcase",
+      "en_notebook": "76_bilingual_macro_showcase.ipynb",
+      "es_notebook": "76_bilingual_macro_showcase_es.ipynb",
+      "title_en": "Bilingual Macroeconomic Showcase: DSGE/HANK Policy, SVAR Counterfactuals & Macro Portfolios",
+      "title_es": "Demostración Macroeconómica Bilingüe: Política DSGE/HANK, Contrafactuales SVAR y Carteras Cuantitativas",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/76_bilingual_macro_showcase.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/76_bilingual_macro_showcase_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "investment_research",
+      "en_notebook": "investment_research.ipynb",
+      "es_notebook": "investment_research_es.ipynb",
+      "title_en": "Portfolio, technical and fundamental research",
+      "title_es": "Investigación de carteras y análisis técnico y fundamental",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 6.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/investment_research.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/investment_research_es.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide on synthetic or bundled CSV/.pmz data."
+      }
+    },
+    {
+      "id": "local_llm_uncertainty",
+      "en_notebook": "local_llm_uncertainty.ipynb",
+      "es_notebook": "local_llm_uncertainty_es.ipynb",
+      "title_en": "Free local-LLM narrative analysis (no API key, $0)",
+      "title_es": "Análisis narrativo con LLM local (sin clave de API, sin costo)",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 45.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/local_llm_uncertainty.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/notebooks/local_llm_uncertainty_es.ipynb",
+        "pip_extras": [
+          "local-llm"
+        ],
+        "use_accelerator": true,
+        "reason": "Live local-LLM weight inference requires MLX/llama.cpp/Ollama (browser replays .pmz/JSON cache)."
+      }
+    }
+  ],
+  "dynamic_models_tutorials": [
+    {
+      "id": "course_growth",
+      "en_notebook": "tutorials/course_growth.ipynb",
+      "es_notebook": "es/tutorials/course_growth.ipynb",
+      "title_en": "1. How much output should a planner save?",
+      "title_es": "1. ¿Qué parte de la producción debe ahorrar el planificador?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/course_growth.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/course_growth.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "course_stochastic",
+      "en_notebook": "tutorials/course_stochastic.ipynb",
+      "es_notebook": "es/tutorials/course_stochastic.ipynb",
+      "title_en": "2. Does more persistent risk change how much a planner saves?",
+      "title_es": "2. ¿Cambia el ahorro del planificador si el riesgo es más persistente?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/course_stochastic.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/course_stochastic.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "course_consumption",
+      "en_notebook": "tutorials/course_consumption.ipynb",
+      "es_notebook": "es/tutorials/course_consumption.ipynb",
+      "title_en": "3. Consumption and saving under income risk",
+      "title_es": "3. Consumo y ahorro con riesgo de ingresos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/course_consumption.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/course_consumption.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_categorical",
+      "en_notebook": "tutorials/dp_categorical.ipynb",
+      "es_notebook": "es/tutorials/dp_categorical.ipynb",
+      "title_en": "4. How do training and saving change job prospects?",
+      "title_es": "4. ¿Cómo cambian las perspectivas laborales con la capacitación y el ahorro?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_categorical.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_categorical.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "course_rbc",
+      "en_notebook": "tutorials/course_rbc.ipynb",
+      "es_notebook": "es/tutorials/course_rbc.ipynb",
+      "title_en": "5. How much of a productivity gain is consumed?",
+      "title_es": "5. ¿Cuánto se consume de una mejora en la productividad?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/course_rbc.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/course_rbc.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dsge_adaptive",
+      "en_notebook": "tutorials/dsge_adaptive.ipynb",
+      "es_notebook": "es/tutorials/dsge_adaptive.ipynb",
+      "title_en": "6. When should a firm shut down?",
+      "title_es": "6. ¿Cuándo debe cerrar una empresa?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dsge_adaptive.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dsge_adaptive.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_ha",
+      "en_notebook": "tutorials/dp_ha.ipynb",
+      "es_notebook": "es/tutorials/dp_ha.ipynb",
+      "title_en": "7. A recession in an economy with uninsured income risk",
+      "title_es": "7. Una recesión con riesgo de ingresos sin seguro",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_ha.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_ha.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "olg_reform",
+      "en_notebook": "tutorials/olg_reform.ipynb",
+      "es_notebook": "es/tutorials/olg_reform.ipynb",
+      "title_en": "8. A pension cut when households can postpone retirement",
+      "title_es": "8. Un recorte de pensiones cuando el hogar puede aplazar la jubilación",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/olg_reform.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/olg_reform.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "course_hank",
+      "en_notebook": "tutorials/course_hank.ipynb",
+      "es_notebook": "es/tutorials/course_hank.ipynb",
+      "title_en": "9. Monetary policy with heterogeneous households",
+      "title_es": "9. Política monetaria con hogares heterogéneos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/course_hank.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/course_hank.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_estimation",
+      "en_notebook": "tutorials/dp_estimation.ipynb",
+      "es_notebook": "es/tutorials/dp_estimation.ipynb",
+      "title_en": "10. Estimate a dynamic program from worker histories",
+      "title_es": "10. Estimar un programa dinámico con historias laborales",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_estimation.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_estimation.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Simulated method of moments / likelihood grid search over full DP equilibrium."
+      }
+    },
+    {
+      "id": "dp_sensitivity",
+      "en_notebook": "tutorials/dp_sensitivity.ipynb",
+      "es_notebook": "es/tutorials/dp_sensitivity.ipynb",
+      "title_en": "11. Differentiate a solved dynamic program",
+      "title_es": "11. Diferenciar un programa dinámico resuelto",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_sensitivity.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_sensitivity.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dsge_paths",
+      "en_notebook": "tutorials/dsge_paths.ipynb",
+      "es_notebook": "es/tutorials/dsge_paths.ipynb",
+      "title_en": "12. When does a shock change a decision?",
+      "title_es": "12. ¿Cuándo cambia una decisión ante un choque?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dsge_paths.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dsge_paths.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_economy",
+      "en_notebook": "tutorials/dp_economy.ipynb",
+      "es_notebook": "es/tutorials/dp_economy.ipynb",
+      "title_en": "13. Who gains when payroll taxes fund an equal transfer?",
+      "title_es": "13. ¿Quién gana cuando el impuesto a la nómina financia una transferencia uniforme?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_economy.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_economy.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dsge_local_global",
+      "en_notebook": "tutorials/dsge_local_global.ipynb",
+      "es_notebook": "es/tutorials/dsge_local_global.ipynb",
+      "title_en": "A. When does a local policy need a global solution?",
+      "title_es": "A. ¿Cuándo conviene pasar de una política local a una solución global?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dsge_local_global.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dsge_local_global.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_portfolio",
+      "en_notebook": "tutorials/dp_portfolio.ipynb",
+      "es_notebook": "es/tutorials/dp_portfolio.ipynb",
+      "title_en": "B. Can a household rebalance two assets accurately?",
+      "title_es": "B. ¿Con qué precisión puede un hogar ajustar dos activos?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_portfolio.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_portfolio.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "methods_lab",
+      "en_notebook": "tutorials/methods_lab.ipynb",
+      "es_notebook": "es/tutorials/methods_lab.ipynb",
+      "title_en": "One model, four methods",
+      "title_es": "Un modelo, cuatro métodos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/methods_lab.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/methods_lab.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_robustness",
+      "en_notebook": "tutorials/dp_robustness.ipynb",
+      "es_notebook": "es/tutorials/dp_robustness.ipynb",
+      "title_en": "Can you tell who gains from the reform?",
+      "title_es": "¿Podemos saber quién gana con la reforma?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_robustness.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_robustness.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_household_types",
+      "en_notebook": "tutorials/dp_household_types.ipynb",
+      "es_notebook": "es/tutorials/dp_household_types.ipynb",
+      "title_en": "Can a reform raise welfare while most households lose?",
+      "title_es": "¿Puede una reforma elevar el bienestar aunque pierda la mayoría?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_household_types.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_household_types.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_comparison",
+      "en_notebook": "tutorials/dynare_comparison.ipynb",
+      "es_notebook": "es/tutorials/dynare_comparison.ipynb",
+      "title_en": "What surprised the Smets–Wouters model in 1980?",
+      "title_es": "¿Qué sorprendió al modelo de Smets y Wouters en 1980?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_comparison.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_comparison.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "incidence_comparison",
+      "en_notebook": "tutorials/incidence_comparison.ipynb",
+      "es_notebook": "es/tutorials/incidence_comparison.ipynb",
+      "title_en": "Does consumption fall after a monetary surprise? Whose consumption?",
+      "title_es": "¿Cae el consumo tras una sorpresa monetaria? ¿El de quién?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/incidence_comparison.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/incidence_comparison.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_labor",
+      "en_notebook": "tutorials/dp_labor.ipynb",
+      "es_notebook": "es/tutorials/dp_labor.ipynb",
+      "title_en": "What if workers choose their hours?",
+      "title_es": "¿Qué ocurre si los trabajadores eligen sus horas?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_labor.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_labor.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_jacobians",
+      "en_notebook": "tutorials/dp_jacobians.ipynb",
+      "es_notebook": "es/tutorials/dp_jacobians.ipynb",
+      "title_en": "When does market clearing reverse a tax effect?",
+      "title_es": "¿Cuándo cambia de signo el efecto de un impuesto al equilibrar los mercados?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_jacobians.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_jacobians.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_two_asset_economy",
+      "en_notebook": "tutorials/dp_two_asset_economy.ipynb",
+      "es_notebook": "es/tutorials/dp_two_asset_economy.ipynb",
+      "title_en": "Who holds wealth without liquid savings?",
+      "title_es": "¿Quién tiene riqueza sin ahorros líquidos?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_two_asset_economy.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_two_asset_economy.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_estimation_workflow",
+      "en_notebook": "tutorials/dynare_estimation_workflow.ipynb",
+      "es_notebook": "es/tutorials/dynare_estimation_workflow.ipynb",
+      "title_en": "Estimate inflation persistence from an ordered Dynare file",
+      "title_es": "Estima la persistencia de la inflación desde un archivo de Dynare",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_estimation_workflow.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_estimation_workflow.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Full Bayesian DSGE posterior sampling and mode-compute workflow."
+      }
+    },
+    {
+      "id": "household_liquidity",
+      "en_notebook": "tutorials/household_liquidity.ipynb",
+      "es_notebook": "es/tutorials/household_liquidity.ipynb",
+      "title_en": "Does the same family rank as liquid under different measures?",
+      "title_es": "¿Cambia la posición de una familia al medir la liquidez de otra manera?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/household_liquidity.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/household_liquidity.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "monetary_events",
+      "en_notebook": "tutorials/monetary_events.ipynb",
+      "es_notebook": "es/tutorials/monetary_events.ipynb",
+      "title_en": "Does stock market news change the consumption response?",
+      "title_es": "¿Cambia la respuesta del consumo cuando también sube la bolsa?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/monetary_events.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/monetary_events.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "two_asset_transition",
+      "en_notebook": "tutorials/two_asset_transition.ipynb",
+      "es_notebook": "es/tutorials/two_asset_transition.ipynb",
+      "title_en": "Who spends when public debt rises for one period?",
+      "title_es": "¿Quién aumenta el gasto cuando la deuda pública sube durante un periodo?",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/two_asset_transition.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/two_asset_transition.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Two-asset liquid/illiquid HANK nonlinear MIT transition on dense 2D grid."
+      }
+    },
+    {
+      "id": "lifecycle",
+      "en_notebook": "tutorials/lifecycle.ipynb",
+      "es_notebook": "es/tutorials/lifecycle.ipynb",
+      "title_en": "When will workers claim a pension?",
+      "title_es": "¿A qué edad se jubilarán los trabajadores?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/lifecycle.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/lifecycle.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_posterior",
+      "en_notebook": "tutorials/dynare_posterior.ipynb",
+      "es_notebook": "es/tutorials/dynare_posterior.ipynb",
+      "title_en": "How much do priors change estimated inflation persistence?",
+      "title_es": "¿Cuánto cambia la persistencia estimada de la inflación con la distribución a priori?",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_posterior.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_posterior.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Multi-chain posterior diagnostics, trace plots, and marginal data density."
+      }
+    },
+    {
+      "id": "household_panel",
+      "en_notebook": "tutorials/household_panel.ipynb",
+      "es_notebook": "es/tutorials/household_panel.ipynb",
+      "title_en": "How did the same families use their cards in 2007 and 2009?",
+      "title_es": "¿Cómo usaron sus tarjetas las mismas familias en 2007 y 2009?",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/household_panel.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/household_panel.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Multi-wave repeated household survey panel replication sweep."
+      }
+    },
+    {
+      "id": "pension_budget",
+      "en_notebook": "tutorials/pension_budget.ipynb",
+      "es_notebook": "es/tutorials/pension_budget.ipynb",
+      "title_en": "Who pays for the pension increase?",
+      "title_es": "¿Quién paga el aumento de la pensión?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/pension_budget.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/pension_budget.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "pension_ge",
+      "en_notebook": "tutorials/pension_ge.ipynb",
+      "es_notebook": "es/tutorials/pension_ge.ipynb",
+      "title_en": "Does a larger pension still improve welfare when wages change?",
+      "title_es": "¿Mejora el bienestar con una pensión mayor cuando cambia el salario?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/pension_ge.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/pension_ge.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "structural_posterior",
+      "en_notebook": "tutorials/structural_posterior.ipynb",
+      "es_notebook": "es/tutorials/structural_posterior.ipynb",
+      "title_en": "Can a structural model improve on last quarter’s reading?",
+      "title_es": "¿Puede un modelo estructural superar al pronóstico que repite el último dato?",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/structural_posterior.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/structural_posterior.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "SMC / MCMC structural posterior inference over DSGE/DP moments."
+      }
+    },
+    {
+      "id": "pension_transition",
+      "en_notebook": "tutorials/pension_transition.ipynb",
+      "es_notebook": "es/tutorials/pension_transition.ipynb",
+      "title_en": "Who gains when a pension reform starts today?",
+      "title_es": "¿Quién gana si la reforma de las pensiones entra en vigor hoy?",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/pension_transition.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/pension_transition.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Full multi-cohort OLG general-equilibrium pension transition path."
+      }
+    },
+    {
+      "id": "ha_estimation",
+      "en_notebook": "tutorials/ha_estimation.ipynb",
+      "es_notebook": "es/tutorials/ha_estimation.ipynb",
+      "title_en": "Can a one-asset model explain US wealth concentration?",
+      "title_es": "¿Puede un modelo con un activo explicar la concentración de la riqueza en Estados Unidos?",
+      "tier": "colab_offload_recommended",
+      "data_mode": "synthetic",
+      "estimated_seconds": 35.0,
+      "colab_offload": {
+        "recommended": true,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/ha_estimation.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/ha_estimation.ipynb",
+        "pip_extras": [
+          "accel"
+        ],
+        "use_accelerator": true,
+        "reason": "Heterogeneous-agent general-equilibrium parameter estimation."
+      }
+    },
+    {
+      "id": "pension_refinement",
+      "en_notebook": "tutorials/pension_refinement.ipynb",
+      "es_notebook": "es/tutorials/pension_refinement.ipynb",
+      "title_en": "Does a pension gain survive a finer grid?",
+      "title_es": "¿Se mantiene la ganancia de bienestar al refinar la malla de activos?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/pension_refinement.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/pension_refinement.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "business_risk",
+      "en_notebook": "tutorials/business_risk.ipynb",
+      "es_notebook": "es/tutorials/business_risk.ipynb",
+      "title_en": "How much wealth concentration can patience and business risk explain?",
+      "title_es": "¿Cuánta concentración de la riqueza explican la paciencia y el riesgo empresarial?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/business_risk.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/business_risk.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dsge_language",
+      "en_notebook": "tutorials/dsge_language.ipynb",
+      "es_notebook": "es/tutorials/dsge_language.ipynb",
+      "title_en": "Write, diagnose and solve a DSGE model",
+      "title_es": "Cómo escribir, diagnosticar y resolver un modelo DSGE",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dsge_language.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dsge_language.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_migration",
+      "en_notebook": "tutorials/dynare_migration.ipynb",
+      "es_notebook": "es/tutorials/dynare_migration.ipynb",
+      "title_en": "Bring a research model from Dynare to Python",
+      "title_es": "Migre un modelo de investigación de Dynare a Python",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_migration.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_migration.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_examples",
+      "en_notebook": "tutorials/dynare_examples.ipynb",
+      "es_notebook": "es/tutorials/dynare_examples.ipynb",
+      "title_en": "Running original Dynare files",
+      "title_es": "Ejecute archivos originales de Dynare",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_examples.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_examples.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_reporting",
+      "en_notebook": "tutorials/dynare_reporting.ipynb",
+      "es_notebook": "es/tutorials/dynare_reporting.ipynb",
+      "title_en": "Check an impulse response before sharing the report",
+      "title_es": "Verifique la respuesta al impulso antes de compartir el informe",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_reporting.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_reporting.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_irf_studies",
+      "en_notebook": "tutorials/dynare_irf_studies.ipynb",
+      "es_notebook": "es/tutorials/dynare_irf_studies.ipynb",
+      "title_en": "Match fiscal impulse responses in three studies",
+      "title_es": "Ajuste de respuestas fiscales en tres estudios",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_irf_studies.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_irf_studies.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_pac",
+      "en_notebook": "tutorials/dynare_pac.ipynb",
+      "es_notebook": "es/tutorials/dynare_pac.ipynb",
+      "title_en": "Estimating investment adjustment costs",
+      "title_es": "Estimación de costos de ajuste de la inversión",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_pac.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_pac.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_commitment",
+      "en_notebook": "tutorials/dynare_commitment.ipynb",
+      "es_notebook": "es/tutorials/dynare_commitment.ipynb",
+      "title_en": "Monetary policy under commitment",
+      "title_es": "Política monetaria con compromiso",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_commitment.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_commitment.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_heterogeneity",
+      "en_notebook": "tutorials/dynare_heterogeneity.ipynb",
+      "es_notebook": "es/tutorials/dynare_heterogeneity.ipynb",
+      "title_en": "Heterogeneous households in Dynare programs",
+      "title_es": "Hogares heterogéneos en programas de Dynare",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_heterogeneity.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_heterogeneity.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_trends",
+      "en_notebook": "tutorials/dynare_trends.ipynb",
+      "es_notebook": "es/tutorials/dynare_trends.ipynb",
+      "title_en": "Capital accumulation with a moving technology trend",
+      "title_es": "Acumulación de capital con una tendencia tecnológica",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_trends.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_trends.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_policy",
+      "en_notebook": "tutorials/dynare_policy.ipynb",
+      "es_notebook": "es/tutorials/dynare_policy.ipynb",
+      "title_en": "Should a central bank promise to make up for past inflation?",
+      "title_es": "¿Conviene compensar los desvíos pasados de la inflación?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_policy.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_policy.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_native",
+      "en_notebook": "tutorials/dynare_native.ipynb",
+      "es_notebook": "es/tutorials/dynare_native.ipynb",
+      "title_en": "When does a dividend announcement change the price?",
+      "title_es": "¿Cuándo cambia el precio ante un anuncio de dividendos?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_native.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_native.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dynare_port",
+      "en_notebook": "tutorials/dynare_port.ipynb",
+      "es_notebook": "es/tutorials/dynare_port.ipynb",
+      "title_en": "Bring an existing Dynare file to PureMacro",
+      "title_es": "Cómo usar un archivo de Dynare en PureMacro",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dynare_port.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dynare_port.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dsge_methods",
+      "en_notebook": "tutorials/dsge_methods.ipynb",
+      "es_notebook": "es/tutorials/dsge_methods.ipynb",
+      "title_en": "Solve one Dynare model by three methods",
+      "title_es": "Resuelva un mismo modelo de Dynare con tres métodos",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dsge_methods.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dsge_methods.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "occbin_mod",
+      "en_notebook": "tutorials/occbin_mod.ipynb",
+      "es_notebook": "es/tutorials/occbin_mod.ipynb",
+      "title_en": "When does investment hit zero?",
+      "title_es": "¿Cuándo llega a cero la inversión?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/occbin_mod.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/occbin_mod.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "dp_unified",
+      "en_notebook": "tutorials/dp_unified.ipynb",
+      "es_notebook": "es/tutorials/dp_unified.ipynb",
+      "title_en": "One saving problem, three solution methods",
+      "title_es": "Un problema de ahorro, tres métodos de solución",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/dp_unified.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/dp_unified.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    },
+    {
+      "id": "method_comparison",
+      "en_notebook": "tutorials/method_comparison.ipynb",
+      "es_notebook": "es/tutorials/method_comparison.ipynb",
+      "title_en": "How much does the solution method change saving?",
+      "title_es": "¿Cuánto cambia el ahorro al cambiar de método de solución?",
+      "tier": "browser_native",
+      "data_mode": "synthetic",
+      "estimated_seconds": 5.0,
+      "colab_offload": {
+        "recommended": false,
+        "module": "puremacro.runtime.colab",
+        "function": "generate_colab_notebook",
+        "colab_url_en": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/tutorials/method_comparison.ipynb",
+        "colab_url_es": "https://colab.research.google.com/github/jalonso1979/puremacro/blob/main/docs/es/tutorials/method_comparison.ipynb",
+        "pip_extras": [],
+        "use_accelerator": false,
+        "reason": "Runs < 15s natively in Pyodide under the 4-package core."
+      }
+    }
+  ]
+}
